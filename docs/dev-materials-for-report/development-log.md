@@ -22,6 +22,7 @@
 - **变更内容**：推荐域三层从占位改为实现。仓储 `recommendation_repo.py` 提供标签增删查、快照输入读取（课程、行为、标签）、推荐查询所需的实时过滤读取（会员已预约、已签到、已完成或候补中的课程；每门课程最多 3 个有余量的 `scheduled` 课次）。服务 `recommendation_service.py` 提供标签三个用例、`load_snapshot_source`（去重取最高权重）和 `recommend_courses`（校验、权限、快照不可用降级、分层打分与理由）。新增 `recommendation_snapshot.py`：纯函数 `build_recommendation_snapshot` 计算整数共现矩阵 BᵀB、会员画像、热门统计和标签，`RecommendationSnapshotStore` 只同步快照引用与刷新请求。用例层 `recommendation_logic.py` 提供标签用例（提交后申请刷新）、`recommend_courses` 和系统入口 `refresh_snapshot`（独立 Session 读取、关闭后计算、一次替换；失败保留旧快照并记录脱敏日志）。CLI 菜单 12 新增「课程推荐」，会员、前台、管理员可用；管理员的标签查询、添加、删除顺延为 2～4。
 - **原因**：合同 16.4～16.6 与 16.5 要求的标签维护、快照刷新和推荐查询此前都是占位方法，Worker 每 30 秒调用的 `refresh_snapshot` 没有真实入口。
 - **文档**：功能清单 TAG-01、TAG-02、TAG-03、REC-01、REC-02 改为「待验收」并填写开发备注，JOB-01 备注改为推荐刷新 Logic 已实现、候补核对仍为占位；合同 `backend.md` 只更新 16.5 与 16.6 的实现状态说明（`refresh_snapshot` 与推荐仓储已实现，候补核对与通知、候补仓储仍为占位），合同规则不变；测试笔记与设计决策各加一条。
+- **审计后修正**：按 CodeRabbit 对 PR #23 的意见，`format_recommended_course` 可约课次一行里的教练与场地名称改为经 `_text` 输出，名称中的终端控制字符显示为转义文本，与本模块其他自由文本字段一致；补 1 项单元用例。
 - **遗留问题**：REC-03（SVD 向量）未做，快照中 `course_vectors` 与 `member_vectors` 为空映射；Web 路径未接入；CLI 的 `prompt_text` 把 q/Q 视为取消，无法输入字面量为 q 或 Q 的标签。
 
 ### [2026-11-30] 站内通知查询、已读与候补通知生成（NOTIFY-01～04）
