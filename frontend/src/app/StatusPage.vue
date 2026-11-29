@@ -9,7 +9,7 @@
       @retry="retry"
     />
     <ErrorState v-else title="页面不存在" message="请检查地址，或返回首页继续。" />
-    <RouterLink v-if="!auth.restoreError" class="text-link" to="/" @click="clearFatalError">返回首页</RouterLink>
+    <RouterLink v-if="!auth.restoreError" class="btn btn-secondary status-back" to="/" @click="clearFatalError">返回首页</RouterLink>
   </div>
 </template>
 <script setup lang="ts">

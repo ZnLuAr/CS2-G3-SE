@@ -26,8 +26,8 @@ export function createAppRouter(
     routes: [
       { path: '/', name: 'home', component: FeaturePage, meta: { roles: [] } },
       { path: '/login', name: 'login', component: LoginPage, meta: { public: true, roles: [] } },
-      ...featureRoutes.map(({ path, title, description, roles }) => ({
-        path, component: FeaturePage, meta: { title, description, roles },
+      ...featureRoutes.map(({ path, title, description, roles, page }) => ({
+        path, component: page ?? FeaturePage, meta: { title, description, roles },
       })),
       { path: '/forbidden', name: 'forbidden', component: StatusPage, props: { kind: 'forbidden' }, meta: { roles: [] } },
       { path: '/service-unavailable', name: 'unavailable', component: StatusPage, props: { kind: 'unavailable' }, meta: { public: true, roles: [] } },
