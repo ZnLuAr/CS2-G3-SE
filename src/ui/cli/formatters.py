@@ -2,7 +2,7 @@
 
 
 from __future__ import annotations
-from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseView, EntryView, EquipmentView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, Page, PaymentView, RevenueView, ReviewView, RoomView, SessionStatsView, SessionView
+from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseView, EntryView, EquipmentView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, NotificationReadResultView, NotificationView, Page, PaymentView, RevenueView, ReviewView, RoomView, SessionStatsView, SessionView
 
 
 
@@ -458,3 +458,36 @@ def format_log(entry: LogEntry, *, timezone_name: str) -> str:
 def format_logs(page: Page[LogEntry], *, timezone_name: str) -> str:
     """返回日志分页的中文展示文本。"""
     return _page(page, format_log, timezone_name)
+
+
+_NOTIFICATION_KINDS = {"waitlist_promoted": "候补递补成功", "waitlist_closed": "候补已关闭"}
+
+
+def format_notification(view: NotificationView, *, timezone_name: str) -> str:
+    """返回站内通知的中文展示文本；课次编号是会员查询关联课次的入口。"""
+    details = _lines([
+        ("编号", view.id),
+        ("会员编号", view.member_id),
+        ("课次编号", view.session_id),
+        ("类型", _NOTIFICATION_KINDS.get(view.kind, view.kind)),
+        ("标题", view.title),
+        ("内容", view.body),
+        ("创建时刻", view.created_at),
+        ("已读时刻", view.read_at),
+    ], timezone_name)
+    return details
+
+
+def format_notifications(page: Page[NotificationView], *, timezone_name: str) -> str:
+    """返回通知分页的中文展示文本。"""
+    return _page(page, format_notification, timezone_name)
+
+
+def format_notification_read_result(view: NotificationReadResultView, *, timezone_name: str) -> str:
+    """返回全部已读结果的中文展示文本。"""
+    details = _lines([
+        ("会员编号", view.member_id),
+        ("本次标记已读数", view.updated_count),
+        ("已读时刻", view.read_at),
+    ], timezone_name)
+    return details

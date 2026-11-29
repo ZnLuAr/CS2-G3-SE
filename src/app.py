@@ -123,7 +123,7 @@ class App:
         equipment = EquipmentService(auth)
         measurements = MeasurementService(auth)
         reports = ReportService(auth, timezone_name=zone)
-        notifications = NotificationService(auth)
+        notifications = NotificationService(auth, timezone_name=zone)
         waitlists = WaitlistService(auth)
         recommendation_snapshots = RecommendationSnapshotStore()
         recommendations = RecommendationService(auth, recommendation_snapshots)

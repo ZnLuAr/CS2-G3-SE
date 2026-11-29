@@ -213,8 +213,14 @@ def report_menu(handler: ReportHandler) -> list[MenuItem]:
 
 
 def notification_menu(handler: NotificationHandler) -> list[MenuItem]:
-    """构造站内通知菜单；具体操作随通知功能实现接入。"""
-    return []
+    """会员查看本人通知并标记已读；权限仍由服务按复核后的身份检查。"""
+    if handler.current_role != "member":
+        return []
+    return [
+        MenuItem(key="1", label="通知列表", operation="notification.list", action=handler.list_notifications),
+        MenuItem(key="2", label="单条已读", operation="notification.read", action=handler.mark_read),
+        MenuItem(key="3", label="全部已读", operation="notification.read_all", action=handler.mark_all_read),
+    ]
 
 
 def recommendation_menu(handler: RecommendationHandler) -> list[MenuItem]:

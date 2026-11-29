@@ -19,6 +19,14 @@
 
 ## 决策记录
 
+### [2026-11-30] 已读标记先锁会员行，通知生成由服务方法在业务事务内完成
+
+- **背景**：候补递补与关闭要在业务事务内写入通知，会员可对本人通知做单条已读与全部已读。合同要求单条只锁目标通知、全部已读按通知编号升序锁未读行、插入通知排在业务记录之后。需要确定已读写入是否先锁会员、仓储与服务的职责边界，以及不支持 `FOR UPDATE` 的 SQLite 单测如何覆盖锁序。
+- **选项**：已读写入只锁通知行，或先锁会员再锁通知行；`create_waitlist_notification` 用普通读或锁定读校验会员与课次存在；锁序单测用 Mock 会话断言调用顺序，或用 SQLite 记录 MySQL 方言编译语句；单条已读未找到时仓储直接抛 `NotFoundError`，或返回 `None` 由服务转换；正文开始时刻带 `UTC` 后缀，或按门店时区展示。
+- **决定**：已读写入先锁会员再锁通知行。`mark_read`、`mark_all_read` 在复核身份后显式调用 `MemberRepository.lock`，再由仓储用 `select().with_for_update()` 锁通知行；`create_waitlist_notification` 用锁定读校验会员与课次存在（锁序 members → course_sessions），标题正文由服务按课次快照生成并截断到 100/500 字，正文中的开始时刻按门店时区（配置项 `timezone_name`）用 `zoneinfo` 换算后展示到分钟，不带时区后缀，时区名在服务构造时解析。仓储不判断权限，会员范围由服务按复核后的身份随每次调用传入；仓储 `mark_read` 在通知不存在或属于他人时返回 `None`，由服务转换为 `NotFoundError`，SQL 失败原样传播、由 Logic 映射为 `StorageError`。单测在 SQLite 上运行同一份仓储代码，锁序通过记录 MySQL 方言编译语句断言。
+- **理由**：先锁会员让同一会员的已读写入串行，全部已读的「锁定未读行 → 更新」不会被另一事务的并发修改打乱；`verify_actor` 已持有该行锁，显式重申锁序不增加等待。候补业务调用时已经持有会员与课次锁，锁定读重复锁定不等待，同时防止通知指向已不存在的课次。开始时刻按门店时区展示是用户决定：会员关心的是门店本地时间，与其他界面的时刻展示一致；用 `zoneinfo` 而不是固定偏移，门店时区有夏令时时也正确。仓储只执行 SQL、不抛业务异常，与 16.6「未找到的内部单条读取返回 `None`，由 Service 转换为业务异常」及体测仓储的做法一致；仓储使用 Core 表达式而不是 `text("... FOR UPDATE")`，单测与 MySQL 才能共用代码路径。
+- **影响**：`src/db/notification_repo.py`、`src/services/notification_service.py`、`src/logic/notification_logic.py`、`src/app.py`（装配时传入门店时区）；`tests/unit/test_notification_service.py`、`tests/integration/test_notifications.py`。
+
 ### [2026-11-30] 消课结算的课包锁定与余额更新放在课包仓储
 
 - **背景**：合同 13.4.4 要求结算按 member → course_session → lesson_package → booking 的顺序加锁并扣减课包余额；12.5.8 规定 `lock`、`consume_reserved_one`、`release_one` 属于 `LessonPackageRepository`，但该仓储随 PKG-04 交付，除这三个方法外仍是占位。

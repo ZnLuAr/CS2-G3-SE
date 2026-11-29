@@ -4948,9 +4948,9 @@ class NotificationService:
     ) -> NotificationView: ...
 ```
 
-会员只能查询和标记本人通知。其他角色不能读取通知正文。详情越权按 `NotFoundError` 处理；非会员调用写入接口抛 `PermissionDenied`。列表按 `created_at DESC, id DESC` 稳定分页，空列表返回空 `Page`。重复标记已读返回当前 `NotificationView`；批量标记没有未读记录时返回 `updated_count=0`。
+会员只能查询和标记本人通知。其他角色不能读取通知正文。详情越权按 `NotFoundError` 处理；非会员调用写入接口抛 `PermissionDenied`。列表按 `created_at DESC, id DESC` 稳定分页，空列表返回空 `Page`。重复标记已读返回当前 `NotificationView`；批量标记没有未读记录时返回 `updated_count=0`。已读时刻取调用方的当前 UTC 时刻，且不早于通知的创建时刻：写入方与读取方所在机器的时钟不一致时，16.2.2 的 `ck_notifications_read_time` 仍成立。
 
-通知由候补业务事务内部写入，不提供面向 UI 的创建方法。递补成功、候补因资格或时段冲突关闭、课次取消导致队列关闭时，通知与相应状态变更在同一事务提交。会员主动退出候补不发送通知。通知永久保留；不设置过期清理任务。通知正文只包含课次和操作结果，不包含完整联系方式、密码或体测明细。
+通知由候补业务事务内部写入，不提供面向 UI 的创建方法。递补成功、候补因资格或时段冲突关闭、课次取消导致队列关闭时，通知与相应状态变更在同一事务提交。会员主动退出候补不发送通知。通知永久保留；不设置过期清理任务。通知正文只包含课次和操作结果，不包含完整联系方式、密码或体测明细；正文中的课次开始时刻按门店时区（配置项 `timezone_name`）生成，展示到分钟。
 
 标记已读先锁定当前会员，再按 `notifications.id` 升序锁定未读行；单条标记只锁目标通知。新通知插入排在相应业务记录和操作记录之后。通知与销售订单相同，插入新行不成为其他事务补锁的前置资源。
 
@@ -5303,7 +5303,7 @@ Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独
 
 ### 16.6 新领域仓储合同
 
-以下 Repository 接收调用方 Session，构造函数保存引用；数据库方法当前为占位。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定，存储失败映射为 `StorageError`；事务由 Logic 提交和回滚。
+以下 Repository 接收调用方 Session，构造函数保存引用。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定；SQL 失败由仓储原样传播，调用方 Logic 映射为 `StorageError`，事务也由 Logic 提交和回滚。`NotificationRepository` 的方法已实现并通过 MySQL 用例；`WaitlistRepository` 与 `RecommendationRepository` 的方法当前仍为占位，实现状态以功能清单为准。
 
 ```python
 # src/db/notification_repo.py
@@ -5316,7 +5316,7 @@ class NotificationRepository:
     ) -> NotificationView: ...
     def mark_read(
         self, notification_id: int, member_id: int, read_at: datetime,
-    ) -> NotificationView: ...
+    ) -> NotificationView | None: ...
     def mark_all_read(self, member_id: int, read_at: datetime) -> int: ...
 
 # src/db/waitlist_repo.py
@@ -5348,7 +5348,7 @@ class RecommendationRepository:
     def remove_tag(self, course_id: int, tag: str) -> bool: ...
 ```
 
-通知查询和标记已读均带会员范围；批量已读返回实际更新数，锁序沿用第 16.2 节。候补列表按调用方明确范围筛选；互斥检查和 `lock` 使用锁定当前读，队列按 `(joined_at, id)` 排序。候补状态写入由 Service 先核实原状态，仓储保存明确的新状态和时间。推荐行为元组依次为会员编号、课程编号、预约状态，Service 负责去重和行为权重。标签新增冲突映射为 `ConflictError`，删除返回本次是否删除，由 Service 转成 `CourseTagRemovalView`。
+通知查询和标记已读均带会员范围；单条标记已读在通知不存在或属于他人时返回 `None`，由 Service 转换为 `NotFoundError`；批量已读返回实际更新数，锁序沿用第 16.2 节。候补列表按调用方明确范围筛选；互斥检查和 `lock` 使用锁定当前读，队列按 `(joined_at, id)` 排序。候补状态写入由 Service 先核实原状态，仓储保存明确的新状态和时间。推荐行为元组依次为会员编号、课程编号、预约状态，Service 负责去重和行为权重。标签新增冲突映射为 `ConflictError`，删除返回本次是否删除，由 Service 转成 `CourseTagRemovalView`。
 
 存储模型 `Notification`、`WaitlistEntry`、`CourseTag` 分别位于 `src/models/notification.py`、`waitlist.py`、`course_tag.py`，字段、类型和可空性逐项对应本章三张表；候补位置在查询时计算。
 
