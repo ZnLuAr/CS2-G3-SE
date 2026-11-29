@@ -36,6 +36,12 @@
 - **变更内容**：按设计定案（方向 A「运动表现 / 记分牌」）重写 `frontend/src/app/styles.css`：设计令牌（颜色、字体、字号、间距、圆角、固定尺寸，浅 / 深两套）与外壳、筛选条、表格与号牌、状态徽章、分页条、状态块的样式类。外壳拆出 `TopBar.vue`（页标题 `h1`、角色、账号、退出登录）与 `AppSidebar.vue`（炭黑导航轨、按角色分组、当前项指示条），`App.vue` 只做布局与抽屉开关（≤1023px 侧栏收进抽屉，收起时 `visibility: hidden` 让链接离开 Tab 序）。会员列表页加记分牌条（`Scoreboard.vue`：总数、页码、每页条数、筛选摘要，加载期显示骨架条），筛选条改为姓名搜索 + 会员编号 + 状态分段 + 按钮组，窄屏纵向堆叠、表格行变卡片；`StatusTag.vue` 替换为共享 `StatusBadge.vue`（`onDark` 时为青柠挂牌）；「正在更新…」从 `.sheet` 内移到外层 `.table-block`（`.sheet` 为了圆角裁切溢出，原来把它裁掉）。数字字体随包：`@fontsource/barlow-condensed@5.3.0` 的 latin-600 / latin-700，`main.ts` 两行导入。
 - **原因**：用户要求视觉重新做成契合健身房主题、可识别、且可扫描性与可用性不降；外壳与列表页是前台和管理员登录后看到的第一屏，先把它们和公共组件定下来，详情 / 建档 / 修改三页与后续列表页直接复用样式类。
 - **遗留问题**：深色主题只通过 `<html data-theme="dark">` 生效，切换界面与记住偏好未做；列表仍只用模拟响应验证，真实联调（真实后端加数据库）待执行；设计文档、原型与截图在本地 `docs/design-drafts/`，入库与路径待定；方向 A 的最终确认、字体随包还是系统字体由用户决定；详情、建档、修改三页在后续 PR 按设计文档 5.9～5.12、5.14 节实现。
+### [2026-11-30] 通知与标签推荐补操作名，已读标记记录成功日志
+
+- **变更内容**：`Operation` 枚举新增 8 个操作名：`notification.list`、`notification.read`、`notification.read_all`、`course_tag.list`、`course_tag.add`、`course_tag.remove`、`recommendation.query`、`recommendation.refresh`。推荐服务与推荐用例层原有的日志调用（查询失败、标签添加与删除成功、快照刷新失败）改为引用枚举；CLI 通知菜单与推荐菜单的操作名同步改为枚举，CLI 记录失败与拒绝时用同一个名字。通知用例层补成功日志：`mark_read` 在事务提交成功后、仓储在本事务内实际写入了已读时刻时记录一次 `notification.read`（`result_id` 为通知编号）；`mark_all_read` 在实际更新数大于 0 时记录一次 `notification.read_all`。日志写入失败只向标准错误输出固定提示，不改变业务结果。
+- **原因**：合同 11.1 要求 `log_event` 接收固定操作名记录成功、拒绝与失败，但通知与标签推荐此前没有操作名，CLI 用字面量记失败与拒绝，用例层成功路径不记。按用户决定补齐，另开 PR。
+- **文档**：合同 `backend.md` 不列操作名、功能清单没有日志条目，均不改；测试笔记与设计决策各加一条；通知条目的遗留问题删去日志一项。
+- **遗留问题**：评价、体测、报表菜单仍有 19 个字面量操作名（`review.get`、`review.list`、`measurement.get`、`measurement.compare`、`measurement.list`、`report.*` 11 个）未入枚举，补枚举另开 PR；`notification_logic.py` 与 `recommendation_logic.py` 各有一个 `_log_success`，跨模块合并另开 PR。
 
 ### [2026-11-30] 补齐 bookings 组合索引并去掉脚本冗余的唯一声明
 
@@ -67,7 +73,7 @@
 - **文档**：后端合同 16.6 的 `mark_read` 返回类型改为 `NotificationView | None`，实现状态备注改为通知仓储已实现、SQL 失败由调用方 Logic 映射；16.2 正文补一句「正文中的开始时刻按门店时区生成」；功能清单 NOTIFY-01～03 改为「待验收」、NOTIFY-04 改为「开发中」并更新开发备注；测试笔记与设计决策各补一条。
 - **后续修正**：按用户决定，候补通知正文的开始时刻改为按门店时区（配置项 `timezone_name`，`NotificationService` 构造函数新增同名的关键字参数，`src/app.py` 装配时传入）生成、不再带 `UTC` 后缀；补 5 项单元用例（跨日期边界、夏令时换算、无效时区名在装配阶段失败），MySQL 用例的正文断言同步，单元用例累计 77 项（服务 47、用例层 14、CLI 16）。
 - **审计后修正**：按 CodeRabbit 对 PR #22 的意见修正。已读时刻不早于通知的创建时刻：通知由另一台机器上的事务写入，对方时钟超前时读取方的当前时刻可能早于 `created_at`，`mark_read` 会被 `ck_notifications_read_time` 拒绝直到时钟追上，`mark_all_read` 则整批失败。单条标记在仓储取传入时刻与 `created_at` 的较晚者写入；全部已读在 UPDATE 里逐行比较（`CASE WHEN created_at > :read_at THEN created_at ELSE :read_at END`，单测用的 SQLite 也支持）。合同 16.2.1 补一句规则，代码块不变；单元 +2、MySQL +1。增量审计指出 `mark_all_read` 的 docstring 仍写「同一已读时刻」，已改为逐行取较晚者。
-- **遗留问题**：Web API（`GET /api/notifications` 等）未接入；候补业务尚未调用 `create_waitlist_notification`，调用时注意该方法在服务内按 members → course_sessions 的顺序做锁定读，候补 Logic 须已持有这两把锁或按同一顺序取锁（WAI-04、WAI-05、COURSE-03）；11.1 的日志操作表没有通知操作名，用例层成功路径未记录操作日志；`_utc/_stored`、`_positive_id/_timestamp` 与体测服务重复，跨模块合并另开 PR。
+- **遗留问题**：Web API（`GET /api/notifications` 等）未接入；候补业务尚未调用 `create_waitlist_notification`，调用时注意该方法在服务内按 members → course_sessions 的顺序做锁定读，候补 Logic 须已持有这两把锁或按同一顺序取锁（WAI-04、WAI-05、COURSE-03）；`_utc/_stored`、`_positive_id/_timestamp` 与体测服务重复，跨模块合并另开 PR。
 
 ### [2026-11-30] 实现消课与缺席处理
 

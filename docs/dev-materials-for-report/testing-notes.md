@@ -59,6 +59,12 @@
   11. 文档与实际不一致：`frontend/README.md` 写着「浏览器测试会 grep 核对」组件里不写颜色，实际只有提交前手动 grep；补 `design-tokens.test.ts` 读取组件源码核对这条规则和「字体包只在 `main.ts` 导入」（变异核对：往组件里塞 `#fff`、`data-theme`、`@fontsource` 后两项都失败）。在 jsdom 环境下 `import.meta.url` 不是 `file` 协议，改用 `process.cwd()` 定位 `src/`。
 - **rebase 后回归**：rebase 到 `origin/dev`（`1a8b0ff`，含 #22 通知、#23 推荐）后重跑上述四项，结果相同（Vitest 90、Playwright 25、`pytest tests/api` 52）；冲突只在三份开发记录，两侧条目都保留，本分支条目在前。
 - **未运行**：真实 API 联调 0 项（本轮未启动真实后端与数据库；认证 Logic 与会员路由已实现，列表页的真实联调待执行）；MySQL 集成测试未在本分支运行（本分支的后端改动只有 `src/web` 会员路由与 `tests/api`，Logic、Service、Repository 未改动）；Chromium 通道未验证（本机未安装）。
+### [2026-11-30] 操作名枚举与已读成功日志的单元验证
+
+- **范围**：`tests/unit/test_notification_logic.py` 22 项（本次新增 8 项），`tests/unit/test_notification_service.py` 49 项（已读幂等用例补断言），`tests/unit/test_menu_operations.py` 9 项（新文件）。
+- **思路**：用例层用 `Mock(spec=Session)` 与替身服务，`session.info` 换成真实字典，`transaction` 用生产代码；`log_event` 用 monkeypatch 换成只收集关键字参数的替身，断言收集到的字典与固定值完全相等（操作名、结果类别、操作者编号、通知编号），不从结果反推预期。「本事务是否写入」由用例在 `session.info` 预置 `NOTIFICATION_READ_KEY` 控制，分别覆盖提交成功、提交结果未知（`session.commit` 抛 `SQLAlchemyError`）和仓储抛错三条路径，后两条不记日志。仓储侧在已有已读幂等用例里补断言：首次写入后标记为 `True`，重复标记后标记不存在。菜单用例对通知与推荐两个菜单各跑 4 个角色，断言每个菜单项的 `operation` 都在 `Operation` 枚举值集合里，并断言会员的通知菜单与管理员的推荐菜单的操作名顺序。日志故障用例把 `log_event` 换成抛 `OSError("private path")` 的 Mock，断言业务结果照常返回、标准错误只有一行「操作日志记录失败（notification.read_all，OSError）」且不含异常文本。
+- **变异核对**：把 `mark_read` 改成无条件记日志，2 项失败；把 `mark_all_read` 的判断改为 `>= 0`，1 项失败；去掉仓储里的标记，1 项失败。三处均已恢复。
+- **验证**：本地 `python -m src.cmd.test unit` 797 项通过、MySQL 用例排除；`python -m pytest tests/contracts -q` 10 项通过（Windows 11，Python 3.13.9）。MySQL 集成待本分支 rebase 到 `dev` 后在专用测试环境（labs）以 `all` 模式运行全套，结果记入 PR。
 
 ### [2026-11-30] 初始脚本索引契约：bookings 组合索引与单列唯一声明
 
