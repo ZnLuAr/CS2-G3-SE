@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("jwt")
+pytest.importorskip("httpx")
+
+from fastapi.testclient import TestClient
+
+from src.config import AppSettings, DatabaseConfig, WebConfig
+from src.errors.business import ConflictError, NotFoundError, PermissionDenied
+from src.errors.storage import OutcomeUnknownError
+from src.models.contracts import Actor, MemberInput, MemberQuery, MemberView, Page, PageRequest
+from src.web.main import create_app
+from src.web.security import TokenManager
+
+
+RECEPTIONIST = Actor(account_id=1, role="receptionist", member_id=None, coach_id=None)
+ADMIN = Actor(account_id=4, role="admin", member_id=None, coach_id=None)
+COACH = Actor(account_id=3, role="coach", member_id=None, coach_id=13)
+REQUEST_ID = "550e8400-e29b-41d4-a716-446655440000"
+CREATED = datetime(2026, 10, 19, 2, 0, 0, tzinfo=timezone.utc)
+BIG_ID = 2**53 + 1
+ALICE = MemberView(id=BIG_ID, name="Alice", phone=None, status="active", archived_at=None, created_at=CREATED, updated_at=CREATED)
+EVE = MemberView(id=14, name="Eve", phone="13800000000", status="archived", archived_at=CREATED, created_at=CREATED, updated_at=CREATED)
+
+
+class FakeMemberLogic:
+    """记录调用参数并返回预设结果；设置 error 时抛出业务异常。"""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.error: Exception | None = None
+        self.view = ALICE
+        self.page = Page(items=[ALICE, EVE], total=2, page=1, page_size=20)
+
+    def _reply(self, result: object) -> object:
+        if self.error is not None:
+            raise self.error
+        return result
+
+    def list_members(self, actor: Actor, query: MemberQuery) -> Page[MemberView]:
+        self.calls.append(("list", actor, query))
+        # 与服务合同一致：Page 带上实际使用的分页参数。
+        page = Page(items=self.page.items, total=self.page.total, page=query.paging.page, page_size=query.paging.page_size)
+        return self._reply(page)
+
+    def create_member(self, actor: Actor, data: MemberInput, request_id: str) -> MemberView:
+        self.calls.append(("create", actor, data, request_id))
+        return self._reply(self.view)
+
+    def get_member_by_request(self, actor: Actor, request_id: str) -> MemberView:
+        self.calls.append(("by_request", actor, request_id))
+        return self._reply(self.view)
+
+    def get_member(self, actor: Actor, member_id: int) -> MemberView:
+        self.calls.append(("get", actor, member_id))
+        return self._reply(self.view)
+
+    def update_member(self, actor: Actor, member_id: int, data: MemberInput) -> MemberView:
+        self.calls.append(("update", actor, member_id, data))
+        return self._reply(self.view)
+
+
+class FakeRuntime:
+    last: FakeRuntime | None = None
+
+    def __init__(self, settings: AppSettings) -> None:
+        self.settings = settings
+        self.logic_bundle = SimpleNamespace(members=FakeMemberLogic())
+        FakeRuntime.last = self
+
+    def start(self, *, with_worker: bool = False) -> None:
+        assert with_worker is True
+
+    def close(self) -> None:
+        pass
+
+
+def settings() -> AppSettings:
+    return AppSettings(
+        database=DatabaseConfig(host="localhost", port=3306, database="gym_test", username="tester", password=""),
+        web=WebConfig(token_lifetime_seconds=3600),
+    )
+
+
+def auth(actor: Actor) -> dict[str, str]:
+    token, _ = TokenManager("x" * 32, WebConfig()).issue(actor)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def client(monkeypatch):
+    import src.web.main as web_main
+
+    monkeypatch.setattr(web_main, "App", FakeRuntime)
+    monkeypatch.setenv("GYM_JWT_SECRET", "x" * 32)
+    with TestClient(create_app(settings())) as client:
+        yield client
+
+
+def logic() -> FakeMemberLogic:
+    assert FakeRuntime.last is not None
+    return FakeRuntime.last.logic_bundle.members
+
+
+def expected_view(view: MemberView, created: str = "2026-10-19T02:00:00Z") -> dict:
+    return {
+        "id": str(view.id), "name": view.name, "phone": view.phone, "status": view.status,
+        "archivedAt": None if view.archived_at is None else created,
+        "createdAt": created, "updatedAt": created,
+    }
+
+
+def test_list_maps_query_parameters_and_serializes_camel_case(client):
+    response = client.get(
+        "/api/members?page=2&pageSize=50&memberId=12&keyword=ali&status=active", headers=auth(RECEPTIONIST),
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [expected_view(ALICE), expected_view(EVE)], "total": 2, "page": 2, "pageSize": 50,
+    }
+    name, actor, query = logic().calls[-1]
+    assert name == "list" and actor == RECEPTIONIST
+    assert query == MemberQuery(member_id=12, keyword="ali", status="active", paging=PageRequest(page=2, page_size=50))
+
+
+def test_list_defaults_to_first_page_of_twenty_without_filters(client):
+    response = client.get("/api/members", headers=auth(ADMIN))
+    assert response.status_code == 200
+    assert response.json()["page"] == 1 and response.json()["pageSize"] == 20
+    assert logic().calls[-1][2] == MemberQuery()
+
+
+@pytest.mark.parametrize(("query", "field"), [
+    ("page=0", "page"), ("page=x", "page"), ("pageSize=0", "pageSize"), ("pageSize=101", "pageSize"),
+    ("memberId=abc", "memberId"), ("memberId=01", "memberId"), ("memberId=9223372036854775808", "memberId"),
+    ("status=deleted", "status"),
+])
+def test_list_rejects_invalid_query_parameters_before_logic(client, query, field):
+    response = client.get(f"/api/members?{query}", headers=auth(RECEPTIONIST))
+    assert response.status_code == 422
+    body = response.json()
+    assert body["action"] == "continue" and body["errorType"] == "RequestValidationError"
+    assert body["fields"] == [field]
+    assert logic().calls == []
+
+
+@pytest.mark.parametrize(("method", "path", "body"), [
+    ("GET", "/api/members", None),
+    ("POST", "/api/members", {"name": "Alice", "phone": None, "requestId": REQUEST_ID}),
+    ("GET", "/api/members/12", None),
+    ("PUT", "/api/members/12", {"name": "Alice", "phone": None}),
+    ("GET", f"/api/members/by-request/{REQUEST_ID}", None),
+])
+def test_member_routes_require_login(client, method, path, body):
+    response = client.request(method, path, json=body)
+    assert response.status_code == 401
+    assert response.json()["action"] == "login"
+
+
+def test_business_errors_keep_the_shared_contract(client):
+    logic().error = PermissionDenied("当前角色不能查询会员列表")
+    denied = client.get("/api/members", headers=auth(COACH))
+    assert denied.status_code == 403
+    assert denied.json()["action"] == "continue" and denied.json()["errorType"] == "PermissionDenied"
+    assert denied.json()["message"] == "当前角色不能查询会员列表"
+
+    logic().error = NotFoundError("会员档案不存在")
+    missing = client.get("/api/members/999", headers=auth(RECEPTIONIST))
+    assert missing.status_code == 404
+    assert missing.json()["action"] == "continue"
+
+    logic().error = ConflictError("该请求编号对应其他操作")
+    conflict = client.get(f"/api/members/by-request/{REQUEST_ID}", headers=auth(RECEPTIONIST))
+    assert conflict.status_code == 409
+    assert conflict.json()["errorType"] == "ConflictError"
+
+
+def test_create_maps_body_fields_and_request_id(client):
+    response = client.post(
+        "/api/members", headers=auth(RECEPTIONIST),
+        json={"name": " Alice ", "phone": None, "requestId": REQUEST_ID},
+    )
+    assert response.status_code == 200
+    assert response.json() == expected_view(ALICE)
+    name, actor, data, request_id = logic().calls[-1]
+    assert name == "create" and actor == RECEPTIONIST
+    assert data == MemberInput(name=" Alice ", phone=None) and request_id == REQUEST_ID
+
+
+def test_create_reports_unknown_outcome_with_identifiers(client):
+    logic().error = OutcomeUnknownError("提交结果未知", request_id=REQUEST_ID, record_id=12)
+    response = client.post(
+        "/api/members", headers=auth(ADMIN),
+        json={"name": "Alice", "phone": None, "requestId": REQUEST_ID},
+    )
+    assert response.status_code == 503
+    body = response.json()
+    assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
+    assert body["requestId"] == REQUEST_ID and body["recordId"] == "12"
+
+
+@pytest.mark.parametrize(("body", "fields"), [
+    ({"phone": None, "requestId": REQUEST_ID}, ["name"]),
+    ({"name": "Alice", "requestId": REQUEST_ID}, ["phone"]),
+    ({"name": "Alice", "phone": None}, ["requestId"]),
+    ({"name": "Alice", "phone": "private_phone", "requestId": REQUEST_ID, "extra": 1}, ["extra"]),
+])
+def test_invalid_create_shape_lists_fields_without_echoing_values(client, body, fields):
+    response = client.post("/api/members", headers=auth(RECEPTIONIST), json=body)
+    assert response.status_code == 422
+    assert response.json()["fields"] == fields
+    assert "private_phone" not in response.text and "Alice" not in response.text
+
+
+@pytest.mark.parametrize("member_id", ["abc", "01", "0", "-1", "1.0", "9223372036854775808"])
+def test_invalid_path_id_is_rejected_before_logic(client, member_id):
+    for response in (
+        client.get(f"/api/members/{member_id}", headers=auth(RECEPTIONIST)),
+        client.put(f"/api/members/{member_id}", headers=auth(RECEPTIONIST), json={"name": "Alice", "phone": None}),
+    ):
+        assert response.status_code == 422
+        assert response.json()["fields"] == ["member_id"]
+    assert logic().calls == []
+
+
+def test_detail_update_and_verification_pass_bigint_id_as_int(client):
+    headers = auth(RECEPTIONIST)
+    detail = client.get(f"/api/members/{BIG_ID}", headers=headers)
+    assert detail.status_code == 200 and detail.json()["id"] == str(BIG_ID)
+    assert logic().calls[-1] == ("get", RECEPTIONIST, BIG_ID)
+
+    updated = client.put(f"/api/members/{BIG_ID}", headers=headers, json={"name": "Alice Chen", "phone": "13800000000"})
+    assert updated.status_code == 200
+    assert logic().calls[-1] == ("update", RECEPTIONIST, BIG_ID, MemberInput(name="Alice Chen", phone="13800000000"))
+
+    verified = client.get(f"/api/members/by-request/{REQUEST_ID}", headers=auth(ADMIN))
+    assert verified.status_code == 200
+    assert logic().calls[-1] == ("by_request", ADMIN, REQUEST_ID)
+
+
+def test_naive_datetimes_are_serialized_as_utc(client):
+    logic().view = MemberView(
+        id=7, name="Bob", phone="1", status="active", archived_at=None,
+        created_at=datetime(2026, 10, 19, 2, 0, 0), updated_at=datetime(2026, 10, 19, 2, 0, 0),
+    )
+    response = client.get("/api/members/7", headers=auth(RECEPTIONIST))
+    assert response.status_code == 200
+    assert response.json()["createdAt"] == "2026-10-19T02:00:00Z"

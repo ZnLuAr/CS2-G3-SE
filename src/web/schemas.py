@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
-from typing import Annotated, Literal
+from datetime import datetime, timezone
+from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 from src.errors.base import ErrorAction
-from src.models.contracts import Actor, Role
+from src.models.contracts import Actor, MemberStatus, MemberView, Page, Role
 
 
 def _validate_business_id(value: str) -> str:
@@ -31,12 +31,82 @@ def to_camel(value: str) -> str:
     return head + "".join(part.capitalize() for part in tail)
 
 
+def to_utc(value: datetime) -> datetime:
+    """输出 UTC（合同 17.3）：数据库读出的无时区值按 UTC 解释。"""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 class ApiModel(BaseModel):
     model_config = ConfigDict(
         alias_generator=to_camel,
         populate_by_name=True,
         extra="forbid",
     )
+
+
+T = TypeVar("T")
+
+
+class PageResponse(ApiModel, Generic[T]):
+    """`Page[T]` 的 HTTP 表示。"""
+
+    items: list[T]
+    total: int
+    page: int
+    page_size: int
+
+
+class MemberCreateRequest(ApiModel):
+    """建档请求；`requestId` 转为 Python `request_id`（合同 17.5）。"""
+
+    name: str
+    phone: str | None
+    request_id: str
+
+
+class MemberUpdateRequest(ApiModel):
+    """改资料请求；完整提交姓名与联系方式。"""
+
+    name: str
+    phone: str | None
+
+
+class MemberResponse(ApiModel):
+    """`MemberView` 的公共字段。"""
+
+    id: BusinessId
+    name: str
+    phone: str | None
+    status: MemberStatus
+    archived_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: MemberView) -> MemberResponse:
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            phone=view.phone,
+            status=view.status,
+            archived_at=None if view.archived_at is None else to_utc(view.archived_at),
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[MemberView]) -> MemberPageResponse:
+        return MemberPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+MemberPageResponse = PageResponse[MemberResponse]
 
 
 class LoginRequest(ApiModel):
