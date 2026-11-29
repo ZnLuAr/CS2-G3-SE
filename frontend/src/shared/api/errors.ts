@@ -34,3 +34,15 @@ export function toApiError(error: unknown): ApiError {
     recordId: null,
   }, status)
 }
+
+/** 读取类请求失败时显示的原因；登录失效和退出由全局处理，这里只给出说明文字。 */
+export function loadFailureMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const { action, message } = error.payload
+    if (action === 'login') return '登录已失效，请重新登录。'
+    if (action === 'exit' || action === 'verify') return '服务暂时不可用，请稍后重试。'
+    if (error.status === null) return '暂时无法连接服务。请检查网络后重试。'
+    return message
+  }
+  return '暂时无法连接服务。请检查网络后重试。'
+}

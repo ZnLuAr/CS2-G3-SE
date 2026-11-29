@@ -35,8 +35,7 @@ describe('侧栏与占位页', () => {
     const members = links[0]!
     expect(members.text()).toBe('会员资料')
     expect(members.attributes('aria-current')).toBe('page')
-    // 本提交里会员列表页还没有接入，当前入口同样只变暗，但仍高亮。
-    expect(members.classes()).toContain('todo')
+    expect(members.classes()).not.toContain('todo')
     const sales = links[1]!
     expect(sales.text()).toBe('销售办理')
     expect(sales.classes()).toContain('todo')

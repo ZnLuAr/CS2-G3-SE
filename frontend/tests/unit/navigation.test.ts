@@ -24,8 +24,8 @@ describe('侧栏导航分组', () => {
 
   it('只有声明了页面的入口算已实现，其余在侧栏只变暗', () => {
     const entries = navigationFor('admin', featureRoutes).flatMap(group => group.entries)
-    // 本提交还没有带 page 的路由，所有入口都只变暗；会员列表页接入后只剩两条会员路径算已实现。
-    expect(entries.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual([])
+    expect(entries.filter(entry => entry.implemented).map(entry => entry.path).sort())
+      .toEqual(['/admin/members', '/front/members'])
     expect(entries.find(entry => entry.path === '/admin/accounts')).toMatchObject({ implemented: false })
   })
 
