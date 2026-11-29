@@ -142,11 +142,11 @@ def test_empty_tag_page_prints_placeholder():
 
 # ---- REC-01 推荐 ----
 
-def _recommended(course_id=5, score=0.8333):
+def _recommended(course_id=5, score=0.8333, *, coach_name="Lin", room_name="A"):
     course = CourseView(id=course_id, name="Zumba", description=None, kind="private", duration_minutes=60,
                         is_active=True, created_at=NOW, updated_at=NOW)
-    coach = CoachView(id=2, name="Lin", phone="13800000000", is_active=True, created_at=NOW, updated_at=NOW)
-    room = RoomView(id=3, name="A", location=None, is_active=True, created_at=NOW, updated_at=NOW)
+    coach = CoachView(id=2, name=coach_name, phone="13800000000", is_active=True, created_at=NOW, updated_at=NOW)
+    room = RoomView(id=3, name=room_name, location=None, is_active=True, created_at=NOW, updated_at=NOW)
     session = SessionView(
         id=502, course=course, coach=coach, room=room, course_name="Zumba", kind="private", duration_minutes=60,
         starts_at=NOW + timedelta(hours=2), ends_at=NOW + timedelta(hours=3), capacity=1, occupied_count=0,
@@ -182,6 +182,15 @@ def test_member_recommends_self_without_prompting_member_id(monkeypatch, capsys)
     assert "推荐理由：常上《Yoga》的会员也约了《Zumba》" in output
     assert "课次 502：2026-11-30 18:00:00 +0800，教练 Lin，场地 A，可用名额 1" in output
     assert "13800000000" not in output
+
+
+def test_recommendation_makes_control_characters_in_names_visible():
+    view = _recommended(coach_name="Li\x1b[2Jn", room_name="A\x07")
+
+    output = formatters.format_recommended_course(view, timezone_name="Asia/Shanghai")
+
+    assert "教练 Li\\x1b[2Jn，场地 A\\x07，可用名额 1" in output
+    assert "\x1b" not in output and "\x07" not in output
 
 
 def test_staff_recommends_for_prompted_member(monkeypatch):

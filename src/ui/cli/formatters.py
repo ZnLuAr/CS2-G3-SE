@@ -526,7 +526,7 @@ def format_recommended_course(view: RecommendedCourseView, *, timezone_name: str
     ], timezone_name)
     sessions = "".join(
         f"课次 {session.id}：{_value(session.starts_at, timezone_name)}，"
-        f"教练 {session.coach.name}，场地 {session.room.name}，可用名额 {session.available_count}\n"
+        f"教练 {_text(session.coach.name)}，场地 {_text(session.room.name)}，可用名额 {session.available_count}\n"
         for session in view.upcoming_sessions
     )
     return details + "\n可约课次：\n" + sessions.rstrip("\n")
