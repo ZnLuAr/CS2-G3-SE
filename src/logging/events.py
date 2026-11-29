@@ -85,6 +85,18 @@ class Operation(str, Enum):
     EQUIPMENT_FINISH_MAINTENANCE = "equipment.finish_maintenance"
     EQUIPMENT_RETIRE = "equipment.retire"
 
+    # 站内通知（列表只记失败，已读标记在用例层记成功）
+    NOTIFICATION_LIST = "notification.list"
+    NOTIFICATION_READ = "notification.read"
+    NOTIFICATION_READ_ALL = "notification.read_all"
+
+    # 课程标签与推荐（查询只记失败；刷新是系统入口，只记失败）
+    COURSE_TAG_LIST = "course_tag.list"
+    COURSE_TAG_ADD = "course_tag.add"
+    COURSE_TAG_REMOVE = "course_tag.remove"
+    RECOMMENDATION_QUERY = "recommendation.query"
+    RECOMMENDATION_REFRESH = "recommendation.refresh"
+
 
 class Outcome(str, Enum):
     """操作结果类型。"""

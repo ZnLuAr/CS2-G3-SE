@@ -21,6 +21,8 @@ _NOTIFICATIONS = table(
     column("title"), column("body"), column("created_at", DateTime()), column("read_at", DateTime()),
 )
 _UNREAD = _NOTIFICATIONS.c.read_at.is_(None)
+# 单条已读实际写入时在 session.info 里置 True；用例层提交成功后据此记录一次成功日志，重复标记不记。
+NOTIFICATION_READ_KEY = "notification.read.applied"
 
 
 def _utc(value: datetime) -> datetime:
@@ -116,6 +118,7 @@ class NotificationRepository:
         重复标记返回带原 read_at 的当前 View，不再次写入；不存在或不在范围内返回 None，由 Service 转换为业务异常。
         写入的已读时刻不早于该行的创建时刻：通知由另一台机器上的事务写入，对方时钟超前时传入的当前时刻可能早于
         created_at，直接写入会被 ck_notifications_read_time 拒绝，此时改取 created_at。
+        实际写入时在 session.info 标记 NOTIFICATION_READ_KEY。
 
         返回：NotificationView | None。"""
         row = self._session.execute(
@@ -139,6 +142,7 @@ class NotificationRepository:
                 "read_at": _stored(read_at),
             },
         )
+        self._session.info[NOTIFICATION_READ_KEY] = True
         return replace(view, read_at=read_at)
 
     def mark_all_read(self, member_id: int, read_at: datetime) -> int:

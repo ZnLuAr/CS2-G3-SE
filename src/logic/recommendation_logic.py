@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.db.connection import transaction
 from src.errors import StorageError
-from src.logging import Outcome, log_event
+from src.logging import Operation, Outcome, log_event
 from src.logging.events import report_log_failure
 from src.services.recommendation_snapshot import (
     SNAPSHOT_MAX_AGE, RecommendationSnapshotStore, build_recommendation_snapshot,
@@ -31,9 +31,9 @@ if TYPE_CHECKING:
     from src.models.recommendation import RecommendationSource
     from src.services.recommendation_service import RecommendationService
 
-TAG_ADD_OPERATION = "course_tag.add"
-TAG_REMOVE_OPERATION = "course_tag.remove"
-REFRESH_OPERATION = "recommendation.refresh"
+TAG_ADD_OPERATION = Operation.COURSE_TAG_ADD.value
+TAG_REMOVE_OPERATION = Operation.COURSE_TAG_REMOVE.value
+REFRESH_OPERATION = Operation.RECOMMENDATION_REFRESH.value
 
 
 def _log_success(operation: str, *, actor_id: int, result_id: int | None) -> None:

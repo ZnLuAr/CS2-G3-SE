@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.db.recommendation_repo import RecommendationRepository
 from src.errors import InvalidInputError, NotFoundError, PermissionDenied, ResourceError, StorageError
-from src.logging import Outcome, log_event
+from src.logging import Operation, Outcome, log_event
 from src.logging.events import report_log_failure
 from src.models.contracts import (
     CourseTagInput, CourseTagRemovalView, Page, PageRequest, RecommendationQuery, RecommendedCourseView,
@@ -34,7 +34,7 @@ _SIGNAL_WEIGHTS: dict[str, float] = {"completed": 1.0, "checked_in": 0.5}
 UPCOMING_SESSIONS = 3
 # 理由里写出具体课程或人数所需的最小样本数；不足时只给不含数字的通用说明。
 MIN_SHARED_MEMBERS = 3
-QUERY_OPERATION = "recommendation.query"
+QUERY_OPERATION = Operation.RECOMMENDATION_QUERY.value
 
 
 def _positive_id(value: int, label: str) -> None:

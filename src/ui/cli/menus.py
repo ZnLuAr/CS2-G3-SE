@@ -217,9 +217,9 @@ def notification_menu(handler: NotificationHandler) -> list[MenuItem]:
     if handler.current_role != "member":
         return []
     return [
-        MenuItem(key="1", label="通知列表", operation="notification.list", action=handler.list_notifications),
-        MenuItem(key="2", label="单条已读", operation="notification.read", action=handler.mark_read),
-        MenuItem(key="3", label="全部已读", operation="notification.read_all", action=handler.mark_all_read),
+        MenuItem(key="1", label="通知列表", operation=Operation.NOTIFICATION_LIST.value, action=handler.list_notifications),
+        MenuItem(key="2", label="单条已读", operation=Operation.NOTIFICATION_READ.value, action=handler.mark_read),
+        MenuItem(key="3", label="全部已读", operation=Operation.NOTIFICATION_READ_ALL.value, action=handler.mark_all_read),
     ]
 
 
@@ -229,18 +229,18 @@ def recommendation_menu(handler: RecommendationHandler) -> list[MenuItem]:
     if role not in {"member", "receptionist", "admin"}:
         return []
     items = [
-        MenuItem(key="1", label="课程推荐", operation="recommendation.query", action=handler.recommend_courses),
+        MenuItem(key="1", label="课程推荐", operation=Operation.RECOMMENDATION_QUERY.value, action=handler.recommend_courses),
     ]
     if role == "admin":
         items.extend([
             MenuItem(
-                key="2", label="课程标签查询", operation="course_tag.list", action=handler.list_course_tags,
+                key="2", label="课程标签查询", operation=Operation.COURSE_TAG_LIST.value, action=handler.list_course_tags,
             ),
             MenuItem(
-                key="3", label="添加课程标签", operation="course_tag.add", action=handler.add_course_tag,
+                key="3", label="添加课程标签", operation=Operation.COURSE_TAG_ADD.value, action=handler.add_course_tag,
             ),
             MenuItem(
-                key="4", label="删除课程标签", operation="course_tag.remove", action=handler.remove_course_tag,
+                key="4", label="删除课程标签", operation=Operation.COURSE_TAG_REMOVE.value, action=handler.remove_course_tag,
             ),
         ])
     return items

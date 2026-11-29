@@ -15,7 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import TextClause
 
-from src.db.notification_repo import NotificationRepository
+from src.db.notification_repo import NOTIFICATION_READ_KEY, NotificationRepository
 from src.errors import InvalidInputError, NotFoundError, PermissionDenied, StorageError
 from src.logic.notification_logic import NotificationLogic
 from src.models.contracts import Actor, NotificationQuery, PageRequest
@@ -263,13 +263,15 @@ def test_mark_read_sets_time_once_and_repeats_identically(db, service):
     earlier = NOW - timedelta(days=1)
     first = service.mark_read(db.session, MEMBER, own.id)
     assert first.read_at == NOW and first.created_at == NOW
+    assert db.session.info.pop(NOTIFICATION_READ_KEY) is True
     assert read_at_values(db) == {own.id: NOW, other.id: None}
-    # 把库内已读时刻改成另一个值，证明重复标记返回当前记录而不再次写入当前时刻。
+    # 把库内已读时刻改成另一个值，证明重复标记返回当前记录而不再次写入当前时刻，也不留下写入标记。
     db.session.execute(
         db.notifications.update().where(db.notifications.c.id == own.id).values(read_at=stored(earlier)),
     )
     repeated = service.mark_read(db.session, MEMBER, own.id)
     assert repeated == replace(first, read_at=earlier)
+    assert NOTIFICATION_READ_KEY not in db.session.info
     assert read_at_values(db) == {own.id: earlier, other.id: None}
     assert service.list_notifications(db.session, MEMBER, NotificationQuery(unread_only=True)).total == 0
     with pytest.raises(NotFoundError):
