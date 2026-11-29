@@ -1,9 +1,13 @@
-"""私教课包数据访问接口。当前仅声明签名，方法尚未实现。"""
+"""私教课包数据访问。当前实现签到结算使用的锁定与余额方法，其余方法仅声明签名。"""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from sqlalchemy import Date, DateTime, column, select, table, update
+
+from src.db.support import from_db_utc
+from src.errors import StorageError
 from src.models.contracts import (
     LessonPackageCreate,
     LessonPackageQuery,
@@ -15,6 +19,22 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 
+_LESSON_PACKAGES = table(
+    "lesson_packages", column("id"), column("member_id"), column("product_id"),
+    column("purchase_sale_item_id"), column("name"), column("total_lessons"),
+    column("remaining_lessons"), column("reserved_lessons"), column("available_lessons"),
+    column("valid_from", Date), column("valid_until", Date), column("status"),
+    column("created_at", DateTime), column("updated_at", DateTime),
+)
+
+
+def _package(row) -> LessonPackage:
+    values = dict(row)
+    for field in ("created_at", "updated_at"):
+        values[field] = from_db_utc(values[field])
+    return LessonPackage(**values)
+
+
 class LessonPackageRepository:
     """私教课包数据访问；只使用传入会话，不提交、不输出提示。
 
@@ -23,7 +43,7 @@ class LessonPackageRepository:
 
     def __init__(self, session: Session) -> None:
         """接收业务服务当前事务所用的数据库会话。"""
-        raise NotImplementedError("LessonPackageRepository.__init__ 尚未实现")
+        self._session = session
 
     def create(self, data: LessonPackageCreate) -> LessonPackage:
         """创建私教课包；不自行提交。
@@ -42,10 +62,13 @@ class LessonPackageRepository:
     def lock(
         self, lesson_package_id: int
     ) -> LessonPackage | None:
-        """锁定并读取最新课包记录；用于服务事务。
+        """在当前事务锁定并读取最新课包记录，供服务在结算前复核归属、余额与占用；不提交。
 
-        返回：LessonPackage | None；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("LessonPackageRepository.lock 尚未实现")
+        返回：LessonPackage | None，不存在时为 None，由服务转成异常。"""
+        row = self._session.execute(
+            select(_LESSON_PACKAGES).where(_LESSON_PACKAGES.c.id == lesson_package_id).with_for_update(),
+        ).mappings().first()
+        return None if row is None else _package(row)
 
     def list(
         self, query: LessonPackageQuery
@@ -62,18 +85,36 @@ class LessonPackageRepository:
         raise NotImplementedError("LessonPackageRepository.reserve_one 尚未实现")
 
     def release_one(self, lesson_package_id: int) -> LessonPackage:
-        """释放一节预留课；不自行提交。
+        """释放一节预留课：只在占用至少为 1 时把 reserved_lessons 减 1，不提交。
 
-        返回：LessonPackage；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("LessonPackageRepository.release_one 尚未实现")
+        条件不满足时不改动任何行；两种情况都返回课包的当前记录，是否真的释放由服务对照锁定时的余额复核。
+        异常：记录不存在抛 StorageError。"""
+        self._session.execute(
+            update(_LESSON_PACKAGES).where(
+                _LESSON_PACKAGES.c.id == lesson_package_id,
+                _LESSON_PACKAGES.c.reserved_lessons >= 1,
+            ).values(reserved_lessons=_LESSON_PACKAGES.c.reserved_lessons - 1)
+        )
+        return self._current(lesson_package_id)
 
     def consume_reserved_one(
         self, lesson_package_id: int
     ) -> LessonPackage:
-        """消耗一节预留课；不自行提交。
+        """消耗一节预留课：只在剩余课节与占用都至少为 1 时把两者各减 1，不提交。
 
-        返回：LessonPackage；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("LessonPackageRepository.consume_reserved_one 尚未实现")
+        条件不满足时不改动任何行；两种情况都返回课包的当前记录，是否真的扣减由服务对照锁定时的余额复核。
+        异常：记录不存在抛 StorageError。"""
+        self._session.execute(
+            update(_LESSON_PACKAGES).where(
+                _LESSON_PACKAGES.c.id == lesson_package_id,
+                _LESSON_PACKAGES.c.remaining_lessons >= 1,
+                _LESSON_PACKAGES.c.reserved_lessons >= 1,
+            ).values(
+                remaining_lessons=_LESSON_PACKAGES.c.remaining_lessons - 1,
+                reserved_lessons=_LESSON_PACKAGES.c.reserved_lessons - 1,
+            )
+        )
+        return self._current(lesson_package_id)
 
     def set_status(
         self,
@@ -84,3 +125,15 @@ class LessonPackageRepository:
 
         返回：LessonPackage；当前仅占位，调用抛 NotImplementedError。"""
         raise NotImplementedError("LessonPackageRepository.set_status 尚未实现")
+
+    def _current(self, lesson_package_id: int) -> LessonPackage:
+        """以锁定当前读读取课包记录，得到最新已提交值与本事务的修改。
+
+        调用方已经通过 lock 持有该行的锁，再次加锁不等待。不用普通读取：它沿用事务先前一致性读建立的快照，
+        条件更新未命中时会返回旧值，服务就无法对照锁定时的余额复核。"""
+        row = self._session.execute(
+            select(_LESSON_PACKAGES).where(_LESSON_PACKAGES.c.id == lesson_package_id).with_for_update(),
+        ).mappings().first()
+        if row is None:
+            raise StorageError("课包记录不存在")
+        return _package(row)

@@ -9,13 +9,13 @@ import logging
 import sys
 from typing import TYPE_CHECKING, Callable
 
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from src.db.connection import transaction
 from src.errors import StorageError
 from src.logging import Operation, Outcome, log_event
 from src.logging.events import report_log_failure
-from src.services.attendance_service import ATTENDANCE_CHANGE_KEY
+from src.services.attendance_service import ATTENDANCE_CHANGE_KEY, ATTENDANCE_SETTLEMENT_KEY
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -90,7 +90,63 @@ class AttendanceLogic:
             pass
 
     def complete(self, actor: Actor, booking_id: int) -> ConsumptionView:
-        raise NotImplementedError
+        """提交消课；预约编号的唯一约束冲突时回滚，并换新事务核实原消课记录（合同 13.4.6）。
+
+        消课事务只插入 consumption_records 一张表，MySQL 1062 只能来自预约编号的唯一约束。
+        冲突事务连同课包扣减一起回滚；新事务里已完成预约直接返回原记录，仍冲突则抛 StorageError。
+        其他完整性错误不重试，和其他数据库错误一样转成 StorageError。
+        实际结算提交成功后记录一条成功日志；重复消课返回原记录时不重复记录。
+        """
+        try:
+            return self._complete_once(actor, booking_id)
+        except IntegrityError:
+            try:
+                return self._complete_once(actor, booking_id)
+            except IntegrityError as exc:
+                raise StorageError("同一预约并发消课，请按预约编号核实结果") from exc
+
+    def _complete_once(self, actor: Actor, booking_id: int) -> ConsumptionView:
+        """在一个新事务里尝试消课；提交未知时附上预约编号供核实。"""
+        try:
+            with self._session_factory() as session, transaction(session, record_id=booking_id):
+                result = self._attendance_service.complete(session, actor, booking_id)
+                settled = session.info.pop(ATTENDANCE_SETTLEMENT_KEY, False)
+        except IntegrityError as exc:
+            # 唯一约束冲突交给 complete 换新事务核实；其他完整性错误转成 StorageError。
+            if _is_duplicate_key(exc):
+                raise
+            raise StorageError("保存消课失败") from exc
+        except SQLAlchemyError as exc:
+            raise StorageError("保存消课失败") from exc
+        if settled:
+            self._log_settlement(Operation.ATTENDANCE_COMPLETE, actor, result.id)
+        return result
 
     def mark_no_show(self, actor: Actor, booking_id: int) -> BookingView:
-        raise NotImplementedError
+        """提交缺席处理，业务失败时回滚，提交未知时附预约编号；实际处理后记录一条成功日志。"""
+        try:
+            with self._session_factory() as session, transaction(session, record_id=booking_id):
+                result = self._attendance_service.mark_no_show(session, actor, booking_id)
+                settled = session.info.pop(ATTENDANCE_SETTLEMENT_KEY, False)
+        except SQLAlchemyError as exc:
+            raise StorageError("保存缺席处理失败") from exc
+        if settled:
+            self._log_settlement(Operation.ATTENDANCE_NOSHOW, actor, result.id)
+        return result
+
+    @staticmethod
+    def _log_settlement(operation: Operation, actor: Actor, result_id: int) -> None:
+        """提交成功后记录实际发生的结算；日志异常只输出固定提示，不影响已提交的结果。"""
+        try:
+            log_event(
+                logging.INFO, operation=operation.value, outcome=Outcome.SUCCESS.value,
+                actor_id=actor.account_id, result_id=result_id,
+            )
+        except Exception as exc:
+            report_log_failure(operation.value, exc)
+
+
+def _is_duplicate_key(exc: IntegrityError) -> bool:
+    """判断是否为 MySQL 1062（唯一键重复）；只有这类冲突才换新事务核实原消课记录。"""
+    args = getattr(exc.orig, "args", ())
+    return bool(args) and args[0] == 1062

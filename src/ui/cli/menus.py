@@ -119,7 +119,7 @@ def booking_menu(handler: BookingHandler) -> list[MenuItem]:
 
 
 def attendance_menu(handler: AttendanceHandler) -> list[MenuItem]:
-    """登录用户可签到，教练与管理员可进入到场更正。"""
+    """登录用户可签到，教练与管理员可进入到场更正、消课和缺席处理。"""
     items = [
         MenuItem(
             key="1", label="课程签到", operation=Operation.ATTENDANCE_CHECKIN.value,
@@ -127,10 +127,20 @@ def attendance_menu(handler: AttendanceHandler) -> list[MenuItem]:
         ),
     ]
     if handler.current_role in {"coach", "admin"}:
-        items.append(MenuItem(
-            key="2", label="更正到场状态", operation=Operation.ATTENDANCE_CORRECT.value,
-            action=handler.correct_attendance,
-        ))
+        items.extend([
+            MenuItem(
+                key="2", label="更正到场状态", operation=Operation.ATTENDANCE_CORRECT.value,
+                action=handler.correct_attendance,
+            ),
+            MenuItem(
+                key="3", label="办理消课", operation=Operation.ATTENDANCE_COMPLETE.value,
+                action=handler.complete,
+            ),
+            MenuItem(
+                key="4", label="标记缺席", operation=Operation.ATTENDANCE_NOSHOW.value,
+                action=handler.mark_no_show,
+            ),
+        ])
     return items
 
 

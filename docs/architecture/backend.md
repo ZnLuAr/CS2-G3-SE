@@ -2851,6 +2851,8 @@ class LessonPackageRepository(Protocol):
 
 余额方法只发出带条件的更新或在已锁行上更新，不提交。服务层负责先检查状态、归属、日期和异常映射。
 
+实现状态：`lock`、`release_one`、`consume_reserved_one` 已按本节合同实现，供 13.4.4、13.4.5 的消课与缺席处理使用。`lock` 以 `FOR UPDATE` 读取整行；两个余额方法在条件不满足时不改动任何行并返回当前记录，由 `AttendanceService` 对照锁定时的余额映射为 `InvalidState`。`create`、`get`、`list`、`reserve_one`、`set_status` 仍为占位，随 PKG-04 交付。
+
 #### 12.5.9 SaleOrderRepository 与 SaleItemRepository
 
 ```python
@@ -4277,6 +4279,8 @@ class ConsumptionRepository:
         completed_at: datetime, operator_id: int,
     ) -> ConsumptionView: ...
 ```
+
+实现状态：`AttendanceService.complete`、`mark_no_show`、`AttendanceLogic` 同名入口与 `ConsumptionRepository` 已按 13.4.4–13.4.6 实现，CLI 签到菜单对教练与管理员提供「办理消课」「标记缺席」。课包锁定与余额更新经 12.5.8 的 `LessonPackageRepository` 完成：课包编号由预约的普通读取取得，锁定预约后复核关联未变。预约编号唯一约束冲突时，Logic 回滚后换新事务按原记录核实（12.7.3），仍取不到原记录抛 `StorageError`。与 PKG-05、报表统计的联调待验证。
 
 ### 13.5 门禁与预约特殊入场资格
 

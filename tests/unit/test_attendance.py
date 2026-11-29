@@ -280,7 +280,7 @@ def test_cli_uses_real_logic_and_displays_booking(attendance, monkeypatch, capsy
     logic, _, _ = attendance
     handler = AttendanceHandler(logic, lambda: COACH, timezone_name="Asia/Shanghai")
     monkeypatch.setattr("builtins.input", Mock(side_effect=["1", "y", "1", "2", "y"]))
-    signup, correction = attendance_menu(handler)
+    signup, correction, *_ = attendance_menu(handler)
     for item in (signup, correction):
         assert invoke_action(item.action, operation=item.operation).action == "continue"
     output = capsys.readouterr().out

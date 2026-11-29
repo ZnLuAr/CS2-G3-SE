@@ -1,4 +1,4 @@
-"""签到与到场更正的命令行交互。"""
+"""签到、到场更正与课后结算（消课、缺席）的命令行交互。"""
 
 from __future__ import annotations
 
@@ -50,15 +50,19 @@ class AttendanceHandler:
             print(formatters.format_booking(result, timezone_name=self._timezone_name))
 
     def complete(self) -> None:
-        """组织 AttendanceService.complete 的交互步骤。
+        """输入预约编号，提示将扣除 1 节且结算后不可更正，确认后消课并展示消课记录。
 
-        展示课次和扣除的一节课，确认结算后再调用服务；成功展示消费记录。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("AttendanceHandler.complete 尚未实现")
+        异常交给 CLI 操作边界处理；输入 q 或拒绝确认不写业务数据。"""
+        booking_id = prompts.prompt_int("预约编号（q 取消）：", minimum=1)
+        if prompts.prompt_confirm(f"确认对预约 {booking_id} 消课？将从课包扣除 1 节，结算后不可更正"):
+            result = self._logic.complete(self._get_actor(), booking_id)
+            print(formatters.format_consumption(result, timezone_name=self._timezone_name))
 
     def mark_no_show(self) -> None:
-        """组织 AttendanceService.mark_no_show 的交互步骤。
+        """输入预约编号，提示只释放占用、不扣课节且标记后不可补签，确认后处理并展示预约。
 
-        展示课次并说明不扣节数，确认标记缺席后再调用服务。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("AttendanceHandler.mark_no_show 尚未实现")
+        异常交给 CLI 操作边界处理；输入 q 或拒绝确认不写业务数据。"""
+        booking_id = prompts.prompt_int("预约编号（q 取消）：", minimum=1)
+        if prompts.prompt_confirm(f"确认将预约 {booking_id} 标记为缺席？释放 1 节占用，不扣除课节，标记后不可补签"):
+            result = self._logic.mark_no_show(self._get_actor(), booking_id)
+            print(formatters.format_booking(result, timezone_name=self._timezone_name))
