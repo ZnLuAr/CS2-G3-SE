@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-11-30] 站内通知查询、已读与候补通知生成（NOTIFY-01～04）
+
+- **变更内容**：实现 `NotificationRepository`（查询与更新都在 SQL 中带会员编号；标记已读用锁定当前读，单条只锁目标行，通知不存在或属于他人时返回 `None`，全部已读按通知编号升序锁未读行后一次写入同一时刻）、`NotificationService`（范围取自复核后的身份，非会员按角色拒绝；标记已读先锁会员再锁通知行，并把仓储的 `None` 转换为 `NotFoundError`；`create_waitlist_notification` 按课次快照生成固定标题正文并截断到列宽）、`NotificationLogic`（每个用例独立会话与事务，提交结果未知时附上通知编号），以及 CLI 会员菜单的「通知列表 / 单条已读 / 全部已读」三个入口和对应展示函数。新增 72 项单元用例（服务 42、用例层 14、CLI 16）与 11 项 MySQL 集成用例。
+- **原因**：候补递补与关闭（WAI-04、WAI-05、COURSE-03）要在同一事务内写入通知，会员要查看本人通知并标记已读；此前这六个文件只有占位实现。独立审计后按分层合同 16.6 把「未找到抛 `NotFoundError`」改为仓储返回 `None`、服务转换。
+- **文档**：后端合同 16.6 的 `mark_read` 返回类型改为 `NotificationView | None`，实现状态备注改为通知仓储已实现、SQL 失败由调用方 Logic 映射；功能清单 NOTIFY-01～03 改为「待验收」、NOTIFY-04 改为「开发中」并更新开发备注；测试笔记与设计决策各补一条。
+- **遗留问题**：Web API（`GET /api/notifications` 等）未接入；候补业务尚未调用 `create_waitlist_notification`，调用时注意该方法在服务内按 members → course_sessions 的顺序做锁定读，候补 Logic 须已持有这两把锁或按同一顺序取锁（WAI-04、WAI-05、COURSE-03）；11.1 的日志操作表没有通知操作名，用例层成功路径未记录操作日志；正文中的开始时刻带 `UTC` 后缀，按门店时区展示留待决定；`_utc/_stored`、`_positive_id/_timestamp` 与体测服务重复，跨模块合并另开 PR。
 ### [2026-11-30] 实现消课与缺席处理
 
 - **变更内容**：`AttendanceService` 新增 `complete`（消课）与 `mark_no_show`（缺席处理），`AttendanceLogic` 新增同名入口并在预约编号唯一约束冲突时回滚、换新事务核实；按合同 12.5.8 在 `LessonPackageRepository` 实现 `lock`、`consume_reserved_one`、`release_one`（条件更新，不提交），`ConsumptionRepository` 只含 `get_by_booking` 与 `create`；CLI 签到菜单对教练与管理员增加「办理消课」「标记缺席」，新增 `format_consumption` 展示消课记录。原 `_lock_booking` 拆成 `_lock_scope` 与 `_lock_booking_row`，签到、更正与结算共用同一套范围校验和锁顺序。
@@ -24,6 +30,7 @@
 - **文档**：功能清单 ATT-02、ATT-03 改为待验收；测试笔记与设计决策各加条目。
 - **审计后修正**：按 CodeRabbit 对 PR #20 的两条意见修正。课包仓储余额方法的回读改为锁定读：REPEATABLE READ 下普通读取沿用事务先前一致性读的快照（服务定位课包编号的普通读取更早），条件更新未命中时会返回旧值，服务无法对照锁定值复核；调用方已持有该行锁，再取一次不等待。`_with_current_seats` 对非 scheduled 课次的余量按 0 返回，与 `SessionRepository.get` 一致，影响「预约已缺席、课次随后关闭」时重复请求返回的 View。
 - **遗留问题**：`LessonPackageRepository` 的 `create`、`get`、`list`、`reserve_one`、`set_status` 仍是占位，PKG-04 实现其余方法时沿用已落地的三个方法；CLI 确认前无法显示课次信息（缺查询入口）；成功日志按 11.1 惯例记录，合同 13.4.4/13.4.5 未明文规定；与 PKG-05、REPORT-04/05 的联调待对方交付。
+
 
 ### [2026-11-28] PR #15 审计发现修正
 

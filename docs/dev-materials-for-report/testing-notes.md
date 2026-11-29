@@ -7,6 +7,13 @@
 
 ## 测试思路与策略
 
+### [2026-11-30] 站内通知单元验证（NOTIFY-01～04）
+
+- **思路**：服务层用 SQLite 内存库验证范围、排序、未读总数、已读幂等和事务提交/回滚；仓储用 `select().with_for_update()`，SQLAlchemy 在 SQLite 上省略 `FOR UPDATE`、在 MySQL 上照常发出，单测与集成用例共用同一份仓储代码。锁序通过包装 `Session.execute` 记录 MySQL 方言编译语句来断言：标记已读先锁 `members` 再锁通知行，全部已读按 `notifications.id` 升序锁未读行，`create` 先锁会员再锁课次后插入。用例层用 `Mock(spec=Session)` 与替身服务验证提交、回滚、提交未知（`OutcomeUnknownError.record_id`）与异常映射；CLI 用替身 Logic 验证仅看未读筛选在翻页间保持、取消与拒绝确认不调用写用例、主菜单 `11` 进入通知子菜单。
+- **审计补测**：独立审计指出两处测试缺口。「输入校验先于数据库访问」用例原只断言 `session.execute` 未调用，而生产环境访问数据库的是 `verify_actor`（账号锁、关联读、会员锁），替身不经过 session，把复核挪到校验前用例仍通过；改为 `verify = Mock(return_value=MEMBER)` 并断言 `verify.assert_not_called()`。员工 Actor 的 `member_id` 都为空，分不开「角色判断」与「会员编号为空」；补一例替身身份返回 `Actor(role="coach", member_id=10)`，断言三个用例都 `PermissionDenied`。两处变异（复核提前、去掉角色判断）复跑均被捕获。
+- **MySQL 用例**（`tests/integration/test_notifications.py`，11 项）：本人范围与未读总数；员工角色、伪造范围与停用账号被拒；单条已读幂等，他人与不存在编号统一 `NotFoundError`；全部已读只改本人未读行并写入同一时刻，重复操作更新数为 0；候补关闭的业务写入与通知一起提交或回滚；长课程名截断到列宽；全部已读与单条已读都等待会员行锁（`innodb_lock_wait_timeout=1` 超时 1205 后没有写入，释放后重试只更新剩余未读行）；CHECK `read_at >= created_at` 与课次删除后 `session_id` 置空。
+- **验证**：本地 `python -m src.cmd.test unit` 583 项通过、44 项 MySQL 用例排除；`python -m pytest tests/contracts -q` 10 项通过。环境：Windows 11，Python 3.13.9，pytest 8.4.2。专用测试环境（labs）记录：整理提交前的中间版本以 `mysql` 模式只跑通知用例，第一次 11 项全部失败，原因是测试种子把无时区时刻传给服务（服务要求带时区）；第二次 4 项失败，原因是种子把通知创建时刻设在未来，`mark_all_read` 写入的当前时刻早于 `created_at` 被 CHECK 拒绝；改为过去的不同秒数后 11 项全部通过（报告 `20261129-124938-notify-032432e-subset.log`），随后 `all` 全套 626 项中 625 项通过、1 项失败（报告 `20261129-125144-notify-032432e.log`）。整理为两个提交时，合同测试 `test_service_repository_and_example_signatures_match` 在只含代码、不含 16.6 签名变更的提交上失败（连同已知基线共 2 项，报告 `20261129-132123-notify-1a3aa04.log`），于是把 16.6 的 `mark_read` 签名与 `StorageError` 映射说明并入实现提交；最终代码提交 `79d4a8e` 以 `all` 模式运行全套（报告 `20261129-132907-notify-79d4a8e.log`）：627 项中 626 项通过、1 项失败，用时 196 秒，唯一失败是已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`。
+- **教训**：MySQL 的 CHECK 约束让「时刻在未来的测试数据」到写入时才失败，SQLite 不检查这类约束；需要确定性排序时用过去的时刻，不用未来时刻。合同签名的变更必须与代码在同一个提交里，否则合同测试在该提交上必然失败；「不访问数据库」的断言要打在真正访问数据库的那一层。
 ### [2026-11-30] 消课与缺席处理的验证
 
 - **思路**：结算的风险在并发与回滚，而不是状态判断本身。单元层用内存 SQLite 固定状态规则（下课后才可结算、重复请求幂等、课包过期或作废仍可结算、课包余额或占用与预约不一致时拒绝、结算后拒绝更正与签到），并替换 `BookingRepository.set_state`、`ConsumptionRepository.create` 注入写入失败与 1062 冲突；用 Mock 调用顺序守卫「会员、课次、课包、预约四把锁之后才生成结算时刻」（把 `now` 挪到加锁前时，消课与缺席两个用例都失败）；MySQL 层验证真实锁顺序、唯一约束、并发与课包仓储条件更新的语义。
@@ -14,6 +21,7 @@
 - **MySQL（labs，`all` 模式）**：`tests/integration/test_attendance_closeout.py` 14 项通过。覆盖：各表首次加锁顺序为 members → course_sessions → lesson_packages → bookings（条件更新后的课包回读对已持有的课包锁再发一次 FOR UPDATE，出现在预约锁之后；重复消课再加 consumption_records）；两个线程同时消课只产生一条消课记录，余额与占用各减 1；两个线程同时标记缺席只释放一次占用；同一课包上两个预约并发消课各扣一次；课包过期并作废仍可结算；`set_state` 写入失败时预约、课包、消课记录整体回滚；预约仍为已签到却残留消课记录时，1062 回滚后换事务核实，仍取不到原结果则抛 `StorageError` 且不扣减；会员与前台被拒，非本课教练看不到预约，本课教练与管理员可处理；结算后拒绝更正与签到；停用账号被拒；课包锁定读在 MySQL 上阻塞其他事务（1205）；`LessonPackageRepository` 的 `lock` 对不存在的编号返回 `None`，`consume_reserved_one`、`release_one` 在条件不满足时不改动任何行并返回最新已提交值（另一事务在快照建立后改掉占用，回读不沿用旧快照），回滚后本事务改动全部撤销；结算前后健身房卡、次卡余量与门禁记录不变。集成造数的课次时间用 `DATE_SUB(NOW(6), …)` 生成，「已下课」不依赖运行日期。
 - **全套回归（labs，`all` 模式）**：612 项中 611 项通过、1 项失败，用时 225 秒，报告 `20261129-131202-att-1e3dd8e.log`；唯一失败是已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`（周期任务回调占位，stderr 出现「后台任务执行失败」）。
 - **审计后修正**：按 CodeRabbit 对 PR #20 的两条意见修正。课包回读改为锁定读，否则 REPEATABLE READ 下普通读取沿用事务先前的快照，条件更新未命中时返回旧值；非 scheduled 课次的余量按 0 返回，与 `SessionRepository.get` 一致。单元新增课次关闭后缺席重试余量为 0 的用例（去掉状态判断时用例失败）；锁顺序断言改为按各表首次加锁判断，并断言课包回读这条 FOR UPDATE 出现在预约锁之后。修正后本地 `unit` 566 项通过；推送前在修正提交上复跑 labs `all`（label `att`），结果记录在交接报告。
+
 
 ### [2026-11-28] PR #18 评审修正
 
