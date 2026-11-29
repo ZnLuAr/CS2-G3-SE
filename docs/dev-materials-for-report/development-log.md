@@ -22,6 +22,7 @@
 - **变更内容**：`AttendanceService` 新增 `complete`（消课）与 `mark_no_show`（缺席处理），`AttendanceLogic` 新增同名入口并在预约编号唯一约束冲突时回滚、换新事务核实；按合同 12.5.8 在 `LessonPackageRepository` 实现 `lock`、`consume_reserved_one`、`release_one`（条件更新，不提交），`ConsumptionRepository` 只含 `get_by_booking` 与 `create`；CLI 签到菜单对教练与管理员增加「办理消课」「标记缺席」，新增 `format_consumption` 展示消课记录。原 `_lock_booking` 拆成 `_lock_scope` 与 `_lock_booking_row`，签到、更正与结算共用同一套范围校验和锁顺序。
 - **原因**：ATT-02、ATT-03 是「购买 → 约课 → 签到 → 消课 → 评价」链路的最后一环，评价（REVIEW-01）与课次出勤统计依赖预约进入 completed / no_show 终态。
 - **文档**：功能清单 ATT-02、ATT-03 改为待验收；测试笔记与设计决策各加条目。
+- **审计后修正**：按 CodeRabbit 对 PR #20 的两条意见修正。课包仓储余额方法的回读改为锁定读：REPEATABLE READ 下普通读取沿用事务先前一致性读的快照（服务定位课包编号的普通读取更早），条件更新未命中时会返回旧值，服务无法对照锁定值复核；调用方已持有该行锁，再取一次不等待。`_with_current_seats` 对非 scheduled 课次的余量按 0 返回，与 `SessionRepository.get` 一致，影响「预约已缺席、课次随后关闭」时重复请求返回的 View。
 - **遗留问题**：`LessonPackageRepository` 的 `create`、`get`、`list`、`reserve_one`、`set_status` 仍是占位，PKG-04 实现其余方法时沿用已落地的三个方法；CLI 确认前无法显示课次信息（缺查询入口）；成功日志按 11.1 惯例记录，合同 13.4.4/13.4.5 未明文规定；与 PKG-05、REPORT-04/05 的联调待对方交付。
 
 ### [2026-11-28] PR #15 审计发现修正

@@ -311,6 +311,23 @@ def test_repeat_no_show_returns_current_view_without_releasing_again(attendance)
     assert _balances(sessions) == (4, 1)
 
 
+def test_repeat_no_show_reports_zero_seats_once_session_is_closed(attendance):
+    """课次关闭后重试缺席处理仍返回当前预约，余量口径与 SessionRepository.get 一致：非 scheduled 课次为 0。"""
+    logic, sessions, now = attendance
+    now.return_value = END
+    first = logic.mark_no_show(COACH, 1)
+    assert (first.session.status, first.session.available_count) == ("scheduled", 1)
+    with sessions.begin() as session:
+        session.execute(text("UPDATE course_sessions SET status = 'completed' WHERE id = 1"))
+    repeated = logic.mark_no_show(ADMIN, 1)
+    assert repeated.status == "no_show"
+    assert (repeated.session.status, repeated.session.occupied_count, repeated.session.available_count) == (
+        "completed", 0, 0,
+    )
+    assert SessionRepository(sessions()).get(1).available_count == 0
+    assert _balances(sessions) == (4, 1)
+
+
 def test_settlement_scope_and_invalid_inputs(attendance):
     logic, _, now = attendance
     now.return_value = END2

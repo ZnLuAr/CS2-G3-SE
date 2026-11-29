@@ -208,11 +208,14 @@ class AttendanceService:
     def _with_current_seats(
         repository: BookingRepository, view: BookingView, course_session: CourseSession,
     ) -> BookingView:
+        """用锁定的课次和当前占用重算余量，口径与 SessionRepository.get 一致：非 scheduled 课次余量为 0。
+
+        影响预约已结算、课次随后被关闭时的重复请求：返回的 View 余量为 0，而不是按容量减占用算出的数。"""
         occupied = repository.count_open_for_session(course_session.id)
+        available = max(0, course_session.capacity - occupied) if course_session.status == "scheduled" else 0
         return replace(view, session=replace(
             view.session, status=course_session.status, updated_at=course_session.updated_at,
-            capacity=course_session.capacity, occupied_count=occupied,
-            available_count=max(0, course_session.capacity - occupied),
+            capacity=course_session.capacity, occupied_count=occupied, available_count=available,
         ))
 
     def complete(self, session: Session, actor: Actor, booking_id: int) -> ConsumptionView:

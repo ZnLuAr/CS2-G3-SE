@@ -87,7 +87,7 @@ class LessonPackageRepository:
     def release_one(self, lesson_package_id: int) -> LessonPackage:
         """释放一节预留课：只在占用至少为 1 时把 reserved_lessons 减 1，不提交。
 
-        条件不满足时不改动任何行；返回更新后的 LessonPackage，是否真的释放由服务对照锁定时的余额复核。
+        条件不满足时不改动任何行；两种情况都返回课包的当前记录，是否真的释放由服务对照锁定时的余额复核。
         异常：记录不存在抛 StorageError。"""
         self._session.execute(
             update(_LESSON_PACKAGES).where(
@@ -102,7 +102,7 @@ class LessonPackageRepository:
     ) -> LessonPackage:
         """消耗一节预留课：只在剩余课节与占用都至少为 1 时把两者各减 1，不提交。
 
-        条件不满足时不改动任何行；返回更新后的 LessonPackage，是否真的扣减由服务对照锁定时的余额复核。
+        条件不满足时不改动任何行；两种情况都返回课包的当前记录，是否真的扣减由服务对照锁定时的余额复核。
         异常：记录不存在抛 StorageError。"""
         self._session.execute(
             update(_LESSON_PACKAGES).where(
@@ -127,9 +127,12 @@ class LessonPackageRepository:
         raise NotImplementedError("LessonPackageRepository.set_status 尚未实现")
 
     def _current(self, lesson_package_id: int) -> LessonPackage:
-        """读取课包当前记录。调用方已经通过 lock 持有该行的锁，普通读取得到的就是本事务更新后的值。"""
+        """以锁定当前读读取课包记录，得到最新已提交值与本事务的修改。
+
+        调用方已经通过 lock 持有该行的锁，再次加锁不等待。不用普通读取：它沿用事务先前一致性读建立的快照，
+        条件更新未命中时会返回旧值，服务就无法对照锁定时的余额复核。"""
         row = self._session.execute(
-            select(_LESSON_PACKAGES).where(_LESSON_PACKAGES.c.id == lesson_package_id),
+            select(_LESSON_PACKAGES).where(_LESSON_PACKAGES.c.id == lesson_package_id).with_for_update(),
         ).mappings().first()
         if row is None:
             raise StorageError("课包记录不存在")

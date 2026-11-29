@@ -142,6 +142,18 @@ def _capture_locks(engine, locked):
     return lambda: event.remove(engine, "before_cursor_execute", capture)
 
 
+def _first_lock_order(locked):
+    """返回各表第一次加锁的先后顺序。
+
+    结算在锁定预约后回读课包时，会对本事务已持有的 lesson_packages 锁再发一次 FOR UPDATE；同一事务重复取已持有的锁
+    不等待，也不改变锁顺序。因此锁顺序按各表首次出现的位置判断，而不是比对完整的语句序列。"""
+    order = []
+    for table in locked:
+        if table not in order:
+            order.append(table)
+    return order
+
+
 def test_complete_persists_consumption_and_locks_in_contract_order(initialized_mysql_database, logic):
     engine = initialized_mysql_database
     gym_before = _gym_state(engine)
@@ -158,8 +170,10 @@ def test_complete_persists_consumption_and_locks_in_contract_order(initialized_m
     assert consumption.operator_id == COACH.account_id
     assert consumption.completed_at.tzinfo is timezone.utc
     assert repeated == consumption
-    assert first_pass == ["members", "course_sessions", "lesson_packages", "bookings"]
-    # 重复消课在锁定预约后，再以锁定读取得原消课记录。
+    assert _first_lock_order(first_pass) == ["members", "course_sessions", "lesson_packages", "bookings"]
+    # 条件更新后的课包回读是锁定读：对已持有的课包锁再发一次 FOR UPDATE，出现在预约锁之后。
+    assert first_pass[-1] == "lesson_packages"
+    # 重复消课在锁定预约后，再以锁定读取得原消课记录；不回读课包。
     assert locked[len(first_pass):] == ["members", "course_sessions", "lesson_packages", "bookings", "consumption_records"]
     booking, package, consumptions = _state(engine, 40)
     assert (booking.status, booking.closed_at) == ("completed", consumption.completed_at.replace(tzinfo=None))
@@ -182,7 +196,9 @@ def test_no_show_releases_reservation_only(initialized_mysql_database, logic):
         stop()
     assert (view.id, view.status, view.checked_in_at) == (41, "no_show", None)
     assert repeated == view
-    assert first_pass == ["members", "course_sessions", "lesson_packages", "bookings"]
+    assert _first_lock_order(first_pass) == ["members", "course_sessions", "lesson_packages", "bookings"]
+    # 条件更新后的课包回读是锁定读，出现在预约锁之后；重复处理不回读课包。
+    assert first_pass[-1] == "lesson_packages"
     assert locked[len(first_pass):] == ["members", "course_sessions", "lesson_packages", "bookings"]
     booking, package, consumptions = _state(engine, 41)
     assert (booking.status, booking.checked_in_at) == ("no_show", None)
@@ -345,34 +361,36 @@ def test_package_locking_read_blocks_until_transaction_ends(initialized_mysql_da
 
 
 def test_package_repository_balance_methods_update_conditionally(initialized_mysql_database, logic):
-    """12.5.8 的三个方法：锁定读返回整行；扣减与释放带条件，条件不满足时不改动任何行并返回原值。"""
+    """12.5.8 的三个方法：锁定读返回整行；扣减与释放带条件，条件不满足时不改动任何行，并返回最新已提交的值。
+
+    本事务先做普通读取建立 REPEATABLE READ 快照，再由另一事务改掉占用并提交；条件更新未命中时回读必须是锁定读，
+    普通读取会沿用快照返回旧值。"""
     engine = initialized_mysql_database
-    with Session(engine) as session:
+    with Session(engine) as session, Session(engine) as other:
         repository = LessonPackageRepository(session)
+        # 服务用普通读取定位课包编号；这里同样先普通读取，快照里课包占用为 3。
+        assert session.execute(text("SELECT reserved_lessons FROM lesson_packages WHERE id = 1")).scalar() == 3
+        other.execute(text("UPDATE lesson_packages SET reserved_lessons = 0 WHERE id = 1"))
+        other.commit()
+
         assert repository.lock(999) is None
         locked = repository.lock(1)
-        assert (locked.remaining_lessons, locked.reserved_lessons) == (6, 3)
-
-        consumed = repository.consume_reserved_one(1)
-        assert (consumed.remaining_lessons, consumed.reserved_lessons) == (5, 2)
-        released = repository.release_one(1)
-        assert (released.remaining_lessons, released.reserved_lessons) == (5, 1)
-
-        session.execute(text(
-            "UPDATE lesson_packages SET remaining_lessons = 0, reserved_lessons = 0 WHERE id = 1"
-        ))
-        unchanged = repository.consume_reserved_one(1)
-        assert (unchanged.remaining_lessons, unchanged.reserved_lessons) == (0, 0)
+        assert (locked.remaining_lessons, locked.reserved_lessons) == (6, 0)
+        # 条件不满足：不改动任何行，返回的是最新已提交值 0，而不是快照里的 3。
         unchanged = repository.release_one(1)
-        assert (unchanged.remaining_lessons, unchanged.reserved_lessons) == (0, 0)
+        assert (unchanged.remaining_lessons, unchanged.reserved_lessons) == (6, 0)
 
-        session.execute(text("UPDATE lesson_packages SET remaining_lessons = 1 WHERE id = 1"))
+        session.execute(text("UPDATE lesson_packages SET reserved_lessons = 1 WHERE id = 1"))
+        consumed = repository.consume_reserved_one(1)
+        assert (consumed.remaining_lessons, consumed.reserved_lessons) == (5, 0)
+        session.execute(text("UPDATE lesson_packages SET remaining_lessons = 0 WHERE id = 1"))
         unchanged = repository.consume_reserved_one(1)
-        assert (unchanged.remaining_lessons, unchanged.reserved_lessons) == (1, 0)
+        assert (unchanged.remaining_lessons, unchanged.reserved_lessons) == (0, 0)
 
         session.rollback()
     with engine.connect() as connection:
         remaining, reserved = connection.execute(text(
             "SELECT remaining_lessons, reserved_lessons FROM lesson_packages WHERE id = 1"
         )).one()
-    assert (remaining, reserved) == (6, 3)
+    # 另一事务的提交保留，本事务的改动全部回滚。
+    assert (remaining, reserved) == (6, 0)
