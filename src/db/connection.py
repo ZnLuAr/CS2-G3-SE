@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from src.config import AppSettings
 
 if TYPE_CHECKING:
-    from sqlalchemy.engine import Engine
+    from sqlalchemy.engine import Connection, Engine
     from sqlalchemy.orm import Session
 
 
@@ -93,56 +93,81 @@ def check_connection(engine: Engine) -> None:
         raise StorageError("数据库连接失败") from exc
 
 
+# 结构核对各分支的提示。数据库维护命令（src.cmd.db）与普通启动共用，保证同一状态只有一种说法。
+INIT_COMMAND = "python -m src.cmd.db init"
+UNINITIALIZED_MESSAGE = f"数据库未初始化，请先运行：{INIT_COMMAND}"
+FRESH_DATABASE_HINT = f"请使用全新数据库重新运行：{INIT_COMMAND}"
+VERSION_ROW_MISSING_MESSAGE = f"数据库版本记录缺失；{FRESH_DATABASE_HINT}"
+SCHEMA_CHECK_FAILED_MESSAGE = "数据库结构检查失败"
+
+
+def incomplete_schema_message(missing: list[str]) -> str:
+    """缺少必需表时的提示：列出缺少的表，并指向全新数据库重新初始化。"""
+    return f"数据库结构不完整，缺少：{', '.join(missing)}；{FRESH_DATABASE_HINT}"
+
+
+def version_mismatch_message(current_version: int, required_version: int) -> str:
+    """结构版本不是要求版本时的提示；高于或低于要求版本用同一句话。"""
+    return f"数据库结构版本为 {current_version}，要求版本为 {required_version}；请使用符合目标结构版本的数据库"
+
+
+def read_schema_version(
+    connection: Connection, required_version: int = CURRENT_SCHEMA_VERSION,
+) -> int:
+    """在给定连接上核对必需表并返回最新结构版本；不改数据库。
+
+    失败抛 InvalidState：数据库未初始化、缺少必需表、版本记录缺失或版本不是要求版本。
+    查询失败时原样抛出驱动异常，由调用方决定转换为哪种存储错误。
+    """
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+    from src.errors.business import InvalidState
+
+    try:
+        result = connection.execute(
+            text(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'"
+            )
+        )
+        actual = {row[0] for row in result.fetchall()}
+        if "schema_versions" not in actual:
+            raise InvalidState(UNINITIALIZED_MESSAGE)
+        missing = sorted(set(REQUIRED_SCHEMA_TABLES) - actual)
+        if missing:
+            raise InvalidState(incomplete_schema_message(missing))
+        current = connection.execute(
+            text("SELECT version FROM schema_versions ORDER BY version DESC LIMIT 1")
+        ).fetchone()
+    except InvalidState:
+        raise
+    except SQLAlchemyError as exc:
+        driver_error = getattr(exc, "orig", None)
+        driver_args = getattr(driver_error, "args", ())
+        # 1146 是 MySQL 的“表不存在”。必需表刚核对过仍报此错，按版本记录缺失处理。
+        if driver_args and driver_args[0] == 1146:
+            raise InvalidState(VERSION_ROW_MISSING_MESSAGE) from exc
+        raise
+    if current is None:
+        raise InvalidState(VERSION_ROW_MISSING_MESSAGE)
+    current_version = int(current[0])
+    if current_version != required_version:
+        raise InvalidState(version_mismatch_message(current_version, required_version))
+    return current_version
+
+
 def check_schema(engine: Engine, required_version: int = CURRENT_SCHEMA_VERSION) -> None:
     """核对必需表与结构版本；不符合时拒绝普通启动，不自动改表。"""
-    from sqlalchemy import text
     from src.errors.business import InvalidState
     from src.errors.storage import StorageError
 
     try:
         with engine.connect() as conn:
-            result = conn.execute(
-                text(
-                    """
-                SELECT table_name
-                FROM information_schema.tables
-                WHERE table_schema = DATABASE()
-                  AND table_type = 'BASE TABLE'
-                """
-                )
-            )
-            actual = {row[0] for row in result.fetchall()}
-            if "schema_versions" not in actual:
-                raise InvalidState(
-                    "数据库未初始化，请先运行：python -m src.cmd.db init"
-                )
-            missing = sorted(set(REQUIRED_SCHEMA_TABLES) - actual)
-            if missing:
-                raise InvalidState(f"数据库结构不完整，缺少：{', '.join(missing)}")
-
-            # 查询当前版本
-            result = conn.execute(
-                text("SELECT version FROM schema_versions ORDER BY version DESC LIMIT 1")
-            )
-            row = result.fetchone()
-            if not row:
-                raise InvalidState("数据库版本记录缺失")
-
-            current_version = row[0]
-            if current_version != required_version:
-                if current_version < required_version:
-                    raise InvalidState(
-                        f"数据库版本过低：当前 {current_version}，需要 {required_version}；"
-                        "请使用符合目标结构版本的数据库"
-                    )
-                raise InvalidState(
-                    f"数据库版本不匹配：当前 {current_version}，需要 {required_version}"
-                )
-
+            read_schema_version(conn, required_version)
     except InvalidState:
         raise
     except Exception as exc:
-        raise StorageError("版本检查失败") from exc
+        raise StorageError(SCHEMA_CHECK_FAILED_MESSAGE) from exc
 
 
 def transaction(
