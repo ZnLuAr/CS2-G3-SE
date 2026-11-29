@@ -1,87 +1,34 @@
 # Skills 库
 
-本目录包含项目的协作技能库，供各 agents 使用。
+项目协作技能库，供各种 agent 工具使用。放在 `.agents/skills/` 是因为它是项目协作资产而不是个人配置，需要版本控制和团队共享。入口在根目录 `AGENTS.md` 的「工作流程」表：什么阶段读哪个 skill、读完产出什么。
 
-## 可用 Skills
+## 清单
 
-### code-review
-**代码审计** — 在 PR/合并前对代码改动进行全方位检查
+适用范围以各目录 `SKILL.md` 的 `description` 为准，这里不重抄。
 
-- 业务逻辑审计（返回类型、异常使用、事务管理、业务规则）
-- 安全性审计（输入验证、SQL 注入、密码处理、权限检查）
-- 代码质量审计（命名、职责、复杂度、错误处理）
-- 设计优雅度审计（抽象、继承、复杂度、职责划分）
-- 性能审计（N+1 查询、索引、分页、缓存）
-- 文档同步审计（架构总览、前后端分册、README 与功能清单）
+| skill | 管什么 |
+|---|---|
+| [code-design](code-design/SKILL.md) | 动手前的设计方法与设计目标 |
+| [code-review](code-review/SKILL.md) | 对一份 diff 做代码审计 |
+| [doc-audit](doc-audit/SKILL.md) | 架构文档与代码双向一致性审计 |
+| [doc-writing](doc-writing/SKILL.md) | 面向读者文档的表达规范 |
+| [frontend-design](frontend-design/SKILL.md) | 新建或调整界面时的视觉方向 |
 
-**验证**：核对相关测试的实际结果与限制，区分声明检查、替身测试和真实数据库、浏览器联调。
+## 目录约定
 
-**使用场景**：新增功能、修复 bug、重构代码、数据库改动
-
-**快速开始**：
-```bash
-# 查看改动范围
-git status --short
-git diff --stat
-
-# 根据改动类型选择对应的审计维度
-# 详见 code-review/SKILL.md
+```
+.agents/skills/<name>/
+  SKILL.md          frontmatter 只有 name 和 description；正文只有方法、判据、输出要求
+  templates/        产出物的骨架：报告、操作指引
+  references/       到某一步才用的清单和分类：自查清单、检查命令、边界分类
 ```
 
-### doc-audit
-**文档审计** — 全面审计架构文档与代码的一致性
+- `description` 是决定读不读这个 skill 的唯一依据：一到两句，写清管什么、什么时候用、产出什么，范围写准（写宽了误读，写窄了漏读）。
+- `SKILL.md` 写明到哪一步读哪个 `templates/` 或 `references/` 文件。只是到某一步才用的清单和骨架不放在正文里；判断方法和正反例留在正文。
+- 一条规则只在一个文件里定义：项目硬规则在 `AGENTS.md`，设计判断在 code-design，审计判断与纪律在 code-review，文档表达在 doc-writing，测试入口与命令在 `tests/README.md`。别处需要时写一句指向，不重抄。
 
-- 文档 → 代码：检查文档中描述的接口是否在代码中存在且匹配
-- 代码 → 文档：检查代码中的公共接口是否在文档中说明
-- 类型定义、函数签名、参数顺序、返回值类型的一致性
-- 业务规则描述与代码注释的一致性
-- 使用 sub-agent 并行审计各模块，生成详细报告
+## 添加新 skill
 
-**注意**：不追求速度，追求全面和准确。逐节比对，不跳过任何章节。
-
-**使用场景**：Phase 验收、大规模重构后、架构文档更新后的验证
-
-**快速开始**：
-```bash
-/doc-audit
-```
-
----
-
-### doc-writing
-
-**文档撰写** — 面向读者的文档呈现当前采用的方案，使用平实表达，核对事实、命令和链接。完整规则见 [SKILL.md](doc-writing/SKILL.md)。
-
-### frontend-design
-
-**界面设计** — 新建或调整界面时确定视觉方向、字体、层级与交互表现。完整规则见 [SKILL.md](frontend-design/SKILL.md)。
-
-## 如何使用
-
-1. 根据你的任务类型选择合适的 skill
-2. 按照 skill 文档中的执行指引进行操作
-3. 遵循审计清单逐项检查
-4. 汇总审计结果并修正问题
-
-## 如何添加新 Skill
-
-1. 在 `.agents/skills/` 下创建新目录（如 `.agents/skills/new-skill/`）
-2. 创建 `SKILL.md` 文档，包含：
-   - 前置元数据（name、description）
-   - 执行指引（按场景分类）
-   - 检查清单（具体可执行的步骤）
-   - 快速参考（常用命令、优先级）
-   - 使用建议
-3. 在本文件中添加说明
-4. 在 `AGENTS.md` 中添加指向新 skill 的文档链接
-
----
-
-## 与主项目 AGENTS.md 的关系
-
-项目根目录的 `AGENTS.md` 包含指向本 skills 库的文档链接，确保各 agents 都能看到协作规范。
-
-Skills 库放在 `.agents/skills/` 中，因为：
-- 各 agents 都需要访问
-- 属于项目协作资产，不是个人配置
-- 便于版本控制和团队共享
+1. 在 `.agents/skills/` 下建目录，写 `SKILL.md`，frontmatter 的 `name` 与目录名一致。
+2. 需要时加 `templates/`、`references/`，在 `SKILL.md` 里写明读取时机。
+3. 在 `AGENTS.md`「工作流程」表里登记阶段与产出，在上面的清单加一行。
