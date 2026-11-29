@@ -114,6 +114,7 @@ class NotificationService:
         """把本人一条通知标记已读。
 
         先锁定当前会员，再以锁定当前读只锁目标通知；已读记录返回当前 View，不再次写入。
+        已读时刻取当前 UTC 时刻，且不早于通知的创建时刻（写入方机器时钟超前时改取创建时刻）。
         通知不存在或属于他人（仓储返回 None）抛 NotFoundError；非会员抛 PermissionDenied。
 
         返回：NotificationView。数据变更由调用方 Logic 在本次事务中提交。"""
@@ -134,7 +135,7 @@ class NotificationService:
         """把本人全部未读通知一次性标记为同一已读时刻。
 
         先锁定当前会员，再按通知编号升序锁定未读行后原子更新；没有未读记录时 updated_count 为 0。
-        非会员抛 PermissionDenied。
+        创建时刻晚于当前时刻的行改取创建时刻，保证已读时刻不早于创建时刻。非会员抛 PermissionDenied。
 
         返回：NotificationReadResultView，含会员编号、实际更新数和 UTC 已读时刻。"""
         actor = self._auth.verify_actor(session, actor)

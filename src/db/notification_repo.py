@@ -114,6 +114,8 @@ class NotificationRepository:
         """会员已加锁后以锁定当前读取得目标行，只更新仍为未读的行。
 
         重复标记返回带原 read_at 的当前 View，不再次写入；不存在或不在范围内返回 None，由 Service 转换为业务异常。
+        写入的已读时刻不早于该行的创建时刻：通知由另一台机器上的事务写入，对方时钟超前时传入的当前时刻可能早于
+        created_at，直接写入会被 ck_notifications_read_time 拒绝，此时改取 created_at。
 
         返回：NotificationView | None。"""
         row = self._session.execute(
@@ -126,6 +128,7 @@ class NotificationRepository:
         view = _view(row)
         if view.read_at is not None:
             return view
+        read_at = max(_utc(read_at), view.created_at)
         self._session.execute(
             text(
                 "UPDATE notifications SET read_at = :read_at "
@@ -136,10 +139,12 @@ class NotificationRepository:
                 "read_at": _stored(read_at),
             },
         )
-        return replace(view, read_at=_utc(read_at))
+        return replace(view, read_at=read_at)
 
     def mark_all_read(self, member_id: int, read_at: datetime) -> int:
         """会员已加锁后按通知 id 升序锁定范围内未读行，再一次性写入同一已读时刻。
+
+        创建时刻晚于传入时刻的行改取创建时刻，理由同 mark_read；各行创建时刻不同，所以在 UPDATE 里逐行比较。
 
         返回：实际更新数；没有未读记录时为 0。"""
         self._session.execute(
@@ -150,7 +155,7 @@ class NotificationRepository:
         ).all()
         result = self._session.execute(
             text(
-                "UPDATE notifications SET read_at = :read_at "
+                "UPDATE notifications SET read_at = CASE WHEN created_at > :read_at THEN created_at ELSE :read_at END "
                 "WHERE member_id = :member_id AND read_at IS NULL"
             ).bindparams(bindparam("read_at", type_=DateTime())),
             {"member_id": member_id, "read_at": _stored(read_at)},

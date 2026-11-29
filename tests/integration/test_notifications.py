@@ -251,6 +251,27 @@ def test_mark_all_read_updates_only_own_unread_rows_with_one_time(initialized_my
     assert logic.list_notifications(OTHER_MEMBER, NotificationQuery(unread_only=True)).total == 0
 
 
+def test_read_time_never_precedes_created_at_on_clock_skew(initialized_mysql_database):
+    """写入方机器时钟超前时通知的创建时刻可能晚于读取方的当前时刻；已读时刻改取创建时刻，CHECK 约束不拒绝。"""
+    engine = initialized_mysql_database
+    now = _seed(engine)
+    ahead = now + timedelta(hours=1)
+    future = _create(engine, 10, "waitlist_promoted", ahead)
+    normal = _create(engine, 10, "waitlist_closed", now - timedelta(seconds=10))
+    future_other = _create(engine, 11, "waitlist_closed", ahead)
+    logic = _logic(engine)
+
+    assert logic.mark_read(MEMBER, future.id).read_at == ahead
+
+    result = logic.mark_all_read(MEMBER)
+    assert (result.updated_count, now <= result.read_at <= ahead) == (1, True)
+    assert {row["id"]: row["read_at"] for row in _rows(engine, 10)} == {
+        future.id: stored(ahead), normal.id: result.read_at.replace(tzinfo=None),
+    }
+    assert logic.mark_read(OTHER_MEMBER, future_other.id).read_at == ahead
+    assert logic.list_notifications(OTHER_MEMBER, NotificationQuery(unread_only=True)).total == 0
+
+
 def test_waitlist_notification_commits_or_rolls_back_with_the_business_write(initialized_mysql_database):
     engine = initialized_mysql_database
     now = _seed(engine)

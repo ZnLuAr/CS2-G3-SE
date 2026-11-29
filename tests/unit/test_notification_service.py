@@ -305,6 +305,30 @@ def test_mark_all_read_updates_only_own_unread_with_one_time_and_reports_zero_on
     assert read_at_values(db) == {first.id: NOW, second.id: NOW, already.id: earlier, other.id: NOW}
 
 
+def test_mark_read_never_stores_read_at_before_created_at(db, service):
+    """写入方机器时钟超前时，读取方的当前时刻可能早于创建时刻；此时已读时刻取创建时刻，而不是让 CHECK 约束拒绝。"""
+    ahead = NOW + timedelta(hours=1)
+    future = add(db, created_at=ahead)
+    normal = add(db)
+
+    assert service.mark_read(db.session, MEMBER, future.id).read_at == ahead
+    assert service.mark_read(db.session, MEMBER, normal.id).read_at == NOW
+    assert read_at_values(db) == {future.id: ahead, normal.id: NOW}
+
+
+def test_mark_all_read_keeps_rows_created_in_the_future_readable(db, service):
+    """一条创建时刻在未来的通知不能让整批全部已读失败：该行取创建时刻，其余行取当前时刻。"""
+    ahead = NOW + timedelta(hours=1)
+    future = add(db, created_at=ahead)
+    first = add(db)
+    second = add(db, created_at=NOW - timedelta(seconds=1))
+
+    result = service.mark_all_read(db.session, MEMBER)
+
+    assert (result.updated_count, result.read_at) == (3, NOW)
+    assert read_at_values(db) == {future.id: ahead, first.id: NOW, second.id: NOW}
+
+
 def test_scope_comes_from_verified_actor_not_the_passed_one(db, service):
     own = add(db)
     add(db, member_id=11)
@@ -372,7 +396,10 @@ def test_mark_all_read_locks_member_then_unread_rows_in_id_order(db, service, mo
         "SELECT notifications.id FROM notifications WHERE notifications.member_id = 10 "
         "AND notifications.read_at IS NULL ORDER BY notifications.id FOR UPDATE"
     )
-    assert statements[2] == "UPDATE notifications SET read_at = :read_at WHERE member_id = :member_id AND read_at IS NULL"
+    assert statements[2] == (
+        "UPDATE notifications SET read_at = CASE WHEN created_at > :read_at THEN created_at ELSE :read_at END "
+        "WHERE member_id = :member_id AND read_at IS NULL"
+    )
 
 
 def test_create_locks_member_then_session_before_insert(db, service, monkeypatch):

@@ -4948,7 +4948,7 @@ class NotificationService:
     ) -> NotificationView: ...
 ```
 
-会员只能查询和标记本人通知。其他角色不能读取通知正文。详情越权按 `NotFoundError` 处理；非会员调用写入接口抛 `PermissionDenied`。列表按 `created_at DESC, id DESC` 稳定分页，空列表返回空 `Page`。重复标记已读返回当前 `NotificationView`；批量标记没有未读记录时返回 `updated_count=0`。
+会员只能查询和标记本人通知。其他角色不能读取通知正文。详情越权按 `NotFoundError` 处理；非会员调用写入接口抛 `PermissionDenied`。列表按 `created_at DESC, id DESC` 稳定分页，空列表返回空 `Page`。重复标记已读返回当前 `NotificationView`；批量标记没有未读记录时返回 `updated_count=0`。已读时刻取调用方的当前 UTC 时刻，且不早于通知的创建时刻：写入方与读取方所在机器的时钟不一致时，16.2.2 的 `ck_notifications_read_time` 仍成立。
 
 通知由候补业务事务内部写入，不提供面向 UI 的创建方法。递补成功、候补因资格或时段冲突关闭、课次取消导致队列关闭时，通知与相应状态变更在同一事务提交。会员主动退出候补不发送通知。通知永久保留；不设置过期清理任务。通知正文只包含课次和操作结果，不包含完整联系方式、密码或体测明细；正文中的课次开始时刻按门店时区（配置项 `timezone_name`）生成，展示到分钟。
 
