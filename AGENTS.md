@@ -13,7 +13,7 @@
 | 阶段 | 做什么 | 读 | 产出 |
 |---|---|---|---|
 | 1 同步与定范围 | 先看 `git status`、当前分支与已有改动，同步远程引用，确认任务基于哪个提交；保留已有工作。按功能清单的负责人、功能 ID 和依赖定本轮目标，在架构分册核对合同 | `docs/feature-list.csv`、对应架构分册 | 本轮目标 |
-| 2 设计与实现 | 先定输入、返回类型、可空字段、权限、异常、事务边界与 SQL，再同步实现、调用方和相关测试。例：售卡时订单、付款与权益用同一事务，一起成功或回滚 | 新功能、新抽象、跨模块改动、重构读 [code-design](.agents/skills/code-design/SKILL.md)；合同在 `docs/architecture/backend.md` | 问题陈述、不变量清单 |
+| 2 设计与实现 | 先定输入、返回类型、可空字段、权限、异常、事务边界与 SQL，再同步实现、调用方和相关测试。例：售卡时订单、付款与权益用同一事务，一起成功或回滚 | 新功能、新抽象、跨模块改动、重构、修 bug 读 [code-design](.agents/skills/code-design/SKILL.md)；合同在 `docs/architecture/backend.md` | 问题陈述、不变量清单 |
 | 3 验证 | 按改动运行相关合同、单元、API 或前端测试，检查业务结果、边界与失败路径；数据库约束、回滚、锁和并发用专用 MySQL 测试入口；记录环境、命令、通过数、失败与跳过原因 | `tests/README.md` | 验证记录，记入测试笔记 |
 | 4 审计与修正 | 提交代码或 PR 前做代码审计，跨模块或大改动按技能分工；接口或架构变更做文档审计；面向读者的文档按文档撰写规范写。修正发现后重跑受影响的检查 | [code-review](.agents/skills/code-review/SKILL.md)、[doc-audit](.agents/skills/doc-audit/SKILL.md)、[doc-writing](.agents/skills/doc-writing/SKILL.md) | 审计报告 |
 | 5 文档与状态核对 | 核对 README、对应架构分册、功能清单与报告素材反映实际行为；仅文档变更时核对事实、引用、格式及清单内容 | — | — |
