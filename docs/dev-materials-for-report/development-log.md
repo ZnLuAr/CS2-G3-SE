@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-11-30] 前端设计系统、外壳与会员列表页重做（FE-SYS-01、FE-SYS-02、FE-MEM-02）
+
+- **变更内容**：按设计定案（方向 A「运动表现 / 记分牌」）重写 `frontend/src/app/styles.css`：设计令牌（颜色、字体、字号、间距、圆角、固定尺寸，浅 / 深两套）与外壳、筛选条、表格与号牌、状态徽章、分页条、状态块的样式类。外壳拆出 `TopBar.vue`（页标题 `h1`、角色、账号、退出登录）与 `AppSidebar.vue`（炭黑导航轨、按角色分组、当前项指示条），`App.vue` 只做布局与抽屉开关（≤1023px 侧栏收进抽屉，收起时 `visibility: hidden` 让链接离开 Tab 序）。会员列表页加记分牌条（`Scoreboard.vue`：总数、页码、每页条数、筛选摘要，加载期显示骨架条），筛选条改为姓名搜索 + 会员编号 + 状态分段 + 按钮组，窄屏纵向堆叠、表格行变卡片；`StatusTag.vue` 替换为共享 `StatusBadge.vue`（`onDark` 时为青柠挂牌）；「正在更新…」从 `.sheet` 内移到外层 `.table-block`（`.sheet` 为了圆角裁切溢出，原来把它裁掉）。数字字体随包：`@fontsource/barlow-condensed@5.3.0` 的 latin-600 / latin-700，`main.ts` 两行导入。
+- **原因**：用户要求视觉重新做成契合健身房主题、可识别、且可扫描性与可用性不降；外壳与列表页是前台和管理员登录后看到的第一屏，先把它们和公共组件定下来，详情 / 建档 / 修改三页与后续列表页直接复用样式类。
+- **遗留问题**：深色主题只通过 `<html data-theme="dark">` 生效，切换界面与记住偏好未做；列表仍只用模拟响应验证，真实联调（真实后端加数据库）待执行；设计文档、原型与截图在本地 `docs/design-drafts/`，入库与路径待定；方向 A 的最终确认、字体随包还是系统字体由用户决定；详情、建档、修改三页在后续 PR 按设计文档 5.9～5.12、5.14 节实现。
+
 ### [2026-11-30] 补齐 bookings 组合索引并去掉脚本冗余的唯一声明
 
 - **变更内容**：`sql/001_initial_schema.sql` 在 `bookings` 建表段新增 `KEY ix_booking_member_status_session (member_id, status, session_id)`；`accounts.username`、`equipment.asset_code`、`reviews.booking_id` 三处 `MODIFY COLUMN` 去掉 `UNIQUE`，类型、排序规则、NOT NULL 和 COMMENT 不变。新增 `tests/contracts/test_sql_indexes.py`（静态核对脚本）与 `tests/integration/test_schema_indexes.py`（空库初始化后查 `information_schema.statistics`）；TEST-08 的结构比对用例 `tests/integration/test_database_init.py` 把该索引加进固定断言的索引列表。
@@ -63,6 +69,14 @@
 - **原因**：PR #15 合并后按审计技能派子代理做变异测试（95 个变异），8 处“错误实现仍能通过”全部对应真实缺口；`relink_coach` 顺序是唯一被测试缺口掩盖的真实缺陷。审计中发现的文档漂移一并修正。
 - **文档**：后端合同 5.4 补 `app.start`/`app.exit` 记录时机，11.1 补 `app.log.lock` 锁文件与轮转规则，12.5 新增 `AccountRepository` 小节（原 12.5.3 起各节顺延，`OperationRepository` 现为 12.5.13）；架构总览、功能清单与测试笔记把账号与日志的 MySQL 验证环境改记为专用测试环境（labs），回填 PR #15 变基后的 CI 与 labs 结果；参与指引补 `logs/` 目录说明。
 - **遗留问题**：登录限流、`ACCOUNT_UPDATE`/`LOGOUT` 两个未接线的操作枚举、`lock_active_admins` 锁定全部启用管理员（账号量小时可接受）留待后续决定；Web 路径的结构化错误日志与日志查询路由仍待 Web/API 负责人接入。
+
+### [2026-11-28] 会员列表页与应用外壳（FE-MEM-02、API-03 会员路由）
+
+- **后端路由**：新增 `src/web/routers/members.py`，把会员 Logic 接到 `/api/members` 路由族（列表、建档、按请求编号核实、详情、修改），在应用工厂注册；`src/web/schemas.py` 增加 `PageResponse[T]`、`MemberCreateRequest`、`MemberUpdateRequest`、`MemberResponse`（camelCase 别名、`BusinessId` 编号、`to_utc` 输出 `…Z`）。Logic、Service、Repository 未改动。
+- **应用外壳**：按会员页面设计定案（设计稿存于本地 `docs/design-drafts/`，未入库）重做 `App.vue`、`styles.css`（设计 token 与样式类）、`navigation.ts`（按角色分组、`roleHome`、`navigationFor`）和共享组件（`AppSidebar`、`NotImplementedState`、`PaginationBar`，`EmptyState` 加动作插槽、`ErrorState` 加 `retryLabel`）；未实现页面统一显示“相关功能未实现”，管理员首页先指 `/admin/members`。
+- **会员列表页**：`features/members/` 新增 `api.ts`（`listMembers`、`getMember`，`provide/inject` 装配）、`listQuery.ts`（地址栏 query 与接口参数互转）、筛选条、表格、分页条和 `MemberListPage.vue`；`routes.ts` 补 `/front/members/new`、`/front/members/:memberId`、`/front/members/:memberId/edit` 三条声明（页面随后续功能实现）。
+- **原因**：会员列表是前台和管理员登录后的首页，也是建档、详情、修改资料的入口；外壳先落地，后续页面直接复用样式类与状态组件。
+- **遗留问题**：列表只用模拟响应验证，真实联调待认证 Logic 完成；跨页待核实横幅与待核实记录存储随 FE-MEM-01 实现；`keyword` 的服务端长度上限、门店时区的前端配置来源、路径参数 422 字段名（`member_id`）待合同确认。
 
 ### [2026-11-28] 合并 origin/dev 并回归
 

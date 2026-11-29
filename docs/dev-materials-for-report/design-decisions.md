@@ -19,6 +19,14 @@
 
 ## 决策记录
 
+### [2026-11-30] 前端视觉按「运动表现 / 记分牌」方向重做，设计令牌集中管理，数字字体随包分发
+
+- **背景**：用户要求重新考虑前端视觉，既要好看也要契合健身房主题。上一轮外壳是任何行业都能用的深灰侧栏 + 白色内容区 + 单一青绿强调色，主题只落在会员编号的小黑牌上；字号 7 档、圆角 4 档、间距 7 档，同一层级在不同组件里取不同值，看不出主次。
+- **选项**：三个方向各做了自包含原型并截图对比——A 运动表现 / 记分牌（黑色导航轨 + 骨白工作区 + 电光青柠信号色 + 窄体记分牌数字）、B 深色训练室（整页深色，另做完整浅色版）、C 编辑式极简（白底墨黑、杂志式留白）。数字字体两个选项：随包分发 `@fontsource/barlow-condensed`，或只用系统字体（Bahnschrift 只有 Windows 有，其他平台退成普通无衬线）。
+- **决定**：选 A，并吸收 B 的「筛选摘要」格（记分牌第三格复述地址栏里的筛选条件，不再与分段控件重复）和 C 的窄屏记分牌折行。令牌全部是 `frontend/src/app/styles.css` 里的 CSS 变量（`:root` 浅色、`[data-theme="dark"]` 深色），组件只引用变量与全局样式类，不写 hex、`rgb()`、`data-theme` 选择器或外链资源；间距只取 8 的倍数，圆角只有 4px / 8px。Barlow Condensed 随包分发（SIL Open Font License），`main.ts` 里的两行导入是唯一导入点；深色主题的切换界面不在本次范围。
+- **理由**：黑色导航轨把「场地」与「工作区」分开，青柠只出现在需要被看见的地方（当前导航项、主按钮、记分牌大数字），窄体等宽数字让编号与页码有记分牌的味道；工作区保持纸白、状态列用安静的圆点 + 文字，前台一天看几百行会员不累；结构与现有外壳同构，路由、守卫、身份流程与测试里的行为断言都不动。字体随包保证各平台数字一致且不请求外部资源；只留一个导入点，是让用户改选系统字体时只需删两行。A 的深色主题需要实拍核对，补了组件级反转规则（号牌、分段选中项、当前页码在深色下浅底深字），并按 WCAG 2.x 公式算了 72 对配对的对比度。
+- **影响**：`frontend/src/app/styles.css` 整体重写；`App.vue` 只做布局与抽屉开关，新文件 `TopBar.vue`、`AppSidebar.vue`、`Scoreboard.vue`、`StatusBadge.vue`（替代 `StatusTag.vue`），状态块与分页条换类名；`MemberListPage.vue` 加记分牌条并整理状态分支；`main.ts`、`package.json` 引入字体包；新增 `frontend/tests/e2e/design-system.spec.ts` 在真实渲染结果上核对尺寸、对比度、焦点、减少动效与字体；`frontend.md` 第 3、7、8 节与 `frontend/README.md`「设计系统」。设计文档、原型与截图留在本地 `docs/design-drafts/`（未入库），入库与路径待定。
+
 ### [2026-11-30] 单列唯一只在 CREATE TABLE 声明，MODIFY COLUMN 不重复 UNIQUE
 
 - **背景**：初始化脚本用 `ALTER TABLE … MODIFY COLUMN … COMMENT '…'` 给列补注释，其中 `accounts.username`、`equipment.asset_code`、`reviews.booking_id` 三处把 CREATE TABLE 列定义里的 `UNIQUE` 也一并重写了。MySQL 对 `MODIFY COLUMN` 里的 `UNIQUE` 不是保持原状而是再建一个索引：建表时已有以列名命名的索引 `username`，新索引自动命名为 `username_2`，每列多出一个冗余的唯一索引。合同 15.2.7 要求按初始脚本核对全部索引，重复声明让脚本与实际建出的索引对不上。
@@ -84,6 +92,14 @@
 - **决定**：顺序改为：档案存在 → 目标已是当前关联则返回当前结果 → 新关联的档案停用则拒绝 → 归属冲突检查。`relink_member` 没有停用概念，不受影响。
 - **理由**：重复提交返回当前结果是整条关联链路（`link_member`、`link_coach`、`relink_member`）的既定约定，改合同会把同一操作在首次与重试时分成两种结果，调用方需要额外区分；调整顺序只影响“重复提交 + 档案已停用”这一种组合，且该组合下返回当前结果不会创建任何新关联。
 - **影响**：`src/services/auth_service.py` 的 `relink_coach`；`tests/unit/test_auth_service.py` 新增一条用例（两个断言）固定顺序。
+
+### [2026-11-28] 会员列表的筛选状态放在地址栏，模拟数据只进测试
+
+- **背景**：会员列表页（FE-MEM-02）需要组合姓名关键字、会员编号、状态和分页，并要求刷新、后退和从详情返回时还原筛选；开发时后端认证 Logic 仍是占位，页面没有真实数据可调。
+- **选项**：筛选状态放组件本地 `ref`、放 Pinia store，或放 URL query；模拟数据放开发服务器的假数据层，或只放测试用例。
+- **决定**：筛选与分页是地址栏 query 的唯一来源，`parseListQuery` 读取（非法值静默回落默认值）、`toLocationQuery` 写回（`router.replace`，默认值不带参数）、`toListParams` 转成接口参数；TanStack Query 的查询键带上规范化后的参数，翻页用 `keepPreviousData` 保留上一页。模拟数据只出现在测试里：单元测试用 `vi.fn()` 对象经 `provide/inject` 替换功能域 API，浏览器测试用 `page.route()` 拦截 `/api/**`，开发服务器不提供假数据。
+- **理由**：地址栏让刷新、后退、分享链接和从详情返回都自然还原状态，不需要额外的 store 同步；把假数据挡在开发服务器之外，页面在真实后端上的失败路径（连接失败、403）不会被假数据掩盖，只用模拟响应验证的功能在功能清单保持“开发中”并备注待真实联调。
+- **影响**：`frontend/src/features/members/listQuery.ts`、`MemberListPage.vue`、`frontend/tests/unit/member-list-page.test.ts`、`frontend/tests/e2e/members-list.spec.ts`，以及 `frontend.md` 第 8 节的模拟数据约定。
 
 ### [2026-11-27] 账号档案归属查询不使用间隙锁
 
