@@ -2,7 +2,7 @@
 
 
 from __future__ import annotations
-from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, CourseView, EntryView, EquipmentView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, Page, PaymentView, RevenueView, ReviewView, RoomView, SessionStatsView, SessionView
+from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseView, EntryView, EquipmentView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, Page, PaymentView, RevenueView, ReviewView, RoomView, SessionStatsView, SessionView
 
 
 
@@ -184,6 +184,19 @@ def format_booking(view: BookingView, *, timezone_name: str) -> str:
         ("结算时刻", view.closed_at),
     ], timezone_name)
     return details + "\n" + "课次：\n" + format_session(view.session, timezone_name=timezone_name)
+
+
+def format_consumption(view: ConsumptionView, *, timezone_name: str) -> str:
+    """返回消课记录的中文展示文本。"""
+    details = _lines([
+        ("编号", view.id),
+        ("预约编号", view.booking_id),
+        ("私教课包编号", view.lesson_package_id),
+        ("扣除节数", view.lessons_used),
+        ("结算时刻", view.completed_at),
+        ("操作人编号", view.operator_id),
+    ], timezone_name)
+    return details
 
 
 def format_review(view: ReviewView, *, timezone_name: str) -> str:
