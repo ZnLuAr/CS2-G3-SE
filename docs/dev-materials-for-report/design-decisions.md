@@ -19,6 +19,22 @@
 
 ## 决策记录
 
+### [2026-11-30] 消课结算的课包锁定与余额更新放在课包仓储
+
+- **背景**：合同 13.4.4 要求结算按 member → course_session → lesson_package → booking 的顺序加锁并扣减课包余额；12.5.8 规定 `lock`、`consume_reserved_one`、`release_one` 属于 `LessonPackageRepository`，但该仓储随 PKG-04 交付，除这三个方法外仍是占位。
+- **选项**：等 PKG-04 交付后再做 ATT-02/03；在 `ConsumptionRepository` 内实现课包锁定与余额更新；按合同 12.5.8 只填充 `LessonPackageRepository` 的这三个方法。
+- **决定**：按 12.5.8 放在 `LessonPackageRepository`，PKG-04 实现其余方法时沿用。`lock` 以 `FOR UPDATE` 读取整行；`consume_reserved_one`、`release_one` 发出带条件的更新（`remaining_lessons >= 1 AND reserved_lessons >= 1` / `reserved_lessons >= 1`），命中与否都返回当前 `LessonPackage`，不提交；`ConsumptionRepository` 只保留 13.4.6 的 `get_by_booking` 与 `create`。服务层先用预约的普通读取定位课包编号再加锁，锁定预约后复核关联未变，并对照锁定时的余额复核返回值，未命中时映射为 `InvalidState`。为使用这三个方法，构造函数一并实现。
+- **理由**：合同是正源，仓储归属以 12.5.8 为准，避免 PKG-04 落地后再次搬迁；课包编号来自预约，按 13.3.3「先读取定位键，再加锁」的方式取得，锁定预约后复核关联。仓储不做异常映射，条件未命中时行不变，服务层据此抛 `InvalidState`，不会写出负数；更新后的回读是普通读取，行已被本事务锁定，不改变锁顺序。
+- **影响**：`src/db/lesson_package_repo.py`（仅构造函数与三个方法）、`src/db/attendance_repo.py`、`src/services/attendance_service.py`；`tests/unit/test_attendance_closeout.py` 以 Mock 调用顺序守卫「四把锁之后才生成结算时刻」，MySQL 用例直接验证三个方法的条件更新语义。
+
+### [2026-11-30] 重复结算请求先判幂等再判课次开放
+
+- **背景**：合同 13.4.6 规定已完成预约重复消课返回原消课记录、已缺席预约重复处理返回当前视图；13.4.4/13.4.5 又规定课次须仍为 scheduled。两者在「结算成功后课次被关闭（COURSE-10），调用方重试」时冲突。
+- **选项**：先检查课次开放再判幂等（重试抛 `InvalidState`）；先判幂等再检查课次开放（重试返回原结果）。
+- **决定**：锁定后先看预约是否已是终态：已完成则锁定读原消课记录返回，已缺席则返回当前视图；否则才检查课次开放、签到状态与下课时间。成功日志只在本次事务实际结算时记录一次（`session.info` 标记），重复请求不重复记录。
+- **理由**：重试的目的是取得已提交的结果，结果已经存在就不该因课次状态变化而失败；返回原记录不会再扣减或释放，不破坏账目。日志沿用评价与体测写操作「提交成功后记录一次」的惯例，合同对此未作规定。
+- **影响**：`src/services/attendance_service.py`、`src/logic/attendance_logic.py`；`tests/unit/test_attendance_closeout.py`。
+
 ### [2026-11-28] 登录时账号不存在也执行密码哈希
 
 - **背景**：`login` 在账号不存在时直接抛认证失败，账号存在时才跑 Argon2。两条分支的响应时间相差一次 Argon2 运算（本机实测约 64 毫秒），攻击者可以用耗时判断用户名是否存在，再对存在的账号猜密码。AUTH-01 验收要点要求“错误提示不泄露账号存在性”，提示文案一致但时间不一致同样算泄露。
