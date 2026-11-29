@@ -19,6 +19,41 @@ def test_cli_process_captures_real_help(run_cli):
     assert not result.stderr
 
 
+def test_module_process_runs_database_command_help(run_module):
+    """数据库维护命令按 `python -m src.cmd.db` 启动，帮助信息不连接数据库。"""
+    result = run_module("src.cmd.db", ["--help"])
+    assert result.returncode == 0
+    assert "数据库初始化和演示数据命令" in result.stdout
+    assert not result.stderr
+
+
+def test_module_process_closes_stdin_and_closes_pipes(monkeypatch, run_module):
+    """命令按 `-m 模块 参数` 组装，子进程的标准输入立即结束；退出后管道全部关闭。"""
+    original = subprocess.Popen
+    children, commands = [], []
+    def launch(command, **kwargs):
+        child = original([sys.executable, "-X", "utf8", "-c",
+                          "import sys; print('命令输出'); assert sys.stdin.read() == ''"], **kwargs)
+        children.append(child)
+        commands.append(command)
+        return child
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    result = run_module("src.cmd.db", ["init", "--config", "x.json"])
+    assert result.returncode == 0
+    assert "命令输出" in result.stdout
+    assert commands[0][commands[0].index("-m") + 1:] == ["src.cmd.db", "init", "--config", "x.json"]
+    assert all(pipe.closed for pipe in (children[0].stdin, children[0].stdout, children[0].stderr))
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("inf"), float("nan"), True])
+def test_module_process_rejects_invalid_timeout_before_launch(monkeypatch, run_module, timeout):
+    launch = Mock()
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    with pytest.raises(ValueError):
+        run_module("src.cmd.db", [], timeout=timeout)
+    launch.assert_not_called()
+
+
 def test_cli_process_sends_exit_and_closes_input(monkeypatch, run_cli):
     original = subprocess.Popen
     children = []

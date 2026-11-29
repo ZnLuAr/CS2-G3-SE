@@ -49,14 +49,12 @@ class _CliProcesses:
             self._close_pipes(child)
             self._children.remove(child)
 
-    def run_cli_process(
-        self, argv: list[str], *, env: dict[str, str] | None = None,
-        timeout: float = 120.0,
-    ) -> subprocess.CompletedProcess[str]:
-        """发送退出选项并收集结果；超时或中断时先回收进程再传播异常。"""
+    @staticmethod
+    def _check_timeout(timeout: float) -> None:
         if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("CLI 测试超时必须是有限正数")
-        command = [sys.executable, "-X", "utf8", str(ROOT / "main.py"), *argv]
+
+    def _run(self, command: list[str], *, env, timeout: float, stdin_text: str):
         child = subprocess.Popen(
             command, cwd=ROOT, env=None if env is None else env.copy(), shell=False,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -64,7 +62,7 @@ class _CliProcesses:
         )
         self._children.append(child)
         try:
-            stdout, stderr = child.communicate(input="0\n", timeout=timeout)
+            stdout, stderr = child.communicate(input=stdin_text, timeout=timeout)
             return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
         except BaseException:
             self._stop(child)
@@ -73,6 +71,24 @@ class _CliProcesses:
             if child.poll() is not None:
                 self._close_pipes(child)
                 self._children.remove(child)
+
+    def run_cli_process(
+        self, argv: list[str], *, env: dict[str, str] | None = None,
+        timeout: float = 120.0,
+    ) -> subprocess.CompletedProcess[str]:
+        """发送退出选项并收集结果；超时或中断时先回收进程再传播异常。"""
+        self._check_timeout(timeout)
+        command = [sys.executable, "-X", "utf8", str(ROOT / "main.py"), *argv]
+        return self._run(command, env=env, timeout=timeout, stdin_text="0\n")
+
+    def run_module_process(
+        self, module: str, argv: list[str], *, env: dict[str, str] | None = None,
+        timeout: float = 120.0,
+    ) -> subprocess.CompletedProcess[str]:
+        """运行 `python -m module argv` 形式的命令（如数据库维护命令）并立即关闭其标准输入。"""
+        self._check_timeout(timeout)
+        command = [sys.executable, "-X", "utf8", "-m", module, *argv]
+        return self._run(command, env=env, timeout=timeout, stdin_text="")
 
 
 @pytest.fixture
@@ -89,3 +105,9 @@ def cli_processes():
 def run_cli(cli_processes):
     """调用 run_cli(argv, env=..., timeout=...) 运行受控 CLI 子进程。"""
     return cli_processes.run_cli_process
+
+
+@pytest.fixture
+def run_module(cli_processes):
+    """调用 run_module(module, argv, env=..., timeout=...) 运行 `python -m module` 子进程。"""
+    return cli_processes.run_module_process
