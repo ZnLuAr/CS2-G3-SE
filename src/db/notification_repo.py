@@ -142,9 +142,10 @@ class NotificationRepository:
         return replace(view, read_at=read_at)
 
     def mark_all_read(self, member_id: int, read_at: datetime) -> int:
-        """会员已加锁后按通知 id 升序锁定范围内未读行，再一次性写入同一已读时刻。
+        """会员已加锁后按通知 id 升序锁定范围内未读行，再用一条 UPDATE 写入已读时刻。
 
-        创建时刻晚于传入时刻的行改取创建时刻，理由同 mark_read；各行创建时刻不同，所以在 UPDATE 里逐行比较。
+        写入的已读时刻不早于各行的创建时刻：创建时刻晚于传入时刻的行改取创建时刻，理由同 mark_read；
+        各行创建时刻不同，所以在 UPDATE 里逐行比较，同一次操作里各行的已读时刻可能不同。
 
         返回：实际更新数；没有未读记录时为 0。"""
         self._session.execute(

@@ -19,11 +19,11 @@
 
 ### [2026-11-30] 站内通知查询、已读与候补通知生成（NOTIFY-01～04）
 
-- **变更内容**：实现 `NotificationRepository`（查询与更新都在 SQL 中带会员编号；标记已读用锁定当前读，单条只锁目标行，通知不存在或属于他人时返回 `None`，全部已读按通知编号升序锁未读行后一次写入同一时刻）、`NotificationService`（范围取自复核后的身份，非会员按角色拒绝；标记已读先锁会员再锁通知行，并把仓储的 `None` 转换为 `NotFoundError`；`create_waitlist_notification` 按课次快照生成固定标题正文并截断到列宽）、`NotificationLogic`（每个用例独立会话与事务，提交结果未知时附上通知编号），以及 CLI 会员菜单的「通知列表 / 单条已读 / 全部已读」三个入口和对应展示函数。新增 72 项单元用例（服务 42、用例层 14、CLI 16）与 11 项 MySQL 集成用例。
+- **变更内容**：实现 `NotificationRepository`（查询与更新都在 SQL 中带会员编号；标记已读用锁定当前读，单条只锁目标行，通知不存在或属于他人时返回 `None`，全部已读按通知编号升序锁未读行后一次写入已读时刻）、`NotificationService`（范围取自复核后的身份，非会员按角色拒绝；标记已读先锁会员再锁通知行，并把仓储的 `None` 转换为 `NotFoundError`；`create_waitlist_notification` 按课次快照生成固定标题正文并截断到列宽）、`NotificationLogic`（每个用例独立会话与事务，提交结果未知时附上通知编号），以及 CLI 会员菜单的「通知列表 / 单条已读 / 全部已读」三个入口和对应展示函数。新增 72 项单元用例（服务 42、用例层 14、CLI 16）与 11 项 MySQL 集成用例。
 - **原因**：候补递补与关闭（WAI-04、WAI-05、COURSE-03）要在同一事务内写入通知，会员要查看本人通知并标记已读；此前这六个文件只有占位实现。独立审计后按分层合同 16.6 把「未找到抛 `NotFoundError`」改为仓储返回 `None`、服务转换。
 - **文档**：后端合同 16.6 的 `mark_read` 返回类型改为 `NotificationView | None`，实现状态备注改为通知仓储已实现、SQL 失败由调用方 Logic 映射；16.2 正文补一句「正文中的开始时刻按门店时区生成」；功能清单 NOTIFY-01～03 改为「待验收」、NOTIFY-04 改为「开发中」并更新开发备注；测试笔记与设计决策各补一条。
 - **后续修正**：按用户决定，候补通知正文的开始时刻改为按门店时区（配置项 `timezone_name`，`NotificationService` 构造函数新增同名的关键字参数，`src/app.py` 装配时传入）生成、不再带 `UTC` 后缀；补 5 项单元用例（跨日期边界、夏令时换算、无效时区名在装配阶段失败），MySQL 用例的正文断言同步，单元用例累计 77 项（服务 47、用例层 14、CLI 16）。
-- **审计后修正**：按 CodeRabbit 对 PR #22 的意见修正。已读时刻不早于通知的创建时刻：通知由另一台机器上的事务写入，对方时钟超前时读取方的当前时刻可能早于 `created_at`，`mark_read` 会被 `ck_notifications_read_time` 拒绝直到时钟追上，`mark_all_read` 则整批失败。单条标记在仓储取传入时刻与 `created_at` 的较晚者写入；全部已读在 UPDATE 里逐行比较（`CASE WHEN created_at > :read_at THEN created_at ELSE :read_at END`，单测用的 SQLite 也支持）。合同 16.2.1 补一句规则，代码块不变；单元 +2、MySQL +1。
+- **审计后修正**：按 CodeRabbit 对 PR #22 的意见修正。已读时刻不早于通知的创建时刻：通知由另一台机器上的事务写入，对方时钟超前时读取方的当前时刻可能早于 `created_at`，`mark_read` 会被 `ck_notifications_read_time` 拒绝直到时钟追上，`mark_all_read` 则整批失败。单条标记在仓储取传入时刻与 `created_at` 的较晚者写入；全部已读在 UPDATE 里逐行比较（`CASE WHEN created_at > :read_at THEN created_at ELSE :read_at END`，单测用的 SQLite 也支持）。合同 16.2.1 补一句规则，代码块不变；单元 +2、MySQL +1。增量审计指出 `mark_all_read` 的 docstring 仍写「同一已读时刻」，已改为逐行取较晚者。
 - **遗留问题**：Web API（`GET /api/notifications` 等）未接入；候补业务尚未调用 `create_waitlist_notification`，调用时注意该方法在服务内按 members → course_sessions 的顺序做锁定读，候补 Logic 须已持有这两把锁或按同一顺序取锁（WAI-04、WAI-05、COURSE-03）；11.1 的日志操作表没有通知操作名，用例层成功路径未记录操作日志；`_utc/_stored`、`_positive_id/_timestamp` 与体测服务重复，跨模块合并另开 PR。
 
 ### [2026-11-30] 实现消课与缺席处理

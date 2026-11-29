@@ -132,12 +132,13 @@ class NotificationService:
     def mark_all_read(
         self, session: Session, actor: Actor,
     ) -> NotificationReadResultView:
-        """把本人全部未读通知一次性标记为同一已读时刻。
+        """把本人全部未读通知一次性标记为已读，各行的已读时刻取当前时刻与该行创建时刻的较晚者。
 
         先锁定当前会员，再按通知编号升序锁定未读行后原子更新；没有未读记录时 updated_count 为 0。
-        创建时刻晚于当前时刻的行改取创建时刻，保证已读时刻不早于创建时刻。非会员抛 PermissionDenied。
+        通知由另一台机器上的事务写入、对方时钟超前时，当前时刻会早于这些行的创建时刻，它们改取创建时刻，
+        所以同一次操作里各行的已读时刻可能不同。非会员抛 PermissionDenied。
 
-        返回：NotificationReadResultView，含会员编号、实际更新数和 UTC 已读时刻。"""
+        返回：NotificationReadResultView，含会员编号、实际更新数和本次操作使用的 UTC 已读时刻。"""
         actor = self._auth.verify_actor(session, actor)
         member_id = self._member_id(actor)
         self._lock_member(session, member_id)
