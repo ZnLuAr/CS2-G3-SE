@@ -2,7 +2,7 @@
 
 
 from __future__ import annotations
-from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseView, EntryView, EquipmentView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, NotificationReadResultView, NotificationView, Page, PaymentView, RevenueView, ReviewView, RoomView, SessionStatsView, SessionView
+from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseTagRemovalView, CourseTagView, CourseView, EntryView, EquipmentView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, NotificationReadResultView, NotificationView, Page, PaymentView, RevenueView, ReviewView, RoomView, SessionStatsView, SessionView
 
 
 
@@ -491,3 +491,26 @@ def format_notification_read_result(view: NotificationReadResultView, *, timezon
         ("已读时刻", view.read_at),
     ], timezone_name)
     return details
+
+
+def format_course_tag(view: CourseTagView, *, timezone_name: str) -> str:
+    """返回课程标签的中文展示文本。"""
+    return _lines([
+        ("课程编号", view.course_id),
+        ("标签", view.tag),
+        ("创建时刻", view.created_at),
+    ], timezone_name)
+
+
+def format_course_tag_removal(view: CourseTagRemovalView, *, timezone_name: str) -> str:
+    """返回标签删除结果的中文展示文本；未删除时说明标签本就不存在。"""
+    return _lines([
+        ("课程编号", view.course_id),
+        ("标签", view.tag),
+        ("结果", "已移除" if view.removed else "标签本就不存在，无需移除"),
+    ], timezone_name)
+
+
+def format_course_tags(page: Page[CourseTagView], *, timezone_name: str) -> str:
+    """返回课程标签分页的中文展示文本。"""
+    return _page(page, format_course_tag, timezone_name)

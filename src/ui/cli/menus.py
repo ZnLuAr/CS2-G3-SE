@@ -224,8 +224,24 @@ def notification_menu(handler: NotificationHandler) -> list[MenuItem]:
 
 
 def recommendation_menu(handler: RecommendationHandler) -> list[MenuItem]:
-    """构造课程推荐菜单；具体操作随推荐功能实现接入。"""
-    return []
+    """构造课程推荐菜单；管理员额外显示课程标签维护入口。"""
+    role = handler.current_role
+    if role not in {"member", "receptionist", "admin"}:
+        return []
+    items = []
+    if role == "admin":
+        items.extend([
+            MenuItem(
+                key="1", label="课程标签查询", operation="course_tag.list", action=handler.list_course_tags,
+            ),
+            MenuItem(
+                key="2", label="添加课程标签", operation="course_tag.add", action=handler.add_course_tag,
+            ),
+            MenuItem(
+                key="3", label="删除课程标签", operation="course_tag.remove", action=handler.remove_course_tag,
+            ),
+        ])
+    return items
 
 
 T = TypeVar("T")
