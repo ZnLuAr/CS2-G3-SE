@@ -7,6 +7,17 @@
 
 ## 测试思路与策略
 
+### [2026-11-30] 课程标签与基础推荐的单元与 MySQL 验证
+
+- **范围**：单元 `tests/unit/test_course_tags.py` 54 项（标签校验、权限、锁顺序、唯一冲突保留原记录、重复删除、分页、日志与刷新请求），`test_recommendation.py` 21 项（快照输入去重与权重、刷新请求消费、10 分钟期限、失败保留旧快照与日志），`test_recommendation_query.py` 34 项（推荐查询），`test_recommendation_cli.py` 26 项，`test_recommendation_snapshot.py` 1 项；MySQL 集成 `tests/integration/test_course_tags.py` 10 项、`test_recommendation.py` 11 项。
+- **单元策略**：推荐查询单元用 SQLite 内存库和固定时钟（`tests/support/recommendation.py` 替换服务层与用例层的 `datetime`），夹具含课程、教练、场地、课次、预约、候补和标签。断言写具体数值而不是从结果反推：会员 100 的结果为 Zumba 1.0（共现）、课程 3「Spin」0.5 与课程 7「Boxing」0.5（同分按课程编号，两个名称故意与编号顺序相反，按名称排序的实现会被区分出来），新会员为 Zumba 1.0、HIIT 0.6667；可约课次夹具同时放入已满、已取消、已开始和超出 3 个上限的课次，断言只附 502、503、504。重复标签的 `ConflictError` 映射依赖 MySQL 错误码 1062，SQLite 用包装 Session 把 `sqlite3.IntegrityError` 改写成 `Exception(1062, ...)`，并单独用 Mock 参数化 1062 与 1452 两条分支。
+- **MySQL 发现**：reco-2 轮次 1 项失败是测试缺陷：集成用例先断言 `store.take_refresh_request() is True`，消费掉了刷新请求，随后的 `refresh_snapshot()` 按设计跳过重建；改为比较前后快照对象。reco-3 轮次 1 项失败是预期错误：用例以为会员 11 预约了 Boxing 1301 后仍会推荐 Boxing 1302，合同 16.4.2 要求按课程整体排除已预约课程，实现正确；用例改为预期空 Page。两处修正都只改测试。
+- **独立审计后的修正**：`_rank` 排除历史课程的子句写成 `course.id not in history`，而 `history` 是「(课程编号, 权重)」元组组成的元组，整数对它做成员测试恒为假，等于没有排除历史课程（当时 135 项相关用例全部通过，没有一条能发现）。改为先取 `history_ids` 集合再判断，并补一条用例：会员 106 上过的课程 4 在预约被更正为取消、课程改为启用后仍不进入结果；删掉该子句时这条用例失败。标签校验顺序的两条用例原用 lambda 替身做身份复核，改为 Mock 并断言校验失败时 `verify_actor` 未被调用。
+- **审计后补测**：CodeRabbit 指出推荐输出的可约课次一行直接拼接教练与场地名称，不经 `_text`。补一条用例：教练名含 `ESC[2J`、场地名含 `BEL` 时，输出里是转义文本 `\x1b[2J` 与 `\x07`，不含原始控制字符；去掉教练名上的 `_text` 该用例失败。
+- **验证**：本地 `python -m src.cmd.test unit` 646 项通过、54 项 MySQL 用例排除；`python -m pytest tests/contracts -q` 10 项通过（Windows 11，Python 3.13.9）。专用测试环境（labs）：reco-1（`79fee64`，`tests/integration/test_course_tags.py`）10 项通过；reco-2（`ace60d2`，两个推荐集成文件）11 通过 1 失败（用例缺陷）；reco-4（`401e126`，两个推荐集成文件）21 项通过，报告 `20261129-131755-reco-4-401e126-subset.log`；`401e126` 以 `all` 模式运行全套 699 项中 698 项通过、1 项失败，用时 240 秒，报告 `20261129-132037-reco-5-401e126.log`；整理后的最终代码提交 `61a56ab`（含历史课程排除修正）再次以 `all` 模式运行全套，700 项中 699 项通过、1 项失败，用时 224 秒，报告 `20261129-134731-reco-61a56ab.log`，失败项与基线相同。唯一失败是已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`（标准错误只有一行「后台任务执行失败」，来自仍为占位的候补核对入口）。
+- **复审版本验证**：审计修正提交 `1d301d0` 本地 `python -m src.cmd.test unit` 781 项通过、`tests/contracts` 10 项通过；专用测试环境（labs）`all` 模式全套 861 项中 860 项通过、1 项失败（已知基线），用时 443 秒，报告 `20261129-174317-reco-7-1d301d0.log`。
+- **教训**：集成用例不要把“刷新请求已存在”这类中间状态当成前置断言消费掉，否则被测入口会按设计走另一条分支；对过滤语义拿不准时先回到合同条文（按课程排除还是按课次排除），再决定改实现还是改用例。
+
 ### [2026-11-30] 站内通知单元验证（NOTIFY-01～04）
 
 - **思路**：服务层用 SQLite 内存库验证范围、排序、未读总数、已读幂等和事务提交/回滚；仓储用 `select().with_for_update()`，SQLAlchemy 在 SQLite 上省略 `FOR UPDATE`、在 MySQL 上照常发出，单测与集成用例共用同一份仓储代码。锁序通过包装 `Session.execute` 记录 MySQL 方言编译语句来断言：标记已读先锁 `members` 再锁通知行，全部已读按 `notifications.id` 升序锁未读行，`create` 先锁会员再锁课次后插入。用例层用 `Mock(spec=Session)` 与替身服务验证提交、回滚、提交未知（`OutcomeUnknownError.record_id`）与异常映射；CLI 用替身 Logic 验证仅看未读筛选在翻页间保持、取消与拒绝确认不调用写用例、主菜单 `11` 进入通知子菜单。

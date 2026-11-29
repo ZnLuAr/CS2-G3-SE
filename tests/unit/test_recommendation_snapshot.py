@@ -1,4 +1,4 @@
-"""验证刷新期间的请求不会随快照交换丢失；不验证尚未实现的推荐算法。"""
+"""验证快照存储在刷新期间的请求不会随快照交换丢失；构建算法见 test_recommendation.py。"""
 
 from datetime import datetime, timezone
 from types import MappingProxyType
