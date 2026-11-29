@@ -2,7 +2,7 @@
 
 
 from __future__ import annotations
-from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseTagRemovalView, CourseTagView, CourseView, EntryView, EquipmentView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, NotificationReadResultView, NotificationView, Page, PaymentView, RevenueView, ReviewView, RoomView, SessionStatsView, SessionView
+from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseTagRemovalView, CourseTagView, CourseView, EntryView, EquipmentView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, NotificationReadResultView, NotificationView, Page, PaymentView, RecommendedCourseView, RevenueView, ReviewView, RoomView, SessionStatsView, SessionView
 
 
 
@@ -514,3 +514,24 @@ def format_course_tag_removal(view: CourseTagRemovalView, *, timezone_name: str)
 def format_course_tags(page: Page[CourseTagView], *, timezone_name: str) -> str:
     """返回课程标签分页的中文展示文本。"""
     return _page(page, format_course_tag, timezone_name)
+
+
+def format_recommended_course(view: RecommendedCourseView, *, timezone_name: str) -> str:
+    """返回单条推荐的中文展示文本：课程、推荐分数、理由和可约课次摘要。"""
+    details = _lines([
+        ("课程编号", view.course_id),
+        ("课程", view.course_name),
+        ("推荐分数", format(view.score, ".2f")),
+        ("推荐理由", view.reason),
+    ], timezone_name)
+    sessions = "".join(
+        f"课次 {session.id}：{_value(session.starts_at, timezone_name)}，"
+        f"教练 {session.coach.name}，场地 {session.room.name}，可用名额 {session.available_count}\n"
+        for session in view.upcoming_sessions
+    )
+    return details + "\n可约课次：\n" + sessions.rstrip("\n")
+
+
+def format_recommendations(page: Page[RecommendedCourseView], *, timezone_name: str) -> str:
+    """返回推荐结果分页的中文展示文本。"""
+    return _page(page, format_recommended_course, timezone_name)

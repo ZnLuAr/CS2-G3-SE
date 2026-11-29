@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from src.logic.recommendation_logic import RecommendationLogic
-from src.models.contracts import Actor, CourseTagInput, Role
+from src.models.contracts import Actor, CourseTagInput, RecommendationQuery, Role
 from src.ui.cli import formatters, prompts
 
 
@@ -27,6 +27,17 @@ class RecommendationHandler:
     def current_role(self) -> Role:
         """取得菜单展示使用的当前角色，实际权限由服务复核。"""
         return self._get_actor().role
+
+    def recommend_courses(self) -> None:
+        """会员查本人推荐；前台和管理员输入目标会员编号；推荐数量限定 1～20。"""
+        actor = self._get_actor()
+        member_id = actor.member_id if actor.role == "member" else prompts.prompt_member_id()
+        top_n = prompts.prompt_int("推荐数量（1～20，q 取消）：", minimum=1, maximum=20)
+        page = self._logic.recommend_courses(actor, RecommendationQuery(member_id=member_id, top_n=top_n))
+        if not page.items:
+            print("暂无推荐。")
+            return
+        print(formatters.format_recommendations(page, timezone_name=self._timezone_name))
 
     def add_course_tag(self) -> None:
         """读取课程编号和标签，确认后调用写用例；取消或拒绝确认不写库。"""
