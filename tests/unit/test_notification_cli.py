@@ -35,7 +35,7 @@ def notification(notification_id=7, **changes):
     fields = dict(
         id=notification_id, member_id=10, session_id=30, kind="waitlist_promoted",
         title="候补递补成功：私教体验",
-        body="您候补的课次「私教体验」（课次编号 30，开始时刻 2026-12-01 08:00 UTC）已递补成功，系统已为您创建正式预约。",
+        body="您候补的课次「私教体验」（课次编号 30，开始时刻 2026-12-01 16:00）已递补成功，系统已为您创建正式预约。",
         created_at=NOW, read_at=None,
     )
     return NotificationView(**{**fields, **changes})

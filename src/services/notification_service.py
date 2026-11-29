@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from src.db.course_repo import SessionRepository
 from src.db.member_repo import MemberRepository
@@ -57,10 +58,12 @@ def _timestamp(value: datetime) -> datetime:
     return utc
 
 
-def _waitlist_text(kind: NotificationKind, course_session: CourseSession) -> tuple[str, str]:
-    """按通知种类和课次快照生成标题与正文；正文只含课程名称、编号、开始时刻和操作结果。"""
+def _waitlist_text(kind: NotificationKind, course_session: CourseSession, zone: ZoneInfo) -> tuple[str, str]:
+    """按通知种类和课次快照生成标题与正文；正文只含课程名称、编号、开始时刻和操作结果。
+
+    开始时刻由库内 UTC 时刻换算为门店时区并展示到分钟，不带时区后缀；换算使用 zoneinfo，门店时区有夏令时也正确。"""
     name = course_session.course_name
-    starts_at = course_session.starts_at.strftime("%Y-%m-%d %H:%M UTC")
+    starts_at = course_session.starts_at.astimezone(zone).strftime("%Y-%m-%d %H:%M")
     lesson = f"您候补的课次「{name}」（课次编号 {course_session.id}，开始时刻 {starts_at}）"
     if kind == "waitlist_promoted":
         return (
@@ -78,13 +81,14 @@ class NotificationService:
 
     会员只能查询和标记本人通知，其他角色不能读取通知正文；数据范围取自复核后的可信身份，
     并在仓储的每条 SQL 中带会员编号。已读写入先锁当前会员再锁通知行，顺序见架构「站内通知」。
-    create_waitlist_notification 只由候补业务事务调用，不提供面向界面的创建入口。
+    create_waitlist_notification 只由候补业务事务调用，不提供面向界面的创建入口；正文中的开始时刻按门店时区生成。
     业务方法共用传入 Session，由调用方 Logic 提交或回滚。
     """
 
-    def __init__(self, auth: AuthService) -> None:
-        """接收共用身份校验服务。"""
+    def __init__(self, auth: AuthService, *, timezone_name: str) -> None:
+        """接收共用身份校验服务和门店时区名（配置项 timezone_name）；时区名无效时在装配阶段即抛 ZoneInfoNotFoundError。"""
         self._auth = auth
+        self._zone = ZoneInfo(timezone_name)
 
     def list_notifications(
         self, session: Session, actor: Actor, query: NotificationQuery,
@@ -150,6 +154,7 @@ class NotificationService:
 
         输入为会员编号、课次编号、固定种类及带时区的时刻（内部转换为 UTC）；通知插入排在候补、预约和操作记录之后，
         由调用方 Logic 与业务状态一起提交或回滚。本方法不校验操作者，调用权来自应用内部装配。
+        正文中的课次开始时刻按门店时区展示到分钟，不带时区后缀。
         会员或课次不存在抛 NotFoundError；编号、种类或时刻非法抛 InvalidInputError；
         SQL 失败原样传播，由调用方 Logic 映射为 StorageError。
         """
@@ -163,7 +168,7 @@ class NotificationService:
         course_session = SessionRepository(session).lock(session_id)
         if course_session is None:
             raise NotFoundError("课次不存在")
-        title, body = _waitlist_text(kind, course_session)
+        title, body = _waitlist_text(kind, course_session, self._zone)
         return NotificationRepository(session).create(
             member_id, session_id, kind, title, body, created_at,
         )

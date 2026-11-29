@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
 from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table, create_engine, select
@@ -23,6 +24,9 @@ from src.services.notification_service import NotificationService
 
 NOW = datetime(2026, 11, 30, 8, 0, tzinfo=timezone.utc)
 STARTS_AT = NOW + timedelta(days=1)
+ZONE = "Asia/Shanghai"
+# 门店时区下的开始时刻：种子写入的是 UTC，正文按门店时区展示。
+LOCAL_STARTS_AT = STARTS_AT.astimezone(ZoneInfo(ZONE))
 MEMBER = Actor(account_id=1, role="member", member_id=10, coach_id=None)
 OTHER_MEMBER = Actor(account_id=2, role="member", member_id=11, coach_id=None)
 LONE_MEMBER = Actor(account_id=6, role="member", member_id=12, coach_id=None)
@@ -89,7 +93,7 @@ def service(monkeypatch):
 
     monkeypatch.setattr("src.services.notification_service.datetime", Clock)
     auth = SimpleNamespace(verify_actor=lambda session, actor: actor)
-    return NotificationService(auth)
+    return NotificationService(auth, timezone_name=ZONE)
 
 
 def add(db, *, member_id=10, created_at=NOW, session_id=30, kind="waitlist_promoted", read_at=None):
@@ -118,16 +122,47 @@ def test_create_waitlist_notification_generates_fixed_text_within_column_limits(
     assert promoted.created_at == NOW
     assert promoted.title == "候补递补成功：私教体验"
     assert promoted.body == (
-        "您候补的课次「私教体验」（课次编号 30，开始时刻 2026-12-01 08:00 UTC）已递补成功，系统已为您创建正式预约。"
+        f"您候补的课次「私教体验」（课次编号 30，开始时刻 {LOCAL_STARTS_AT:%Y-%m-%d %H:%M}）已递补成功，系统已为您创建正式预约。"
     )
     assert closed.title == "候补已关闭：" + "课" * 94
-    assert closed.body.startswith("您候补的课次「" + "课" * 100 + "」（课次编号 31，开始时刻 2026-12-01 08:00 UTC）已关闭候补")
+    assert closed.body.startswith(
+        f"您候补的课次「{'课' * 100}」（课次编号 31，开始时刻 {LOCAL_STARTS_AT:%Y-%m-%d %H:%M}）已关闭候补"
+    )
     assert len(closed.title) <= 100 and len(closed.body) <= 500
     row = db.session.execute(select(db.notifications).where(db.notifications.c.id == closed.id)).mappings().one()
     assert row["created_at"] == stored(NOW) and row["read_at"] is None and row["session_id"] == 31
     assert db.session.in_transaction()
     db.session.rollback()
     assert db.session.scalar(select(db.notifications.c.id)) is None
+
+
+@pytest.mark.parametrize("zone_name, starts_at, expected", [
+    # UTC 傍晚在门店时区已是次日。
+    ("Asia/Shanghai", datetime(2026, 12, 1, 18, 30, tzinfo=timezone.utc), "2026-12-02 02:30"),
+    # UTC 凌晨在门店时区仍是前一天。
+    ("America/Los_Angeles", datetime(2026, 12, 1, 2, 0, tzinfo=timezone.utc), "2026-11-30 18:00"),
+    # 同一门店时区夏冬偏移不同：按 zoneinfo 换算，而不是固定偏移。
+    ("Europe/Berlin", datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc), "2026-07-01 14:00"),
+    ("Europe/Berlin", datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc), "2026-12-01 13:00"),
+])
+def test_waitlist_body_renders_start_time_in_store_timezone(db, zone_name, starts_at, expected):
+    """正文开始时刻按门店时区展示到分钟、不带 UTC 后缀；跨日期边界与夏令时都按 zoneinfo 换算。"""
+    db.session.execute(
+        db.sessions.update().where(db.sessions.c.id == 30).values(starts_at=stored(starts_at)),
+    )
+    db.session.commit()
+    service = NotificationService(SimpleNamespace(verify_actor=lambda session, actor: actor), timezone_name=zone_name)
+    view = service.create_waitlist_notification(db.session, 10, 30, "waitlist_promoted", NOW)
+    assert view.body == (
+        f"您候补的课次「私教体验」（课次编号 30，开始时刻 {expected}）已递补成功，系统已为您创建正式预约。"
+    )
+    assert view.title == "候补递补成功：私教体验" and view.created_at == NOW
+
+
+def test_invalid_store_timezone_fails_when_service_is_assembled():
+    """时区名无效在装配阶段就失败，而不是等到第一条候补通知。"""
+    with pytest.raises(ZoneInfoNotFoundError):
+        NotificationService(SimpleNamespace(verify_actor=lambda session, actor: actor), timezone_name="Mars/Olympus")
 
 
 @pytest.mark.parametrize("member_id,session_id,kind,created_at", [

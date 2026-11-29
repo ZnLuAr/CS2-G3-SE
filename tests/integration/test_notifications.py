@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
@@ -27,6 +28,8 @@ ADMIN = Actor(account_id=4, role="admin", member_id=None, coach_id=None)
 RECEPTIONIST = Actor(account_id=1, role="receptionist", member_id=None, coach_id=None)
 # 跳过身份复核的替身：用于单独观察服务自身的会员行锁。
 STUB_AUTH = SimpleNamespace(verify_actor=lambda session, actor: actor)
+# 门店时区：候补通知正文的开始时刻按它展示。
+ZONE = "Asia/Shanghai"
 CLOSE_SESSION = text("UPDATE course_sessions SET status = 'cancelled' WHERE id = 30")
 
 
@@ -63,7 +66,9 @@ def _seed(engine):
 
 
 def _service(auth=None):
-    return NotificationService(AuthService(log_config=LogConfig()) if auth is None else auth)
+    return NotificationService(
+        AuthService(log_config=LogConfig()) if auth is None else auth, timezone_name=ZONE,
+    )
 
 
 def _logic(engine, auth=None):
@@ -128,9 +133,10 @@ def test_list_is_scoped_to_member_and_unread_total_matches_rows(initialized_mysq
 
     assert oldest.session_id == 30 and oldest.read_at is None and oldest.created_at == base
     assert oldest.title == "候补递补成功：Private session"
+    local_start = (now + timedelta(days=1)).astimezone(ZoneInfo(ZONE))
     assert oldest.body == (
         f"您候补的课次「Private session」（课次编号 30，开始时刻 "
-        f"{(now + timedelta(days=1)).strftime('%Y-%m-%d %H:%M')} UTC）已递补成功，系统已为您创建正式预约。"
+        f"{local_start:%Y-%m-%d %H:%M}）已递补成功，系统已为您创建正式预约。"
     )
     assert middle.title == "候补已关闭：Private session"
 
