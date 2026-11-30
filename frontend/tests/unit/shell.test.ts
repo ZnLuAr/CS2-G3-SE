@@ -7,12 +7,20 @@ import AppSidebar from '../../src/shared/components/AppSidebar.vue'
 import FeaturePage from '../../src/shared/components/FeaturePage.vue'
 import NotImplementedState from '../../src/shared/components/NotImplementedState.vue'
 import { appContextKey } from '../../src/app/context'
+import { pendingSpecs } from '../../src/app/pendingOperations'
 import { featureRoutes } from '../../src/features/routes'
+import type { PendingCommand, PendingCommandsStore } from '../../src/shared/pendingCommands'
 import type { Actor } from '../../src/shared/api/types'
 import type { AuthStore } from '../../src/features/auth/store'
 
-function contextFor(actor: Actor | null) {
-  return { [appContextKey as symbol]: { auth: { actor } as unknown as AuthStore, fatalMessage: ref<string | null>(null) } }
+function contextFor(actor: Actor | null, pending: PendingCommand[] = []) {
+  // 外壳里的待核实横幅只读当前账号的记录；存储替身按参数返回记录，默认没有待核实的提交。
+  const pendingCommands = { listFor: () => pending } as unknown as PendingCommandsStore
+  return {
+    [appContextKey as symbol]: {
+      auth: { actor } as unknown as AuthStore, fatalMessage: ref<string | null>(null), pendingCommands, pendingSpecs,
+    },
+  }
 }
 
 const routes = featureRoutes.map(({ path }) => ({ path, component: { template: '<div />' } }))
@@ -110,5 +118,40 @@ describe('外壳抽屉与桌面断点', () => {
 
     wrapper.unmount()
     expect(listeners.size).toBe(0)
+  })
+})
+
+describe('外壳的待核实横幅', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('有待核实记录时横幅在各业务页显示；处理页按路由记录识别，地址带尾斜杠也不叠在待核实面板上方', async () => {
+    // 外壳在 setup 里订阅桌面布局断点，jsdom 没有 matchMedia，给一个桌面布局的替身。
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+    const actor: Actor = { accountId: '1', role: 'receptionist', memberId: null, coachId: null }
+    const record: PendingCommand = {
+      requestId: '550e8400-e29b-41d4-a716-446655440000', operation: 'create_member', input: { name: '顾清言', phone: null }, savedAt: '2026-11-27T06:32:00.000Z',
+    }
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/front/members/new', component: { template: '<div>建档页</div>' }, meta: { title: '会员建档', roles: ['receptionist'] } },
+        { path: '/front/members', component: { template: '<div>会员列表</div>' }, meta: { title: '会员资料', roles: ['receptionist'] } },
+      ],
+    })
+    router.push('/front/members/new/')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router], provide: contextFor(actor, [record]) } })
+    await flushPromises()
+    // 地址栏多一个尾斜杠，仍然命中建档页这条路由记录；待核实面板由页面自己画，外壳不再叠一层横幅。
+    expect(router.currentRoute.value.path).toBe('/front/members/new/')
+    expect(wrapper.get('.content').text()).toBe('建档页')
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+
+    await router.push('/front/members')
+    await flushPromises()
+    const banner = wrapper.get('.notice--warn')
+    expect(banner.text()).toContain('建档结果待核实：顾清言')
+    expect(banner.get('a').text()).toBe('去处理')
+    expect(banner.get('a').attributes('href')).toBe('/front/members/new')
   })
 })

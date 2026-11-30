@@ -20,6 +20,8 @@ const EMPTY_PAGE = { items: [], total: 0, page: 1, pageSize: 20 }
 const LIST_URL = /\/api\/members(\?|$)/
 // 详情接口：/api/members/ 后面跟编号；与列表的 LIST_URL 互不匹配。
 const DETAIL_URL = /\/api\/members\//
+// 建档结果核实接口；建档 POST 与列表共用 LIST_URL，按请求方法区分。
+const BY_REQUEST_URL = /\/api\/members\/by-request\//
 // 详情页会员卡与键值的样例，形状按合同 MemberView。
 const DETAIL_MEMBER = { id: '1043', name: '林晓棠', phone: '13800000000', status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: CREATED }
 const LIME = 'rgb(198, 240, 0)'
@@ -198,6 +200,108 @@ test('详情页布局 1440 / 390 宽：无横向滚动、一页一个 h1、按�
       expect((await heights(page, '.back'))[0]).toBeGreaterThanOrEqual(44)
     }
   }
+})
+
+function errorPayload(message: string, action: string, errorType: string, fields?: string[]) {
+  return { message, action, errorType, requestId: null, recordId: null, ...(fields ? { fields } : {}) }
+}
+
+test('建档页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主按钮、控件 ≥ 44px、字段按「标签 → 帮助 → 输入」上下排布；错误行与提示条对比度达标', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  // 第一次提交被 422 拒绝（姓名字段错误），之后的提交结果未知且核实 404（待核实面板）。
+  let reject = true
+  await page.route(LIST_URL, route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: PAGE })
+    return reject
+      ? route.fulfill({ status: 422, json: errorPayload('请求字段格式不正确', 'continue', 'ValidationError', ['name']) })
+      : route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
+  await page.route(BY_REQUEST_URL, route => route.fulfill({ status: 404, json: errorPayload('没有找到这次提交的结果', 'continue', 'NotFoundError') }))
+  await page.goto('/front/members/new')
+  await expect(page.locator('#member-name')).toBeVisible()
+
+  const checkLayout = async (width: number) => {
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary')).toHaveCount(1)
+    for (const value of await heights(page, '.form .btn')) expect(value, '.form .btn').toBeGreaterThanOrEqual(44)
+    expect(await heights(page, '.form .input')).toEqual([44, 44])
+    // 两个上下排布的字段：姓名在联系方式上方；字段内按「标签 → 帮助 → 输入」，左缘对齐。
+    const fields = page.locator('.field')
+    await expect(fields).toHaveCount(2)
+    const boxes = await fields.evaluateAll(elements => elements.map(element => (element as HTMLElement).getBoundingClientRect().toJSON()))
+    expect(boxes[0]!.bottom).toBeLessThanOrEqual(boxes[1]!.top)
+    for (const field of [fields.nth(0), fields.nth(1)]) {
+      const label = (await field.locator('.field__label').boundingBox())!
+      const input = (await field.locator('.input').boundingBox())!
+      // 有错误说明的字段不显示帮助文字。
+      const hint = await field.locator('.field__hint').count() ? await field.locator('.field__hint').boundingBox() : null
+      // Playwright 的 boundingBox 只有 x / y / width / height，下边缘用 y + height。
+      expect(label.y + label.height).toBeLessThanOrEqual(hint ? hint.y : input.y)
+      if (hint) expect(hint.y + hint.height).toBeLessThanOrEqual(input.y)
+      expect(label.x).toBe(input.x)
+    }
+    // 必填说明在第一个字段上方，按钮区在最后一个字段下方。
+    const legend = (await page.locator('.form__legend').boundingBox())!
+    expect(legend.y + legend.height).toBeLessThanOrEqual(boxes[0]!.top)
+    const actions = (await page.locator('.form__actions').boundingBox())!
+    expect(actions.y).toBeGreaterThanOrEqual(boxes[1]!.bottom)
+    if (width < 720) expect((await heights(page, '.back'))[0]).toBeGreaterThanOrEqual(44)
+  }
+
+  const checkContrast = async (pairs: ReadonlyArray<[foreground: string, background: string]>, theme: string) => {
+    for (const [foreground, background] of pairs) {
+      expect(await contrast(page, foreground, background), `${theme}：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+  const basePairs: ReadonlyArray<[string, string]> = [
+    ['.field__label', '.sheet.form'], ['.form__legend', '.sheet.form'], ['.footnote', '.sheet.form'], ['.back', 'body'],
+  ]
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+
+  await page.locator('#member-name').fill('林晓棠')
+  await page.getByRole('button', { name: '建档', exact: true }).click()
+  await expect(page.locator('#member-name-error')).toBeVisible()
+  // 字段错误：输入框描边加粗为 2px 错误色，帮助让位给错误说明。
+  await expect(page.locator('#member-name')).toHaveCSS('border-top-width', '2px')
+  await expect(page.locator('#member-name-error')).toHaveAttribute('role', 'alert')
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await checkLayout(width)
+  }
+  const errorPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.field__error', '.sheet.form']]
+  await checkContrast(errorPairs, '浅色')
+  await setTheme('dark')
+  await checkContrast(errorPairs, '深色')
+  await setTheme('light')
+
+  // 待核实面板：顶部提示条、输入只读；提示条文字在浅色与深色下都达标。
+  reject = false
+  await page.getByRole('button', { name: '建档', exact: true }).click()
+  await expect(page.locator('.notice--warn')).toBeVisible()
+  await expect(page.locator('.notice--err')).toHaveCount(0)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await checkLayout(width)
+    // 提示条与输入框同宽（都在卡片的内边距里），不会被动作按钮挤窄。
+    const notice = (await page.locator('.sheet.form .notice').boundingBox())!
+    const input = (await page.locator('#member-name').boundingBox())!
+    expect(Math.abs(notice.width - input.width)).toBeLessThan(1)
+    expect(notice.y + notice.height).toBeLessThanOrEqual(input.y)
+  }
+  // 待核实提示条有自己的背景（--warn-bg），对比度要对它自己量，不是对表单卡片的底色。
+  const pendingPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.notice--warn', '.notice--warn']]
+  await checkContrast(pendingPairs, '浅色')
+  await setTheme('dark')
+  await checkContrast(pendingPairs, '深色')
+  // 只读输入框在深色下仍能看清文字。
+  await expect(page.locator('#member-name')).toHaveCSS('color', 'rgb(243, 242, 238)')
+  await setTheme('light')
 })
 
 test('记分牌条：数字来自列表接口，筛选摘要复述地址栏条件，窄屏折成一行', async ({ page }) => {

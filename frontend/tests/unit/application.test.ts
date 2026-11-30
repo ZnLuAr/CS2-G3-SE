@@ -83,4 +83,16 @@ describe('应用身份与缓存装配（模拟传输）', () => {
     expect(sessionStorage.getItem(SESSION_KEY)).not.toBeNull()
     expect(runtime.auth.restoreError).toBe('服务暂时不可用')
   })
+
+  it('待核实记录随应用装配读入：合法的建档记录按账号列出，输入形状损坏的条目忽略', () => {
+    const savedAt = '2026-11-27T06:32:00.000Z'
+    const requestId = '550e8400-e29b-41d4-a716-446655440000'
+    const input = { name: '顾清言', phone: '13800000001' }
+    sessionStorage.setItem(`gym.pending.3.create_member.${requestId}`, JSON.stringify({ requestId, operation: 'create_member', input, savedAt }))
+    const broken = '0b1e8a5e-6f1d-4d2b-9c3a-7e5f1a2b3c4d'
+    sessionStorage.setItem(`gym.pending.3.create_member.${broken}`, JSON.stringify({ requestId: broken, operation: 'create_member', input: { name: 42 }, savedAt }))
+    const runtime = createApplication({ history: createMemoryHistory(), storage: sessionStorage })
+    expect(runtime.pendingCommands.listFor('3')).toEqual([{ requestId, operation: 'create_member', input, savedAt }])
+    expect(runtime.pendingCommands.listFor('4')).toEqual([])
+  })
 })

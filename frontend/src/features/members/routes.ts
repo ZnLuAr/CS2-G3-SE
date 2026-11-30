@@ -10,7 +10,10 @@ export const memberRoutes: FeatureRoute[] = [
     path: '/front/members', title: '会员资料', description: '建立会员档案、查询与维护资料。', roles: frontRoles,
     page: () => import('./pages/MemberListPage.vue'),
   },
-  { path: '/front/members/new', title: '会员建档', description: '为会员建立档案。', roles: frontRoles, navigation: false },
+  {
+    path: '/front/members/new', title: '会员建档', description: '为会员建立档案。', roles: frontRoles, navigation: false,
+    page: () => import('./pages/MemberCreatePage.vue'),
+  },
   {
     path: '/front/members/:memberId', title: '会员详情', description: '查看会员档案与关联业务。', roles: frontRoles, navigation: false,
     page: () => import('./pages/MemberDetailPage.vue'),

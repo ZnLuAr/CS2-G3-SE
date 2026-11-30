@@ -4,8 +4,10 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import type { RouterHistory } from 'vue-router'
 import App from './App.vue'
 import { appContextKey } from './context'
+import { pendingSpecs } from './pendingOperations'
 import { createAppRouter } from './router'
 import { createApiClient } from '../shared/api/client'
+import { createPendingCommandsStore } from '../shared/pendingCommands'
 import { createAuthApi } from '../features/auth/api'
 import { createAuthStore, type AuthStore } from '../features/auth/store'
 import { createMemberApi, memberApiKey } from '../features/members/api'
@@ -15,6 +17,8 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   const pinia = createPinia()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
   const fatalMessage = ref<string | null>(null)
+  // 待核实记录与登录凭据放在同一个 sessionStorage 里，按账号隔离，刷新后由横幅与建档页恢复。
+  const pendingCommands = createPendingCommandsStore({ storage: options.storage ?? window.sessionStorage, specs: pendingSpecs })(pinia)
   let auth: AuthStore | undefined
   let router: ReturnType<typeof createAppRouter> | undefined
   const client = createApiClient({
@@ -46,7 +50,7 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.use(pinia)
   app.use(VueQueryPlugin, { queryClient })
   app.use(router)
-  app.provide(appContextKey, { auth, fatalMessage })
+  app.provide(appContextKey, { auth, fatalMessage, pendingCommands, pendingSpecs })
   app.provide(memberApiKey, createMemberApi(client))
-  return { app, auth, router, queryClient, client, fatalMessage }
+  return { app, auth, router, queryClient, client, fatalMessage, pendingCommands }
 }

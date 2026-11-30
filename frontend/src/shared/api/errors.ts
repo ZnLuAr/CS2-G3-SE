@@ -46,3 +46,20 @@ export function loadFailureMessage(error: unknown): string {
   }
   return '暂时无法连接服务。请检查网络后重试。'
 }
+
+/**
+ * 提交结果是否未知：网络错误、超时、服务端 5xx（含 `action=verify` 的 OutcomeUnknownError）都算。
+ * 结果未知时不能直接重发命令，要先按原请求编号核实。
+ */
+export function isUnknownOutcome(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  return error.status === null || error.status >= 500 || error.payload.action === 'verify'
+}
+
+/** 请求字段校验失败（422）时后端附带的安全字段路径，例如 `['name']`；不是这类错误时返回空数组。 */
+export function invalidFields(error: unknown): string[] {
+  if (!(error instanceof ApiError) || error.status !== 422) return []
+  const fields = error.payload.fields
+  if (!Array.isArray(fields)) return []
+  return fields.filter((field): field is string => typeof field === 'string' && field.length > 0)
+}
