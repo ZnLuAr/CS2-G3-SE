@@ -7,6 +7,19 @@
 
 ## 测试思路与策略
 
+### [2026-11-30] 会员资料修改页验证（FE-MEM-03）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-edit`，基于 `feat/frontend-member-create` 开发，PR #30 合并后 rebase 到 dev 的 `01369c5`，计数为 rebase 并追加本轮修正后的实测）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；浏览器测试先在另一终端启动 `npm run dev`（等到 `Local:` 就绪行），跑完后停掉并用 `netstat -ano | grep :5173` 确认端口释放。
+- **准备**：页面单元测试沿用建档页的挂载方式（`createMemoryHistory` + `RouterView`，`provide` `memberApiKey`（`getMember` / `updateMember` 的 `vi.fn()`）与应用上下文替身），根模板多放一个指向会员列表的链接代替侧栏入口；权限守卫用例走真实的 `createAppRouter`，经 `createAuthStore` 登录后 `router.push`；浏览器测试用 `page.route()` 拦截 `/api/members/<编号>`，按 `route.request().method()` 区分 `GET`（载入、核实）与 `PUT`（保存），`PUT` 的请求体从 `postDataJSON()` 读出核对。
+- **前端单元**：`npx vitest run`，20 个文件 217 项通过、3 项 `it.todo`（基线 168；新增 `member-edit-page` 47，`member-validation` +2、`members-api` +1、`member-detail-page` +2）。覆盖：载入与回填、404 与按角色返回、加载失败重试、非法编号不发请求、前端校验与规范化提交、保存中与成功（缓存写回、列表失效、一次性标记）、422 行内与表单级、403 / 404、网络错误与 503 `verify` 自动核实的三个结论、“载入最新值”与冲突态再保存、401 / 503 `exit` 全局处理、权限守卫、离开确认与焦点归还；本轮补的响应体校验 2 项。
+- **变异核对**：分别去掉 `PUT` 响应体校验与核实 `GET` 响应体校验，对应用例各失败 1 项（去掉 `PUT` 校验时另一条用例因前一条中途失败、没消费掉自己留下的一次性标记而连带失败，属用例间的状态泄漏；修正后的代码里每条用例都消费了自己的标记）。写用例时发现：核实 `GET` 返回 `{ id }` 这种缺姓名的值，旧代码会在 `canonicalMemberInput` 里抛 `TypeError` 落到同一个“核实失败”分支，单测抓不到缺口；换成缺状态与时间字段、姓名是提交值的对象，旧代码会把它当作已保存并跳回详情页，用例才能区分。
+- **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过，修改页是独立的懒加载块。
+- **前端浏览器（模拟响应）**：`PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`，52 项通过（基线 43；新增 `member-edit.spec.ts` 8 项与 `design-system.spec.ts` 修改页布局 1 项）：从列表进详情再进修改页（详情与修改页共用一次 `GET`）、保存成功回详情页提示一次“资料已保存”且刷新后消失、422 字段错误行内显示与修正后重提、503 `verify` 与网络中断后自动核实的三种结论、“载入最新值”回填、离开确认（页面链接与浏览器后退）；修改页 1440 / 390 宽无横向滚动、一个 `h1` 与一个主按钮、控件 ≥ 44px、上下文行在必填说明上方、字段“标签 → 帮助 → 输入”上下排布、表单纸 ≤ 640，字段说明 / 错误行 / err 与 warn 提示条 / 上下文行与号牌在浅色与深色下对比度 ≥ 4.5:1。
+- **发现与修正**：
+  1. 浏览器测试第一版三处失败都是用例写法：提示条 `toHaveText` 要的是整块文字（含“载入最新值”按钮），改对着 `.notice__body` 断言；布局核对把提示条写在上下文行下方，实际它在表单最上方，改断言方向；离开确认用例在历史记录只有一条时调 `page.goBack()` 不会导航，拆成“页面链接”与“浏览器后退（从详情进入）”两条。
+  2. 修改页对 `PUT` 与核实 `GET` 的 2xx 响应体没有校验（PR #30 给建档页补同类修正时顺带核对发现）：空响应体会被写进详情缓存并当作已保存跳回详情页，核实返回形状不对的值会被拿去比较、写缓存或回填。补 `isMemberView` 校验与 2 项单测。
+- **未运行**：真实 API 联调 0 项；Chromium 通道未验证。
+
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-create`，基于 `feat/frontend-member-detail` 的 `8a71adc` 开发，负责人复审后 rebase 到 `39ad15d`，合并前再 rebase 到 `d6e4c1b`（详情页分支挪到 dev 之后），PR #26 合并后再 rebase 到 dev 的 `53e9781`，计数为最后一次 rebase 后的实测）。前端 Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；跑浏览器测试前用 `netstat -ano | grep :5173` 确认端口空闲，不复用别的工作树起的服务。

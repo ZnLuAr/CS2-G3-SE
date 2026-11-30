@@ -17,6 +17,16 @@
 
 ## 日志
 
+### [2026-11-30] 会员资料修改页（FE-MEM-03）
+
+- **变更内容**：新增 `frontend/src/features/members/pages/MemberEditPage.vue` 挂到 `/front/members/:memberId/edit`（前台与管理员，不进侧栏，从详情页的“修改资料”进入）；`api.ts` 加 `updateMember`（`PUT /api/members/{id}`，请求体只有姓名与联系方式）；`validation.ts` 加 `canonicalMemberInput` / `sameMemberInput` 作为原值、提交值与核实取回值的比较口径；`savedNotice.ts` 存保存成功后交给详情页的一次性“资料已保存”标记（模块内存，读到一次即清）；`styles.css` 加 `.form__context`（号牌 + 姓名行）。
+- **页面行为**：编号经 `isEntityId` 校验，不合法不发请求；原值与详情页共用查询键；未修改时“保存修改”禁用；提交前过与建档页相同的前端校验；成功后写回详情缓存、让列表缓存失效并回详情页提示一次；422 按 `fields` 行内显示、403 / 404 表单顶部提示，都保留输入；结果未知（网络、5xx、`action=verify`）时不重发 `PUT`，自动按编号取最新值做三方比较——等于提交值视为已保存，等于原值提示“保存没有成功”，都不是提示被他人修改并提供“载入最新值”；核实失败留在表单给“重新确认”；有未保存修改或保存 / 核实进行中时离开先弹确认；页面卸载后迟到的响应只同步缓存。
+- **本轮补的响应体校验**：`PUT` 与核实 `GET` 的 2xx 响应体先过 `isMemberView`（PR #30 给建档页加的同一函数）——`PUT` 不通过按结果未知走核实，不写缓存、不跳转；核实不通过按核实失败处理，不把来路不明的值写进缓存或拿去回填。补单测 2 项，分别去掉两处校验时对应用例失败。
+- **测试**：Vitest 新增 `member-edit-page` 47 项（另 3 条 `it.todo`），`member-validation` +2、`members-api` +1、`member-detail-page` +2；Playwright 新增 `member-edit.spec.ts` 8 项与 `design-system.spec.ts` 修改页布局 1 项。
+- **rebase**：分支基于 `feat/frontend-member-create` 开发，PR #30 合并后 `git rebase --onto` 到 dev 的 `01369c5`，三个提交 patch 不变（`range-diff` 全部 `=`），rebase 后 Vitest 215 + 3 todo、Edge Playwright 43 通过。
+- **文档**：前端架构分册第 1、7、8 节补修改页段落与计数；`frontend/README.md`、`frontend/tests/README.md`、`frontend/src/features/README.md` 与功能清单 FE-MEM-03 同步；`tests/README.md` 的详情页覆盖句补上 PR #26 审计修正的两条单测。
+- **遗留问题**：真实联调待执行；未修改时按钮禁用、核实失败的提示、保存中离开也确认等为默认实现，待用户确认（PR #31 待决定项），对应 3 条 `it.todo` 占位；页内“返回会员列表”与详情页一样不还原来时的筛选条件。
+
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。
