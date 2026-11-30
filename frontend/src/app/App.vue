@@ -5,11 +5,12 @@
     v-else-if="auth.actor"
     class="app"
     :class="{ 'is-open': menuOpen }"
-    @keydown.escape="closeMenu(true)"
+    @keydown="onKeydown"
   >
     <div class="scrim" aria-hidden="true" @click="closeMenu(true)"></div>
     <AppSidebar />
-    <div class="app__main">
+    <!-- 抽屉打开期间主区 inert：鼠标点不到，Tab 也到不了被遮住的菜单按钮、退出按钮和页面控件。Vue 不把 inert 当布尔属性，关闭时传 undefined 才会移除。 -->
+    <div class="app__main" :inert="menuOpen || undefined">
       <TopBar
         :title="route.meta.title"
         :role="auth.actor.role"
@@ -20,7 +21,11 @@
       <main id="main-content" class="content" tabindex="-1" :aria-labelledby="route.meta.title ? 'page-title' : undefined"><RouterView /></main>
     </div>
   </div>
-  <main v-else id="main-content" class="public-content" tabindex="-1"><RouterView /></main>
+  <!-- 没有外壳的页面（身份失效后的服务不可用页、未登录时的 404）：标题只给读屏软件，视觉上由状态卡承担。 -->
+  <main v-else id="main-content" class="public-content" tabindex="-1">
+    <h1 v-if="route.meta.title" class="sr-only">{{ route.meta.title }}</h1>
+    <RouterView />
+  </main>
 </template>
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
@@ -39,7 +44,7 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
 
 async function toggleMenu(): Promise<void> {
   if (menuOpen.value) {
-    closeMenu(true)
+    await closeMenu(true)
     return
   }
   menuOpen.value = true
@@ -49,9 +54,33 @@ async function toggleMenu(): Promise<void> {
 }
 
 /** returnFocus：用键盘关闭时把焦点还给菜单按钮。 */
-function closeMenu(returnFocus: boolean): void {
+async function closeMenu(returnFocus: boolean): Promise<void> {
   if (!menuOpen.value) return
   menuOpen.value = false
-  if (returnFocus) document.getElementById('menu-button')?.focus()
+  if (!returnFocus) return
+  // 等主区的 inert 随 menuOpen 一起移除后再聚焦，否则焦点落不上去。
+  await nextTick()
+  document.getElementById('menu-button')?.focus()
+}
+
+/** Esc 关闭抽屉；抽屉打开期间 Tab 在抽屉内从末尾绕回开头、从开头绕回末尾，中间的步进交给浏览器。 */
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    void closeMenu(true)
+    return
+  }
+  if (event.key !== 'Tab' || !menuOpen.value) return
+  const items = Array.from(document.querySelectorAll<HTMLElement>('#app-sidebar a[href]'))
+  const first = items[0]
+  const last = items[items.length - 1]
+  if (!first || !last) return
+  const active = document.activeElement
+  if (event.shiftKey && active === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus()
+  }
 }
 </script>

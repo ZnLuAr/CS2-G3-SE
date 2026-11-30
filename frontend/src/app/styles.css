@@ -114,7 +114,8 @@ svg { display: block; }
 .who .acct { color: var(--text-2); white-space: nowrap; }
 
 .content { display: grid; gap: var(--s-3); align-content: start; padding: var(--s-3) var(--s-4) var(--s-6); min-width: 0; }
-.content:focus-visible { outline: none; }
+/* 「跳转到内容」的落点：环画在内侧，贴着视口边缘也不会被裁掉 */
+.content:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .page { display: grid; gap: var(--s-3); align-content: start; min-width: 0; }
 
 /* ---------- 按钮：一页一个主按钮 ---------- */

@@ -204,6 +204,10 @@ test('焦点环：跳到内容链接与表格行画墨黑 2px 实线，炭黑侧
   await page.keyboard.press('Tab')
   await expect(page.locator('.skip')).toBeFocused()
   expect(await outline(page, '.skip')).toEqual(['solid', '2px', 'rgb(0, 0, 0)'])
+  // 回车后焦点落到内容区的落点，它同样有 2px 环（画在内侧，贴着视口边缘不被裁掉）。
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#main-content')).toBeFocused()
+  expect(await outline(page, '#main-content')).toEqual(['solid', '2px', 'rgb(0, 0, 0)'])
 
   await page.locator('#app-sidebar nav a[aria-current="page"]').focus()
   expect(await outline(page, '#app-sidebar nav a[aria-current="page"]')).toEqual(['solid', '2px', LIME])

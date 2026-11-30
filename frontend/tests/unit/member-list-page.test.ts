@@ -25,6 +25,7 @@ function failure(status: number | null, message: string, errorType = 'NetworkErr
 interface Harness {
   wrapper: VueWrapper
   router: ReturnType<typeof createRouter>
+  queryClient: QueryClient
   listMembers: ReturnType<typeof vi.fn>
 }
 
@@ -52,7 +53,7 @@ async function mountList(url = '/front/members', listMembers = vi.fn().mockResol
     },
   })
   await flushPromises()
-  return { wrapper, router, listMembers }
+  return { wrapper, router, queryClient, listMembers }
 }
 
 async function go(wrapper: VueWrapper, url: string): Promise<void> {
@@ -146,12 +147,89 @@ describe('会员列表页（模拟响应）', () => {
     const alert = wrapper.get('[role="alert"]')
     expect(alert.text()).toContain('会员列表加载失败')
     expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
+    // 翻页后的失败没有当前页的结果，用替换式的错误态：不保留上一页的表格，记分牌也撤掉。
+    expect(wrapper.find('tbody').exists()).toBe(false)
+    expect(wrapper.find('.board').exists()).toBe(false)
     expect(listMembers).toHaveBeenCalledTimes(2)
 
     await wrapper.get('[role="alert"] button').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('当前角色不能查询会员列表')
     expect(listMembers).toHaveBeenCalledTimes(3)
+  })
+
+  it('首次加载成功后后台刷新失败：保留表格与分页，上方显示刷新失败与重试，重试成功后撤掉', async () => {
+    const listMembers = vi.fn()
+      .mockResolvedValueOnce(reply([ALICE, EVE, BOB]))
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValueOnce(reply([ALICE, EVE, BOB]))
+    const { wrapper, queryClient } = await mountList('/front/members', listMembers)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(3)
+
+    await queryClient.refetchQueries({ queryKey: ['members'] })
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('会员列表刷新失败')
+    expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
+    // 记分牌、表格与分页都保留。
+    expect(wrapper.get('.board__big').text()).toBe('3')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(3)
+    expect(wrapper.text()).toContain('共 3 位会员')
+
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(3)
+    expect(listMembers).toHaveBeenCalledTimes(3)
+  })
+
+  it('筛选无结果后清除筛选：占位的空结果不当成空库，显示「正在更新」而不是「还没有会员档案」', async () => {
+    let resolve!: (value: ReturnType<typeof reply>) => void
+    const pending = new Promise<ReturnType<typeof reply>>(done => { resolve = done })
+    const listMembers = vi.fn()
+      .mockResolvedValueOnce(reply([], 0))
+      .mockReturnValueOnce(pending)
+    const { wrapper } = await mountList('/front/members?keyword=zzz', listMembers)
+    expect(wrapper.text()).toContain('没有找到匹配的会员')
+
+    await wrapper.get('.state button').trigger('click')
+    await flushPromises()
+    expect(listMembers).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.state').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('还没有会员档案')
+    expect(wrapper.get('.updating').text()).toBe('正在更新…')
+    // 占位期间没有空状态卡，筛选条上的「建档」仍是本页唯一的主按钮。
+    expect(wrapper.findAll('.btn-primary')).toHaveLength(1)
+    expect(wrapper.get('.filters .btn-primary').text()).toBe('建档')
+
+    resolve(reply([ALICE, EVE, BOB]))
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(3)
+    expect(wrapper.find('.updating').exists()).toBe(false)
+  })
+
+  it('页码越界守卫只对当前查询的完整结果生效：占位的空结果不会把页码改写', async () => {
+    let resolve!: (value: ReturnType<typeof reply>) => void
+    const pending = new Promise<ReturnType<typeof reply>>(done => { resolve = done })
+    const listMembers = vi.fn()
+      .mockResolvedValueOnce(reply([], 0))
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(reply([ALICE]))
+    const { wrapper, router } = await mountList('/front/members?keyword=zzz', listMembers)
+    expect(wrapper.text()).toContain('没有找到匹配的会员')
+
+    // 退到没有缓存的第 3 页：请求挂起期间拿到的占位还是上面那个空结果，不能据此判定越界。
+    await go(wrapper, '/front/members?page=3')
+    expect(router.currentRoute.value.query).toEqual({ page: '3' })
+    expect(wrapper.text()).not.toContain('这一页没有会员记录')
+    expect(wrapper.text()).not.toContain('还没有会员档案')
+
+    resolve(reply([], 0, 3, 20))
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(listMembers).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
+    // 回到第 1 页后按第 1 页的结果渲染。
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
   })
 
   it('分页与每页条数写回地址栏；点击行或姓名进入会员详情', async () => {
