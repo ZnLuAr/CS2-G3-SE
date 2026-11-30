@@ -9,71 +9,84 @@
       </template>
     </ErrorState>
     <LoadingState v-else-if="isPending" message="正在加载会员资料…" />
+    <!-- 还没有任何资料（首次加载）就失败：用替换式的错误态 -->
     <ErrorState
-      v-else-if="isError"
+      v-else-if="isError && !record"
       title="会员资料加载失败"
       :message="loadFailureMessage(error)"
       retryable
       retry-label="重试"
       @retry="refetch()"
     />
-    <form v-else-if="record" class="sheet form" novalidate aria-label="修改资料" @submit.prevent="submit">
-      <NoticeBar v-if="notice" :variant="notice.variant">
-        <p>{{ notice.text }}</p>
-        <template v-if="notice.action" #actions>
-          <RouterLink v-if="notice.action === 'back-to-list'" class="btn btn-secondary" :to="exit.to">返回会员列表</RouterLink>
-          <button v-else-if="notice.action === 'load-latest'" type="button" class="btn btn-secondary" @click="loadLatest">载入最新值</button>
-          <button v-else type="button" class="btn btn-secondary" :disabled="busy" @click="verify()">重新确认</button>
-        </template>
-      </NoticeBar>
+    <template v-else-if="record">
+      <!-- 已有资料后后台刷新（数据过期后窗口重新可见、或回到本页）失败：保留下方表单与草稿，只在上方补原因与重试入口 -->
+      <ErrorState
+        v-if="isError"
+        class="form-state"
+        title="会员资料刷新失败"
+        :message="loadFailureMessage(error)"
+        retryable
+        retry-label="重试"
+        @retry="refetch()"
+      />
+      <form class="sheet form" novalidate aria-label="修改资料" @submit.prevent="submit">
+        <NoticeBar v-if="notice" :variant="notice.variant">
+          <p>{{ notice.text }}</p>
+          <template v-if="notice.action" #actions>
+            <RouterLink v-if="notice.action === 'back-to-list'" class="btn btn-secondary" :to="exit.to">返回会员列表</RouterLink>
+            <button v-else-if="notice.action === 'load-latest'" type="button" class="btn btn-secondary" @click="loadLatest">载入最新值</button>
+            <button v-else type="button" class="btn btn-secondary" :disabled="busy" @click="verify()">重新确认</button>
+          </template>
+        </NoticeBar>
 
-      <div class="form__context">
-        <MemberPlate :id="record.id" />
-        <span>{{ record.name }}</span>
-      </div>
-      <p class="form__legend">带 * 的为必填项</p>
-      <FormField id="member-name" label="姓名" required :error="errors.name">
-        <template #default="{ id, invalid, required, describedby }">
-          <input
-            :id="id"
-            v-model="name"
-            class="input"
-            type="text"
-            name="name"
-            autocomplete="off"
-            :disabled="busy"
-            :aria-invalid="invalid"
-            :aria-required="required"
-            :aria-describedby="describedby"
-          />
-        </template>
-      </FormField>
-      <FormField id="member-phone" label="联系方式" :hint="PHONE_HINT" :error="errors.phone">
-        <template #default="{ id, invalid, describedby }">
-          <input
-            :id="id"
-            v-model="phone"
-            class="input"
-            type="text"
-            name="phone"
-            autocomplete="off"
-            :disabled="busy"
-            :aria-invalid="invalid"
-            :aria-describedby="describedby"
-          />
-        </template>
-      </FormField>
+        <div class="form__context">
+          <MemberPlate :id="record.id" />
+          <span>{{ record.name }}</span>
+        </div>
+        <p class="form__legend">带 * 的为必填项</p>
+        <FormField id="member-name" label="姓名" required :error="errors.name">
+          <template #default="{ id, invalid, required, describedby }">
+            <input
+              :id="id"
+              v-model="name"
+              class="input"
+              type="text"
+              name="name"
+              autocomplete="off"
+              :disabled="locked"
+              :aria-invalid="invalid"
+              :aria-required="required"
+              :aria-describedby="describedby"
+            />
+          </template>
+        </FormField>
+        <FormField id="member-phone" label="联系方式" :hint="PHONE_HINT" :error="errors.phone">
+          <template #default="{ id, invalid, describedby }">
+            <input
+              :id="id"
+              v-model="phone"
+              class="input"
+              type="text"
+              name="phone"
+              autocomplete="off"
+              :disabled="locked"
+              :aria-invalid="invalid"
+              :aria-describedby="describedby"
+            />
+          </template>
+        </FormField>
 
-      <div class="form__actions">
-        <button type="submit" class="btn btn-primary" :disabled="!canSave">{{ saveLabel }}</button>
-      </div>
-    </form>
+        <div class="form__actions">
+          <button type="submit" class="btn btn-primary" :disabled="!canSave">{{ saveLabel }}</button>
+        </div>
+      </form>
+    </template>
 
     <ConfirmDialog
       v-if="confirming"
       v-model:open="confirming"
       title="放弃已修改的内容？"
-      message="返回后这次修改不会保存。"
+      :message="confirmMessage"
       confirm-label="放弃"
       cancel-label="继续修改"
       danger
@@ -96,7 +109,7 @@ import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { isMemberView, useMemberApi, type MemberInput, type MemberView } from '../api'
 import MemberPlate from '../components/MemberPlate.vue'
 import { memberDetailPath } from '../listQuery'
-import { markMemberSaved } from '../savedNotice'
+import { clearMemberSaved, markMemberSaved } from '../savedNotice'
 import { canonicalMemberInput, normalizeMemberInput, sameMemberInput, type MemberFormErrors } from '../validation'
 
 const PHONE_HINT = '可留空，最多 32 个字符。'
@@ -105,11 +118,17 @@ const INVALID_ID_MESSAGE = '会员编号应是不以 0 开头的正整数，请�
 const NOT_FOUND_MESSAGE = '这名会员的档案不存在，或当前账号无法查看。'
 const UNSAVED_MESSAGE = '保存没有成功，修改过的内容还在，改好后请再保存。'
 const CONFLICT_MESSAGE = '保存结果未能确认，这份档案刚被其他人修改。'
-// Q2 默认值：核实请求本身失败时的说明与动作（黄条 + 「重新确认」）。
-const VERIFY_FAILED_MESSAGE = '暂时无法确认保存结果，请稍后再试。'
+/** 核实没得出结论时的说明与动作（黄条 + 「重新确认」）：这次 PUT 可能已经生效，确认之前不能再保存。 */
+const UNRESOLVED_MESSAGE = '暂时无法确认保存结果，请稍后点“重新确认”；确认前不能再次保存。'
+/** 离开确认对话框的正文：还没发出 PUT 的草稿，离开就是丢掉；已经发出的修改，离开后页面不再跟进结果。 */
+const DRAFT_LEAVE_MESSAGE = '返回后这次修改不会保存。'
+const SENT_LEAVE_MESSAGE = '这次修改已经发出，返回后页面不再跟进保存结果。'
 
-/** 页面阶段：idle 可编辑（含被拒绝、核实后留在表单）；saving 正在发 PUT；verifying 正在按会员编号核实。 */
-type Phase = 'idle' | 'saving' | 'verifying'
+/**
+ * 页面阶段：idle 可编辑（含被拒绝、核实后留在表单）；saving 正在发 PUT；verifying 正在按会员编号核实；
+ * unresolved 核实没得出结论——这次 PUT 可能已经生效，只能「重新确认」或离开，不能再保存。
+ */
+type Phase = 'idle' | 'saving' | 'verifying' | 'unresolved'
 /**
  * 表单顶部的提示条。action 是它附带的次按钮：back-to-list 回各自的会员列表（档案已不存在），
  * load-latest 用核实取回的最新值回填（此时 view 带着那份档案），reverify 重新核实。
@@ -119,6 +138,20 @@ interface FormNotice {
   text: string
   action: 'back-to-list' | 'load-latest' | 'reverify' | null
   view?: MemberView
+}
+/**
+ * 一次提交的上下文，发出 PUT 时捕获：之后的核实与缓存写入只用它，不再读路由参数和表单——
+ * PUT 在途时用户可能已确认离开（路由参数随之消失）或换到另一名会员的修改页，表单也可能被后台刷新回填。
+ */
+interface Attempt {
+  id: EntityId
+  /** 详情查询键（带账号），保存成功与核实取回最新值时写回它。 */
+  key: readonly unknown[]
+  /** 保存确认后回去的详情路径。 */
+  detailPath: string
+  /** 提交值与提交时的原值（都按提交口径规范化）：核实时与服务器最新值做三方比较。 */
+  sent: MemberInput
+  before: MemberInput
 }
 
 const api = useMemberApi()
@@ -159,23 +192,30 @@ const phone = ref('')
 const errors = reactive<MemberFormErrors>({})
 const phase = ref<Phase>('idle')
 const notice = ref<FormNotice | null>(null)
-/** 最近一次提交的规范化输入；结果未知后核实要与它比较。 */
-const submitted = ref<MemberInput | null>(null)
+/** 最近一次发出的提交；结果未知后的核实（自动触发或「重新确认」）都用它比较。 */
+let attempt: Attempt | null = null
 // 保存成功后回详情不再弹离开确认；页面卸载后迟到的响应只同步缓存，不再碰界面。
 let leaving = false
 let disposed = false
 
-const busy = computed(() => phase.value !== 'idle')
+/** 请求在途（保存中、核实中）：输入只读，按钮显示进行中。 */
+const busy = computed(() => phase.value === 'saving' || phase.value === 'verifying')
+/** 核实没得出结论：这次 PUT 可能已经生效，保存按钮禁用、输入只读，只留「重新确认」与离开。 */
+const unresolved = computed(() => phase.value === 'unresolved')
+/** 输入只读：请求在途，或核实未得出结论。 */
+const locked = computed(() => busy.value || unresolved.value)
 /** 原值按提交时的同一口径规范化（去首尾空白、空 → null），才能与输入公平比较。 */
 const original = computed<MemberInput | null>(() => (record.value ? canonicalMemberInput(record.value) : null))
 /** 当前输入的规范化值；不做长度校验，脏标记只看内容有没有变。 */
 const current = computed(() => canonicalMemberInput({ name: name.value, phone: phone.value }))
 const dirty = computed(() => original.value !== null && !sameMemberInput(current.value, original.value))
 // Q1 默认值：未修改时「保存修改」禁用、不发 PUT（避免提交值等于原值时核实结论二义）。
-const canSave = computed(() => !busy.value && dirty.value)
+const canSave = computed(() => !busy.value && !unresolved.value && dirty.value)
 const saveLabel = computed(() => (phase.value === 'saving' ? '正在保存…' : phase.value === 'verifying' ? '正在确认…' : '保存修改'))
 /** 保存或核实时发现档案已不存在：表单里的修改已无处保存，返回会员列表不再确认。 */
 const memberGone = computed(() => notice.value?.action === 'back-to-list')
+/** 离开确认的正文按修改是否已经发出区分：保存中、核实中、核实未得出结论都算已发出。 */
+const confirmMessage = computed(() => (phase.value === 'idle' ? DRAFT_LEAVE_MESSAGE : SENT_LEAVE_MESSAGE))
 
 // 用户改动了某个字段，这个字段上的错误说明就不再对应输入内容，先清掉；表单顶部的说明留到下次提交时更新。
 watch(name, () => { delete errors.name })
@@ -196,17 +236,25 @@ function clearErrors(): void {
   delete errors.phone
 }
 
-/** 把服务器返回的最新值写进详情缓存，并让会员列表缓存失效：保存成功与核实取回最新值后都走这里。 */
-function syncCache(view: MemberView): void {
-  queryClient.setQueryData(detailQueryKey.value, view)
+/**
+ * 把服务器返回的档案写进详情缓存，并让会员列表缓存失效：保存成功与核实取回最新值后都走这里。
+ * 写之前先取消在途的详情查询：PUT 之前发出的 GET 可能在写缓存之后才返回旧值，把刚保存的档案盖掉。
+ */
+async function syncCache(view: MemberView, key: readonly unknown[]): Promise<void> {
+  await queryClient.cancelQueries({ queryKey: key })
+  queryClient.setQueryData(key, view)
   void queryClient.invalidateQueries({ queryKey: ['members', owner] })
 }
 
-/** 保存已确认：给详情页留下「资料已保存」标记后回详情；先置 leaving，离开守卫不再弹确认。 */
-function leaveAsSaved(): void {
-  markMemberSaved(memberId.value as EntityId)
+/**
+ * 保存已确认：留下「资料已保存」标记后回详情；先置 leaving，离开守卫不再弹确认。
+ * 跳转没有落在详情页（例如登录已失效、守卫改去登录页）时清掉标记，不给之后的会话留下上一次的提示。
+ */
+async function leaveAsSaved(current: Attempt): Promise<void> {
   leaving = true
-  void router.push(detailPath.value)
+  markMemberSaved(current.id)
+  await router.push(current.detailPath)
+  if (router.currentRoute.value.path !== current.detailPath) clearMemberSaved(current.id)
 }
 
 /** 后端要求回登录页（401）或退出到服务不可用页（action=exit）的错误：全局处理器已接手，页面不再提示或核实。 */
@@ -215,8 +263,8 @@ function handledGlobally(error: unknown): boolean {
 }
 
 async function submit(): Promise<void> {
-  // Q1 默认值：未修改时不发 PUT（按钮已禁用，这里是回车等隐式提交的兜底）。
-  if (busy.value || !dirty.value) return
+  // 核实未得出结论时不能再保存（按钮已禁用，这里是回车等隐式提交的兜底）；Q1 默认值：未修改时不发 PUT。
+  if (locked.value || !dirty.value) return
   clearErrors()
   const normalized = normalizeMemberInput({ name: name.value, phone: phone.value })
   // 前端校验不通过时只在字段下提示，不发请求。
@@ -225,19 +273,16 @@ async function submit(): Promise<void> {
     return
   }
   notice.value = null
-  submitted.value = normalized.input
+  const id = memberId.value
+  const before = original.value
+  if (!id || !before) return
+  // 编号、查询键、原值与提交值在发出 PUT 时一起记下，之后只用这份记录。
+  const current: Attempt = { id, key: detailQueryKey.value, detailPath: memberDetailPath(id), sent: normalized.input, before }
+  attempt = current
   phase.value = 'saving'
+  let view: unknown
   try {
-    const view = await api.updateMember(memberId.value as EntityId, normalized.input)
-    // 2xx 但响应体不是合同形状的会员对象（空响应体、形状不对）不能当作已保存：按结果未知交给核实，不写缓存、不跳转。
-    if (!isMemberView(view)) {
-      if (disposed) return
-      await verify()
-      return
-    }
-    syncCache(view)
-    if (disposed) return
-    leaveAsSaved()
+    view = await api.updateMember(current.id, current.sent)
   } catch (error) {
     if (disposed) return
     if (handledGlobally(error)) {
@@ -250,7 +295,17 @@ async function submit(): Promise<void> {
       return
     }
     rejected(error)
+    return
   }
+  // 2xx 但响应体不是合同形状的会员对象（空响应体、形状不对）不能当作已保存：按结果未知交给核实，不写缓存、不跳转。
+  if (!isMemberView(view)) {
+    if (disposed) return
+    await verify()
+    return
+  }
+  await syncCache(view, current.key)
+  if (disposed) return
+  await leaveAsSaved(current)
 }
 
 /** 明确被拒绝（422 / 403 / 404 等）：回到可编辑状态，输入不动。422 的 fields 都对得上输入框时只显示行内错误，其余在表单顶部说明。 */
@@ -271,37 +326,17 @@ function rejected(error: ApiError): void {
 }
 
 /**
- * 结果未知后的核实（自动触发，或用户点「重新确认」）：按会员编号取最新值，与提交值、原值比较。
+ * 结果未知后的核实（自动触发，或用户点「重新确认」）：按提交时记下的编号取最新值，与记下的提交值、原值比较。
  * 等于提交值视为已保存；等于原值视为没有保存；两者都不等说明被其他人改了。核实请求本身失败、
- * 或返回的响应体不是合同形状的会员对象时留在表单等用户再试。
+ * 或返回的响应体不是合同形状的会员对象时进入「未得出结论」：这次 PUT 可能已经生效，确认前不能再保存。
  */
 async function verify(): Promise<void> {
-  const sent = submitted.value
-  const before = original.value
-  if (!sent || !before || phase.value === 'verifying') return
+  const current = attempt
+  if (!current || phase.value === 'verifying') return
   phase.value = 'verifying'
+  let view: unknown
   try {
-    const view = await api.getMember(memberId.value as EntityId)
-    // 没法比较的响应体不进缓存，也不拿去回填表单。
-    if (!isMemberView(view)) {
-      if (disposed) return
-      verifyFailed()
-      return
-    }
-    const latest = canonicalMemberInput(view)
-    if (sameMemberInput(latest, sent)) {
-      syncCache(view)
-      if (disposed) return
-      leaveAsSaved()
-      return
-    }
-    // 服务器上现在就是这份值，先写进详情缓存；页面已经卸载（用户在核实期间确认离开）时到此为止。
-    queryClient.setQueryData(detailQueryKey.value, view)
-    if (disposed) return
-    phase.value = 'idle'
-    notice.value = sameMemberInput(latest, before)
-      ? { variant: 'err', text: UNSAVED_MESSAGE, action: null }
-      : { variant: 'warn', text: CONFLICT_MESSAGE, action: 'load-latest', view }
+    view = await api.getMember(current.id)
   } catch (error) {
     if (disposed) return
     if (handledGlobally(error)) {
@@ -313,15 +348,36 @@ async function verify(): Promise<void> {
       rejected(error)
       return
     }
-    // Q2 默认值：网络错误、5xx、适配之外的异常都说明暂时无法确认，不发第二次 PUT。
+    // 网络错误、5xx、适配之外的异常都说明暂时无法确认，不发第二次 PUT。
     verifyFailed()
+    return
   }
+  // 没法比较的响应体不进缓存，也不拿去回填表单。
+  if (!isMemberView(view)) {
+    if (disposed) return
+    verifyFailed()
+    return
+  }
+  const latest = canonicalMemberInput(view)
+  if (sameMemberInput(latest, current.sent)) {
+    await syncCache(view, current.key)
+    if (disposed) return
+    await leaveAsSaved(current)
+    return
+  }
+  // 服务器上现在就是这份值，先写进详情缓存；页面已经卸载（用户在核实期间确认离开）时到此为止。
+  queryClient.setQueryData(current.key, view)
+  if (disposed) return
+  phase.value = 'idle'
+  notice.value = sameMemberInput(latest, current.before)
+    ? { variant: 'err', text: UNSAVED_MESSAGE, action: null }
+    : { variant: 'warn', text: CONFLICT_MESSAGE, action: 'load-latest', view }
 }
 
-/** 核实没能得出结论（请求失败或响应体不是会员对象）：回到可编辑状态，黄条提示并提供「重新确认」；不发第二次 PUT。 */
+/** 核实没能得出结论（请求失败或响应体不是会员对象）：进入「未得出结论」态，黄条提示并提供「重新确认」；这次 PUT 可能已经生效，确认前不能再发。 */
 function verifyFailed(): void {
-  phase.value = 'idle'
-  notice.value = { variant: 'warn', text: VERIFY_FAILED_MESSAGE, action: 'reverify' }
+  phase.value = 'unresolved'
+  notice.value = { variant: 'warn', text: UNRESOLVED_MESSAGE, action: 'reverify' }
 }
 
 /** 「载入最新值」：用核实取回的档案回填表单，原值随它更新，提示条清掉；不发请求。 */
@@ -337,10 +393,13 @@ function loadLatest(): void {
 const confirming = ref(false)
 let leaveResolver: ((leave: boolean) => void) | null = null
 
-onBeforeRouteLeave(() => {
+onBeforeRouteLeave((to) => {
   if (leaving || memberGone.value) return true
-  // Q4 默认值：保存中与核实中也弹确认（修改资料没有待核实记录，放行会丢掉核实机会）；改为直接放行时在这里加 `if (busy.value) return true`。
-  if (!dirty.value && !busy.value) return true
+  // 全局的登录失效跳转与服务不可用页直接放行：页面已经把这类错误交给全局处理，草稿守卫不能把跳转拦下来。
+  if (to.name === 'login' || to.name === 'unavailable') return true
+  // Q4 默认值：保存中与核实中也弹确认（修改资料没有待核实记录，放行会丢掉核实机会）；核实未得出结论时同样确认。
+  // 改为直接放行时在这里加 `if (busy.value || unresolved.value) return true`。
+  if (!dirty.value && phase.value === 'idle') return true
   // 上一次还没回答的离开请求按「继续修改」处理，只保留最新的一次。
   resolveLeave(false)
   confirming.value = true

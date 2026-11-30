@@ -6,7 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import MemberDetailPage from '../../src/features/members/pages/MemberDetailPage.vue'
 import { appContextKey } from '../../src/app/context'
 import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
-import { markMemberSaved, takeMemberSaved } from '../../src/features/members/savedNotice'
+import { clearMemberSaved, markMemberSaved, takeMemberSaved } from '../../src/features/members/savedNotice'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 import { formatDateTime } from '../../src/shared/format'
@@ -237,6 +237,15 @@ describe('会员详情页（模拟响应）', () => {
   })
 
   // 「资料已保存」标记只存在模块内存里，测试之间也不会自动清空：留下标记的用例要在结尾把它读掉。
+  it('clearMemberSaved 只清同名会员的标记：标记属于 1043 时清 14 不动它，清 1043 才清掉', () => {
+    markMemberSaved('1043')
+    clearMemberSaved('14')
+    expect(takeMemberSaved('1043')).toBe(true)
+    markMemberSaved('1043')
+    clearMemberSaved('1043')
+    expect(takeMemberSaved('1043')).toBe(false)
+  })
+
   it('不是从修改资料页回来时不显示「资料已保存」', async () => {
     expect(takeMemberSaved('1043')).toBe(false)
     const { wrapper } = await mountDetail('/front/members/1043', RECEPTIONIST)
