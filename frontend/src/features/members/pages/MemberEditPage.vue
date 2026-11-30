@@ -144,7 +144,8 @@ interface FormNotice {
 /**
  * 一次提交的上下文，发出 PUT 时捕获：之后的核实与缓存写入只用它，不再读路由参数和表单——
  * PUT 在途时用户可能已确认离开（路由参数随之消失）或换到另一名会员的修改页，表单也可能被后台刷新回填。
- * 页面仍「拥有」这次提交（没卸载、attempt 还是它）时才写详情缓存、回详情与更新界面；否则只让原会员的详情缓存失效。
+ * 页面仍「拥有」这次提交（没卸载、attempt 还是它、登录账号没变）时才写详情缓存、回详情与更新界面；
+ * 否则不写缓存，结果未知时让原会员的详情与列表缓存失效。
  */
 interface Attempt {
   id: EntityId
@@ -155,6 +156,11 @@ interface Attempt {
   /** 提交值与提交时的原值（都按提交口径规范化）：核实时与服务器最新值做三方比较。 */
   sent: MemberInput
   before: MemberInput
+  /**
+   * 最近一次请求（PUT 或核实 GET）发出前，详情缓存最近一次写入的时间：请求返回后它变大了，
+   * 说明期间别的查询（例如窗口重新聚焦触发的后台刷新）写过缓存，手里的这份值不再覆盖它。
+   */
+  snapshotAt: number
 }
 
 const api = useMemberApi()
@@ -162,7 +168,8 @@ const queryClient = useQueryClient()
 const route = useRoute()
 const router = useRouter()
 const { auth } = useAppContext()
-// 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页，所以账号与角色只在 setup 读一次。
+// 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页，所以角色只在 setup 读一次。
+// 账号记下 owner 放进查询键；判断页面是否仍拥有一次提交时再实时读一次（见 owns）。
 const owner = auth.actor?.accountId ?? 'anonymous'
 const role = auth.actor?.role
 
@@ -197,13 +204,17 @@ const phase = ref<Phase>('idle')
 const notice = ref<FormNotice | null>(null)
 /** 最近一次发出的提交；结果未知后的核实（自动触发或「重新确认」）都用它比较。 */
 let attempt: Attempt | null = null
-// 保存成功后回详情不再弹离开确认；页面卸载或换到另一名会员后迟到的响应不写缓存、不碰界面。
+// 保存成功后回详情不再弹离开确认；页面卸载、换到另一名会员或登录账号已变后迟到的响应不写缓存、不碰界面。
 let leaving = false
 let disposed = false
 
-/** 页面仍拥有这次提交：没卸载，且没有换到另一名会员（换会员会清掉 attempt）。 */
+/**
+ * 页面仍拥有这次提交：没卸载，没有换到另一名会员（换会员会清掉 attempt），登录账号也还是页面建立时的那一个。
+ * 登录失效时接口适配先清掉会话（查询缓存一并清空），页面要等跳转登录页的导航提交才卸载；
+ * 这中间迟到的成功不能再算数，否则会把上一会话的会员资料写回刚清空的缓存。
+ */
 function owns(current: Attempt): boolean {
-  return !disposed && attempt === current
+  return !disposed && attempt === current && (auth.actor?.accountId ?? 'anonymous') === owner
 }
 
 /** 请求在途（保存中、核实中）：输入只读，按钮显示进行中。 */
@@ -262,35 +273,53 @@ function clearErrors(): void {
   delete errors.phone
 }
 
+/** 详情缓存最近一次写入的时间（查询还不存在时按 0）：请求发出前记一次，返回后比较。 */
+function cacheWrittenAt(key: readonly unknown[]): number {
+  return queryClient.getQueryState(key)?.dataUpdatedAt ?? 0
+}
+
+/**
+ * 让原会员的详情与列表缓存失效、不写入任何值：页面已不拥有这次提交、结果未知但 PUT 可能已经提交时用。
+ * 全局 staleTime 是 30 秒，不失效的话下次进入会先显示保存前的值；查询不存在（缓存已清空）时失效什么都不做。
+ */
+function expireCache(current: Attempt): void {
+  void queryClient.invalidateQueries({ queryKey: current.key })
+  void queryClient.invalidateQueries({ queryKey: ['members', owner] })
+}
+
 /**
  * 把服务器返回的档案写进详情缓存，并让会员列表缓存失效：保存成功与核实取回最新值后都走这里。
  * 写之前先取消在途的详情查询：PUT 之前发出的 GET 可能在写缓存之后才返回旧值，把刚保存的档案盖掉。
- * 取消要等一拍，这期间页面可能已卸载（例如登录失效清理了查询缓存，或用户确认离开后又保存了一次）或换到另一名会员：
- * 页面不再拥有这次提交时不写缓存（迟到的值会盖掉更新的保存，或在清理之后重建上一会话的条目），
- * 只让原会员的详情查询失效——全局 staleTime 是 30 秒，不失效的话下次进入会先显示保存前的值。
+ * 取消要等一拍，这期间页面可能已卸载（例如登录失效清理了查询缓存，或用户确认离开后又保存了一次）、
+ * 换到另一名会员，或登录账号已变：页面不再拥有这次提交时不写缓存（迟到的值会盖掉更新的保存，或在清理之后重建上一会话的条目），
+ * 只让原会员的详情失效。请求在途期间详情缓存被别的查询写过（例如窗口重新聚焦触发的后台刷新已经读到保存后的值）时，
+ * 手里的这份可能更旧，同样只失效不覆盖；列表缓存无论如何都失效（列表里显示姓名与联系方式）。
  */
 async function syncCache(view: MemberView, current: Attempt): Promise<void> {
   await queryClient.cancelQueries({ queryKey: current.key })
-  if (owns(current)) queryClient.setQueryData(current.key, view)
+  if (owns(current) && cacheWrittenAt(current.key) <= current.snapshotAt) queryClient.setQueryData(current.key, view)
   else void queryClient.invalidateQueries({ queryKey: current.key })
   void queryClient.invalidateQueries({ queryKey: ['members', owner] })
 }
 
 /**
  * 保存已确认：留下「资料已保存」标记后回详情；先置 leaving，离开守卫不再弹确认。
- * 跳转没落在详情页（守卫改向、中止或抛错）时清掉标记，不给之后的会话留下上一次的提示；页面还挂载着时
- * 恢复成「已保存、可以离开」的状态：表单显示保存后的值（不再脏），顶部用绿条说明没能返回详情。
+ * 换到另一名会员的确认还没回答时先按「继续修改」收掉：它会被这次回详情取代，不收的话对话框会留到回详情之后。
+ * 跳转没落在详情页（守卫改向、中止或抛错）时凭留下标记时拿到的凭证清掉它，不给之后的会话留下上一次的提示，
+ * 也不会清掉之后又一次保存留下的标记；页面还挂载着时恢复成「已保存、可以离开」的状态：
+ * 表单显示保存后的值（不再脏），顶部用绿条说明没能返回详情。
  */
 async function leaveAsSaved(current: Attempt, view: MemberView): Promise<void> {
   leaving = true
-  markMemberSaved(current.id)
+  const mark = markMemberSaved(current.id)
+  resolveLeave(false)
   try {
     await router.push(current.detailPath)
   } catch {
     // 跳转本身失败由路由的全局错误处理负责，这里只收拾页面状态。
   }
   const returned = router.currentRoute.value.path === current.detailPath
-  if (!returned) clearMemberSaved(current.id)
+  if (!returned) clearMemberSaved(mark)
   if (returned || !owns(current)) return
   leaving = false
   phase.value = 'idle'
@@ -317,22 +346,33 @@ async function submit(): Promise<void> {
   const id = memberId.value
   const before = original.value
   if (!id || !before) return
-  // 编号、查询键、原值与提交值在发出 PUT 时一起记下，之后只用这份记录。
-  const current: Attempt = { id, key: detailQueryKey.value, detailPath: memberDetailPath(id), sent: normalized.input, before }
+  // 编号、查询键、原值与提交值在发出 PUT 时一起记下，之后只用这份记录；详情缓存的写入时间也在请求发出前记下。
+  const current: Attempt = {
+    id,
+    key: detailQueryKey.value,
+    detailPath: memberDetailPath(id),
+    sent: normalized.input,
+    before,
+    snapshotAt: cacheWrittenAt(detailQueryKey.value),
+  }
   attempt = current
   phase.value = 'saving'
   let view: unknown
   try {
     view = await api.updateMember(current.id, current.sent)
   } catch (error) {
-    // 页面已卸载或换到另一名会员：迟到的结果不再碰界面。
-    if (!owns(current)) return
+    // 结果未知（网络错误、5xx、action=verify；接口适配之外抛出的异常同样按未知处理）：不重发 PUT，改为按会员编号取最新值比较。
+    const unknown = isUnknownOutcome(error) || !(error instanceof ApiError)
+    // 页面已卸载、换到另一名会员或登录账号已变：迟到的结果不再碰界面；结果未知时 PUT 可能已经提交，让原会员的缓存失效。
+    if (!owns(current)) {
+      if (unknown) expireCache(current)
+      return
+    }
     if (handledGlobally(error)) {
       phase.value = 'idle'
       return
     }
-    // 网络错误、5xx、action=verify：结果未知，不重发 PUT，改为按会员编号取最新值比较；接口适配之外抛出的异常同样按未知处理。
-    if (isUnknownOutcome(error) || !(error instanceof ApiError)) {
+    if (unknown) {
       await verify()
       return
     }
@@ -341,7 +381,10 @@ async function submit(): Promise<void> {
   }
   // 2xx 但响应体不是合同形状的会员对象（空响应体、形状不对）不能当作已保存：按结果未知交给核实，不写缓存、不跳转。
   if (!isMemberView(view)) {
-    if (!owns(current)) return
+    if (!owns(current)) {
+      expireCache(current)
+      return
+    }
     await verify()
     return
   }
@@ -377,17 +420,24 @@ async function verify(): Promise<void> {
   const current = attempt
   if (!current || phase.value === 'verifying') return
   phase.value = 'verifying'
+  // 核实请求发出前详情缓存的写入时间：返回后变大了说明期间被别的查询写过，核实取回的值不覆盖它。
+  current.snapshotAt = cacheWrittenAt(current.key)
   let view: unknown
   try {
     view = await api.getMember(current.id)
   } catch (error) {
-    if (!owns(current)) return
+    // 被明确拒绝（404 档案已不存在、403 无权查看、401 要回登录页）：服务器已经给了结论。
+    const explicit = error instanceof ApiError && error.status !== null && error.status < 500
+    // 页面已卸载、换到另一名会员或登录账号已变：不再碰界面；核实请求自己失败时 PUT 是否生效仍未知，让原会员的缓存失效。
+    if (!owns(current)) {
+      if (!explicit) expireCache(current)
+      return
+    }
     if (handledGlobally(error)) {
       phase.value = 'idle'
       return
     }
-    // 核实被明确拒绝（404 档案已不存在、403 无权查看）：按保存被拒绝的同一套提示处理。
-    if (error instanceof ApiError && error.status !== null && error.status < 500) {
+    if (explicit) {
       rejected(error)
       return
     }
@@ -397,7 +447,10 @@ async function verify(): Promise<void> {
   }
   // 没法比较的响应体不进缓存，也不拿去回填表单。
   if (!isMemberView(view)) {
-    if (!owns(current)) return
+    if (!owns(current)) {
+      expireCache(current)
+      return
+    }
     verifyFailed()
     return
   }
@@ -409,7 +462,7 @@ async function verify(): Promise<void> {
     return
   }
   // 服务器上现在就是这份值（等于原值，或被别人改了）：同样先取消在途查询再写进详情缓存；
-  // 页面已卸载或换到另一名会员（用户在核实期间确认离开）时只让原会员的详情失效，到此为止。
+  // 页面已卸载、换到另一名会员或登录账号已变（用户在核实期间确认离开）时只让原会员的缓存失效，到此为止。
   await syncCache(view, current)
   if (!owns(current)) return
   phase.value = 'idle'

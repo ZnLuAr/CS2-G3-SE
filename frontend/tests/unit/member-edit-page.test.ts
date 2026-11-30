@@ -93,6 +93,8 @@ interface Harness {
   getMember: Mock
   updateMember: Mock
   queryClient: QueryClient
+  /** 应用上下文里的登录状态；用例直接改 actor，模拟接口适配在登录失效时清掉会话、或换了账号。 */
+  auth: { actor: Actor | null }
 }
 
 interface MountOptions {
@@ -126,6 +128,8 @@ async function mountEdit(options: MountOptions = {}): Promise<Harness> {
   const actor = options.actor ?? RECEPTIONIST
   const getMember = options.getMember ?? vi.fn().mockResolvedValue(ALICE)
   const updateMember = options.updateMember ?? vi.fn()
+  // 页面从应用上下文取账号放进查询键、取角色决定返回入口，还在判断是否仍拥有一次提交时实时读它；Pinia store 读出来就是解包后的值，这里用 reactive 对齐。
+  const auth = reactive({ actor: actor as Actor | null })
   // 根模板里的链接代替侧栏的「会员资料」入口。挂到 document.body 上：jsdom 只让连着文档的元素获得焦点，焦点规则那条用例要用 document.activeElement。
   const wrapper = mount({ template: '<nav><RouterLink to="/front/members">会员资料</RouterLink></nav><RouterView />' }, {
     attachTo: document.body,
@@ -133,13 +137,12 @@ async function mountEdit(options: MountOptions = {}): Promise<Harness> {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
         [memberApiKey as symbol]: { getMember, updateMember } as unknown as MemberApi,
-        // 页面从应用上下文取账号放进查询键、取角色决定返回入口；Pinia store 读出来就是解包后的值，这里用 reactive 对齐。
-        [appContextKey as symbol]: { auth: reactive({ actor }), fatalMessage: ref<string | null>(null) },
+        [appContextKey as symbol]: { auth, fatalMessage: ref<string | null>(null) },
       },
     },
   })
   await flushPromises()
-  return { page: wrapper.findComponent(MemberEditPage), wrapper, router, getMember, updateMember, queryClient }
+  return { page: wrapper.findComponent(MemberEditPage), wrapper, router, getMember, updateMember, queryClient, auth }
 }
 
 /** 走真实的路由表与守卫：角色不符时在解析页面组件之前就被转到 /forbidden。 */
@@ -962,19 +965,68 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(h.page.find('.notice').exists()).toBe(false)
     })
 
-    it('PUT 在途时换到另一名会员（确认放弃）后 PUT 被拒绝（422）：拒绝提示不显示在新会员的页面上', async () => {
+    /** 让会员列表缓存里有一条前台账号 3 的列表：失效只作用于已存在的查询，先放一条才观察得到。 */
+    const seedList = (queryClient: QueryClient) => queryClient.setQueryData(['members', '3'], { items: [], total: 0 })
+
+    it('PUT 在途时换到另一名会员（确认放弃）后 PUT 被拒绝（422）：明确被拒绝、原会员的缓存不失效，拒绝提示也不显示在新会员的页面上', async () => {
       const pending = deferred<MemberView>()
       const h = await mountEdit({ getMember: getMemberById(), updateMember: vi.fn().mockReturnValue(pending.promise) })
+      seedList(h.queryClient)
       await h.page.get('#member-name').setValue('林晓棠（已更新）')
       await save(h.page)
       await switchMember(h, '放弃')
       expect(input(h.page, '#member-name')).toBe('周明远')
 
       pending.reject(failure(422, '姓名格式不正确'))
-      await flushPromises()
+      await settle()
       expect(h.page.find('.notice').exists()).toBe(false)
       expect(input(h.page, '#member-name')).toBe('周明远')
       expect(h.page.get('button[type="submit"]').text()).toBe('保存修改')
+      // 422 是服务器明确给了结论：PUT 没有提交，原会员的详情与列表缓存不用失效。
+      expect(h.queryClient.getQueryState(['member', '3', '1043'])?.isInvalidated).toBe(false)
+      expect(h.queryClient.getQueryState(['members', '3'])?.isInvalidated).toBe(false)
+      expect(h.updateMember).toHaveBeenCalledTimes(1)
+    })
+
+    // 换到另一名会员后迟到的「结果未知」：页面不再跟进（不核实、不重发 PUT），但 PUT 可能已经在服务器上提交，
+    // 要让原会员的详情与列表缓存失效——全局 staleTime 是 30 秒，不失效的话这期间再进原会员的详情页会先显示保存前的值。
+    it('PUT 在途时换到另一名会员（确认放弃）后 PUT 以网络错误结束：原会员的详情与列表缓存失效，不重发 PUT、不核实，新会员的页面没有提示', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ getMember: getMemberById(), updateMember: vi.fn().mockReturnValue(pending.promise) })
+      seedList(h.queryClient)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      await switchMember(h, '放弃')
+      expect(h.queryClient.getQueryState(['member', '3', '1043'])?.isInvalidated).toBe(false)
+
+      pending.reject(networkFailure())
+      await settle()
+      expect(h.queryClient.getQueryState(['member', '3', '1043'])?.isInvalidated).toBe(true)
+      expect(h.queryClient.getQueryState(['members', '3'])?.isInvalidated).toBe(true)
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(ALICE)
+      expect(h.updateMember).toHaveBeenCalledTimes(1)
+      expect(h.getMember.mock.calls.filter(([id]) => id === '1043')).toHaveLength(1)
+      expect(h.page.find('.notice').exists()).toBe(false)
+      expect(h.router.currentRoute.value.path).toBe(EDIT_OF_BOB)
+    })
+
+    it('PUT 在途时换到另一名会员（确认放弃）后 PUT 返回 2xx 但响应体不是会员对象：同样让原会员的缓存失效，不当成已保存、不核实', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ getMember: getMemberById(), updateMember: vi.fn().mockReturnValue(pending.promise) })
+      seedList(h.queryClient)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      await switchMember(h, '放弃')
+
+      pending.resolve({ id: '1043' } as MemberView)
+      await settle()
+      expect(h.queryClient.getQueryState(['member', '3', '1043'])?.isInvalidated).toBe(true)
+      expect(h.queryClient.getQueryState(['members', '3'])?.isInvalidated).toBe(true)
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(ALICE)
+      expect(h.updateMember).toHaveBeenCalledTimes(1)
+      expect(h.getMember.mock.calls.filter(([id]) => id === '1043')).toHaveLength(1)
+      expect(h.page.find('.notice').exists()).toBe(false)
+      expect(h.router.currentRoute.value.path).toBe(EDIT_OF_BOB)
     })
 
     // 三条「确认离开」用例都经侧栏链接去会员列表：那条路由没有 memberId 参数，离开后路由参数确实消失。
@@ -1089,23 +1141,53 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(h.router.currentRoute.value.path).toBe(EDIT_OF_BOB)
     })
 
-    it('核实时换到另一名会员（确认放弃）后核实请求失败：「未得出结论」的提示与锁住状态不带到新会员的页面上', async () => {
+    const verifyAfterSwitch = async (ending: 'network' | 'rejected' | 'malformed') => {
       const checking = deferred<MemberView>()
       const getMember = vi.fn()
         .mockImplementationOnce(() => Promise.resolve(ALICE))
         .mockImplementationOnce(() => checking.promise)
         .mockImplementation((id: string) => Promise.resolve(id === '1044' ? BOB : ALICE))
       const h = await mountEdit({ getMember, updateMember: vi.fn().mockRejectedValue(networkFailure()) })
+      seedList(h.queryClient)
       await h.page.get('#member-name').setValue('林晓棠（已更新）')
       await save(h.page)
       await switchMember(h, '放弃')
+      expect(h.queryClient.getQueryState(['member', '3', '1043'])?.isInvalidated).toBe(false)
+      if (ending === 'network') checking.reject(networkFailure())
+      else if (ending === 'rejected') checking.reject(failure(404, '档案不存在'))
+      else checking.resolve({ id: '1043' } as MemberView)
+      await settle()
+      return h
+    }
 
-      checking.reject(networkFailure())
-      await flushPromises()
+    it('核实时换到另一名会员（确认放弃）后核实请求失败：「未得出结论」的提示与锁住状态不带到新会员的页面上；PUT 是否生效仍未知，原会员的缓存失效', async () => {
+      const h = await verifyAfterSwitch('network')
       expect(h.page.find('.notice').exists()).toBe(false)
       expect(input(h.page, '#member-name')).toBe('周明远')
       expect(h.page.get('#member-name').attributes('disabled')).toBeUndefined()
       expect(h.page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(h.queryClient.getQueryState(['member', '3', '1043'])?.isInvalidated).toBe(true)
+      expect(h.queryClient.getQueryState(['members', '3'])?.isInvalidated).toBe(true)
+      expect(h.updateMember).toHaveBeenCalledTimes(1)
+    })
+
+    it('核实时换到另一名会员（确认放弃）后核实被拒绝（404）：服务器给了明确结论，原会员的缓存不失效', async () => {
+      const h = await verifyAfterSwitch('rejected')
+      expect(h.page.find('.notice').exists()).toBe(false)
+      expect(input(h.page, '#member-name')).toBe('周明远')
+      expect(h.queryClient.getQueryState(['member', '3', '1043'])?.isInvalidated).toBe(false)
+      expect(h.queryClient.getQueryState(['members', '3'])?.isInvalidated).toBe(false)
+      expect(h.updateMember).toHaveBeenCalledTimes(1)
+    })
+
+    it('核实时换到另一名会员（确认放弃）后核实取回的响应体不是会员对象：没法比较，PUT 是否生效仍未知，原会员的缓存失效', async () => {
+      const h = await verifyAfterSwitch('malformed')
+      expect(h.page.find('.notice').exists()).toBe(false)
+      expect(input(h.page, '#member-name')).toBe('周明远')
+      expect(h.queryClient.getQueryState(['member', '3', '1043'])?.isInvalidated).toBe(true)
+      expect(h.queryClient.getQueryState(['members', '3'])?.isInvalidated).toBe(true)
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(ALICE)
+      expect(h.updateMember).toHaveBeenCalledTimes(1)
     })
 
     it('PUT 1 的响应迟到时不盖掉后来的保存：确认离开后再进同一会员的修改页保存 C，PUT 1 带 B 返回后缓存仍是 C', async () => {
@@ -1135,6 +1217,45 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(takeMemberSaved('1043')).toBe(false)
     })
 
+    it('第一次回详情迟迟没结束、其间换到另一名会员又回来再保存一次：第一次迟到以失败结束时只清自己留下的标记，第二次保存留下的标记还在', async () => {
+      const h = await mountEdit({ getMember: getMemberById() })
+      // 两次回详情的跳转都先挂起（守卫或页面代码块迟迟不结束），由用例决定各自什么时候、怎么结束；其他跳转照常。
+      const gates: ReturnType<typeof deferred<void>>[] = []
+      const push = h.router.push.bind(h.router)
+      vi.spyOn(h.router, 'push').mockImplementation((...args: Parameters<typeof push>) => {
+        if (h.router.resolve(args[0]).path !== DETAIL) return push(...args)
+        const gate = deferred<void>()
+        gates.push(gate)
+        return gate.promise.then(() => push(...args))
+      })
+      h.updateMember.mockResolvedValueOnce(SAVED_B)
+      await h.page.get('#member-name').setValue('林晓棠（B）')
+      await save(h.page)
+      await settle()
+      expect(gates).toHaveLength(1)
+
+      // 第一次回详情挂起期间（leaving 已置位，换会员不弹确认）换到 1044 再回来（缓存已过期，重新载入原值），保存 C：第二次回详情同样挂起。
+      await h.router.push(EDIT_OF_BOB)
+      await settle()
+      await h.router.push(EDIT)
+      await settle()
+      expect(input(h.page, '#member-name')).toBe('林晓棠')
+      h.updateMember.mockResolvedValueOnce(SAVED_C)
+      await h.page.get('#member-name').setValue('林晓棠（C）')
+      await save(h.page)
+      await settle()
+      expect(gates).toHaveLength(2)
+
+      gates[0].reject(new Error('详情页加载失败'))
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      gates[1].resolve()
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(DETAIL)
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(SAVED_C)
+      expect(takeMemberSaved('1043')).toBe(true)
+    })
+
     it('取消在途查询的等待期间登录失效（页面卸载、查询缓存被清空）：PUT 成功后不在清理之后重建上一会话的详情条目，不留标记、不跳转', async () => {
       const { page, router, queryClient } = await mountEdit({ updateMember: vi.fn().mockResolvedValue(RENAMED) })
       await page.get('#member-name').setValue('林晓棠（已更新）')
@@ -1161,6 +1282,113 @@ describe('会员资料修改页（模拟响应）', () => {
       await save(page)
       expect(router.currentRoute.value.path).toBe('/front/members')
       expect(takeMemberSaved('1043')).toBe(false)
+    })
+
+    // 登录失效时接口适配先清掉会话（actor 清空、查询缓存清空）并跳转登录页，页面要等导航提交才卸载；这之间迟到的成功不能算数。
+    it('保存中登录失效：会话与查询缓存已清空、跳转登录页的导航还没提交时 PUT 成功——不往清空的缓存里写回资料、不留标记、不跳转，列表失效照旧', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(ALICE)
+      h.auth.actor = null
+      await flushPromises()
+      h.queryClient.clear()
+      const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+
+      pending.resolve(RENAMED)
+      await settle()
+      expect(h.queryClient.getQueryState(['member', '3', '1043'])).toBeUndefined()
+      expect(h.queryClient.getQueryState(['member', '3', undefined])).toBeUndefined()
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '3', '1043'] })
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['members', '3'] })
+      expect(takeMemberSaved('1043')).toBe(false)
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+    })
+
+    // 页面还挂着时详情查询有订阅者，失效会立刻触发重新载入并把失效标记清掉，所以核对失效调用本身。
+    it('保存中登录账号换成了另一个（查询缓存没有清空）：迟到的 PUT 成功只让原会员的详情与列表缓存失效，不写缓存、不留标记、不跳转', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
+      seedList(h.queryClient)
+      const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      h.auth.actor = { accountId: '5', role: 'receptionist', memberId: null, coachId: null }
+
+      pending.resolve(RENAMED)
+      await settle()
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(ALICE)
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '3', '1043'] })
+      expect(h.queryClient.getQueryState(['members', '3'])?.isInvalidated).toBe(true)
+      expect(h.queryClient.getQueryState(['member', '5', '1043'])).toBeUndefined()
+      expect(takeMemberSaved('1043')).toBe(false)
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+    })
+
+    // 缓存写入时间按毫秒记：刷新前等几毫秒，刷新写入的时间一定晚于发出请求时记下的时间。
+    const pause = () => new Promise(resolve => setTimeout(resolve, 5))
+
+    it('PUT 在途时详情查询在后台刷新（窗口重新聚焦）写入了别的值：PUT 成功后不用手里的值盖掉它，只让缓存失效，照常回详情并留下标记', async () => {
+      const pending = deferred<MemberView>()
+      const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValue(OTHER)
+      const h = await mountEdit({ getMember, updateMember: vi.fn().mockReturnValue(pending.promise) })
+      const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      expect(h.updateMember).toHaveBeenCalledTimes(1)
+      await pause()
+      await h.queryClient.refetchQueries({ queryKey: ['member', '3', '1043'] })
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
+      invalidate.mockClear()
+
+      pending.resolve(RENAMED)
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(DETAIL)
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '3', '1043'] })
+      expect(takeMemberSaved('1043')).toBe(true)
+    })
+
+    it('核实期间详情查询在后台刷新写入了已提交的值，核实却读到了提交前的值：不用核实取回的值盖掉缓存里更新的值，只让缓存失效', async () => {
+      const checking = deferred<MemberView>()
+      const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockReturnValueOnce(checking.promise).mockResolvedValue(SAVED_B)
+      const h = await mountEdit({ getMember, updateMember: vi.fn().mockRejectedValue(networkFailure()) })
+      const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+      await h.page.get('#member-name').setValue('林晓棠（B）')
+      await save(h.page)
+      expect(h.page.get('button[type="submit"]').text()).toBe('正在确认…')
+      await pause()
+      await h.queryClient.refetchQueries({ queryKey: ['member', '3', '1043'] })
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(SAVED_B)
+      invalidate.mockClear()
+
+      checking.resolve(ALICE)
+      await settle()
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(SAVED_B)
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '3', '1043'] })
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(takeMemberSaved('1043')).toBe(false)
+    })
+
+    it('PUT 在途时详情缓存被后台刷新写过、PUT 以网络错误结束后的核实取回提交值：以核实请求发出前记下的时间为准，核实取回的值照常写进缓存（详情不再失效）并回详情', async () => {
+      const pending = deferred<MemberView>()
+      const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValue(SAVED_B)
+      const h = await mountEdit({ getMember, updateMember: vi.fn().mockReturnValue(pending.promise) })
+      const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+      await h.page.get('#member-name').setValue('林晓棠（B）')
+      await save(h.page)
+      await pause()
+      await h.queryClient.refetchQueries({ queryKey: ['member', '3', '1043'] })
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(SAVED_B)
+      invalidate.mockClear()
+
+      pending.reject(networkFailure())
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(DETAIL)
+      expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(SAVED_B)
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['member', '3', '1043'] })
+      expect(takeMemberSaved('1043')).toBe(true)
     })
   })
 
@@ -1197,6 +1425,47 @@ describe('会员资料修改页（模拟响应）', () => {
       await h.page.get('#member-name').setValue('林晓棠（已更新）')
       await save(h.page)
       remove()
+      await expectRestored(h)
+    })
+
+    // 换会员的确认（路由更新守卫）还没回答时保存成功：这次回详情会取代它，确认要先收掉，对话框不能留到回详情之后。
+    it('换会员的确认还没回答时保存成功：确认按「继续修改」收掉（换会员的导航中止、对话框关闭），再自动回详情', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ getMember: getMemberById(), updateMember: vi.fn().mockReturnValue(pending.promise) })
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      const switching = h.router.push(EDIT_OF_BOB)
+      await flushPromises()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(h.page.get('dialog .dialog__message').text()).toBe(SENT_LEAVE_MESSAGE)
+
+      pending.resolve(RENAMED)
+      await switching
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(DETAIL)
+      expect(h.page.exists()).toBe(false)
+      expect(h.wrapper.find('dialog').exists()).toBe(false)
+      expect(takeMemberSaved('1043')).toBe(true)
+    })
+
+    it('换会员的确认还没回答时保存成功，回详情被守卫中止：确认同样先收掉，恢复表单后没有残留的对话框，它的「放弃」不会再触发一次换会员', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ getMember: getMemberById(), updateMember: vi.fn().mockReturnValue(pending.promise) })
+      const remove = h.router.beforeEach(to => to.path !== DETAIL)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      const switching = h.router.push(EDIT_OF_BOB)
+      await flushPromises()
+      expect(h.page.get('dialog .dialog__message').text()).toBe(SENT_LEAVE_MESSAGE)
+
+      pending.resolve(RENAMED)
+      await settle()
+      remove()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(h.page.find('dialog').exists()).toBe(false)
+      // 换会员的导航已被收掉（以中止结束），不会一直挂着；此时再点它的「放弃」也无从点起。
+      await switching
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
       await expectRestored(h)
     })
   })

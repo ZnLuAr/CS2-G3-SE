@@ -237,13 +237,28 @@ describe('会员详情页（模拟响应）', () => {
   })
 
   // 「资料已保存」标记只存在模块内存里，测试之间也不会自动清空：留下标记的用例要在结尾把它读掉。
-  it('clearMemberSaved 只清同名会员的标记：标记属于 1043 时清 14 不动它，清 1043 才清掉', () => {
+  it('clearMemberSaved 只认留下标记时的凭证：自己的凭证清掉自己的标记；之后又一次保存（同一会员或另一名会员）留下新标记后，旧凭证清不掉它', () => {
+    const mark = markMemberSaved('1043')
+    clearMemberSaved(mark)
+    expect(takeMemberSaved('1043')).toBe(false)
+
+    const stale = markMemberSaved('1043')
     markMemberSaved('1043')
-    clearMemberSaved('14')
+    clearMemberSaved(stale)
+    expect(takeMemberSaved('1043')).toBe(true)
+
+    const other = markMemberSaved('1043')
+    markMemberSaved('14')
+    clearMemberSaved(other)
+    expect(takeMemberSaved('14')).toBe(true)
+  })
+
+  it('标记被详情页读掉后，再有一次保存留下新标记：读掉之前拿到的凭证清不掉新标记', () => {
+    const mark = markMemberSaved('1043')
     expect(takeMemberSaved('1043')).toBe(true)
     markMemberSaved('1043')
-    clearMemberSaved('1043')
-    expect(takeMemberSaved('1043')).toBe(false)
+    clearMemberSaved(mark)
+    expect(takeMemberSaved('1043')).toBe(true)
   })
 
   it('不是从修改资料页回来时不显示「资料已保存」', async () => {
