@@ -59,6 +59,12 @@
   11. 文档与实际不一致：`frontend/README.md` 写着「浏览器测试会 grep 核对」组件里不写颜色，实际只有提交前手动 grep；补 `design-tokens.test.ts` 读取组件源码核对这条规则和「字体包只在 `main.ts` 导入」（变异核对：往组件里塞 `#fff`、`data-theme`、`@fontsource` 后两项都失败）。在 jsdom 环境下 `import.meta.url` 不是 `file` 协议，改用 `process.cwd()` 定位 `src/`。
 - **rebase 后回归**：rebase 到 `origin/dev`（`1a8b0ff`，含 #22 通知、#23 推荐）后重跑上述四项，结果相同（Vitest 90、Playwright 25、`pytest tests/api` 52）；冲突只在三份开发记录，两侧条目都保留，本分支条目在前。
 - **未运行**：真实 API 联调 0 项（本轮未启动真实后端与数据库；认证 Logic 与会员路由已实现，列表页的真实联调待执行）；MySQL 集成测试未在本分支运行（本分支的后端改动只有 `src/web` 会员路由与 `tests/api`，Logic、Service、Repository 未改动）；Chromium 通道未验证（本机未安装）。
+### [2026-11-30] 操作名枚举与已读成功日志的单元验证
+
+- **范围**：`tests/unit/test_notification_logic.py` 22 项（本次新增 8 项），`tests/unit/test_notification_service.py` 49 项（已读幂等用例补断言），`tests/unit/test_menu_operations.py` 9 项（新文件），`tests/integration/test_notifications.py` 12 项（已读幂等用例补成功日志计数断言）。
+- **思路**：用例层用 `Mock(spec=Session)` 与替身服务，`session.info` 换成真实字典，`transaction` 用生产代码；`log_event` 用 monkeypatch 换成只收集关键字参数的替身，断言收集到的字典与固定值完全相等（操作名、结果类别、操作者编号、通知编号），不从结果反推预期。「本事务是否写入」由用例在 `session.info` 预置 `NOTIFICATION_READ_KEY` 控制，分别覆盖提交成功、提交结果未知（`session.commit` 抛 `SQLAlchemyError`）和仓储抛错三条路径，后两条不记日志；`mark_all_read` 的提交结果未知用例同样断言不记日志。仓储侧在已有已读幂等用例里补断言：首次写入后标记为 `True`，重复标记后标记不存在。菜单用例对通知与推荐两个菜单各跑 4 个角色，断言每个菜单项的 `operation` 都在 `Operation` 枚举值集合里，并断言会员的通知菜单与管理员的推荐菜单的操作名顺序。日志故障用例把 `log_event` 换成抛 `OSError("private path")` 的 Mock，断言业务结果照常返回、标准错误只有一行「操作日志记录失败（notification.read_all，OSError）」且不含异常文本。MySQL 侧的已读幂等用例把 `log_event` 换成 Mock，用真实 Session 走完用例层 → 服务 → 仓储，断言首次标记后恰有 1 条 `notification.read / success`、重复标记与三次越权或不存在访问后仍是 1 条，核对仓储置位的 `session.info` 标记跨提交保留、提交后被用例层读取并清除。
+- **变异核对**：把 `mark_read` 改成在提交后、`try` 块内无条件记日志，2 项失败；把 `mark_all_read` 的判断改为 `>= 0`，1 项失败；去掉仓储里的标记，1 项失败。审计时另核对：把 `mark_all_read` 的成功日志移进事务块（提交前）并删掉提交后那条，原有用例全部通过（变异存活），因此给「提交结果未知」用例补 `events` 夹具并断言不记日志，补后同一变异 1 项失败。四处均已恢复。
+- **验证**：本地 `python -m src.cmd.test unit` 840 项通过（`tests/unit` 806、`tests/contracts` 12、`tests/api` 22；MySQL 用例排除）；`python -m pytest tests/contracts -q` 12 项通过（Windows 11，Python 3.13.9）。MySQL 集成在专用测试环境（labs，MySQL 8.4）以 `all` 模式运行全套：`13be253` 上 935 项中 934 通过、1 失败为已知基线 `test_mysql_cli_reaches_login_and_exits`；补断言后的提交 `70a0e33` 上同样 934 通过、1 失败（2273 秒，报告 `20261130-011424-opnames-2-70a0e33.log`；同一提交的第一次运行在 6% 处因 SSH 连接重置中断，确认服务器无残留进程后重跑）。rebase 到 dev `3f2ae65`（含 #25）后重跑本地：单元 870 项通过（多出的 30 项是 #25 新增的 `tests/api/test_members.py`），`pytest tests/contracts tests/api` 64 项通过；rebase 前后本分支改动的 10 个代码文件 blob 一致。
 
 ### [2026-11-30] 初始脚本索引契约：bookings 组合索引与单列唯一声明
 

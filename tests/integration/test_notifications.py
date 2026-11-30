@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -196,13 +197,17 @@ def test_forged_or_disabled_identity_is_rejected_before_touching_notifications(i
     assert [row["read_at"] for row in _rows(engine, 10)] == [None]
 
 
-def test_mark_read_is_idempotent_and_never_crosses_member_scope(initialized_mysql_database):
+def test_mark_read_is_idempotent_and_never_crosses_member_scope(initialized_mysql_database, monkeypatch):
     engine = initialized_mysql_database
     now = _seed(engine)
     created = now - timedelta(seconds=10)
     own = _create(engine, 10, "waitlist_promoted", created)
     foreign = _create(engine, 11, "waitlist_closed", created)
     logic = _logic(engine)
+    # 用真实 Session 走完 Logic → Service → Repo，收集用例层发出的成功日志，
+    # 核对仓储写入时的 session.info 标记能跨提交保留、提交后被用例层读取并清除。
+    logged = Mock()
+    monkeypatch.setattr("src.logic.notification_logic.log_event", logged)
 
     first = logic.mark_read(MEMBER, own.id)
     assert first.created_at == created and first.read_at >= first.created_at
@@ -210,6 +215,8 @@ def test_mark_read_is_idempotent_and_never_crosses_member_scope(initialized_mysq
     assert stored == first.read_at.replace(tzinfo=None)
 
     assert logic.mark_read(MEMBER, own.id) == first
+    assert logged.call_args.kwargs == {"operation": "notification.read", "outcome": "success", "actor_id": 2, "result_id": own.id}
+    assert logged.call_count == 1
     assert _rows(engine, 10)[0]["read_at"] == stored
     with pytest.raises(NotFoundError):
         logic.mark_read(MEMBER, foreign.id)
@@ -217,6 +224,7 @@ def test_mark_read_is_idempotent_and_never_crosses_member_scope(initialized_mysq
         logic.mark_read(MEMBER, 9999)
     with pytest.raises(NotFoundError):
         logic.mark_read(OTHER_MEMBER, own.id)
+    assert logged.call_count == 1
     assert _rows(engine, 11)[0]["read_at"] is None
     assert _rows(engine, 10)[0]["read_at"] == stored
     assert logic.list_notifications(MEMBER, NotificationQuery(unread_only=True)).total == 0

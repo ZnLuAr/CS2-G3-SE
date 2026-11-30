@@ -1,8 +1,9 @@
-"""通知用例层的事务边界：用替身服务验证会话释放、提交、回滚与异常映射，不连接数据库。"""
+"""通知用例层的事务边界与成功日志：用替身服务验证会话释放、提交、回滚、异常映射与日志调用，不连接数据库。"""
 
 from __future__ import annotations
 
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import Mock, call
 
@@ -10,6 +11,7 @@ import pytest
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from src.db.notification_repo import NOTIFICATION_READ_KEY
 from src.errors import NotFoundError, OutcomeUnknownError, PermissionDenied, StorageError
 from src.logic.notification_logic import NotificationLogic
 from src.models.contracts import Actor, NotificationQuery, NotificationReadResultView, NotificationView, Page
@@ -25,6 +27,8 @@ VIEW = NotificationView(
     body="正文", created_at=NOW, read_at=NOW,
 )
 RESULT = NotificationReadResultView(member_id=10, updated_count=2, read_at=NOW)
+READ_SUCCESS = {"operation": "notification.read", "outcome": "success", "actor_id": 1, "result_id": 7}
+READ_ALL_SUCCESS = {"operation": "notification.read_all", "outcome": "success", "actor_id": 1, "result_id": None}
 
 
 def failure(code):
@@ -34,9 +38,18 @@ def failure(code):
 @pytest.fixture
 def parts():
     session = Mock(spec=Session)
+    session.info = {}
     factory = Mock(return_value=nullcontext(session))
     service = Mock(spec=NotificationService)
     return session, factory, service
+
+
+@pytest.fixture
+def events(monkeypatch):
+    """收集用例层发出的成功日志调用（关键字参数）。"""
+    captured = []
+    monkeypatch.setattr("src.logic.notification_logic.log_event", lambda *args, **kwargs: captured.append(kwargs))
+    return captured
 
 
 def test_list_uses_one_session_and_commits_before_release(parts):
@@ -152,7 +165,7 @@ def test_mark_all_read_commits_once_and_returns_the_count(parts):
     session.rollback.assert_not_called()
 
 
-def test_mark_all_read_unknown_commit_has_no_single_record(parts):
+def test_mark_all_read_unknown_commit_has_no_single_record(parts, events):
     session, factory, service = parts
     service.mark_all_read.return_value = RESULT
     session.commit.side_effect = SQLAlchemyError("connection lost")
@@ -163,6 +176,7 @@ def test_mark_all_read_unknown_commit_has_no_single_record(parts):
     assert caught.value.record_id is None
     session.commit.assert_called_once_with()
     session.rollback.assert_called_once_with()
+    assert events == []
 
 
 def test_each_use_case_gets_its_own_session(parts):
@@ -179,3 +193,78 @@ def test_each_use_case_gets_its_own_session(parts):
     assert factory.call_count == 2
     assert service.list_notifications.call_args == call(session, MEMBER, QUERY)
     assert service.mark_all_read.call_args == call(second, MEMBER)
+
+
+def test_mark_read_logs_success_once_after_commit_when_it_wrote(parts, events):
+    session, factory, service = parts
+    service.mark_read.return_value = VIEW
+    session.info[NOTIFICATION_READ_KEY] = True
+
+    assert NotificationLogic(factory, service).mark_read(MEMBER, 7) == VIEW
+
+    assert events == [READ_SUCCESS]
+    assert NOTIFICATION_READ_KEY not in session.info
+
+
+def test_repeated_mark_read_without_a_write_does_not_log(parts, events):
+    session, factory, service = parts
+    service.mark_read.return_value = VIEW
+
+    NotificationLogic(factory, service).mark_read(MEMBER, 7)
+
+    assert events == []
+
+
+def test_unknown_commit_does_not_log_even_when_the_row_was_written(parts, events):
+    session, factory, service = parts
+    service.mark_read.return_value = VIEW
+    session.info[NOTIFICATION_READ_KEY] = True
+    session.commit.side_effect = SQLAlchemyError("connection lost")
+
+    with pytest.raises(OutcomeUnknownError):
+        NotificationLogic(factory, service).mark_read(MEMBER, 7)
+
+    assert events == []
+
+
+def test_storage_failure_does_not_log(parts, events):
+    session, factory, service = parts
+    service.mark_read.side_effect = failure(1205)
+    session.info[NOTIFICATION_READ_KEY] = True
+
+    with pytest.raises(StorageError):
+        NotificationLogic(factory, service).mark_read(MEMBER, 7)
+
+    assert events == []
+
+
+@pytest.mark.parametrize("updated_count,expected", [(2, [READ_ALL_SUCCESS]), (0, [])])
+def test_mark_all_read_logs_only_when_rows_changed(parts, events, updated_count, expected):
+    session, factory, service = parts
+    service.mark_all_read.return_value = replace(RESULT, updated_count=updated_count)
+
+    result = NotificationLogic(factory, service).mark_all_read(MEMBER)
+
+    assert result.updated_count == updated_count
+    assert events == expected
+
+
+def test_list_does_not_log_success(parts, events):
+    session, factory, service = parts
+    service.list_notifications.return_value = PAGE
+
+    NotificationLogic(factory, service).list_notifications(MEMBER, QUERY)
+
+    assert events == []
+
+
+def test_log_failure_keeps_the_result_and_reports_the_operation_once(parts, monkeypatch, capsys):
+    session, factory, service = parts
+    service.mark_all_read.return_value = RESULT
+    monkeypatch.setattr("src.logic.notification_logic.log_event", Mock(side_effect=OSError("private path")))
+
+    assert NotificationLogic(factory, service).mark_all_read(MEMBER) == RESULT
+
+    stderr = capsys.readouterr().err
+    assert stderr == "操作日志记录失败（notification.read_all，OSError）\n"
+    assert "private path" not in stderr

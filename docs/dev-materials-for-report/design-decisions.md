@@ -26,6 +26,13 @@
 - **决定**：选 A，并吸收 B 的「筛选摘要」格（记分牌第三格复述地址栏里的筛选条件，不再与分段控件重复）和 C 的窄屏记分牌折行。令牌全部是 `frontend/src/app/styles.css` 里的 CSS 变量（`:root` 浅色、`[data-theme="dark"]` 深色），组件只引用变量与全局样式类，不写 hex、`rgb()`、`data-theme` 选择器或外链资源；间距只取 8 的倍数，圆角只有 4px / 8px。Barlow Condensed 随包分发（SIL Open Font License），`main.ts` 里的两行导入是唯一导入点；深色主题的切换界面不在本次范围。
 - **理由**：黑色导航轨把「场地」与「工作区」分开，青柠只出现在需要被看见的地方（当前导航项、主按钮、记分牌大数字），窄体等宽数字让编号与页码有记分牌的味道；工作区保持纸白、状态列用安静的圆点 + 文字，前台一天看几百行会员不累；结构与现有外壳同构，路由、守卫、身份流程与测试里的行为断言都不动。字体随包保证各平台数字一致且不请求外部资源；只留一个导入点，是让用户改选系统字体时只需删两行。A 的深色主题需要实拍核对，补了组件级反转规则（号牌、分段选中项、当前页码在深色下浅底深字），并按 WCAG 2.x 公式算了 72 对配对的对比度。
 - **影响**：`frontend/src/app/styles.css` 整体重写；`App.vue` 只做布局与抽屉开关，新文件 `TopBar.vue`、`AppSidebar.vue`、`Scoreboard.vue`、`StatusBadge.vue`（替代 `StatusTag.vue`），状态块与分页条换类名；`MemberListPage.vue` 加记分牌条并整理状态分支；`main.ts`、`package.json` 引入字体包；新增 `frontend/tests/e2e/design-system.spec.ts` 在真实渲染结果上核对尺寸、对比度、焦点、减少动效与字体；`frontend.md` 第 3、7、8 节与 `frontend/README.md`「设计系统」。设计文档、原型与截图留在本地 `docs/design-drafts/`（未入库），入库与路径待定。
+### [2026-11-30] 成功日志在用例层提交后记录，幂等重复不记
+
+- **背景**：合同 11.1 要求 `log_event` 接收固定操作名记录成功、拒绝与失败，但通知与标签推荐此前没有操作名：CLI 用字面量记失败与拒绝，用例层成功路径不记。单条已读是幂等操作，重复标记返回当前 View 而不写入；全部已读没有未读通知时更新数为 0。
+- **选项**：成功日志在服务层写入后立即记录，或在用例层事务提交成功后记录。幂等操作每次调用都记，或只在实际写入时记。「本事务是否写入」由用例层调用后再查一次，或由仓储写入时在 `session.info` 留下标记。
+- **决定**：操作名收进 `Operation` 枚举，服务与 CLI 引用枚举。成功日志在用例层记录，位置在 `transaction` 退出之后：回滚或提交结果未知时不记。单条已读由仓储在 UPDATE 之后置 `session.info[NOTIFICATION_READ_KEY] = True`，用例层提交成功后 `pop` 该标记，为真才记一次 `notification.read`；全部已读按仓储返回的实际更新数判断，大于 0 才记 `notification.read_all`。列表与推荐查询只记失败。日志写入异常只调用 `report_log_failure`，不改变业务结果。
+- **理由**：提交前记成功会在回滚时留下结果类别为 success 的记录，所以放在提交之后；提交结果未知时数据状态不确定，不记成功。重复标记没有数据变更，不记，与签到消课对幂等重复的处理一致（`ATTENDANCE_SETTLEMENT_KEY` 同样经 `session.info` 传给用例层）。仓储执行 UPDATE 的位置就是「是否写入」这一事实的产生处，用 `session.info` 传给用例层比让用例层再查一次少一轮数据库读取，也不用把仓储的内部判断复制到服务层。
+- **影响**：`src/logging/events.py`、`src/db/notification_repo.py`、`src/logic/notification_logic.py`、`src/logic/recommendation_logic.py`、`src/services/recommendation_service.py`、`src/ui/cli/menus.py`；单元测试。评价、体测、报表菜单的字面量操作名与两个模块里重复的 `_log_success` 另开 PR 处理。
 
 ### [2026-11-30] 单列唯一只在 CREATE TABLE 声明，MODIFY COLUMN 不重复 UNIQUE
 
