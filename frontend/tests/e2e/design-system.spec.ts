@@ -18,6 +18,10 @@ const MEMBERS = Array.from({ length: 20 }, (_, index) => ({
 const PAGE = { items: MEMBERS, total: 128, page: 1, pageSize: 20 }
 const EMPTY_PAGE = { items: [], total: 0, page: 1, pageSize: 20 }
 const LIST_URL = /\/api\/members(\?|$)/
+// 详情接口：/api/members/ 后面跟编号；与列表的 LIST_URL 互不匹配。
+const DETAIL_URL = /\/api\/members\//
+// 详情页会员卡与键值的样例，形状按合同 MemberView。
+const DETAIL_MEMBER = { id: '1043', name: '林晓棠', phone: '13800000000', status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: CREATED }
 const LIME = 'rgb(198, 240, 0)'
 const BONE = 'rgb(243, 242, 238)'
 
@@ -26,6 +30,19 @@ async function openList(page: Page, path = '/front/members'): Promise<void> {
   await page.route(LIST_URL, route => route.fulfill({ json: PAGE }))
   await page.goto(path)
   await expect(page.locator('tbody tr')).toHaveCount(20)
+}
+
+async function openDetail(page: Page, path = '/front/members/1043'): Promise<void> {
+  await signIn(page, RECEPTIONIST)
+  await page.route(DETAIL_URL, route => route.fulfill({ json: DETAIL_MEMBER }))
+  await page.goto(path)
+  await expect(page.locator('dl.kv')).toBeVisible()
+}
+
+/** 一组元素外框的某个边（CSS 像素），用来核对是否并排或对齐。 */
+async function edges(page: Page, selector: string, side: 'top' | 'left'): Promise<number[]> {
+  return page.locator(selector).evaluateAll((elements, side) =>
+    elements.map(element => (element as HTMLElement).getBoundingClientRect()[side]), side)
 }
 
 /** 一组元素的外框高度（CSS 像素）。 */
@@ -138,6 +155,50 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
     else await expect(page.locator('.search kbd')).toBeVisible()
   })
 }
+
+test('详情页布局 1440 / 390 宽：无横向滚动、一页一个 h1、按钮 ≥ 44px、会员卡与键值按断点排布', async ({ page }) => {
+  await openDetail(page)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary')).toHaveCount(1)
+    await expect(page.locator('dl.kv')).toBeVisible()
+    await expect(page.locator('.member-card')).toBeVisible()
+    await expect(page.locator('.related__row')).toHaveCount(8)
+    for (const value of await heights(page, '.btn')) expect(value, '.btn').toBeGreaterThanOrEqual(44)
+
+    const card = (await page.locator('.member-card').boundingBox())!
+    const sheet = (await page.locator('.sheet.detail').boundingBox())!
+    if (width >= 1024) {
+      // 桌面：会员卡固定 320 × 200，键值面板在它右边并排；条码纹 80 × 20；节标题记号 32 × 16；关联业务两列按行流动，每行 ≥ 56px。
+      expect(card.width).toBe(320)
+      expect(card.height).toBeGreaterThanOrEqual(200)
+      expect(sheet.x).toBeGreaterThan(card.x)
+      expect(sheet.y).toBe(card.y)
+      const barcode = (await page.locator('.member-card__barcode').boundingBox())!
+      expect([barcode.width, barcode.height]).toEqual([80, 20])
+      const mark = await page.locator('.section-title').evaluate(element => {
+        const style = getComputedStyle(element, '::before')
+        return [parseFloat(style.width), parseFloat(style.height)]
+      })
+      expect(mark).toEqual([32, 16])
+      // 关联业务两列按行流动：第 1、2 项并排，第 3 项比第 1 项低至少一个行高（56px）。
+      const rows = await edges(page, '.related__row', 'top')
+      expect(rows[1]).toBe(rows[0])
+      expect(rows[2]! - rows[0]!).toBeGreaterThanOrEqual(56)
+      expect((await heights(page, '.related__row')).every(value => value >= 56)).toBe(true)
+    } else {
+      // 窄屏：会员卡通栏、键值面板在它下方、关联业务单列，返回链接补足到 44px。
+      expect(card.width).toBe(sheet.width)
+      expect(sheet.y).toBeGreaterThan(card.y)
+      expect(new Set(await edges(page, '.related__row', 'left')).size).toBe(1)
+      expect((await heights(page, '.back'))[0]).toBeGreaterThanOrEqual(44)
+    }
+  }
+})
 
 test('记分牌条：数字来自列表接口，筛选摘要复述地址栏条件，窄屏折成一行', async ({ page }) => {
   await openList(page)

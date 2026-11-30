@@ -202,6 +202,40 @@ svg { display: block; }
 .updating { position: absolute; right: 0; top: -22px; display: inline-flex; align-items: center; gap: var(--s-1); font-size: 12px; color: var(--text-3); }
 .updating::before { content: ""; width: 10px; height: 10px; border: 2px solid var(--line-control); border-top-color: var(--text); border-radius: 50%; animation: spin .8s linear infinite; }
 
+/* ---------- 返回链接（详情、建档、修改页顶部的「返回会员列表」） ---------- */
+.back { display: inline-flex; align-items: center; gap: var(--s-1); width: fit-content; min-height: var(--ctl-h-sm); color: var(--text-2); font-size: 14px; }
+/* 前置的小箭头用 currentColor 画，随文字一起换色 */
+.back::before { content: ""; width: 8px; height: 8px; margin-left: 2px; border-left: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); }
+.back:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- 会员详情：会员卡 + 键值面板 + 关联业务 ---------- */
+.detail-block { display: grid; gap: var(--s-1); }
+.related-block { display: grid; gap: var(--s-3); }
+.detail-grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: var(--s-3); align-items: start; }
+/* 会员卡：实体会员卡的记号——炭黑底、左缘 16px 青柠跑道斜线、右下 80 × 20px 白色条码纹；浅色下边线与底同色，深色下换成 --line 与画布分开 */
+.member-card { position: relative; display: grid; gap: var(--s-1); align-content: start; width: 320px; min-height: 200px; padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4); overflow: hidden; background: var(--bg-rail); color: var(--text-rail-strong); border: 1px solid var(--bg-rail); border-radius: var(--r-m); }
+.member-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 16px; background: repeating-linear-gradient(45deg, var(--signal) 0 3px, transparent 3px 9px); }
+.member-card__top { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.member-card__label { font-size: 12px; color: var(--text-rail-heading); }
+/* 编号最长 19 位，48px 下放不进卡片时允许折行，而不是被 overflow 裁掉 */
+.member-card__num { margin-top: var(--s-1); font-size: 48px; line-height: .9; font-weight: 700; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.member-card__name { font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+.member-card__since { margin-top: var(--s-1); font-size: 13px; color: var(--text-rail-heading); }
+.member-card__barcode { position: absolute; right: var(--s-3); bottom: var(--s-3); width: 80px; height: 20px; opacity: .85; background: repeating-linear-gradient(90deg, var(--text-rail-strong) 0 2px, transparent 2px 4px, var(--text-rail-strong) 4px 7px, transparent 7px 9px, var(--text-rail-strong) 9px 10px, transparent 10px 14px); }
+/* 键值面板：左键值两列，右上放「修改资料」主按钮 */
+.sheet.detail { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); padding: var(--s-4); align-items: start; }
+.kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-2) var(--s-3); margin: 0; font-size: 16px; align-items: baseline; }
+.kv dt { font-size: 14px; color: var(--text-2); }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+/* 节标题 24px / 700，前置 32 × 16px 墨黑跑道斜线记号（深色下随 --text 变为骨白） */
+.section-title { display: flex; align-items: center; gap: var(--s-2); font-size: 24px; font-weight: 700; line-height: 1.2; }
+.section-title::before { content: ""; flex: none; width: 32px; height: 16px; background: repeating-linear-gradient(45deg, var(--text) 0 2px, transparent 2px 8px); }
+/* 关联业务：两列排 8 行，每行 56px、下边线，最后一行的两格不画线 */
+.sheet.related { display: grid; grid-template-columns: 1fr 1fr; column-gap: var(--s-4); margin: 0; padding: 0 var(--s-4); list-style: none; }
+.related__row { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); min-height: 56px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.related__row:nth-last-child(-n+2) { border-bottom: 0; }
+.related__todo { color: var(--text-3); font-size: 13px; white-space: nowrap; }
+
 /* ---------- 状态徽章：浅色面用圆点 + 文字，炭黑面改为青柠挂牌 ---------- */
 .badge { display: inline-flex; align-items: center; gap: var(--s-1); height: 24px; padding: 0 var(--s-1); border-radius: var(--r-s); font-size: 13px; font-weight: 500; white-space: nowrap; line-height: 1; }
 .badge-ok { color: var(--ok); }
@@ -266,6 +300,7 @@ svg { display: block; }
    悬停与表头改用略亮的炭黑档，轨道与记分牌补一圈分隔线。 */
 [data-theme="dark"] .rail { border-right: 1px solid var(--line); }
 [data-theme="dark"] .board { border: 1px solid var(--line); }
+[data-theme="dark"] .member-card { border-color: var(--line); }
 [data-theme="dark"] .plate { background: var(--text); color: var(--bg); box-shadow: none; }
 [data-theme="dark"] .seg button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
 [data-theme="dark"] .pages button[aria-current="page"] { background: var(--text); color: var(--bg); }
@@ -293,6 +328,14 @@ svg { display: block; }
   .content { padding: var(--s-2) var(--s-2) var(--s-6); }
   .board { grid-template-columns: 16px 1fr 1fr; }
   .board__cell--members { grid-column: 2 / -1; }
+  /* 详情页：会员卡通栏，键值面板与关联业务各折成单列 */
+  .detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .member-card { width: 100%; }
+  .sheet.detail { grid-template-columns: minmax(0, 1fr); }
+  .sheet.detail .btn { justify-self: start; }
+  .sheet.related { grid-template-columns: minmax(0, 1fr); }
+  .related__row:nth-last-child(-n+2) { border-bottom: 1px solid var(--line); }
+  .related__row:last-child { border-bottom: 0; }
 }
 
 /* 触屏没有回车键：768px 以下不显示搜索框里的「回车」键帽，窄屏靠右侧的「搜索」按钮 */
@@ -331,6 +374,8 @@ svg { display: block; }
   .data td.c-phone, .data td.c-created { grid-column: 1 / -1; grid-row: auto; }
   .data .c-id, .data .c-phone, .data .c-status, .data .c-created { width: auto; }
   .data td.c-phone, .data td.c-created { font-size: 13px; color: var(--text-2); }
+  /* 触屏宽度下返回链接补足到 44px 触控目标 */
+  .back { min-height: var(--ctl-h); }
   .pager { justify-content: center; }
   .pages { flex-wrap: wrap; justify-content: center; }
   .topbar { flex-wrap: wrap; height: auto; padding: var(--s-1) var(--s-2); row-gap: var(--s-1); }

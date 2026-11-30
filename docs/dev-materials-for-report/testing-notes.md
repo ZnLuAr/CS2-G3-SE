@@ -7,6 +7,17 @@
 
 ## 测试思路与策略
 
+### [2026-11-30] 会员详情页验证（FE-MEM-04）
+
+- **环境**：同上一条（Windows 11，Node 25.2.1，Playwright 1.57 Edge 通道，主检出 `.venv`）；分支 `feat/frontend-member-detail`，基于 `feat/frontend-design-system`（`3317046`）。
+- **前端单元**：`npx vitest run`，14 个文件 98 项通过（基线 90，新增 `member-detail-page.test.ts` 8 项）；`members-api.test.ts` 补 `getMember` 带取消信号的断言，`navigation.test.ts` 的已实现入口期望加上会员的 `/profile`。
+- **前端构建**：`npm run build` 通过，详情页是独立的懒加载块。
+- **前端浏览器（模拟响应）**：`PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`，31 项通过（基线 25，新增 `member-detail.spec.ts` 5 项与 `design-system.spec.ts` 详情布局 1 项）：从列表点行进入详情、浏览器后退后地址栏筛选仍在、404 与返回入口、加载失败与重试、会员 `/profile`、非法编号零请求；详情页在 1440 / 390 宽下无横向滚动、一个 `h1`、一个主按钮、按钮 ≥ 44px，会员卡 320 × 200 与键值面板并排或折成单列、关联业务两列或单列、每行 ≥ 56px。
+- **后端**：本分支未改后端代码；`pytest tests/api -q` 重跑 52 项通过。
+- **发现与修正**：`shell.spec.ts` 点“我的资料”的用例原本靠 Vite 代理失败落到占位断言，详情页接入后会真的请求 `/api/members/<编号>`；给该用例补 `page.route` 拦截并断言会员卡出现。
+- **PR #26 审计修正**（CodeRabbit 两条 Minor）：① 详情页已有资料后后台刷新失败时，模板把错误分支排在数据分支之前，整块换成错误页；改为只在没有任何资料时用替换式错误态，刷新失败保留资料并在上方显示“会员资料刷新失败”与重试，刷新时改回 404 仍按“没有找到这名会员”处理。补 Vitest 2 项（先成功再刷新失败：详情仍在、出现提示、重试后撤掉；刷新 404）与 Playwright 1 项（`page.clock.install()` 后推进 31 秒让数据过期——应用给查询设了 30 秒过期时间，30 秒内窗口重新可见不会刷新——再派发 `visibilitychange` 触发后台刷新）。② 单元与浏览器测试固定在 UTC+8 时区运行：`vitest.config.ts` 设 `test.env.TZ`，`playwright.config.ts` 设 `timezoneId`，夹具注释同步；实际验证过配置生效——临时改成 Pacific/Auckland 时单测的建档日期断言变成 10-20，改成 America/Sao_Paulo 时浏览器断言变成 10-18。修正后重跑：Vitest 14 个文件 107 项、`npm run build`、Edge Playwright 34 项全部通过。
+- **未运行**：真实 API 联调 0 项（本机无 MySQL）；Chromium 通道未验证。
+
 ### [2026-11-30] PR #25 第二轮审计意见修正与复核
 
 - **环境**：Windows 11，临时工作树 `cs2-group3-se-design`（分支 `feat/frontend-design-system`，rebase 到 `6a3868e` 后的 `ec336de` 之上），Node 25.2.1，Playwright 1.57 用 Edge 通道。CodeRabbit 在 rebase 后的 head 上 `full review` 给出 5 条意见，逐条核对都成立。

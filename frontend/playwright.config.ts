@@ -9,7 +9,8 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   reporter: 'list',
-  use: { baseURL: 'http://127.0.0.1:5173', trace: 'retain-on-failure' },
+  // 浏览器上下文固定在 UTC+8 时区（单元测试见 vitest.config.ts 的 test.env.TZ）：日期断言按这个时区写，不随运行机器的时区变化。
+  use: { baseURL: 'http://127.0.0.1:5173', trace: 'retain-on-failure', timezoneId: 'Asia/Shanghai' },
   projects: [{
     name: 'chromium',
     use: {
