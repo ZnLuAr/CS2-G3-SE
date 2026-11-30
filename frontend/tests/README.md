@@ -1,6 +1,6 @@
 # 前端测试
 
-在 `frontend/` 安装 npm 依赖后，执行 `npm test` 运行 `unit/` 下的 Vitest 测试；执行 `npm run build` 完成类型检查与生产构建。Playwright 通过 `npm run test:e2e` 运行 `e2e/` 下的浏览器测试，需要可用的 Edge 或 Chromium。已验证的两终端启动步骤和浏览器安装命令见[前端参与说明](../README.md#浏览器测试)。
+在 `frontend/` 安装 npm 依赖后，执行 `npm test` 运行 `unit/` 下的 Vitest 测试；执行 `npm run build` 完成类型检查与生产构建。Playwright 通过 `npm run test:e2e` 运行 `e2e/` 下的浏览器测试，需要可用的 Edge 或 Chromium。单元与浏览器测试都固定在 UTC+8 时区运行（`vitest.config.ts` 的 `test.env.TZ`、`playwright.config.ts` 的 `timezoneId`），涉及日期的断言按这个时区写，不随运行机器的时区变化。已验证的两终端启动步骤和浏览器安装命令见[前端参与说明](../README.md#浏览器测试)。
 
 单元测试覆盖认证输入合同、身份持久化、刷新复核、并发恢复、迟到响应与退出隔离、退出失败清理、HTTP 错误与请求中止、字符串 ID 边界、私有查询缓存、角色路由和公共状态组件。会员 `/profile`、`/orders`、`/orders/:orderId` 入口均检查角色范围。测试中的身份与 HTTP 响应由测试明确提供：功能域 API 用 `vi.fn()` 对象经 `provide/inject` 注入，Axios 适配用 `adapter` 替换，不另建假数据层。
 

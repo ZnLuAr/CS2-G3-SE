@@ -10,7 +10,7 @@ import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 import { formatDateTime } from '../../src/shared/format'
 
-// 时间取正午 UTC：在 UTC+8 与 UTC 两种环境下都落在同一天，建档日期的断言不依赖运行机器的时区；键值里的时间直接用 formatDateTime 作期望值。
+// 单元测试固定在 UTC+8 运行（vitest.config.ts 的 test.env.TZ），建档日期的断言按这个时区写；键值里的时间直接用 formatDateTime 作期望值。
 const CREATED = '2026-10-19T12:00:00Z'
 const UPDATED = '2026-10-26T12:00:00Z'
 const ARCHIVED = '2026-11-01T12:00:00Z'

@@ -5,7 +5,7 @@ import { signIn } from './support'
 const RECEPTIONIST = { accountId: '1', role: 'receptionist', memberId: null, coachId: null }
 const MEMBER_ACTOR = { accountId: '7', role: 'member', memberId: '1043', coachId: null }
 const CREATED = '2026-10-19T02:00:00Z'
-// 形状按合同 MemberView；编号用十进制字符串，可空字段保留 null。02:00Z 在 UTC+8 与 UTC 下都落在 10-19。
+// 形状按合同 MemberView；编号用十进制字符串，可空字段保留 null。浏览器测试固定在 UTC+8（playwright.config.ts 的 timezoneId），02:00Z 在这个时区是 10-19 10:00。
 const MEMBER = { id: '1043', name: '林晓棠', phone: '13900000002', status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: CREATED }
 const LIST_URL = /\/api\/members(\?|$)/
 // 只匹配详情（/api/members/ 后面跟编号），不匹配列表（/api/members 或 /api/members?…）。
