@@ -26,11 +26,11 @@ export interface MemberListParams {
 
 export function createMemberApi(client: ApiClient) {
   return {
-    /** signal 是 TanStack Query 在查询键变化时给的中止信号，旧请求不再占着连接。 */
+    /** 两个读取接口的 signal 都是 TanStack Query 给的中止信号：查询键变化或离开页面时，旧请求不再占着连接。 */
     listMembers: (params: MemberListParams, signal?: AbortSignal) =>
       client.request<Page<MemberView>>({ method: 'GET', url: '/members', params, signal }),
-    getMember: (memberId: EntityId) =>
-      client.request<MemberView>({ method: 'GET', url: `/members/${memberId}` }),
+    getMember: (memberId: EntityId, signal?: AbortSignal) =>
+      client.request<MemberView>({ method: 'GET', url: `/members/${memberId}`, signal }),
   }
 }
 

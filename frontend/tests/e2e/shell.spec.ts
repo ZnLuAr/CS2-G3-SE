@@ -31,6 +31,11 @@ test('mock：认证、刷新复核、越权导航和退出清理', async ({ page
     await route.fulfill({ json: actor })
   })
   await page.route('**/api/auth/logout', route => route.fulfill({ json: { loggedOut: true } }))
+  // 「我的资料」现在渲染会员详情页，会按账号关联的 memberId 请求 /api/members/{id}，这里拦下并返回本人档案。
+  await page.route(/\/api\/members\//, route => route.fulfill({ json: {
+    id: actor.memberId, name: '测试会员', phone: null, status: 'active', archivedAt: null,
+    createdAt: '2026-10-19T02:00:00Z', updatedAt: '2026-10-19T02:00:00Z',
+  } }))
   await page.goto('/login')
   await page.getByLabel('账号', { exact: true }).fill('Member_7')
   await page.getByLabel('密码', { exact: true }).fill('Pass_123')
@@ -46,6 +51,7 @@ test('mock：认证、刷新复核、越权导航和退出清理', async ({ page
   await page.getByRole('link', { name: '我的资料', exact: true }).click()
   await expect(page).toHaveURL('/profile')
   await expect(page.getByRole('heading', { name: '我的资料' })).toBeVisible()
+  await expect(page.locator('.member-card__name')).toHaveText('测试会员')
   await page.getByRole('link', { name: '我的订单', exact: true }).click()
   await expect(page).toHaveURL('/orders')
   await expect(page.getByRole('heading', { name: '我的订单' })).toBeVisible()

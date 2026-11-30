@@ -25,11 +25,14 @@ describe('会员 API 适配', () => {
     expect(request.mock.calls[1]![0].signal).toBeUndefined()
   })
 
-  it('详情请求使用十进制字符串编号', async () => {
+  it('详情请求使用十进制字符串编号，并带上调用方给的取消信号', async () => {
     const request = vi.fn().mockResolvedValue({ id: '9007199254740993' })
     const api = createMemberApi({ request } as unknown as ApiClient)
     await api.getMember('9007199254740993')
     expect(request).toHaveBeenCalledWith({ method: 'GET', url: '/members/9007199254740993' })
+    const controller = new AbortController()
+    await api.getMember('9007199254740993', controller.signal)
+    expect(request.mock.calls[1]![0]).toEqual({ method: 'GET', url: '/members/9007199254740993', signal: controller.signal })
   })
 })
 
