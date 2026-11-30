@@ -5,7 +5,7 @@
 | 目录 | 负责内容 |
 |---|---|
 | `auth/` | 登录、退出、身份恢复和账号管理入口 |
-| `members/` | 会员 `/profile` 本人资料及员工建档、查询与管理；已实现会员列表页（`/front/members`、`/admin/members`），`api.ts` 提供 `listMembers`、`getMember`，`listQuery.ts` 在地址栏 query 与接口参数之间转换 |
+| `members/` | 会员 `/profile` 本人资料及员工建档、查询与管理；已实现会员列表页（`/front/members`、`/admin/members`）与会员详情页（`/front/members/:memberId`、会员的 `/profile` 共用页面），`api.ts` 提供 `listMembers`、`getMember`，`listQuery.ts` 在地址栏 query 与接口参数之间转换 |
 | `products/` | 卡、课包、权益与赠卡规则 |
 | `sales/` | 会员 `/orders`、`/orders/:orderId` 与员工销售、订单、收款、入场 |
 | `courses/` | 教练、课程、场地、课次、学员名单与结束课次 |
