@@ -7,6 +7,23 @@
 
 ## 测试思路与策略
 
+### [2026-11-30] 会员建档页验证（FE-MEM-01）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-create`，基于 `feat/frontend-member-detail` 的 `8a71adc` 开发，负责人复审后 rebase 到 `39ad15d`，合并前再 rebase 到 `d6e4c1b`（详情页分支挪到 dev 之后），PR #26 合并后再 rebase 到 dev 的 `53e9781`，计数为最后一次 rebase 后的实测）。前端 Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；跑浏览器测试前用 `netstat -ano | grep :5173` 确认端口空闲，不复用别的工作树起的服务。
+- **准备**：页面单元测试用 `createMemoryHistory` 加 `RouterView` 挂载建档页（`onBeforeRouteLeave` 要经路由渲染才生效），`provide` `memberApiKey`（`createMember` / `getMemberByRequest` 的 `vi.fn()`）与应用上下文替身（`auth`、`fatalMessage`、`pendingCommands`、`pendingSpecs`）；模拟“刷新后已有记录”就在创建 store 前往 `sessionStorage` 写种子记录，模拟存储写入失败就传入 `setItem` 抛 `QuotaExceededError` 的 `Storage` 实现；jsdom 没实现 `<dialog>` 的 `showModal` / `close`，`beforeAll` 打桩。浏览器测试用 `page.route()` 拦截 `POST /api/members`（与列表共用路径，按 `route.request().method()` 区分）和 `/api/members/by-request/{requestId}`，从 `sessionStorage` 读回待核实记录的键名核对重试是否复用编号。
+- **前端单元**：`npx vitest run`，19 个文件 163 项通过（基线 107；新增 `pending-commands` 15、`requests` 9、`member-validation` 4、`form-components` 9、`member-create-page` 14，`api` / `members-api` / `application` 各补 2 / 2 / 1）。覆盖：存储的启动加载、按账号隔离、坏键与七种损坏记录忽略、保存与清除同步、写入失败上抛、清除失败不中断、按时间排序；编号格式与无 `crypto.randomUUID` 的回退生成；码点长度、空白修剪、`null` 电话；页面状态机空闲 → 提交中 → 成功 / 422 行内 / 422 表单级 / 503 `verify` 自动核实 / 结果未知 + 核实 404 的待核实面板 → 同编号重试 / 核实 409、403、200 / 刷新恢复 / 别的账号不接管 / 401 与 503 `exit` 记录保留 / 存储不可用 / 离开确认 / 接口适配之外抛出的异常不卡在「正在…」。
+- **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过，建档页是独立的懒加载块。
+- **前端浏览器（模拟响应）**：`PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`，43 项通过（基线 34；新增 `member-create.spec.ts` 8 项与 `design-system.spec.ts` 建档页布局 1 项）：成功与继续建档（两次 POST 编号不同、留空电话显式 `null`）、422 字段错误行内显示与修正后换新编号、503 `verify` 自动按同一编号核实、POST 中断后核实 404 的待核实面板与同编号同请求体重试、刷新后列表页横幅与「去处理」、核实 409、空姓名不发请求与离开确认对话框（继续填写 / Esc / 放弃）、管理员返回入口与记录归属账号 4；建档页 1440 / 390 宽无横向滚动、一个 `h1` 与一个主按钮、控件 ≥ 44px、字段「标签 → 帮助 → 输入」上下排布且左缘对齐、提示条与输入框同宽，字段说明 / 错误行 / 待核实提示条在浅色与深色下对比度 ≥ 4.5:1。
+- **发现与修正**：
+  1. 首次提交时按钮区显示成了待核实面板的「查询建档结果 / 按原内容重试」（布局按 `record` 是否存在判断）：引入 `panel` 状态，只有结果未知或接管已有记录时才进面板布局；由「提交中」用例暴露。
+  2. 前端校验的错误说明在用户改动输入后不消失，要到下次提交才清（浏览器测试「离开确认」用例暴露）：加 `watch` 在字段变化时清掉该字段的错误，表单顶部说明留到下次提交。
+  3. `UUID_PATTERN` 原本只接受 v4，而后端 `normalize_request_id` 版本不限；对齐后端规则，否则刷新后恢复的记录可能因编号被拒而无法核实。
+  4. 测试写法：`vi.spyOn(sessionStorage, 'setItem')` 在 jsdom 里不生效（`Storage` 是 Proxy），改为传自定义 `Storage`；`ConfirmDialog` 用 `setProps({ open: true })` 重开无效（prop 一直是 `true`，`watch` 不触发），改用宿主组件走 `v-model:open`；Playwright 的 `boundingBox()` 对不存在的元素会等到超时，先 `count()` 再取位置。
+  5. 负责人复审修正（rebase 到 `39ad15d` 之后）：外壳判断「建档页不显示横幅」时直接 import 了会员领域的路径常量，改为 `app/pendingOperations.ts` 提供 `isPendingHandler(path)` 按登记表里的处理页路径判断，外壳不再直接依赖功能域；进入页面时只接管 `create_member` 的记录（原来取 `listFor(owner)[0]`，操作多起来会接错）；`send` / `verify` 遇到不是 `ApiError` 的异常时直接 `return`，会停在「正在建档…」/「正在查询…」，改为分别进待核实面板与说明暂时无法查询，补单元测试 1 项（rebase 到 `39ad15d` 后重跑：Vitest 157、`vue-tsc`、`npm run build`、Edge Playwright 41 全部通过）。
+  6. rebase 到 `d6e4c1b` 后，dev 新增的外壳抽屉用例要挂载 `App`，`shell.test.ts` 的应用上下文替身没有 `pendingCommands`，外壳横幅读 `listFor` 时报错：替身补一个恒为空的存储。重跑 Vitest 161、`vue-tsc`、`npm run build`、Edge Playwright 42 全部通过。
+  7. PR #26（含审计修正）合并后再 rebase 到 dev 的 `53e9781`：代码无冲突，详情页两边的改动（刷新失败保留资料、会员卡抽成 `MemberCard` 组件）自动合并；`docs/architecture/frontend.md` 第 8 节、`frontend/README.md` 浏览器测试段、`frontend/tests/README.md` 三处冲突按两边内容合并。重跑 Vitest 163（19 个文件）、`vue-tsc`、`npm run build`、Edge Playwright 43 全部通过。
+- **未运行**：真实 API 联调 0 项（本轮按任务范围只做前端模拟验证，未启动后端与数据库）；Chromium 通道未验证。
+
 ### [2026-11-30] 会员详情页验证（FE-MEM-04）
 
 - **环境**：同上一条（Windows 11，Node 25.2.1，Playwright 1.57 Edge 通道，主检出 `.venv`）；分支 `feat/frontend-member-detail`，基于 `feat/frontend-design-system`（`3317046`）。
