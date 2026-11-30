@@ -26,6 +26,15 @@
 - **决定**：选 A，并吸收 B 的「筛选摘要」格（记分牌第三格复述地址栏里的筛选条件，不再与分段控件重复）和 C 的窄屏记分牌折行。令牌全部是 `frontend/src/app/styles.css` 里的 CSS 变量（`:root` 浅色、`[data-theme="dark"]` 深色），组件只引用变量与全局样式类，不写 hex、`rgb()`、`data-theme` 选择器或外链资源；间距只取 8 的倍数，圆角只有 4px / 8px。Barlow Condensed 随包分发（SIL Open Font License），`main.ts` 里的两行导入是唯一导入点；深色主题的切换界面不在本次范围。
 - **理由**：黑色导航轨把「场地」与「工作区」分开，青柠只出现在需要被看见的地方（当前导航项、主按钮、记分牌大数字），窄体等宽数字让编号与页码有记分牌的味道；工作区保持纸白、状态列用安静的圆点 + 文字，前台一天看几百行会员不累；结构与现有外壳同构，路由、守卫、身份流程与测试里的行为断言都不动。字体随包保证各平台数字一致且不请求外部资源；只留一个导入点，是让用户改选系统字体时只需删两行。A 的深色主题需要实拍核对，补了组件级反转规则（号牌、分段选中项、当前页码在深色下浅底深字），并按 WCAG 2.x 公式算了 72 对配对的对比度。
 - **影响**：`frontend/src/app/styles.css` 整体重写；`App.vue` 只做布局与抽屉开关，新文件 `TopBar.vue`、`AppSidebar.vue`、`Scoreboard.vue`、`StatusBadge.vue`（替代 `StatusTag.vue`），状态块与分页条换类名；`MemberListPage.vue` 加记分牌条并整理状态分支；`main.ts`、`package.json` 引入字体包；新增 `frontend/tests/e2e/design-system.spec.ts` 在真实渲染结果上核对尺寸、对比度、焦点、减少动效与字体；`frontend.md` 第 3、7、8 节与 `frontend/README.md`「设计系统」。设计文档、原型与截图留在本地 `docs/design-drafts/`（未入库），入库与路径待定。
+
+### [2026-11-30] 重复的辅助函数按所属层并入共享模块，编号提示文字统一
+
+- **背景**：同一判断在多个模块各有一份私有副本：三个用例层的 `_log_success`（推荐用例层另有 `_log_failure`），评价与体测用例层提交后内联的同形状 `log_event` 调用，会员建档与消课用例层的 `_is_duplicate_key`，体测、通知、消课仓储的 `_utc`/`_stored`，五个服务层的 `_positive_id`/`_MAX_ID`，通知与体测服务的 `_timestamp`。五份 `_positive_id` 的校验范围相同（1 到 2^63−1，`bool` 不算整数）但提示文字有三种写法；两份 `_timestamp` 逐行相同；`_stored` 对不带时区的值按本地时间换算，而 `src/db/support.py` 既有的 `to_db_utc` 对此抛 `ValueError`。评价、体测、报表菜单还有 17 个字面量操作名。
+- **选项**：辅助函数按层归属放置——日志辅助进 `src/logging/events.py`、1062 判断与 UTC 转换进 `src/db/support.py`、编号与时刻校验进服务层；或新建一个跨层的 `src/utils.py` 统一收纳；或让服务互相导入对方的私有函数（例如体测服务导入通知服务的 `_positive_id`）。编号提示文字保留各模块原文，或统一为一种。菜单操作名的用例只比较运行时的值，或同时核对源码写法。
+- **决定**：按层归属放置。`log_success`/`log_failure` 进日志模块，它们是 `log_event` 加固定结果类别与失败提示的包装；`is_duplicate_key` 进 `src/db/support.py`，读的是驱动异常里的 MySQL 错误码，属数据库层知识；服务层没有既有的共享校验模块，新建 `src/services/validation.py` 放 `require_positive_id`、`require_timestamp` 与 `MAX_ID`，只依赖 `src.errors`。提示文字统一为「{label}必须是有效的正整数」，`label` 默认「编号」。菜单操作名改引用 `Operation` 枚举，菜单测试在比较值之外加按语法树核对写法的静态用例，覆盖 CLI 包全部源码并禁止给 `MenuItem` 改名。
+- **理由**：辅助函数只被同一层调用，放回所属层不引入跨层依赖。`src/services/__init__.py` 会导入通知、推荐、候补三个服务，把校验放进某个服务模块再让其他服务导入它，会连带触发整包初始化；独立模块没有这个问题。统一提示文字的理由是三种写法描述的是同一条规则，用户看到的理由不应因入口不同而不同；校验范围与异常类型不变，属于允许的差异。只比较值的菜单用例在把操作名改回字面量时仍通过（变异存活），因为字面量与枚举值相等；静态用例直接读 CLI 包源码的语法树，不依赖运行时，能抓住这类回退。静态用例按 `MenuItem` 这个名字收集调用，改名后的调用会漏掉，所以改名写法本身也不允许。
+- **影响**：`src/logging/events.py`（两个公开函数、16 个枚举成员）；`src/logic/` 的登录、推荐、通知、评价、体测、会员建档、消课七个用例层；`src/ui/cli/menus.py`；`src/db/support.py` 与体测、通知、消课三个仓储；五个服务与新建的 `src/services/validation.py`；`tests/unit/test_menu_operations.py`、`tests/unit/test_validation.py`、`tests/unit/test_logging.py`、认证服务 / 课程标签 / 推荐查询测试的提示文字断言与六个用例层测试的 `monkeypatch` 目标。提示文字变化三处（通知、体测、报表）。合同 `backend.md` 11.1 补 `log_success`/`log_failure` 的签名与说明；其余合同没有提到这些私有函数，不改。
+
 ### [2026-11-30] 成功日志在用例层提交后记录，幂等重复不记
 
 - **背景**：合同 11.1 要求 `log_event` 接收固定操作名记录成功、拒绝与失败，但通知与标签推荐此前没有操作名：CLI 用字面量记失败与拒绝，用例层成功路径不记。单条已读是幂等操作，重复标记返回当前 View 而不写入；全部已读没有未读通知时更新数为 0。
