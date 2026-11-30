@@ -675,6 +675,67 @@ describe('会员资料修改页（模拟响应）', () => {
     })
   })
 
+  describe('2xx 但响应体不是会员对象', () => {
+    it('PUT 返回 null：不当作已保存，不写详情缓存、不留「资料已保存」标记、不跳转，改为自动核实；核实返回提交值后视为已保存回详情页，updateMember 仍只调用一次', async () => {
+      const checking = deferred<MemberView>()
+      const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockReturnValueOnce(checking.promise)
+      const updateMember = vi.fn().mockResolvedValue(null)
+      const { page, router, queryClient } = await mountEdit({ getMember, updateMember })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(1)
+      expect(getMember).toHaveBeenCalledTimes(2)
+      expect(getMember.mock.calls[1]![0]).toBe('1043')
+      expect(page.get('button[type="submit"]').text()).toBe('正在确认…')
+      expect(page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      // PUT 的响应体没有进缓存，页面也没有离开。
+      expect(queryClient.getQueryData(['member', '3', '1043'])).toEqual(ALICE)
+      expect(router.currentRoute.value.path).toBe(EDIT)
+      expect(page.find('.notice').exists()).toBe(false)
+      expect(takeMemberSaved('1043')).toBe(false)
+
+      checking.resolve(RENAMED)
+      await flushPromises()
+      expect(updateMember).toHaveBeenCalledTimes(1)
+      expect(router.currentRoute.value.path).toBe('/front/members/1043')
+      expect(queryClient.getQueryData(['member', '3', '1043'])).toEqual(RENAMED)
+      expect(takeMemberSaved('1043')).toBe(true)
+    })
+
+    it('核实 GET 返回缺状态与时间字段的 { id, name, phone }（姓名已是提交值）：不拿来比较，按核实失败处理，留在表单显示 warn 提示「暂时无法确认保存结果，请稍后再试。」与「重新确认」，详情缓存不变、不发第二次 PUT；点「重新确认」只再调 getMember，返回完整档案后视为已保存', async () => {
+      const getMember = vi.fn()
+        .mockResolvedValueOnce(ALICE)
+        .mockResolvedValueOnce({ id: '1043', name: '林晓棠（已更新）', phone: '13900000002' })
+        .mockResolvedValueOnce(RENAMED)
+      const updateMember = vi.fn().mockRejectedValue(networkFailure())
+      const { page, router, queryClient } = await mountEdit({ getMember, updateMember })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(1)
+      expect(getMember).toHaveBeenCalledTimes(2)
+      expect(router.currentRoute.value.path).toBe(EDIT)
+      const notice = page.get('.notice--warn')
+      expect(notice.attributes('role')).toBe('status')
+      expect(noticeBody(page)).toBe('暂时无法确认保存结果，请稍后再试。')
+      expect(notice.get('.notice__actions button').text()).toBe('重新确认')
+      expect(input(page, '#member-name')).toBe('林晓棠（已更新）')
+      const button = page.get('button[type="submit"]')
+      expect(button.text()).toBe('保存修改')
+      expect(button.attributes('disabled')).toBeUndefined()
+      // 来路不明的值没有写进详情缓存，缓存里还是载入时的档案。
+      expect(queryClient.getQueryData(['member', '3', '1043'])).toEqual(ALICE)
+      expect(takeMemberSaved('1043')).toBe(false)
+
+      await notice.get('.notice__actions button').trigger('click')
+      await flushPromises()
+      expect(getMember).toHaveBeenCalledTimes(3)
+      expect(updateMember).toHaveBeenCalledTimes(1)
+      expect(router.currentRoute.value.path).toBe('/front/members/1043')
+      expect(queryClient.getQueryData(['member', '3', '1043'])).toEqual(RENAMED)
+      expect(takeMemberSaved('1043')).toBe(true)
+    })
+  })
+
   describe('权限', () => {
     it('会员角色（accountId 7、memberId 12）访问 /front/members/12/edit：路由守卫转到 /forbidden，不挂载页面，getMember 不被调用', async () => {
       const { wrapper, router, getMember } = await mountGuarded('member', '/front/members/12/edit')

@@ -23,7 +23,7 @@ export interface MemberInput {
 
 /**
  * 判断 2xx 响应体是不是合同形状的 `MemberView`。HTTP 客户端原样返回响应体，类型只是标注；
- * 建档与核实的调用方在进成功态前先过这一关，空响应体或形状不对的值按结果未知处理。
+ * 建档、修改资料与核实的调用方在进成功态前先过这一关，空响应体或形状不对的值按结果未知处理。
  */
 export function isMemberView(value: unknown): value is MemberView {
   if (!value || typeof value !== 'object') return false

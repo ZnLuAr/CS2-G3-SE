@@ -93,7 +93,7 @@ import LoadingState from '../../../shared/components/LoadingState.vue'
 import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import { ApiError, invalidFields, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
-import { useMemberApi, type MemberInput, type MemberView } from '../api'
+import { isMemberView, useMemberApi, type MemberInput, type MemberView } from '../api'
 import MemberPlate from '../components/MemberPlate.vue'
 import { memberDetailPath } from '../listQuery'
 import { markMemberSaved } from '../savedNotice'
@@ -229,6 +229,12 @@ async function submit(): Promise<void> {
   phase.value = 'saving'
   try {
     const view = await api.updateMember(memberId.value as EntityId, normalized.input)
+    // 2xx 但响应体不是合同形状的会员对象（空响应体、形状不对）不能当作已保存：按结果未知交给核实，不写缓存、不跳转。
+    if (!isMemberView(view)) {
+      if (disposed) return
+      await verify()
+      return
+    }
     syncCache(view)
     if (disposed) return
     leaveAsSaved()
@@ -266,7 +272,8 @@ function rejected(error: ApiError): void {
 
 /**
  * 结果未知后的核实（自动触发，或用户点「重新确认」）：按会员编号取最新值，与提交值、原值比较。
- * 等于提交值视为已保存；等于原值视为没有保存；两者都不等说明被其他人改了。核实请求本身失败时留在表单等用户再试。
+ * 等于提交值视为已保存；等于原值视为没有保存；两者都不等说明被其他人改了。核实请求本身失败、
+ * 或返回的响应体不是合同形状的会员对象时留在表单等用户再试。
  */
 async function verify(): Promise<void> {
   const sent = submitted.value
@@ -275,6 +282,12 @@ async function verify(): Promise<void> {
   phase.value = 'verifying'
   try {
     const view = await api.getMember(memberId.value as EntityId)
+    // 没法比较的响应体不进缓存，也不拿去回填表单。
+    if (!isMemberView(view)) {
+      if (disposed) return
+      verifyFailed()
+      return
+    }
     const latest = canonicalMemberInput(view)
     if (sameMemberInput(latest, sent)) {
       syncCache(view)
@@ -301,9 +314,14 @@ async function verify(): Promise<void> {
       return
     }
     // Q2 默认值：网络错误、5xx、适配之外的异常都说明暂时无法确认，不发第二次 PUT。
-    phase.value = 'idle'
-    notice.value = { variant: 'warn', text: VERIFY_FAILED_MESSAGE, action: 'reverify' }
+    verifyFailed()
   }
+}
+
+/** 核实没能得出结论（请求失败或响应体不是会员对象）：回到可编辑状态，黄条提示并提供「重新确认」；不发第二次 PUT。 */
+function verifyFailed(): void {
+  phase.value = 'idle'
+  notice.value = { variant: 'warn', text: VERIFY_FAILED_MESSAGE, action: 'reverify' }
 }
 
 /** 「载入最新值」：用核实取回的档案回填表单，原值随它更新，提示条清掉；不发请求。 */
