@@ -20,7 +20,7 @@
       />
       <!-- 待核实横幅挂在内容区顶部，各业务页都能看到；操作自己的处理页有待核实面板，不再重复显示 -->
       <main id="main-content" class="content" tabindex="-1" :aria-labelledby="route.meta.title ? 'page-title' : undefined">
-        <PendingCommandsBanner v-if="!isPendingHandler(route.path)" />
+        <PendingCommandsBanner v-if="!isPendingHandler(route)" />
         <RouterView />
       </main>
     </div>

@@ -1,6 +1,6 @@
 import { inject, type InjectionKey } from 'vue'
 import type { ApiClient } from '../../shared/api/client'
-import type { EntityId, Page } from '../../shared/api/types'
+import { isEntityId, type EntityId, type Page } from '../../shared/api/types'
 
 export type MemberStatus = 'active' | 'archived'
 
@@ -19,6 +19,22 @@ export interface MemberView {
 export interface MemberInput {
   name: string
   phone: string | null
+}
+
+/**
+ * 判断 2xx 响应体是不是合同形状的 `MemberView`。HTTP 客户端原样返回响应体，类型只是标注；
+ * 建档与核实的调用方在进成功态前先过这一关，空响应体或形状不对的值按结果未知处理。
+ */
+export function isMemberView(value: unknown): value is MemberView {
+  if (!value || typeof value !== 'object') return false
+  const { id, name, phone, status, archivedAt, createdAt, updatedAt } = value as Record<string, unknown>
+  return isEntityId(id)
+    && typeof name === 'string' && name.length > 0
+    && (phone === null || typeof phone === 'string')
+    && (status === 'active' || status === 'archived')
+    && (archivedAt === null || typeof archivedAt === 'string')
+    && typeof createdAt === 'string'
+    && typeof updatedAt === 'string'
 }
 
 /** 合同 `MemberQuery` 的列表参数；未填写的筛选项不带参数。 */

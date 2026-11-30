@@ -40,6 +40,8 @@ function deferred<T>() {
 }
 
 interface Harness {
+  /** 挂载 RouterView 的宿主组件；页面卸载再进入后要从它重新 findComponent。 */
+  root: VueWrapper
   page: VueWrapper
   router: ReturnType<typeof createRouter>
   createMember: ReturnType<typeof vi.fn>
@@ -103,7 +105,7 @@ async function mountCreate(options: MountOptions = {}): Promise<Harness> {
     },
   })
   await flushPromises()
-  return { page: wrapper.findComponent(MemberCreatePage), router, createMember, getMemberByRequest, pendingCommands, queryClient }
+  return { root: wrapper, page: wrapper.findComponent(MemberCreatePage), router, createMember, getMemberByRequest, pendingCommands, queryClient }
 }
 
 function storedKeys(): string[] {
@@ -358,6 +360,58 @@ describe('会员建档页（模拟响应）', () => {
     expect(getMemberByRequest).toHaveBeenCalledTimes(1)
     expect(noticeText(page)).toContain('暂时无法查询，请稍后再试。')
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查询建档结果'])
+    expect(page.get('#member-name').attributes('readonly')).toBeDefined()
+    expect(storedKeys()).toHaveLength(1)
+  })
+
+  it('提交在途时离开页面，请求在卸载后才成功：记录保留给下次进入，重新进入按编号查到结果且不再发第二次 POST；列表缓存照样失效', async () => {
+    const pending = deferred<MemberView>()
+    const createMember = vi.fn().mockReturnValue(pending.promise)
+    const { root, page, router, getMemberByRequest, queryClient } = await mountCreate({ createMember })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await Promise.all(fill(page, '顾清言', '13800000001'))
+    page.get('form').trigger('submit')
+    await flushPromises()
+    const requestId = createMember.mock.calls[0]![1] as string
+
+    // 提交中直接离开（不弹离开确认），页面卸载。
+    await router.push('/front/members')
+    expect(router.currentRoute.value.path).toBe('/front/members')
+    expect((page.vm as unknown as { $: { isUnmounted: boolean } }).$.isUnmounted).toBe(true)
+
+    // 请求随后成功：记录仍在存储里（卸载后的实例不删它），列表缓存照样失效。
+    pending.resolve(MEMBER)
+    await flushPromises()
+    expect(storedKeys()).toEqual([`gym.pending.3.create_member.${requestId}`])
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['members', '3'] })
+
+    // 重新进入建档页：新实例接管记录并按编号查到这次成功，不会再发第二次 POST。
+    await router.push('/front/members/new')
+    await flushPromises()
+    const again = root.findComponent(MemberCreatePage)
+    expect(getMemberByRequest).toHaveBeenCalledWith(requestId)
+    expect(again.get('.result-block').text()).toContain('已建档')
+    expect(createMember).toHaveBeenCalledTimes(1)
+    expect(storedKeys()).toEqual([])
+  })
+
+  it('2xx 但响应体不是会员对象：POST 后按结果未知停在待核实面板且记录保留；查询时按暂时无法查询处理，记录也保留', async () => {
+    const createMember = vi.fn().mockResolvedValue(null)
+    const getMemberByRequest = vi.fn().mockResolvedValue({ id: '1062' })
+    const { page } = await mountCreate({ createMember, getMemberByRequest })
+    await Promise.all(fill(page, '顾清言', '13800000001'))
+    await submit(page)
+    expect(page.find('.result-block').exists()).toBe(false)
+    expect(page.get('.notice--warn').text()).toContain('建档结果待核实')
+    expect(page.get('#member-name').attributes('readonly')).toBeDefined()
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查询建档结果'])
+    expect(storedKeys()).toHaveLength(1)
+
+    await page.findAll('button').find(button => button.text() === '查询建档结果')!.trigger('click')
+    await flushPromises()
+    expect(getMemberByRequest).toHaveBeenCalledTimes(1)
+    expect(noticeText(page)).toContain('暂时无法查询，请稍后再试。')
+    expect(page.find('.result-block').exists()).toBe(false)
     expect(page.get('#member-name').attributes('readonly')).toBeDefined()
     expect(storedKeys()).toHaveLength(1)
   })

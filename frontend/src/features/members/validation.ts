@@ -28,10 +28,14 @@ export function normalizeMemberInput(raw: { name: string; phone: string }): { in
   return { input: { name, phone: phone || null }, errors }
 }
 
-/** 存储里读回的冻结输入是否还是合法的建档输入；被手改过的记录不能拿去重试。 */
+/**
+ * 存储里读回的冻结输入是否还是合法的建档输入；被手改过的记录不能拿去重试。
+ * 存进去的是规范化后的值，所以读回来再过一遍规范化必须得到一模一样的输入：纯空白的姓名、带首尾空格的字段都过不了。
+ */
 export function isMemberInput(value: unknown): value is MemberInput {
   if (!value || typeof value !== 'object') return false
   const { name, phone } = value as Record<string, unknown>
-  return typeof name === 'string' && name.length > 0 && length(name) <= NAME_MAX_LENGTH
-    && (phone === null || (typeof phone === 'string' && phone.length > 0 && length(phone) <= PHONE_MAX_LENGTH))
+  if (typeof name !== 'string' || (phone !== null && typeof phone !== 'string')) return false
+  const normalized = normalizeMemberInput({ name, phone: phone ?? '' })
+  return normalized.input !== null && normalized.input.name === name && normalized.input.phone === phone
 }

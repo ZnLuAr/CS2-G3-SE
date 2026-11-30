@@ -1,3 +1,4 @@
+import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { OperationSpecs } from '../shared/pendingCommands'
 import { CREATE_MEMBER_PATH } from '../features/members/listQuery'
 import { isMemberInput } from '../features/members/validation'
@@ -15,7 +16,11 @@ export const pendingSpecs: OperationSpecs = {
   },
 }
 
-/** 当前路径是否是某个操作自己的处理页：处理页有待核实面板，外壳不再重复显示横幅。 */
-export function isPendingHandler(path: string): boolean {
-  return Object.values(pendingSpecs).some(spec => spec.path === path)
+/**
+ * 当前路由是否是某个操作自己的处理页：处理页有待核实面板，外壳不再重复显示横幅。
+ * 按路由记录比较，不比较地址栏字符串：记录的 path 是注册时的模式（不带尾斜杠），地址写成 /front/members/new/ 时同样能对上。
+ */
+export function isPendingHandler(route: Pick<RouteLocationNormalizedLoaded, 'matched'>): boolean {
+  const leaf = route.matched[route.matched.length - 1]
+  return leaf !== undefined && Object.values(pendingSpecs).some(spec => spec.path === leaf.path)
 }

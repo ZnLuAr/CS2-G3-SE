@@ -99,7 +99,7 @@ import { ApiError, invalidFields, isUnknownOutcome } from '../../../shared/api/e
 import type { PendingCommand } from '../../../shared/pendingCommands'
 import { newRequestId } from '../../../shared/requests'
 import MemberCard from '../components/MemberCard.vue'
-import { useMemberApi, type MemberInput, type MemberView } from '../api'
+import { isMemberView, useMemberApi, type MemberInput, type MemberView } from '../api'
 import { memberDetailPath } from '../listQuery'
 import { isMemberInput, normalizeMemberInput, type MemberFormErrors } from '../validation'
 
@@ -198,7 +198,13 @@ async function retry(): Promise<void> {
 
 async function send(command: PendingCommand<MemberInput>): Promise<void> {
   try {
-    confirmed(await api.createMember(command.input, command.requestId))
+    const member = await api.createMember(command.input, command.requestId)
+    // 2xx 但响应体不是会员对象（空串、null 等）：结果按未知处理，记录保留、停在待核实面板，不能带着它进成功态。
+    if (!isMemberView(member)) {
+      enterPanel()
+      return
+    }
+    confirmed(member)
   } catch (error) {
     // 接口适配把请求失败都包成 ApiError；走到这里的是意料之外的异常，结果同样按未知处理：记录保留，停在待核实面板等用户查询。
     if (!(error instanceof ApiError)) {
@@ -253,7 +259,13 @@ async function verify(): Promise<void> {
   panel.value = true
   phase.value = 'verifying'
   try {
-    confirmed(await api.getMemberByRequest(command.requestId))
+    const member = await api.getMemberByRequest(command.requestId)
+    // 2xx 但响应体不是会员对象：这次查询不算数，按查询失败处理，记录保留。
+    if (!isMemberView(member)) {
+      queryFailed()
+      return
+    }
+    confirmed(member)
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
       phase.value = 'pending'
@@ -269,19 +281,26 @@ async function verify(): Promise<void> {
       return
     }
     // 其余失败（含意料之外的非 ApiError 异常）：记录保留，面板说明暂时无法查询，用户可稍后再查。
-    phase.value = 'pending'
-    note.value = 'failed'
+    queryFailed()
   }
 }
 
+function queryFailed(): void {
+  phase.value = 'pending'
+  note.value = 'failed'
+}
+
 function confirmed(member: MemberView): void {
+  // 让会员列表缓存失效，回到列表时能看到新建的档案。
+  void queryClient.invalidateQueries({ queryKey: ['members', owner] })
+  // 提交在途时离开了页面，请求在卸载后才成功：记录留给下次进入。这里若删掉，刷新后既没有记录也没有表单内容，
+  // 再提交会重复建档；留着的话回到建档页时新实例会按编号查到这次成功。
+  if (unmounted) return
   forgetRecord()
   clearErrors()
   result.value = member
   phase.value = 'success'
   note.value = 'unchecked'
-  // 让会员列表缓存失效，回到列表时能看到新建的档案。
-  void queryClient.invalidateQueries({ queryKey: ['members', owner] })
 }
 
 function forgetRecord(): void {
@@ -303,6 +322,8 @@ function reset(): void {
 // 离开确认：表单有未提交内容时用对话框询问；待核实、已建档与提交中直接离开。
 const confirming = ref(false)
 let leaveResolver: ((leave: boolean) => void) | null = null
+/** 页面已卸载：之后请求才成功时不动记录（见 confirmed）。 */
+let unmounted = false
 
 onBeforeRouteLeave(() => {
   if (!dirty.value) return true
@@ -321,5 +342,5 @@ function resolveLeave(leave: boolean): void {
 
 // 对话框被关闭（Esc、点遮罩、「继续填写」）都视为不离开。
 watch(confirming, open => { if (!open) resolveLeave(false) })
-onBeforeUnmount(() => { if (leaveResolver) resolveLeave(true) })
+onBeforeUnmount(() => { unmounted = true; if (leaveResolver) resolveLeave(true) })
 </script>

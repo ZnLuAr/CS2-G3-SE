@@ -1,11 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../../src/shared/api/client'
-import { createMemberApi } from '../../src/features/members/api'
+import { createMemberApi, isMemberView, type MemberView } from '../../src/features/members/api'
 import {
   hasListFilters, parseListQuery, toListParams, toLocationQuery,
 } from '../../src/features/members/listQuery'
 
 describe('会员 API 适配', () => {
+  it('isMemberView 判断 2xx 响应体是不是合同形状的会员对象', () => {
+    const view: MemberView = { id: '1062', name: '顾清言', phone: '13800000001', status: 'active', archivedAt: null, createdAt: '2026-11-30T12:00:00Z', updatedAt: '2026-11-30T12:00:00Z' }
+    expect(isMemberView(view)).toBe(true)
+    expect(isMemberView({ ...view, phone: null, status: 'archived', archivedAt: '2026-11-30T12:00:00Z' })).toBe(true)
+    const bad = [
+      null, '', {}, { ...view, id: '012' }, { ...view, id: 1062 }, { ...view, name: '' }, { ...view, phone: 138 },
+      { ...view, status: 'deleted' }, { ...view, archivedAt: 12 }, { ...view, createdAt: undefined },
+    ]
+    for (const value of bad) expect(isMemberView(value), JSON.stringify(value)).toBe(false)
+  })
+
   it('列表请求把筛选与分页作为查询参数发送到 /members', async () => {
     const request = vi.fn().mockResolvedValue({ items: [], total: 0, page: 2, pageSize: 50 })
     const api = createMemberApi({ request } as unknown as ApiClient)

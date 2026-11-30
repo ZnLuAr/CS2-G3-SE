@@ -34,4 +34,13 @@ describe('建档输入的前端校验（合同 12.3.1）', () => {
     expect(isMemberInput({ name: '顾清言', phone: 138 })).toBe(false)
     expect(isMemberInput(null)).toBe(false)
   })
+
+  it('isMemberInput 要求读回的值原样通过规范化：纯空白姓名、带首尾空格的记录被拒', () => {
+    // 存储里只会有规范化后的值；读到别的形状说明记录被手改过，不能拿去重试。
+    expect(isMemberInput({ name: '   ', phone: null })).toBe(false)
+    expect(isMemberInput({ name: ' 顾清言', phone: null })).toBe(false)
+    expect(isMemberInput({ name: '顾清言 ', phone: '13800000001' })).toBe(false)
+    expect(isMemberInput({ name: '顾清言', phone: ' 13800000001 ' })).toBe(false)
+    expect(isMemberInput({ name: '顾清言', phone: '   ' })).toBe(false)
+  })
 })

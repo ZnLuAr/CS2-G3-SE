@@ -294,7 +294,8 @@ test('建档页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主�
     expect(Math.abs(notice.width - input.width)).toBeLessThan(1)
     expect(notice.y + notice.height).toBeLessThanOrEqual(input.y)
   }
-  const pendingPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.notice--warn', '.sheet.form']]
+  // 待核实提示条有自己的背景（--warn-bg），对比度要对它自己量，不是对表单卡片的底色。
+  const pendingPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.notice--warn', '.notice--warn']]
   await checkContrast(pendingPairs, '浅色')
   await setTheme('dark')
   await checkContrast(pendingPairs, '深色')
