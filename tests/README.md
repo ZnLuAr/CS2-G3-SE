@@ -80,6 +80,8 @@ git push test HEAD
 
 Logic 和 Service 的正常、边界、权限拒绝测试放在 `unit/`，按领域命名文件，例如 `test_member_logic.py`；一次操作检查返回的 View、事务结果和失败后资源释放。仓储 SQL、原子写入与并发用例放在 `integration/`，该目录自动标记 `mysql`，使用 `initialized_mysql_database` fixture 准备结构。
 
+器械与体测的汇总计算不连接数据库，相关正常、空数据、重复编号和跨会员用例见 `tests/unit/test_equipment_measurement_statistics.py`。仓库根目录可运行 `statistics_demo.py` 查看固定数据的统计输出。
+
 课程评价单元测试覆盖服务校验、用例重试和 CLI 交互。评价集成测试使用预置预约，在 MySQL 中验证持久化、授权分页、账号停用、行锁、写入回滚和并发防重。
 
 会员档案单元测试覆盖输入校验、权限、幂等命中与冲突、用例层事务和日志；集成测试使用预置账号与档案，在 MySQL 中验证建档同一请求编号并发的唯一约束回放（已随 CI 通过）；列表筛选分页、角色可见范围与改资料的用例见 `test_member_profile.py`，已在专用测试环境（labs）通过。

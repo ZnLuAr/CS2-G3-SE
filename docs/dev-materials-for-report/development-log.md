@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-11-30] 新增器械与体测统计汇总
+
+- **变更内容**：新增 `src/models/statistics.py` 定义器械状态、位置和会员体测变化结果；新增 `src/services/statistics_service.py` 实现 `summarize_equipment` 与 `summarize_measurements`；新增 `statistics_demo.py`，用固定数据展示两种统计；新增 7 项单元测试。统计函数只接收已授权的 View，不新增数据库查询，也不绕过 `MeasurementService` 的本人和教练可见范围。
+- **原因**：器械和体测已有基础数据对象，但缺少适合课程展示与验收的汇总结果。先实现纯计算层，可以在数据库环境尚未联调时独立验证状态计数、百分比、维修完成情况、会员分组和首末次数值变化。
+- **验证**：`python -B -X utf8 statistics_demo.py` 运行成功；`python -m pytest tests/unit/test_equipment_measurement_statistics.py -q` 为 8 项通过。当前环境没有项目 MySQL 测试库，未运行数据库集成测试。
+
 ### [2026-11-30] 处理 PR #25 第二轮审计意见（桌面断点、表头无障碍、筛选草稿、记分牌与越界守卫）
 
 - **变更内容**：外壳：抽屉打开期间窗口进入桌面布局（≥1024px）时收起抽屉，主区不再 `inert`（监听 `matchMedia` 断点变化，卸载时移除监听）。会员列表页：「清除筛选」先清掉输入框里未提交的关键词与编号再通知父级；记分牌的总数与页码在翻页、改条件的占位期间显示骨架条，不拿上一查询的总数和新的筛选摘要并排（已有结果后的后台刷新仍保留）；页码越界守卫改为立即执行一次，挂载时直接命中另一条会员路由缓存的空页也会回到第 1 页。样式：窄屏卡片式表格的表头改为视觉隐藏（不再 `display: none`），读屏软件仍按列名读值。文档同步 `frontend.md`、`frontend/README.md`、`frontend/tests/README.md`。
