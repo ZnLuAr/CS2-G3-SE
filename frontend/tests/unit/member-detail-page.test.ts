@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import MemberDetailPage from '../../src/features/members/pages/MemberDetailPage.vue'
 import { appContextKey } from '../../src/app/context'
 import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
+import { markMemberSaved, takeMemberSaved } from '../../src/features/members/savedNotice'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 import { formatDateTime } from '../../src/shared/format'
@@ -233,5 +234,33 @@ describe('会员详情页（模拟响应）', () => {
     await edit.trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/front/members/1043/edit')
+  })
+
+  // 「资料已保存」标记只存在模块内存里，测试之间也不会自动清空：留下标记的用例要在结尾把它读掉。
+  it('不是从修改资料页回来时不显示「资料已保存」', async () => {
+    expect(takeMemberSaved('1043')).toBe(false)
+    const { wrapper } = await mountDetail('/front/members/1043', RECEPTIONIST)
+    expect(wrapper.find('.notice').exists()).toBe(false)
+    expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
+  })
+
+  it('修改资料页留下标记后进入详情显示一条 role="status" 的「资料已保存」，标记读一次即清，再次进入不再显示；标记属于别的会员时不显示', async () => {
+    markMemberSaved('14')
+    const other = await mountDetail('/front/members/1043', RECEPTIONIST)
+    expect(other.wrapper.find('.notice').exists()).toBe(false)
+    // 别人的标记没被这次进入读掉。
+    expect(takeMemberSaved('14')).toBe(true)
+
+    markMemberSaved('1043')
+    const saved = await mountDetail('/front/members/1043', RECEPTIONIST)
+    const notice = saved.wrapper.get('.notice--ok')
+    expect(notice.attributes('role')).toBe('status')
+    expect(notice.text()).toBe('资料已保存')
+    expect(saved.wrapper.findAll('.notice')).toHaveLength(1)
+    expect(saved.wrapper.get('.member-card__name').text()).toBe('林晓棠')
+    expect(saved.wrapper.findAll('.btn-primary')).toHaveLength(1)
+
+    const again = await mountDetail('/front/members/1043', RECEPTIONIST)
+    expect(again.wrapper.find('.notice').exists()).toBe(false)
   })
 })

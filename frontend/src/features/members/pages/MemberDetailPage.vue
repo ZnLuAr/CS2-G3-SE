@@ -19,6 +19,7 @@
       @retry="refetch()"
     />
     <template v-else-if="data">
+      <NoticeBar v-if="justSaved" variant="ok"><p>资料已保存</p></NoticeBar>
       <!-- 已有资料后后台刷新（数据过期后窗口重新可见、或回到本页）失败：保留下方详情，只在上方补原因与重试入口 -->
       <ErrorState
         v-if="isError"
@@ -73,6 +74,7 @@ import { useQuery } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
 import ErrorState from '../../../shared/components/ErrorState.vue'
 import LoadingState from '../../../shared/components/LoadingState.vue'
+import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import StatusBadge from '../../../shared/components/StatusBadge.vue'
 import { ApiError, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
@@ -81,6 +83,7 @@ import { frontRoles, roleHome } from '../../../shared/navigation'
 import { useMemberApi } from '../api'
 import MemberCard from '../components/MemberCard.vue'
 import { memberDetailPath } from '../listQuery'
+import { takeMemberSaved } from '../savedNotice'
 
 /** 「关联业务」节的八行；这些目标页面都还没有实现，所以只列名称，不做成链接。 */
 const RELATED_ITEMS: readonly string[] = [
@@ -110,6 +113,9 @@ const { data, isPending, isError, error, refetch } = useQuery({
   // 编号不合法时根本不发请求，页面直接显示「没有找到这名会员」。
   enabled: computed(() => memberId.value !== undefined),
 })
+
+// 从修改资料页保存成功回来时带的一次性标记：读到一次即清，刷新或再次进入不再显示。
+const justSaved = memberId.value !== undefined && takeMemberSaved(memberId.value)
 
 /** 后端对「档案不存在」和「越权查看」统一返回 404（不泄露档案是否存在），编号不合法也归到同一种展示。 */
 const notFound = computed(() => memberId.value === undefined
