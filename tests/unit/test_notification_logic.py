@@ -48,7 +48,7 @@ def parts():
 def events(monkeypatch):
     """收集用例层发出的成功日志调用（关键字参数）。"""
     captured = []
-    monkeypatch.setattr("src.logic.notification_logic.log_event", lambda *args, **kwargs: captured.append(kwargs))
+    monkeypatch.setattr("src.logging.events.log_event", lambda *args, **kwargs: captured.append(kwargs))
     return captured
 
 
@@ -261,7 +261,7 @@ def test_list_does_not_log_success(parts, events):
 def test_log_failure_keeps_the_result_and_reports_the_operation_once(parts, monkeypatch, capsys):
     session, factory, service = parts
     service.mark_all_read.return_value = RESULT
-    monkeypatch.setattr("src.logic.notification_logic.log_event", Mock(side_effect=OSError("private path")))
+    monkeypatch.setattr("src.logging.events.log_event", Mock(side_effect=OSError("private path")))
 
     assert NotificationLogic(factory, service).mark_all_read(MEMBER) == RESULT
 

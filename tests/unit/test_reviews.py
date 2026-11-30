@@ -260,7 +260,7 @@ def test_review_success_event_follows_commit_without_comment(monkeypatch, capsys
         events.append(event)
         raise OSError("log writer unavailable")
 
-    monkeypatch.setattr("src.logic.review_logic.log_event", capture)
+    monkeypatch.setattr("src.logging.events.log_event", capture)
     result = ReviewLogic(lambda: nullcontext(session), service).create_review(MEMBER, review())
     assert events == [{
         "operation": "review.create", "outcome": "success",

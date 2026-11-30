@@ -281,7 +281,7 @@ def test_query_rejects_non_query_object(reco, query):
 
 @pytest.mark.parametrize("member_id", [0, -1, None, "100", True, 1.0])
 def test_query_rejects_invalid_member_id(reco, member_id):
-    with pytest.raises(InvalidInputError):
+    with pytest.raises(InvalidInputError, match="^会员编号必须是有效的正整数$"):
         reco.logic.recommend_courses(MEMBER_100, RecommendationQuery(member_id=member_id))
     reco.auth.verify_actor.assert_not_called()
 

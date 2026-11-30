@@ -150,8 +150,8 @@ def review_menu(handler: ReviewHandler) -> list[MenuItem]:
     if role not in {"member", "coach", "admin"}:
         return []
     items = [
-        MenuItem(key="2", label="评价详情", operation="review.get", action=handler.get_review),
-        MenuItem(key="3", label="评价列表", operation="review.list", action=handler.list_reviews),
+        MenuItem(key="2", label="评价详情", operation=Operation.REVIEW_GET.value, action=handler.get_review),
+        MenuItem(key="3", label="评价列表", operation=Operation.REVIEW_LIST.value, action=handler.list_reviews),
     ]
     if role == "member":
         items.insert(0, MenuItem(
@@ -174,13 +174,13 @@ def measurement_menu(handler: MeasurementHandler) -> list[MenuItem]:
     if role not in {"member", "coach"}:
         return []
     items = [
-        MenuItem(key="1", label="体测详情", operation="measurement.get", action=handler.get_measurement),
-        MenuItem(key="2", label="体测历史", operation="measurement.list", action=handler.list_measurements),
-        MenuItem(key="3", label="体测对比", operation="measurement.compare", action=handler.compare),
+        MenuItem(key="1", label="体测详情", operation=Operation.MEASUREMENT_GET.value, action=handler.get_measurement),
+        MenuItem(key="2", label="体测历史", operation=Operation.MEASUREMENT_LIST.value, action=handler.list_measurements),
+        MenuItem(key="3", label="体测对比", operation=Operation.MEASUREMENT_COMPARE.value, action=handler.compare),
     ]
     if role == "coach":
         items.append(MenuItem(
-            key="4", label="录入体测", operation="measurement.record", action=handler.record,
+            key="4", label="录入体测", operation=Operation.MEASUREMENT_RECORD.value, action=handler.record,
         ))
     return items
 
@@ -191,23 +191,23 @@ def report_menu(handler: ReportHandler) -> list[MenuItem]:
     if role not in {"admin", "receptionist"}:
         return []
     items = [
-        MenuItem(key="1", label="收款详情", operation="report.get_payment", action=handler.get_payment),
-        MenuItem(key="2", label="收款查询", operation="report.list_payments", action=handler.list_payments),
+        MenuItem(key="1", label="收款详情", operation=Operation.REPORT_GET_PAYMENT.value, action=handler.get_payment),
+        MenuItem(key="2", label="收款查询", operation=Operation.REPORT_LIST_PAYMENTS.value, action=handler.list_payments),
     ]
     if role == "admin":
         items.extend([
-            MenuItem(key="3", label="实收统计", operation="report.revenue", action=handler.revenue),
-            MenuItem(key="4", label="会员与权益统计", operation="report.membership_stats", action=handler.membership_stats),
-            MenuItem(key="5", label="课次出勤统计", operation="report.session_stats", action=handler.session_stats),
-            MenuItem(key="6", label="教练统计", operation="report.coach_stats", action=handler.coach_stats),
-            MenuItem(key="7", label="导出收款", operation="report.export_payments", action=handler.export_payments),
-            MenuItem(key="8", label="导出实收", operation="report.export_revenue", action=handler.export_revenue),
+            MenuItem(key="3", label="实收统计", operation=Operation.REPORT_REVENUE.value, action=handler.revenue),
+            MenuItem(key="4", label="会员与权益统计", operation=Operation.REPORT_MEMBERSHIP_STATS.value, action=handler.membership_stats),
+            MenuItem(key="5", label="课次出勤统计", operation=Operation.REPORT_SESSION_STATS.value, action=handler.session_stats),
+            MenuItem(key="6", label="教练统计", operation=Operation.REPORT_COACH_STATS.value, action=handler.coach_stats),
+            MenuItem(key="7", label="导出收款", operation=Operation.REPORT_EXPORT_PAYMENTS.value, action=handler.export_payments),
+            MenuItem(key="8", label="导出实收", operation=Operation.REPORT_EXPORT_REVENUE.value, action=handler.export_revenue),
             MenuItem(
                 key="9", label="导出会员与权益",
-                operation="report.export_memberships", action=handler.export_memberships,
+                operation=Operation.REPORT_EXPORT_MEMBERSHIPS.value, action=handler.export_memberships,
             ),
-            MenuItem(key="10", label="导出课次", operation="report.export_sessions", action=handler.export_sessions),
-            MenuItem(key="11", label="导出教练", operation="report.export_coaches", action=handler.export_coaches),
+            MenuItem(key="10", label="导出课次", operation=Operation.REPORT_EXPORT_SESSIONS.value, action=handler.export_sessions),
+            MenuItem(key="11", label="导出教练", operation=Operation.REPORT_EXPORT_COACHES.value, action=handler.export_coaches),
         ])
     return items
 

@@ -18,6 +18,7 @@ from src.models.contracts import (
     PageRequest,
 )
 from src.services.auth_service import AuthService
+from src.services.validation import MAX_ID, require_positive_id, require_timestamp
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -25,37 +26,19 @@ if TYPE_CHECKING:
     from src.models.course import CourseSession
 
 
-_MAX_ID = 2**63 - 1
 _WAITLIST_KINDS = ("waitlist_promoted", "waitlist_closed")
 # 标题列最多 100 字，前缀之外的余量留给排课时保存的课程名称快照。
 _TITLE_MAX_CHARS = 100
 _BODY_MAX_CHARS = 500
 
 
-def _positive_id(value: int) -> None:
-    if type(value) is not int or not 1 <= value <= _MAX_ID:
-        raise InvalidInputError("编号必须是数据库范围内的正整数")
-
-
 def _validate_paging(paging: PageRequest) -> None:
     if (
-        type(paging.page) is not int or not 1 <= paging.page <= _MAX_ID
+        type(paging.page) is not int or not 1 <= paging.page <= MAX_ID
         or type(paging.page_size) is not int or not 1 <= paging.page_size <= 100
-        or (paging.page - 1) * paging.page_size > _MAX_ID
+        or (paging.page - 1) * paging.page_size > MAX_ID
     ):
         raise InvalidInputError("页码须为有效正整数，每页条数须为 1 至 100")
-
-
-def _timestamp(value: datetime) -> datetime:
-    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
-        raise InvalidInputError("时刻必须包含时区信息")
-    try:
-        utc = value.astimezone(timezone.utc)
-    except (OverflowError, ValueError) as exc:
-        raise InvalidInputError("时刻超出数据库可用范围") from exc
-    if utc.year < 1000:
-        raise InvalidInputError("时刻超出数据库可用范围")
-    return utc
 
 
 def _waitlist_text(kind: NotificationKind, course_session: CourseSession, zone: ZoneInfo) -> tuple[str, str]:
@@ -118,7 +101,7 @@ class NotificationService:
         通知不存在或属于他人（仓储返回 None）抛 NotFoundError；非会员抛 PermissionDenied。
 
         返回：NotificationView。数据变更由调用方 Logic 在本次事务中提交。"""
-        _positive_id(notification_id)
+        require_positive_id(notification_id)
         actor = self._auth.verify_actor(session, actor)
         member_id = self._member_id(actor)
         self._lock_member(session, member_id)
@@ -160,11 +143,11 @@ class NotificationService:
         会员或课次不存在抛 NotFoundError；编号、种类或时刻非法抛 InvalidInputError；
         SQL 失败原样传播，由调用方 Logic 映射为 StorageError。
         """
-        _positive_id(member_id)
-        _positive_id(session_id)
+        require_positive_id(member_id)
+        require_positive_id(session_id)
         if not isinstance(kind, str) or kind not in _WAITLIST_KINDS:
             raise InvalidInputError("通知种类不在固定集合内")
-        created_at = _timestamp(created_at)
+        created_at = require_timestamp(created_at)
         if MemberRepository(session).lock(member_id) is None:
             raise NotFoundError("会员档案不存在")
         course_session = SessionRepository(session).lock(session_id)

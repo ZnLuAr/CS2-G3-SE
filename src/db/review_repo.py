@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import DateTime, column, select, table, text
 from sqlalchemy.exc import IntegrityError
 
+from src.db.support import is_duplicate_key
 from src.errors import ConflictError, StorageError
 from src.models.contracts import Page, ReviewInput, ReviewQuery, ReviewView
 
@@ -98,7 +99,7 @@ class ReviewRepository:
             )
         except IntegrityError as exc:
             # 本语句的主键由数据库生成，唯一键冲突来自 booking_id。
-            if exc.orig.args and exc.orig.args[0] == 1062:
+            if is_duplicate_key(exc):
                 raise ConflictError("这条预约已有评价") from exc
             raise
         view = self.get(result.lastrowid, scope_member_id=None, scope_coach_id=None)

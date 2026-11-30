@@ -22,6 +22,7 @@ from src.models.contracts import (
 )
 from src.models.payment import Payment
 from src.services.auth_service import AuthService
+from src.services.validation import MAX_ID, require_positive_id
 from src.errors.storage import StorageError
 
 if TYPE_CHECKING:
@@ -30,12 +31,6 @@ if TYPE_CHECKING:
 
 _EXPORT_LIMIT = 10_000
 _BATCH_SIZE = 500
-_MAX_ID = 2**63 - 1
-
-
-def _positive_id(value: int) -> None:
-    if type(value) is not int or not 1 <= value <= _MAX_ID:
-        raise InvalidInputError("编号必须为 BIGINT 范围内的正整数")
 
 
 def _window(window: DateWindow) -> None:
@@ -59,9 +54,9 @@ def _window(window: DateWindow) -> None:
 def _paging(paging: PageRequest) -> None:
     if (
         not isinstance(paging, PageRequest)
-        or type(paging.page) is not int or not 1 <= paging.page <= _MAX_ID
+        or type(paging.page) is not int or not 1 <= paging.page <= MAX_ID
         or type(paging.page_size) is not int or not 1 <= paging.page_size <= 100
-        or (paging.page - 1) * paging.page_size > _MAX_ID
+        or (paging.page - 1) * paging.page_size > MAX_ID
     ):
         raise InvalidInputError("分页参数不合法，每页为 1 至 100 条")
 
@@ -72,7 +67,7 @@ def _payment_query(query: PaymentQuery, *, paging: bool = True) -> None:
     if query.window is not None:
         _window(query.window)
     if query.member_id is not None:
-        _positive_id(query.member_id)
+        require_positive_id(query.member_id)
     if query.method is not None and query.method not in ("cash", "card", "transfer"):
         raise InvalidInputError("收款方式不合法")
     if paging:
@@ -86,7 +81,7 @@ def _session_query(query: SessionQuery, *, paging: bool = True) -> None:
         _window(query.window)
     for value in (query.coach_id, query.room_id):
         if value is not None:
-            _positive_id(value)
+            require_positive_id(value)
     if query.kind is not None and query.kind != "private":
         raise InvalidInputError("课程类型不合法")
     if query.status is not None and query.status not in ("scheduled", "completed", "cancelled"):
@@ -130,7 +125,7 @@ class ReportService:
     def get_payment(self, session: Session, actor: Actor, payment_id: int) -> PaymentView:
         """前台或管理员按编号查收款；不存在抛 NotFoundError。"""
         self._authorize(session, actor, payments=True)
-        _positive_id(payment_id)
+        require_positive_id(payment_id)
         payment = PaymentRepository(session).get(payment_id)
         if payment is None:
             raise NotFoundError("收款记录不存在")

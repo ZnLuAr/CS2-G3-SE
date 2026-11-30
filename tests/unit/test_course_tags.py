@@ -248,6 +248,16 @@ def test_remove_validates_course_and_tag_before_database_access(auth, course_id,
     auth.verify_actor.assert_not_called()
 
 
+@pytest.mark.parametrize("call", [
+    lambda service: service.add_course_tag(Mock(), ADMIN, CourseTagInput(course_id=0, tag="yoga")),
+    lambda service: service.remove_course_tag(Mock(), ADMIN, 0, "yoga"),
+], ids=["add", "remove"])
+def test_invalid_course_id_is_named_in_the_message(auth, call):
+    """编号校验并入共享模块后，提示仍点明是课程编号。"""
+    with pytest.raises(InvalidInputError, match="^课程编号必须是有效的正整数$"):
+        call(service_for(auth))
+
+
 # ---- TAG-01 查询 ----
 
 def test_list_returns_tags_of_course_sorted_and_paged(db, auth):
@@ -313,7 +323,7 @@ def _logic(db, service, store=None, factory=None):
 
 def test_logic_commits_add_requests_refresh_and_logs_identifiers(db, auth, monkeypatch):
     events = []
-    monkeypatch.setattr("src.logic.recommendation_logic.log_event", lambda *args, **kwargs: events.append(kwargs))
+    monkeypatch.setattr("src.logging.events.log_event", lambda *args, **kwargs: events.append(kwargs))
     service = service_for(auth)
     logic, store = _logic(db, service)
     assert store.take_refresh_request() is True and store.take_refresh_request() is False
@@ -328,7 +338,7 @@ def test_logic_commits_add_requests_refresh_and_logs_identifiers(db, auth, monke
 
 def test_logic_commits_remove_and_requests_refresh_only_when_deleted(db, auth, monkeypatch):
     events = []
-    monkeypatch.setattr("src.logic.recommendation_logic.log_event", lambda *args, **kwargs: events.append(kwargs))
+    monkeypatch.setattr("src.logging.events.log_event", lambda *args, **kwargs: events.append(kwargs))
     logic, store = _logic(db, service_for(auth))
     logic.add_course_tag(ADMIN, CourseTagInput(course_id=1, tag="yoga"))
     store.take_refresh_request()
@@ -346,7 +356,7 @@ def test_logic_commits_remove_and_requests_refresh_only_when_deleted(db, auth, m
 
 
 def test_logic_lists_tags_with_fresh_session(db, auth, monkeypatch):
-    monkeypatch.setattr("src.logic.recommendation_logic.log_event", lambda *args, **kwargs: True)
+    monkeypatch.setattr("src.logging.events.log_event", lambda *args, **kwargs: True)
     logic, store = _logic(db, service_for(auth))
     logic.add_course_tag(ADMIN, CourseTagInput(course_id=1, tag="yoga"))
     assert store.take_refresh_request() is True
@@ -401,7 +411,7 @@ def test_logic_maps_database_failure_to_safe_storage_error(db, method, args, mes
 
 
 def test_logic_audit_failure_keeps_committed_result(db, auth, monkeypatch, capsys):
-    monkeypatch.setattr("src.logic.recommendation_logic.log_event", Mock(side_effect=RuntimeError("private")))
+    monkeypatch.setattr("src.logging.events.log_event", Mock(side_effect=RuntimeError("private")))
     logic, _ = _logic(db, service_for(auth))
     result = logic.add_course_tag(ADMIN, CourseTagInput(course_id=1, tag="yoga"))
     assert result.tag == "yoga"
@@ -410,7 +420,7 @@ def test_logic_audit_failure_keeps_committed_result(db, auth, monkeypatch, capsy
 
 
 def test_logic_audit_failure_keeps_result_when_stderr_is_unwritable(db, auth, monkeypatch):
-    monkeypatch.setattr("src.logic.recommendation_logic.log_event", Mock(side_effect=OSError("private")))
+    monkeypatch.setattr("src.logging.events.log_event", Mock(side_effect=OSError("private")))
     with monkeypatch.context() as patch:
         patch.setattr("sys.stderr", Mock(write=Mock(side_effect=OSError("stream unavailable"))))
         result = RecommendationLogic(
