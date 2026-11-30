@@ -27,6 +27,7 @@ function failure(status: number | null, message: string, errorType = 'NetworkErr
 interface Harness {
   wrapper: VueWrapper
   router: ReturnType<typeof createRouter>
+  queryClient: QueryClient
   getMember: ReturnType<typeof vi.fn>
 }
 
@@ -56,7 +57,7 @@ async function mountDetail(url: string, actor: Actor, getMember = vi.fn().mockRe
     },
   })
   await flushPromises()
-  return { wrapper, router, getMember }
+  return { wrapper, router, queryClient, getMember }
 }
 
 describe('会员详情页（模拟响应）', () => {
@@ -144,6 +145,49 @@ describe('会员详情页（模拟响应）', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
     expect(getMember).toHaveBeenCalledTimes(3)
+  })
+
+  it('首次加载成功后后台刷新失败：保留会员卡与键值，上方显示刷新失败与重试，重试成功后撤掉', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValueOnce(ALICE)
+    const { wrapper, queryClient } = await mountDetail('/front/members/1043', RECEPTIONIST, getMember)
+    expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
+
+    await queryClient.refetchQueries({ queryKey: ['member'] })
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('会员资料刷新失败')
+    expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
+    expect(alert.get('button').text()).toBe('重试')
+    // 已加载的资料、返回链接与「修改资料」都保留，刷新失败的提示不是替换式错误态。
+    expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
+    expect(wrapper.findAll('dl.kv dd').map(dd => dd.text()))
+      .toEqual(['13900000002', '有效', formatDateTime(CREATED), formatDateTime(UPDATED)])
+    expect(wrapper.get('.back').text()).toBe('返回会员列表')
+    expect(wrapper.findAll('.btn-primary')).toHaveLength(1)
+
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
+    expect(getMember).toHaveBeenCalledTimes(3)
+  })
+
+  it('刷新时后端改回 404：档案已不可见，按「没有找到这名会员」处理，不再保留旧资料', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockRejectedValueOnce(failure(404, '会员不存在', 'NotFoundError'))
+    const { wrapper, queryClient } = await mountDetail('/front/members/1043', RECEPTIONIST, getMember)
+    expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
+
+    await queryClient.refetchQueries({ queryKey: ['member'] })
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('没有找到这名会员')
+    expect(alert.find('button').exists()).toBe(false)
+    expect(wrapper.find('.member-card').exists()).toBe(false)
   })
 
   it('地址栏编号不是规范十进制数字时不发请求，提示编号格式并可返回会员列表', async () => {

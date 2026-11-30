@@ -21,8 +21,9 @@
 
 - **变更内容**：新增 `frontend/src/features/members/pages/MemberDetailPage.vue`，`/front/members/:memberId` 与会员的 `/profile` 两条路由声明挂上同一页面；`api.ts` 的 `getMember` 接受取消信号；`styles.css` 新增 `.member-card`、`.detail-grid`、`.kv`、`.section-title`、`.related` 与返回链接 `.back`。
 - **页面行为**：编号经 `isEntityId` 校验，不合法不发请求；后端对档案不存在与越权统一返回 404，页面合并为“没有找到这名会员”并按角色给返回入口；「修改资料」只对前台与管理员显示；「关联业务」八行只列名称，目标页面实现前不做成链接。
-- **测试**：`member-detail-page.test.ts` 8 项、`member-detail.spec.ts` 5 项、`design-system.spec.ts` 详情布局 1 项；`shell.spec.ts` 的“我的资料”用例补上详情接口拦截。
+- **测试**：`member-detail-page.test.ts` 10 项、`member-detail.spec.ts` 6 项、`design-system.spec.ts` 详情布局 1 项；`shell.spec.ts` 的“我的资料”用例补上详情接口拦截。
 - **遗留问题**：页内“返回会员列表”回各自的列表首页，不还原来时的筛选条件（浏览器后退能保留，筛选在地址栏）；会员在 `/profile` 看到同一组“关联业务”名称；条码纹是 90° 条纹而非 45° 跑道斜线；真实联调待执行。
+- **PR #26 审计修正**：已有资料后后台刷新失败时保留会员卡与键值，只在上方显示“会员资料刷新失败”与重试（原来整块换成错误页）；刷新时改回 404 仍按“没有找到这名会员”处理。
 
 ### [2026-11-30] 处理 PR #25 第二轮审计意见（桌面断点、表头无障碍、筛选草稿、记分牌与越界守卫）
 

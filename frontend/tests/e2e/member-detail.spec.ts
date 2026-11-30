@@ -105,6 +105,37 @@ test('mock：详情加载失败显示原因，重试后恢复', async ({ page })
   expect(attempts).toBe(2)
 })
 
+test('mock：资料已加载且过期后窗口重新可见触发后台刷新，刷新失败保留资料并在上方提示，重试后撤掉', async ({ page }) => {
+  // 用假时钟推进时间：应用给查询设了 30 秒的过期时间，30 秒内窗口重新可见不会刷新。
+  await page.clock.install()
+  await signIn(page, RECEPTIONIST)
+  let attempts = 0
+  await page.route(DETAIL_URL, async route => {
+    attempts += 1
+    if (attempts === 2) await route.abort()
+    else await route.fulfill({ json: MEMBER })
+  })
+  await page.goto('/front/members/1043')
+  await expect(page.locator('.member-card__name')).toHaveText('林晓棠')
+  expect(attempts).toBe(1)
+
+  await page.clock.fastForward(31_000)
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  const alert = page.getByRole('alert')
+  await expect(alert.getByRole('heading', { name: '会员资料刷新失败' })).toBeVisible()
+  await expect(alert).toContainText('暂时无法连接服务。请检查网络后重试。')
+  // 会员卡、键值、返回链接与「修改资料」都还在，提示不是替换式的错误态。
+  await expect(page.locator('.member-card__name')).toHaveText('林晓棠')
+  await expect(page.locator('dl.kv dd').nth(0)).toHaveText('13900000002')
+  await expect(page.getByRole('link', { name: '返回会员列表', exact: true })).toBeVisible()
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+
+  await alert.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(alert).toHaveCount(0)
+  await expect(page.locator('.member-card__name')).toHaveText('林晓棠')
+  expect(attempts).toBe(3)
+})
+
 test('mock：会员在 /profile 只看本人档案，没有修改资料入口', async ({ page }) => {
   await signIn(page, MEMBER_ACTOR)
   const requested: string[] = []

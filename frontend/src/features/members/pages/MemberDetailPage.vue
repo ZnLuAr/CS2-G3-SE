@@ -9,8 +9,9 @@
       </template>
     </ErrorState>
     <LoadingState v-else-if="isPending" message="正在加载会员资料…" />
+    <!-- 还没有任何资料（首次加载）就失败：用替换式的错误态 -->
     <ErrorState
-      v-else-if="isError"
+      v-else-if="isError && !data"
       title="会员资料加载失败"
       :message="loadFailureMessage(error)"
       retryable
@@ -18,6 +19,15 @@
       @retry="refetch()"
     />
     <template v-else-if="data">
+      <!-- 已有资料后后台刷新（数据过期后窗口重新可见、或回到本页）失败：保留下方详情，只在上方补原因与重试入口 -->
+      <ErrorState
+        v-if="isError"
+        title="会员资料刷新失败"
+        :message="loadFailureMessage(error)"
+        retryable
+        retry-label="重试"
+        @retry="refetch()"
+      />
       <section class="detail-block" aria-label="基本资料">
         <div class="detail-grid">
           <!-- 会员卡是实体会员卡的记号：炭黑底、左缘青柠跑道、右下条码纹；条码只是装饰，读屏软件跳过 -->
