@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Callable, TypeVar
 
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.db.connection import transaction
 from src.errors import OutcomeUnknownError, StorageError
-from src.logging import Operation, Outcome, log_event
-from src.logging.events import report_log_failure
+from src.logging import Operation
+from src.logging.events import log_success
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -47,7 +46,7 @@ class AuthLogic:
                 actor = self._auth_service.login(session, username, password)
         except SQLAlchemyError as exc:
             raise StorageError("登录失败") from exc
-        _log_success(Operation.LOGIN.value, actor.account_id)
+        log_success(Operation.LOGIN.value, actor_id=actor.account_id)
         return actor
 
     def get_current_actor(self, actor: Actor) -> Actor:
@@ -175,19 +174,5 @@ class AuthLogic:
             raise
         except SQLAlchemyError as exc:
             raise StorageError(failure_message) from exc
-        _log_success(operation, actor.account_id, getattr(result, "id", None))
+        log_success(operation, actor_id=actor.account_id, result_id=getattr(result, "id", None))
         return result
-
-
-def _log_success(operation: str, actor_id: int, result_id: int | None = None) -> None:
-    """记录已提交操作；日志故障不改变已完成的业务结果。"""
-    try:
-        log_event(
-            logging.INFO,
-            operation=operation,
-            outcome=Outcome.SUCCESS.value,
-            actor_id=actor_id,
-            result_id=result_id,
-        )
-    except Exception as exc:
-        report_log_failure(operation, exc)

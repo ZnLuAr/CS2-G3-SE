@@ -247,7 +247,7 @@ def test_refresh_without_snapshot_builds_even_without_request(db, monkeypatch):
 def test_refresh_failure_keeps_old_snapshot_requests_retry_and_logs(db, monkeypatch, capsys, failure, expected):
     clock_at(monkeypatch, LOGIC_CLOCK, NOW)
     events = []
-    monkeypatch.setattr("src.logic.recommendation_logic.log_event", lambda *args, **kwargs: events.append(kwargs))
+    monkeypatch.setattr("src.logging.events.log_event", lambda *args, **kwargs: events.append(kwargs))
     store = RecommendationSnapshotStore()
     old = build_recommendation_snapshot(empty_source(NOW - timedelta(hours=1)))
     store.replace(old)
@@ -286,7 +286,7 @@ def test_refresh_maps_driver_failure_and_survives_log_failure(db, monkeypatch, c
     assert store.take_refresh_request() is True
     service = SimpleNamespace(load_snapshot_source=Mock(side_effect=SQLAlchemyError("private SQL data")))
     logic = RecommendationLogic(lambda: Session(db.engine), service, store)
-    monkeypatch.setattr("src.logic.recommendation_logic.log_event", Mock(side_effect=OSError("private")))
+    monkeypatch.setattr("src.logging.events.log_event", Mock(side_effect=OSError("private")))
     with pytest.raises(StorageError) as caught:
         logic.refresh_snapshot()
     assert str(caught.value) == "读取推荐快照输入失败"
