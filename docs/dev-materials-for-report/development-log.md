@@ -17,6 +17,14 @@
 
 ## 日志
 
+### [2026-11-30] 会员资料修改页的审计修正（PR #31）
+
+- **变更内容**：`MemberEditPage.vue` 五处：① 已有资料后后台刷新失败不再换成错误态，保留表单与草稿，表单上方显示“会员资料刷新失败”与“重试”（刷新时 404 仍按“没有找到这名会员”，首次加载失败仍是替换式错误态）；② 离开确认正文按修改是否已经发出区分——草稿保持“返回后这次修改不会保存。”，保存中、核实中、核实未得出结论时改为“这次修改已经发出，返回后页面不再跟进保存结果。”；③ 写缓存前先 `cancelQueries` 取消在途的详情查询，编号、详情查询键、详情路径、提交值与原值在发出 `PUT` 时记成一份 `Attempt`，之后的核实、缓存写入与回详情只用它，不再在 `await` 之后读路由参数；④ 新增阶段 `unresolved`（核实没得出结论）：保存按钮禁用、输入只读、`submit()` 直接返回，只留“重新确认”（只 `GET`）与离开，核实得出任一结论后解除；⑤ 离开守卫对全局跳转（`to.name` 为 `login` 或 `unavailable`）直接放行。`savedNotice.ts` 加 `clearMemberSaved(id)`：跳转完成后当前路由不在详情路径时清掉标记；`styles.css` 加 `.form-state`（刷新失败提示与表单同宽）。
+- **原因**：PR #31 的 CodeRabbit 审计 8 条（2 条 Major）：刷新失败替换表单后草稿没法继续编辑，与合同“查询失败保留上一次可用数据并显示刷新入口”不符；对话框承诺“不会保存”与实际不符（放弃后 `PUT` 仍在途、可能成功）；`PUT` 之前发出的详情 `GET` 可能在写缓存之后返回旧值把刚保存的档案盖掉，`await` 之后读路由参数会把缓存写到另一名会员的键；核实未得出结论时还能再发 `PUT`，而第一次可能已经生效，重发会覆盖他人的修改；草稿守卫把登录失效的全局跳转拦成确认对话框；跳转被守卫改向时“资料已保存”标记跨会话残留。
+- **测试**：`member-edit-page.test.ts` +14（刷新失败 2、未得出结论 2、缓存写入与提交上下文 6、对话框文案与全局跳转 4），`member-detail-page.test.ts` +1；每条修正做了变异核对（改回旧逻辑时对应用例失败，见测试笔记）。Vitest 232 项通过（另 3 条 `it.todo`）、`npm run build`、Edge Playwright 52 项通过。
+- **文档**：前端架构分册第 7 节修改页段落与第 8 节计数、`frontend/README.md`、`frontend/tests/README.md`、`frontend/src/features/README.md`、功能清单 FE-MEM-03 备注；设计决策补核实读不等行锁的已知局限与“未得出结论”态的取舍。
+- **遗留问题**：建档页 `MemberCreatePage.vue` 的草稿守卫有同样的全局跳转缺口（在 dev 上、不在本 PR 范围，未改）；未修改时按钮禁用（Q1）、核实失败进入未得出结论态（Q2）、保存中离开也确认（Q4）仍是默认实现，待用户确认，对应 3 条 `it.todo` 占位保留；核实读到“等于原值”不能证明保存没生效（`update_member` 的行锁到提交才释放、核实读不等锁），接受的理由记在设计决策。
+
 ### [2026-11-30] 会员资料修改页（FE-MEM-03）
 
 - **变更内容**：新增 `frontend/src/features/members/pages/MemberEditPage.vue` 挂到 `/front/members/:memberId/edit`（前台与管理员，不进侧栏，从详情页的“修改资料”进入）；`api.ts` 加 `updateMember`（`PUT /api/members/{id}`，请求体只有姓名与联系方式）；`validation.ts` 加 `canonicalMemberInput` / `sameMemberInput` 作为原值、提交值与核实取回值的比较口径；`savedNotice.ts` 存保存成功后交给详情页的一次性“资料已保存”标记（模块内存，读到一次即清）；`styles.css` 加 `.form__context`（号牌 + 姓名行）。

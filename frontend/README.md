@@ -48,7 +48,7 @@ API 详情使用固定对象类型，列表使用 `Page<T>` 分页结构，可�
 
 领域表单接入时，带 `requestId` 的命令按[前端架构](../docs/architecture/frontend.md#4-api-调用约定)保存当前标签页内的待核实记录，刷新后先恢复原账号并核实原请求。记录由 `src/shared/pendingCommands.ts` 的 Pinia store 管理（键 `gym.pending.{账号}.{操作}.{requestId}`，记录冻结输入与保存时间，与登录凭据放在同一个 `sessionStorage`），每个操作在 `src/app/pendingOperations.ts` 登记输入校验、横幅文案与处理页，外壳的待核实横幅按当前账号列出记录并提供“去处理”入口。会员建档页是第一个接入的表单；其他领域表单接入时按同样方式登记。
 
-会员列表页（`src/features/members/`）由前台 `/front/members` 和管理员 `/admin/members` 共用：筛选条件与分页同步到地址栏，联系方式在列表里脱敏，时间按浏览器时区显示并在页脚注明；会员详情页 `/front/members/:memberId` 与会员的 `/profile` 已实现（会员卡、键值面板、“关联业务”入口名称，“修改资料”只对前台与管理员显示）；会员建档页 `/front/members/new` 已实现（前端校验、请求编号先写入待核实记录再提交、结果未知时按编号核实或用同一编号重试、422 字段错误行内显示、离开确认，“查看详情”进入详情页、“继续建档”回到空表单）；会员资料修改页 `/front/members/:memberId/edit` 已实现（从详情页进入并回填原值，前端校验后 `PUT /api/members/{memberId}`，成功回详情页显示一次“资料已保存”并刷新详情与列表缓存，422 字段错误行内显示，结果未知时按会员编号取最新值与提交值、原值三方比较——视为已保存、没有保存或被他人修改并提供“载入最新值”，有未保存修改时离开确认）。
+会员列表页（`src/features/members/`）由前台 `/front/members` 和管理员 `/admin/members` 共用：筛选条件与分页同步到地址栏，联系方式在列表里脱敏，时间按浏览器时区显示并在页脚注明；会员详情页 `/front/members/:memberId` 与会员的 `/profile` 已实现（会员卡、键值面板、“关联业务”入口名称，“修改资料”只对前台与管理员显示）；会员建档页 `/front/members/new` 已实现（前端校验、请求编号先写入待核实记录再提交、结果未知时按编号核实或用同一编号重试、422 字段错误行内显示、离开确认，“查看详情”进入详情页、“继续建档”回到空表单）；会员资料修改页 `/front/members/:memberId/edit` 已实现（从详情页进入并回填原值，后台刷新失败时保留表单与草稿并提示重试，前端校验后 `PUT /api/members/{memberId}`，成功回详情页显示一次“资料已保存”并刷新详情与列表缓存，422 字段错误行内显示，结果未知时按会员编号取最新值与发出 `PUT` 时记下的提交值、原值做三方比较——视为已保存、没有保存或被他人修改并提供“载入最新值”，核实本身失败时锁定表单只留“重新确认”，有未保存修改或修改已发出时离开确认）。
 
 ## 设计系统
 
@@ -60,7 +60,7 @@ API 详情使用固定对象类型，列表使用 `Page<T>` 分页结构，可�
 - 窄屏：≤1023px 侧栏收进抽屉（打开期间内容区带 `inert`，Tab 与 Shift+Tab 只在抽屉的链接之间循环，Esc 或遮罩关闭并把焦点还给菜单按钮）；≤767px 隐藏搜索框里的「回车」键帽；≤719px 筛选条纵向堆叠、表格行变卡片、记分牌折成一行。
 - 无障碍：正文对比度 ≥ 4.5:1、图形 ≥ 3:1；可聚焦元素有 2px `:focus-visible` 环（浅色面墨黑；炭黑侧栏与登录页左栏用青柠，分段控件选中项取当前文字色；「跳转到内容」的落点 `#main-content` 也画环）；`prefers-reduced-motion: reduce` 时关闭全部过渡与动画；一页只有一个 `.btn-primary`（空库时“建档”在空状态块里，筛选条上的降为次按钮）；一页只有一个 `h1`，状态页（无权访问、服务暂时不可用、页面不存在）也带标题，没有外壳时给读屏软件渲染隐藏的 `h1`。
 
-新增页面时沿用 `styles.css` 里已有的类（`.sheet`、`.data`、`.btn*`、`.input`、`.select`、`.seg`、`.state`、`.loading`、`.field`（标签 / 必填标记 / 帮助 / 错误说明 `.field__label`、`.field__hint`、`.field__error`）、`.form`、`.form__legend`、`.form__context`（修改资料表单的号牌与姓名行）、`.form__actions`、`.result-block`、`.notice`（`--ok` / `--warn` / `--err` / `--info` 四种语义色）、`.dialog`、`.form-error`）；缺样式先加令牌和类，不在组件里补颜色。表单页用 `shared/components/` 的 `FormField`（标签、帮助、错误说明与 `aria-*` 的连接）、`NoticeBar`（提示条，错误变体是 `role=alert`）和 `ConfirmDialog`（原生 `<dialog>` 的确认框）拼装。`tests/e2e/design-system.spec.ts` 在真实渲染结果上核对这些数字，改令牌后要让它继续通过。
+新增页面时沿用 `styles.css` 里已有的类（`.sheet`、`.data`、`.btn*`、`.input`、`.select`、`.seg`、`.state`、`.loading`、`.field`（标签 / 必填标记 / 帮助 / 错误说明 `.field__label`、`.field__hint`、`.field__error`）、`.form`、`.form__legend`、`.form__context`（修改资料表单的号牌与姓名行）、`.form__actions`、`.form-state`（修改资料表单上方的刷新失败提示，与表单同宽）、`.result-block`、`.notice`（`--ok` / `--warn` / `--err` / `--info` 四种语义色）、`.dialog`、`.form-error`）；缺样式先加令牌和类，不在组件里补颜色。表单页用 `shared/components/` 的 `FormField`（标签、帮助、错误说明与 `aria-*` 的连接）、`NoticeBar`（提示条，错误变体是 `role=alert`）和 `ConfirmDialog`（原生 `<dialog>` 的确认框）拼装。`tests/e2e/design-system.spec.ts` 在真实渲染结果上核对这些数字，改令牌后要让它继续通过。
 
 ## 浏览器测试
 

@@ -5,7 +5,7 @@
 | 目录 | 负责内容 |
 |---|---|
 | `auth/` | 登录、退出、身份恢复和账号管理入口 |
-| `members/` | 会员 `/profile` 本人资料及员工建档、查询与管理；已实现会员列表页（`/front/members`、`/admin/members`）、会员详情页（`/front/members/:memberId`、会员的 `/profile` 共用页面）、会员建档页（`/front/members/new`）与会员资料修改页（`/front/members/:memberId/edit`），后两者前台与管理员共用；`api.ts` 提供 `listMembers`、`getMember`、`createMember(input, requestId)`、`getMemberByRequest`、`updateMember` 与响应体校验 `isMemberView`，`listQuery.ts` 在地址栏 query 与接口参数之间转换，`validation.ts` 做建档输入的前端校验并给出修改资料的比较口径，`savedNotice.ts` 存修改成功后交给详情页的一次性标记，`components/MemberCard.vue` 是详情页与建档结果共用的会员卡 |
+| `members/` | 会员 `/profile` 本人资料及员工建档、查询与管理；已实现会员列表页（`/front/members`、`/admin/members`）、会员详情页（`/front/members/:memberId`、会员的 `/profile` 共用页面）、会员建档页（`/front/members/new`）与会员资料修改页（`/front/members/:memberId/edit`），后两者前台与管理员共用；`api.ts` 提供 `listMembers`、`getMember`、`createMember(input, requestId)`、`getMemberByRequest`、`updateMember` 与响应体校验 `isMemberView`，`listQuery.ts` 在地址栏 query 与接口参数之间转换，`validation.ts` 做建档输入的前端校验并给出修改资料的比较口径，`savedNotice.ts` 存修改成功后交给详情页的一次性标记（详情页读一次即清；跳转没有落在详情页时由修改页清掉），`components/MemberCard.vue` 是详情页与建档结果共用的会员卡 |
 | `products/` | 卡、课包、权益与赠卡规则 |
 | `sales/` | 会员 `/orders`、`/orders/:orderId` 与员工销售、订单、收款、入场 |
 | `courses/` | 教练、课程、场地、课次、学员名单与结束课次 |

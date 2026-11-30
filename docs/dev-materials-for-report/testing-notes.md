@@ -7,6 +7,19 @@
 
 ## 测试思路与策略
 
+### [2026-11-30] 会员资料修改页审计修正的验证（PR #31）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-edit`，基于 dev 的 `01369c5`，在 `a49585b` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；浏览器测试先起 `npm run dev`（等到 `Local:` 就绪行），跑完按 PID 停掉并确认 `netstat -ano | grep :5173` 没有 `LISTENING`。
+- **准备**：修改页的挂载替身新增两条命名路由（`login` → `/login`、`unavailable` → `/service-unavailable`）用来验证全局跳转不弹离开确认；“确认离开后迟到的响应”用例改为经根模板里的侧栏链接去 `/front/members`（那条路由没有 `memberId` 参数，离开后路由参数确实消失；原来回详情路径 `/front/members/:memberId` 时参数还在，实时读到的查询键与提交时记下的键相同，区分不出读错键）；“跳转没落在详情页”用 `router.beforeEach` 把详情路径改向列表来模拟守卫重定向；“写缓存前取消在途查询”用 `vi.spyOn(router, 'push')` 让在途的 `GET` 在写缓存之后、页面卸载之前返回旧值；核实未得出结论时输入只读，VTU 的 `setValue` 不作用在禁用元素上，模拟“用户改回原值”要手动 `dispatchEvent(new Event('input', { bubbles: true }))`。
+- **前端单元**：`npx vitest run`，20 个文件 232 项通过、3 项 `it.todo`（基线 217；`member-edit-page` +14、`member-detail-page` +1）。新增覆盖：有草稿时后台刷新以网络错误失败保留表单与草稿、上方提示“会员资料刷新失败”与“重试”（提示在表单上方、重试成功撤掉、草稿不动）、刷新 404 按“没有找到这名会员”；核实 `GET` 也失败或响应体不是会员对象时进入未得出结论态（保存按钮禁用、输入只读、再提交不发 `PUT`、“重新确认”可用，得出“没有保存”后恢复）；比较基准是提交时记下的原值（原值 A、提交 B、核实失败、改回 A、后台刷新回填 C、重新确认取回 C → 冲突提示 + “载入最新值”）；写缓存前取消在途查询；`PUT` 在途时换到另一名会员的修改页 / 确认离开后 `PUT` 成功 / 核实中确认离开后取回第三方值或提交值，缓存都写到原会员的键、`['member', '3', undefined]` 不被写入、标记属于原编号、不再跳转；跳转没落在详情页时 `takeMemberSaved` 为 false；对话框正文草稿态与保存中 / 核实中 / 未得出结论态各一条、未得出结论且不脏时仍确认；`to.name` 为 `login` / `unavailable` 时直接放行；`clearMemberSaved` 只清同名会员的标记。
+- **变异核对**：15 个变异各自改回旧逻辑后跑 `member-edit-page` 与 `member-detail-page` 两个文件，全部被抓（文件改回后 sha256 核对）：刷新失败仍用替换式错误态（1 条失败）、不显示刷新失败提示（1）、对话框正文不区分（3）、写缓存前不取消在途查询（1）、成功路径 / 标记与详情路径 / 核实与冲突分支读实时路由参数与查询键（3 / 2 / 2）、跳转不落在详情页时不清标记（1）、核实失败回到 `idle`（4）、未得出结论态 `submit` 不拦（1，`updateMember` 被调 2 次）、输入不只读（2）、比较基准读实时原值（1）、全局跳转仍弹确认（1，超时）、未得出结论且不脏时离开不确认（1）、`clearMemberSaved` 清任何标记（1）。其中三个变异第一版没被抓到，都是用例的窗口没对上：去掉 `cancelQueries` 时页面卸载本身会取消在途查询（`queryFn` 读了 `signal`），迟到的旧值不会写进缓存，改为让旧值在写缓存之后、卸载之前返回；核实分支读实时查询键时离开到详情路径参数还在（见「准备」）；`clearMemberSaved` 的用例在详情页测试文件里，变异脚本只跑了修改页文件，改为两个文件一起跑。变异下另见用例间状态泄漏：前一条用例在消费自己留下的一次性标记之前断言失败时，后一条用例会读到这个标记而连带失败（只在变异下出现）。
+- **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过。
+- **前端浏览器（模拟响应）**：`PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`，52 项通过（`npx playwright test --list` 同为 6 个文件 52 项：`design-system` 18、`member-create` 8、`member-edit` 8、`member-detail` 6、`members-list` 6、`shell` 6）；本轮没有新增或改动浏览器用例，离开确认用例断言的仍是草稿态文案“返回后这次修改不会保存。”。
+- **发现与修正**：
+  1. 原有用例「核实 GET 返回缺状态与时间字段的对象」断言的是核实失败后仍可编辑，与审计修正（未得出结论态禁用保存、输入只读）相反，按新行为改断言；「核实比较基准」用例里“用户改回原值”在未得出结论态下实际做不到（输入只读），用程序化事件模拟，只为验证比较基准不随表单回填而变。
+  2. 提示条与表单的先后关系断言第一次写反了方向（`compareDocumentPosition` 的调用方与参数），改为 `alert.compareDocumentPosition(form)`。
+- **未运行**：真实 API 联调 0 项；Chromium 通道未验证。
+
 ### [2026-11-30] 会员资料修改页验证（FE-MEM-03）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-edit`，基于 `feat/frontend-member-create` 开发，PR #30 合并后 rebase 到 dev 的 `01369c5`，计数为 rebase 并追加本轮修正后的实测）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；浏览器测试先在另一终端启动 `npm run dev`（等到 `Local:` 就绪行），跑完后停掉并用 `netstat -ano | grep :5173` 确认端口释放。
