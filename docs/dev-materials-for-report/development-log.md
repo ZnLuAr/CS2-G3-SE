@@ -17,6 +17,43 @@
 
 ## 日志
 
+### [2026-12-01] 会员资料修改页的第四轮审计修正（PR #31）
+
+- **变更内容**：`MemberEditPage.vue` 两处：① `verify()`——核实 `GET` 返回并通过 `isMemberView` 后，若详情缓存在发出 `GET` 之后被别的查询写过（`cacheWrittenAt > snapshotAt`）且缓存里是会员对象，就用缓存里那份作为比较与 `syncCache` 的输入（`observed`）：等于提交值 → 已保存、回详情留标记；第三方值 → 冲突提示并可“载入最新值”；等于原值 → 仍是“保存没有成功”；`syncCache` 照旧只失效不覆盖；缓存里没有可用的值时退回核实读数。② `resolveLeave(true)` 在 `attempt` 存在且 `phase === 'unresolved'` 时先 `expireCache(attempt)`；`resolveLeave(false)` 不失效；不重发 `PUT`。合同措辞：前端架构分册第 7 节把“页面已不拥有这次提交”与“缓存已被写过”拆开——`PUT` 已被服务器确认时即使缓存被写过也照常回详情并留标记，只有页面已不拥有才不改界面。
+- **原因**：PR #31 第五轮修正后 CodeRabbit 的增量审计 4 条：① 核实期间缓存被刷新写成提交值 B 后，`verify()` 仍拿核实读到的 A 比较，提示“保存没有成功”并允许再保存，与缓存矛盾（Major）；② 核实失败进入“未得出结论”后页面上没有在途请求，用户确认离开或换会员后不再有人失效原会员缓存，30 秒内详情显示保存前的值；③ 合同把两种情况混在一句；④ “正在确认…”用例的 `getMember` 替身立即返回，一次 `flushPromises` 后核实、缓存同步与回详情都完成，断言读到的是卸载前的最后一个标签。
+- **测试**：`member-edit-page.test.ts` 改写 2 条（核实期间缓存写入提交值 → 已保存并回详情留标记、缓存仍是提交值；“正在确认…”用例改为扣住核实 `GET`，断言按钮文字与禁用后再放行）、新增 7 条（缓存写入第三方值 → 冲突并可载入最新值、缓存写入原值 → 保存没有成功、缓存里不是会员对象 → 退回核实读数；未得出结论时确认离开经“返回详情”/ 侧栏 / 换会员各让原会员的详情与列表键失效，“继续修改”不失效不发请求），86 → 93；变异核对新增 6 项全部被用例抓住，连同前 18 项重跑仍全抓。Vitest 268 项通过（另 3 条 `it.todo`）、`npm run build`、Edge Playwright 52 项通过（用例未改，重跑确认）。
+- **遗留问题**：缓存里等于原值时仍按“保存没有成功”处理（已知局限：这个读数不是保存没生效的证明）；真实联调待执行。
+
+### [2026-12-01] 会员资料修改页的第二轮审计修正（PR #31）
+
+- **变更内容**：`MemberEditPage.vue` 三处：① 缓存写入的归属规则——新增 `owns(current)`（没卸载且 `attempt` 仍是这次提交），`syncCache` 在 `await cancelQueries` 之后按归属决定写缓存还是只 `invalidateQueries` 原会员的详情键，`submit` / `verify` 的每条结果路径在 `syncCache` 之后、改界面或跳转之前再查一次归属；核实的冲突分支也改走 `syncCache`（先取消在途查询）。② 回详情没走成的恢复——`leaveAsSaved` 把 `router.push` 包进 `try/catch`，以当前路径是否等于详情路径判断是否回成；没回成就清标记，页面仍挂载且仍拥有提交时恢复 `leaving`、阶段回 `idle`、回填保存后的值，顶部绿条“资料已保存，但没能返回详情页，可以点顶部“返回详情”。”。③ 换到另一名会员时丢弃草稿——加 `onBeforeRouteUpdate`（同一编号放行；保存已确认或档案不存在放行；不脏且空闲放行；其余复用离开确认的对话框，“继续修改”中止导航），放行或“放弃”后由 `watch(memberId, …, { flush: 'sync' })` 调 `reset()` 清掉提交记录、原值、输入、错误、提示、阶段与 `leaving`，新会员的查询返回后回填。
+- **原因**：PR #31 第三轮修正后的 CodeRabbit 增量审计 6 条：`await cancelQueries` 期间页面可能已卸载（登录失效清掉了缓存），续体仍 `setQueryData` 会在清理之后重建上一会话的条目；确认离开后再进同一会员保存，迟到的旧 `PUT` 响应会盖掉新保存的缓存；核实取回第三方值的分支没有先取消在途查询就写缓存；回详情的跳转被守卫中止或抛错时标记残留、表单停在 `saving` 没有提示；路由换 `memberId` 时复用页面实例，上一名会员的草稿会被发往新会员的 `PUT`；架构分册第 8 节把“换会员”和“卸载”两种用例的结果写成同一句，与当时用例的实际期望不一致。另按追评把设计决策里“等于原值视为没有保存”改成“按‘没有保存’处理，但这个读数不是保存没生效的证明”。
+- **测试**：`member-edit-page.test.ts` 改写 4 条、新增 12 条（卸载或换会员后不写缓存、结论不带到新页面 5 条，迟到响应不盖掉新保存 1 条，回详情失败 2 条，换会员的确认与重置 4 条），挂载工具加 `queryClient` 选项以复用同一份缓存；变异核对 24 项，23 项被用例抓住，1 项（重置改成 pre-flush watch）等价。Vitest 244 项通过（另 3 条 `it.todo`）、`npm run build`、Edge Playwright 52 项通过（用例未改，重跑确认）。
+
+### [2026-12-01] 会员资料修改页的第三轮审计修正（PR #31）
+
+- **变更内容**：`MemberEditPage.vue` 五处：① `owns(current)` 加会话身份——实时读 `auth.actor?.accountId`（取不到按 `'anonymous'`）与页面建立时记下的 `owner` 比较，账号变了或会话被清理都按不拥有处理；② `leaveAsSaved` 在 `router.push(详情)` 前调 `resolveLeave(false)`，还没回答的换会员确认按“继续修改”收掉、对话框关闭；③ 标记按次持有——`savedNotice.ts` 的 `markMemberSaved(id)` 返回凭证 `SavedMark`，`clearMemberSaved(mark)` 只在当前标记正是这一次时清，`takeMemberSaved` 读掉时凭证一并作废，页面在 `leaveAsSaved` 里持本次的凭证；④ 新增 `expireCache(current)`（失效详情键与列表键），`submit` / `verify` 每条“页面不拥有”分支里结果未知（网络错误、5xx、非 `ApiError`、2xx 响应体不是会员对象、核实请求非 4xx 失败）时先调它再返回，明确被拒绝（4xx）照旧直接返回；⑤ 不覆盖更新的快照——`Attempt` 加 `snapshotAt`，发出 `PUT` 前与每次发出核实 `GET` 前记下详情缓存的 `dataUpdatedAt`，`syncCache` 在 `await cancelQueries` 后页面仍拥有且写入时间没变大才 `setQueryData`，否则只失效（列表缓存无论如何都失效）。
+- **原因**：PR #31 第四轮修正后的 CodeRabbit 增量审计 6 条：登录失效时接口适配先清会话与查询缓存、页面要等跳转登录页的导航提交才卸载，这之间 `PUT` 成功会把上一会话的资料写回刚清空的缓存；换会员的确认还没回答时保存成功，对话框会留到回详情之后，残留的“放弃”会去完成一次已取消的换会员导航；`clearMemberSaved` 按编号清，早先一次回详情迟到以失败结束时会清掉后来同一会员又一次保存的标记；换会员后迟到的未知结果只是返回，`PUT` 可能已经提交而 30 秒内再进原会员详情会显示保存前的值；核实读数可能比缓存里后台刷新写入的值旧，`cancelQueries` 拦不住已写进缓存的结果。第六条是 `frontend/tests/README.md` 的指引与改写后的用例漂移（侧栏离开现在只失效不写入），改写指引。
+- **测试**：`member-edit-page.test.ts` 新增 16 条（会话身份 2、收掉确认 2、标记按次持有 1、未知结果失效 4、不覆盖快照 3、接口适配之外的异常 4——主会话复核后补）、改写 2 条（422 不失效、核实失败失效），挂载夹具暴露 `auth`；`member-detail-page.test.ts` 的 `clearMemberSaved` 用例改写为凭证口径并新增 1 条。变异核对 18 项全部被用例抓住；主会话另抽 10 处，9 处被抓，存活的 1 处（`submit` 失败路径去掉非 `ApiError` 这一项）由复核后补的用例抓住。Vitest 261 项通过（另 3 条 `it.todo`）、`npm run build`、Edge Playwright 52 项通过（用例未改，重跑确认；复核后补用例时源码未改，没有再跑）。
+
+### [2026-11-30] 会员资料修改页的审计修正（PR #31）
+
+- **变更内容**：`MemberEditPage.vue` 五处：① 已有资料后后台刷新失败不再换成错误态，保留表单与草稿，表单上方显示“会员资料刷新失败”与“重试”（刷新时 404 仍按“没有找到这名会员”，首次加载失败仍是替换式错误态）；② 离开确认正文按修改是否已经发出区分——草稿保持“返回后这次修改不会保存。”，保存中、核实中、核实未得出结论时改为“这次修改已经发出，返回后页面不再跟进保存结果。”；③ 写缓存前先 `cancelQueries` 取消在途的详情查询，编号、详情查询键、详情路径、提交值与原值在发出 `PUT` 时记成一份 `Attempt`，之后的核实、缓存写入与回详情只用它，不再在 `await` 之后读路由参数；④ 新增阶段 `unresolved`（核实没得出结论）：保存按钮禁用、输入只读、`submit()` 直接返回，只留“重新确认”（只 `GET`）与离开，核实得出任一结论后解除；⑤ 离开守卫对全局跳转（`to.name` 为 `login` 或 `unavailable`）直接放行。`savedNotice.ts` 加 `clearMemberSaved(id)`：跳转完成后当前路由不在详情路径时清掉标记；`styles.css` 加 `.form-state`（刷新失败提示与表单同宽）。
+- **原因**：PR #31 的 CodeRabbit 审计 8 条（2 条 Major）：刷新失败替换表单后草稿没法继续编辑，与合同“查询失败保留上一次可用数据并显示刷新入口”不符；对话框承诺“不会保存”与实际不符（放弃后 `PUT` 仍在途、可能成功）；`PUT` 之前发出的详情 `GET` 可能在写缓存之后返回旧值把刚保存的档案盖掉，`await` 之后读路由参数会把缓存写到另一名会员的键；核实未得出结论时还能再发 `PUT`，而第一次可能已经生效，重发会覆盖他人的修改；草稿守卫把登录失效的全局跳转拦成确认对话框；跳转被守卫改向时“资料已保存”标记跨会话残留。
+- **测试**：`member-edit-page.test.ts` +14（刷新失败 2、未得出结论 2、缓存写入与提交上下文 6、对话框文案与全局跳转 4），`member-detail-page.test.ts` +1；每条修正做了变异核对（改回旧逻辑时对应用例失败，见测试笔记）。Vitest 232 项通过（另 3 条 `it.todo`）、`npm run build`、Edge Playwright 52 项通过。
+- **文档**：前端架构分册第 7 节修改页段落与第 8 节计数、`frontend/README.md`、`frontend/tests/README.md`、`frontend/src/features/README.md`、功能清单 FE-MEM-03 备注；设计决策补核实读不等行锁的已知局限与“未得出结论”态的取舍。
+- **遗留问题**：建档页 `MemberCreatePage.vue` 的草稿守卫有同样的全局跳转缺口（在 dev 上、不在本 PR 范围，未改）；未修改时按钮禁用（Q1）、核实失败进入未得出结论态（Q2）、保存中离开也确认（Q4）仍是默认实现，待用户确认，对应 3 条 `it.todo` 占位保留；核实读到“等于原值”不能证明保存没生效（`update_member` 的行锁到提交才释放、核实读不等锁），接受的理由记在设计决策。
+
+### [2026-11-30] 会员资料修改页（FE-MEM-03）
+
+- **变更内容**：新增 `frontend/src/features/members/pages/MemberEditPage.vue` 挂到 `/front/members/:memberId/edit`（前台与管理员，不进侧栏，从详情页的“修改资料”进入）；`api.ts` 加 `updateMember`（`PUT /api/members/{id}`，请求体只有姓名与联系方式）；`validation.ts` 加 `canonicalMemberInput` / `sameMemberInput` 作为原值、提交值与核实取回值的比较口径；`savedNotice.ts` 存保存成功后交给详情页的一次性“资料已保存”标记（模块内存，读到一次即清）；`styles.css` 加 `.form__context`（号牌 + 姓名行）。
+- **页面行为**：编号经 `isEntityId` 校验，不合法不发请求；原值与详情页共用查询键；未修改时“保存修改”禁用；提交前过与建档页相同的前端校验；成功后写回详情缓存、让列表缓存失效并回详情页提示一次；422 按 `fields` 行内显示、403 / 404 表单顶部提示，都保留输入；结果未知（网络、5xx、`action=verify`）时不重发 `PUT`，自动按编号取最新值做三方比较——等于提交值视为已保存，等于原值提示“保存没有成功”，都不是提示被他人修改并提供“载入最新值”；核实失败留在表单给“重新确认”；有未保存修改或保存 / 核实进行中时离开先弹确认；页面卸载后迟到的响应只同步缓存。
+- **本轮补的响应体校验**：`PUT` 与核实 `GET` 的 2xx 响应体先过 `isMemberView`（PR #30 给建档页加的同一函数）——`PUT` 不通过按结果未知走核实，不写缓存、不跳转；核实不通过按核实失败处理，不把来路不明的值写进缓存或拿去回填。补单测 2 项，分别去掉两处校验时对应用例失败。
+- **测试**：Vitest 新增 `member-edit-page` 47 项（另 3 条 `it.todo`），`member-validation` +2、`members-api` +1、`member-detail-page` +2；Playwright 新增 `member-edit.spec.ts` 8 项与 `design-system.spec.ts` 修改页布局 1 项。
+- **rebase**：分支基于 `feat/frontend-member-create` 开发，PR #30 合并后 `git rebase --onto` 到 dev 的 `01369c5`，三个提交 patch 不变（`range-diff` 全部 `=`），rebase 后 Vitest 215 + 3 todo、Edge Playwright 43 通过。
+- **文档**：前端架构分册第 1、7、8 节补修改页段落与计数；`frontend/README.md`、`frontend/tests/README.md`、`frontend/src/features/README.md` 与功能清单 FE-MEM-03 同步；`tests/README.md` 的详情页覆盖句补上 PR #26 审计修正的两条单测。
+- **遗留问题**：真实联调待执行；未修改时按钮禁用、核实失败的提示、保存中离开也确认等为默认实现，待用户确认（PR #31 待决定项），对应 3 条 `it.todo` 占位；页内“返回会员列表”与详情页一样不还原来时的筛选条件。
+
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。
