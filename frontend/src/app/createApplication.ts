@@ -8,6 +8,7 @@ import { createAppRouter } from './router'
 import { createApiClient } from '../shared/api/client'
 import { createAuthApi } from '../features/auth/api'
 import { createAuthStore, type AuthStore } from '../features/auth/store'
+import { createMemberApi, memberApiKey } from '../features/members/api'
 
 /** 每个应用实例拥有独立身份、HTTP 请求生命周期与查询缓存。 */
 export function createApplication(options: { history?: RouterHistory; storage?: Storage; baseURL?: string } = {}) {
@@ -46,5 +47,6 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.use(VueQueryPlugin, { queryClient })
   app.use(router)
   app.provide(appContextKey, { auth, fatalMessage })
+  app.provide(memberApiKey, createMemberApi(client))
   return { app, auth, router, queryClient, client, fatalMessage }
 }

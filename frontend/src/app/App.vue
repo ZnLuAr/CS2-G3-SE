@@ -1,46 +1,97 @@
 <template>
-  <a class="skip-link" href="#main-content">跳转到内容</a>
+  <a class="skip" href="#main-content">跳转到内容</a>
   <template v-if="route.name === 'login'"><RouterView /></template>
-  <div v-else-if="auth.actor" class="workspace">
-    <header class="app-header">
-      <RouterLink class="brand" to="/">健身房管理</RouterLink>
-      <div class="account-area">
-        <span>{{ roleLabels[auth.actor.role] }} · 账号 {{ auth.actor.accountId }}</span>
-        <button class="button-quiet" type="button" :disabled="loggingOut" @click="logout">退出登录</button>
-      </div>
-    </header>
-    <aside class="app-sidebar">
-      <nav aria-label="功能导航">
-        <RouterLink v-for="item in navigation" :key="item.path" :to="item.path">{{ item.title }}</RouterLink>
-      </nav>
-    </aside>
-    <main id="main-content" class="workspace-content" tabindex="-1"><RouterView /></main>
+  <div
+    v-else-if="auth.actor"
+    class="app"
+    :class="{ 'is-open': menuOpen }"
+    @keydown="onKeydown"
+  >
+    <div class="scrim" aria-hidden="true" @click="closeMenu(true)"></div>
+    <AppSidebar />
+    <!-- 抽屉打开期间主区 inert：鼠标点不到，Tab 也到不了被遮住的菜单按钮、退出按钮和页面控件。Vue 不把 inert 当布尔属性，关闭时传 undefined 才会移除。 -->
+    <div class="app__main" :inert="menuOpen || undefined">
+      <TopBar
+        :title="route.meta.title"
+        :role="auth.actor.role"
+        :account-id="auth.actor.accountId"
+        :menu-open="menuOpen"
+        @toggle-menu="toggleMenu"
+      />
+      <main id="main-content" class="content" tabindex="-1" :aria-labelledby="route.meta.title ? 'page-title' : undefined"><RouterView /></main>
+    </div>
   </div>
-  <main v-else id="main-content" class="public-content" tabindex="-1"><RouterView /></main>
+  <!-- 没有外壳的页面（身份失效后的服务不可用页、未登录时的 404）：标题只给读屏软件，视觉上由状态卡承担。 -->
+  <main v-else id="main-content" class="public-content" tabindex="-1">
+    <h1 v-if="route.meta.title" class="sr-only">{{ route.meta.title }}</h1>
+    <RouterView />
+  </main>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useAppContext } from './context'
-import { roleLabels } from '../shared/navigation'
-import { featureRoutes } from '../features/routes'
-import { ApiError } from '../shared/api/errors'
+import AppSidebar from '../shared/components/AppSidebar.vue'
+import TopBar from './TopBar.vue'
 
 const { auth } = useAppContext()
 const route = useRoute()
-const router = useRouter()
-const loggingOut = ref(false)
-const navigation = computed(() => featureRoutes.filter(item =>
-  item.navigation !== false && auth.actor && item.roles.includes(auth.actor.role)))
 
-async function logout(): Promise<void> {
-  loggingOut.value = true
-  let showLogin = true
-  try { await auth.logout() } catch (error) {
-    showLogin = !(error instanceof ApiError && error.payload.action === 'exit')
-  } finally {
-    loggingOut.value = false
-    if (showLogin) await router.replace({ name: 'login' })
+// 窄屏下侧栏是抽屉：菜单按钮打开，遮罩、Escape 或路由变化关闭。
+const menuOpen = ref(false)
+
+// 抽屉打开期间把窗口放大到桌面布局（styles.css 里 1023px 以下才是抽屉）：侧栏常驻、遮罩和菜单按钮都隐藏，
+// 主区不能继续 inert，所以进入桌面布局时收起抽屉。
+const desktopLayout = window.matchMedia('(min-width: 1024px)')
+
+function onLayoutChange(event: MediaQueryListEvent): void {
+  if (event.matches) void closeMenu(false)
+}
+
+onMounted(() => desktopLayout.addEventListener('change', onLayoutChange))
+onBeforeUnmount(() => desktopLayout.removeEventListener('change', onLayoutChange))
+
+watch(() => route.fullPath, () => { menuOpen.value = false })
+
+async function toggleMenu(): Promise<void> {
+  if (menuOpen.value) {
+    await closeMenu(true)
+    return
+  }
+  menuOpen.value = true
+  // 焦点进入抽屉，键盘用户不必再经过被遮住的顶栏。
+  await nextTick()
+  document.querySelector<HTMLElement>('#app-sidebar nav a')?.focus()
+}
+
+/** returnFocus：用键盘关闭时把焦点还给菜单按钮。 */
+async function closeMenu(returnFocus: boolean): Promise<void> {
+  if (!menuOpen.value) return
+  menuOpen.value = false
+  if (!returnFocus) return
+  // 等主区的 inert 随 menuOpen 一起移除后再聚焦，否则焦点落不上去。
+  await nextTick()
+  document.getElementById('menu-button')?.focus()
+}
+
+/** Esc 关闭抽屉；抽屉打开期间 Tab 在抽屉内从末尾绕回开头、从开头绕回末尾，中间的步进交给浏览器。 */
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    void closeMenu(true)
+    return
+  }
+  if (event.key !== 'Tab' || !menuOpen.value) return
+  const items = Array.from(document.querySelectorAll<HTMLElement>('#app-sidebar a[href]'))
+  const first = items[0]
+  const last = items[items.length - 1]
+  if (!first || !last) return
+  const active = document.activeElement
+  if (event.shiftKey && active === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus()
   }
 }
 </script>

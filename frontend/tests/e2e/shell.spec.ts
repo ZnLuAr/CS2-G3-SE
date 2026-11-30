@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { signIn } from './support'
 
 test('登录页提供账号密码输入和可访问名称', async ({ page }) => {
   await page.goto('/login')
@@ -9,7 +10,9 @@ test('登录页提供账号密码输入和可访问名称', async ({ page }) => 
 
 test('404页面能返回登录入口', async ({ page }) => {
   await page.goto('/missing-page')
-  await expect(page.getByRole('heading', { name: '页面不存在' })).toBeVisible()
+  // 未登录时没有外壳，标题只给读屏软件（sr-only 的 h1），视觉上由状态卡的 h2 承担。
+  await expect(page.locator('h1')).toHaveText('页面不存在')
+  await expect(page.getByRole('heading', { level: 2, name: '页面不存在' })).toBeVisible()
   await page.getByRole('link', { name: '返回首页' }).click()
   await expect(page).toHaveURL('/login')
 })
@@ -34,11 +37,12 @@ test('mock：认证、刷新复核、越权导航和退出清理', async ({ page
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page).toHaveURL('/sessions')
   await expect(page.getByRole('heading', { name: '课程安排' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '功能准备中' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '相关功能未实现' })).toBeVisible()
   await page.reload()
   await expect(page.getByRole('heading', { name: '课程安排' })).toBeVisible()
   expect(verified).toBe(true)
-  await expect(page.getByText('会员 · 账号 9007199254740993', { exact: true })).toBeVisible()
+  await expect(page.getByRole('banner').getByText('会员', { exact: true })).toBeVisible()
+  await expect(page.getByText('账号 9007199254740993', { exact: true })).toBeVisible()
   await page.getByRole('link', { name: '我的资料', exact: true }).click()
   await expect(page).toHaveURL('/profile')
   await expect(page.getByRole('heading', { name: '我的资料' })).toBeVisible()
@@ -46,7 +50,9 @@ test('mock：认证、刷新复核、越权导航和退出清理', async ({ page
   await expect(page).toHaveURL('/orders')
   await expect(page.getByRole('heading', { name: '我的订单' })).toBeVisible()
   await page.goto('/admin/accounts')
-  await expect(page.getByRole('heading', { name: '无权访问' })).toBeVisible()
+  // 已登录时状态页走外壳：顶栏 h1 是页面标题，状态卡里是同名的 h2。
+  await expect(page.getByRole('heading', { level: 1, name: '无权访问' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: '无权访问' })).toBeVisible()
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page).toHaveURL('/login')
   expect(await page.evaluate(() => sessionStorage.getItem('gym.session'))).toBeNull()
@@ -79,7 +85,47 @@ test('mock：退出返回exit时清理身份并保留服务不可用反馈', asy
   await page.goto('/sessions')
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page).toHaveURL('/service-unavailable')
-  await expect(page.getByRole('heading', { name: '服务暂时不可用' })).toBeVisible()
+  // 退出时身份已清理，这页没有外壳：h1 只给读屏软件。
+  await expect(page.locator('h1')).toHaveText('服务暂时不可用')
+  await expect(page.getByRole('heading', { level: 2, name: '服务暂时不可用' })).toBeVisible()
   await expect(page.getByText('服务正在恢复，请稍后重试。')).toBeVisible()
   expect(await page.evaluate(() => sessionStorage.getItem('gym.session'))).toBeNull()
+})
+
+test('mock：窄屏抽屉打开期间背景不可聚焦，Tab 与 Shift+Tab 只在抽屉内循环', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, { accountId: '1', role: 'receptionist', memberId: null, coachId: null })
+  const created = '2026-10-19T02:00:00Z'
+  await page.route(/\/api\/members(\?|$)/, route => route.fulfill({
+    json: { items: [{ id: '12', name: 'Alice', phone: '18212340014', status: 'active', archivedAt: null, createdAt: created, updatedAt: created }], total: 1, page: 1, pageSize: 20 },
+  }))
+  await page.goto('/front/members')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+
+  const menu = page.locator('#menu-button')
+  const main = page.locator('.app__main')
+  const links = page.locator('#app-sidebar a[href]')
+  const count = await links.count()
+  expect(count).toBeGreaterThan(1)
+  expect(await main.evaluate(element => element.hasAttribute('inert'))).toBe(false)
+
+  await menu.click()
+  await expect(links.nth(1)).toBeFocused()
+  expect(await main.evaluate(element => element.hasAttribute('inert'))).toBe(true)
+  // 背景里的退出按钮即使被脚本调用 focus() 也拿不到焦点，焦点仍留在抽屉里。
+  await page.locator('.topbar .btn').evaluate(element => (element as HTMLElement).focus())
+  expect(await page.evaluate(() => document.activeElement?.closest('#app-sidebar') !== null)).toBe(true)
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('会员资料')
+
+  // Shift+Tab 从第一个导航项退到品牌链接，再退一次绕到最后一个；Tab 从最后一个绕回品牌链接。
+  await page.keyboard.press('Shift+Tab')
+  await expect(links.first()).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(links.last()).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(links.first()).toBeFocused()
+
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  expect(await main.evaluate(element => element.hasAttribute('inert'))).toBe(false)
 })

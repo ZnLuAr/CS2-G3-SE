@@ -20,4 +20,14 @@ describe('共享状态组件', () => {
     await wrapper.get('button').trigger('click')
     expect(wrapper.emitted('retry')).toHaveLength(1)
   })
+  it('失败组件的重试文案可以随场景替换', () => {
+    const wrapper = mount(ErrorState, { props: { message: '请求失败，请重试。', retryable: true, retryLabel: '重试' } })
+    expect(wrapper.get('button').text()).toBe('重试')
+    expect(wrapper.attributes('role')).toBe('alert')
+  })
+  it('空结果的动作放在动作区', () => {
+    const wrapper = mount(EmptyState, { props: { title: '暂无记录', message: '换个条件。' }, slots: { actions: '<button>清除筛选</button>' } })
+    expect(wrapper.get('.actions button').text()).toBe('清除筛选')
+    expect(wrapper.attributes('role')).toBe('status')
+  })
 })

@@ -1,11 +1,11 @@
 # 功能域
 
-每个功能域以 `routes.ts` 声明页面路径、显示名称、说明和角色范围；公共装配将声明注册到 Vue Router。认证域调用后端认证路径，提供登录表单和身份状态，后端认证 Logic 仍为占位。业务路由连接共享准备中页。实现业务页面时，在所属域内加入 API 类型、请求函数、查询与组件，并更新路由组件。
+每个功能域以 `routes.ts` 声明页面路径、显示名称、说明和角色范围；公共装配将声明注册到 Vue Router，带 `page` 加载器的路径渲染功能页，`navigation: false` 的路径不进侧栏。认证域调用后端认证路径，提供登录表单和身份状态；后端认证 Logic 已实现，真实联调待执行。尚未实现的路由显示共享占位块“相关功能未实现”。实现业务页面时，在所属域内加入 API 类型、请求函数、查询与组件，并把页面组件挂到路由声明的 `page` 加载器。
 
 | 目录 | 负责内容 |
 |---|---|
 | `auth/` | 登录、退出、身份恢复和账号管理入口 |
-| `members/` | 会员 `/profile` 本人资料及员工建档、查询与管理 |
+| `members/` | 会员 `/profile` 本人资料及员工建档、查询与管理；已实现会员列表页（`/front/members`、`/admin/members`），`api.ts` 提供 `listMembers`、`getMember`，`listQuery.ts` 在地址栏 query 与接口参数之间转换 |
 | `products/` | 卡、课包、权益与赠卡规则 |
 | `sales/` | 会员 `/orders`、`/orders/:orderId` 与员工销售、订单、收款、入场 |
 | `courses/` | 教练、课程、场地、课次、学员名单与结束课次 |
@@ -19,6 +19,10 @@
 | `recommendations/` | 本人及选定会员的课程推荐 |
 
 领域 API 使用 HTTP 的 `camelCase` 字段。业务 ID 保持 `EntityId` 十进制字符串，可空字段使用 `null`，列表统一 `Page<T>`。查询键包含当前账号、目标和规范化筛选条件，查询取消信号交给公共客户端；写入成功后刷新相关功能域的查询。
+
+功能域的 API 适配通过 `provide/inject` 提供：例如会员域导出 `memberApiKey` 与 `createMemberApi(client)`，由 `app/createApplication.ts` 用公共客户端装配，组件用 `useMemberApi()` 取得；单元测试直接提供模拟对象。列表页把筛选与分页写进地址栏 query（`router.replace`），TanStack Query 的查询键带上规范化后的参数，翻页时用 `keepPreviousData` 保留上一页并在筛选条与表格之间显示“正在更新…”。
+
+页面组件不写颜色：样式全部来自 `app/styles.css` 的全局类与 CSS 变量（见[前端说明](../../README.md#设计系统)）。列表类页面可直接复用 `shared/components/` 里的 `Scoreboard`（顶部记分牌条：总数、页码、筛选摘要）、`PaginationBar`、`StatusBadge` 和四种状态块；状态块（`LoadingState`、`EmptyState`、`ErrorState`、`NotImplementedState`）承担加载、空、错误与未实现的文案和动作位。
 
 带 `requestId` 的业务表单按架构合同保存当前标签页内的冻结输入和原请求编号，退出或切换账号时清理当前页面和缓存，待核实记录按操作者隔离保存。该命令状态与各领域表单一同实现。会员签到入口由 `/bookings` 承接，前台代签到由 `/front/bookings` 承接，结束课次由教练和管理员的课次页承接，复用到课和课次 API。
 

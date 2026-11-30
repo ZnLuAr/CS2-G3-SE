@@ -7,6 +7,59 @@
 
 ## 测试思路与策略
 
+### [2026-11-30] PR #25 第二轮审计意见修正与复核
+
+- **环境**：Windows 11，临时工作树 `cs2-group3-se-design`（分支 `feat/frontend-design-system`，rebase 到 `6a3868e` 后的 `ec336de` 之上），Node 25.2.1，Playwright 1.57 用 Edge 通道。CodeRabbit 在 rebase 后的 head 上 `full review` 给出 5 条意见，逐条核对都成立。
+- **外壳**：
+  1. 390px 打开抽屉再放大到 1440px，`menuOpen` 仍为 `true`：桌面布局下侧栏常驻、遮罩与菜单按钮隐藏，但主区一直 `inert`。监听 `matchMedia('(min-width: 1024px)')` 的 `change`，进入桌面布局时 `closeMenu(false)`，卸载时移除监听。单元用例用可控制的 `matchMedia` 替身挂载 `App.vue`：打开抽屉后主区 `inert`，触发断点变化后撤掉且 `is-open` 移除，没有抽屉时再触发无副作用，卸载后监听集合为空（jsdom 没有 `inert` 的反射，断言同时认 HTML 属性）。浏览器用例在真实渲染上放大视口后核对菜单按钮与遮罩隐藏、主区 `inert` 为 `false`、筛选框能获得焦点。
+- **样式与无障碍**：
+  2. 窄屏（≤719px）`.data thead { display: none }` 让表头离开无障碍树，单元格没有 `aria-label`。改为对 `th` 做视觉隐藏（1px 盒、`clip`），`thead` 没有在流内容、高度为 0，Playwright 仍判为隐藏；`page.getByRole('columnheader', { name: '姓名' })` 在 390px 下计数为 1，说明 Chromium 在 `tr` 改为 `grid`、`td` 改为 `block` 后仍保留表格语义。`design-tokens.test.ts` 读取 `styles.css` 的窄屏段，断言不再出现 `display: none`、表头规则含 `position: absolute` 与 `clip`。
+- **会员列表页**：
+  3. 只按状态筛选、输入未提交的关键词再点「清除筛选」：`keyword` / `memberId` props 不变、`watch` 不触发，输入框留着「Bob」。清除处理先清空两个草稿再 emit。单元用例从 `?status=active` 挂载，输入后清除，断言输入框为空、地址栏为空、摘要为「未筛选」。
+  4. `keepPreviousData` 期间记分牌显示上一查询的 `total`，与新的筛选摘要并排（筛选无结果后清除筛选会显示「0 位会员 | 未筛选」）。总数改绑 `settled && data ? data.total : null`，占位期间记分牌给骨架条；后台刷新期间 `settled` 为真、总数保留（既有用例已断言刷新失败时总数仍为 3）。在既有「筛选无结果后清除筛选」用例里补断言：占位期间 2 个骨架条、没有 `.board__big`，数据到达后总数为 3。
+  5. 两条会员列表路由共用查询键，退回到越界页时挂载即命中缓存的空结果，`watch(data)` 不触发，页面停在「正在回到第 1 页」。加 `{ immediate: true }`，保留 `settled` 守卫。单元用例先用管理员路由在第 3 页缓存空结果并卸载，再用同一 QueryClient 在 `/front/members?page=3` 挂载，断言地址栏回到 `{}`、不显示越界空状态。
+- **变异核对**：去掉 `immediate` → 用例 5 失败；总数改回 `data?.total ?? null` → 用例 4 的骨架断言失败；清除筛选改回直接 emit → 用例 3 失败；去掉断点监听 → 用例 1 失败。四处各只挂一项，均已恢复。
+- **结果**：`npx vitest run` 13 个文件 97 项通过（新增 3 项：清除草稿、命中缓存空页、抽屉断点；既有用例补断言）；`npm run build` 通过；`PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1` 27 项通过（新增 1 项，390px 布局用例补列标题角色断言）。
+- **未运行**：没有改后端，未跑 pytest 与 MySQL 集成；真实 API 联调 0 项；Chromium 通道未验证。
+
+### [2026-11-30] PR #25 审计意见修正与复核（设计系统、外壳与会员列表页）
+
+- **环境**：Windows 11，临时工作树（分支 `feat/frontend-design-system`，基于 `3317046`），Node 25.2.1、npm 11.6.2，Playwright 1.57 用 Edge 通道。7 条意见逐条核对后都成立，修正与对应验证如下。
+- **外壳与路由**：
+  1. 窄屏抽屉打开期间 Tab 仍能走到背景控件：内容区加 `inert`，Tab 与 Shift+Tab 在抽屉链接之间循环，Esc 关闭后焦点回到菜单按钮。关闭时要等一帧再聚焦，否则菜单按钮还在 `inert` 子树里拿不到焦点。浏览器用例核对：打开前内容区没有 `inert`，打开后有；对背景里的退出按钮调用 `focus()` 无效；Shift+Tab 从第一个导航项退到品牌链接、再退绕到最后一个，Tab 从最后一个绕回品牌链接；Esc 后菜单按钮获得焦点、`inert` 撤掉。
+  2. `/forbidden`、`/service-unavailable` 与未匹配路由没有 `meta.title`，页面没有 `h1`：补上标题（无权访问 / 服务暂时不可用 / 页面不存在）；已登录走外壳时顶栏 `h1` 显示标题，未登录没有外壳时在内容区渲染只给读屏软件的 `h1`。用例按标题级别分别断言 `h1` 与状态卡的 `h2`。
+  3. `.content:focus-visible { outline: none }` 让「跳转到内容」的落点没有焦点环：改为 2px 环画在内侧（贴着视口边缘不被裁掉）。用例在跳转链接上按回车后断言 `#main-content` 获得焦点且环为 2px 实线。
+- **会员列表页**（单元测试用 QueryClient 直接触发后台刷新，覆盖三条分支）：
+  4. 已有数据时后台刷新失败，整页换成错误态、表格与分页消失：只有当前查询还没有自己的结果时才用替换式错误态；已有结果时保留表格与分页，在上方补「会员列表刷新失败」与「重试」，重试成功后撤掉。
+  5. 筛选无结果后清除筛选，占位的空结果触发「还没有会员档案」：空状态只对当前查询自己的完整结果下结论，占位期间渲染空表格并显示「正在更新…」，主按钮仍只有筛选条上的「建档」。
+  6. 监听 `[data, list]` 时占位的空数据加旧页码会抢在加载前改写地址栏：只监听 `data`，页码从当前查询读，并且只在完整结果上判断越界。用例先让筛选无结果，再退到没有缓存的第 3 页：请求挂起期间地址栏保持 `page=3`，拿到完整的空结果后才回到第 1 页。
+- **文档**：`docs/README.md` 的状态句原写「CLI 与 Web 入口待接入」；核对 `src/web/main.py` 已注册会员路由、`src/cli/` 没有建档入口后，改为「已接入 Web 路由，CLI 入口待接入」。`frontend.md`、`frontend/README.md`、`frontend/tests/README.md` 同步上述行为与计数。
+- **结果**：`npx vitest run` 13 个文件 93 项通过（列表页新增 3 项，「加载失败」用例补断言替换式错误态下没有表格）；`npm run build` 通过；`PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1` 26 项通过（新增 1 项，3 个既有用例补状态页标题与落点焦点环断言）；在最终文件状态上重跑一遍结果相同。
+- **未运行**：本次没有改后端（`src/web`、`tests/api` 未动），未跑 pytest 与 MySQL 集成；真实 API 联调 0 项；Chromium 通道未验证。
+
+### [2026-11-30] 设计系统与会员列表页验证（FE-SYS-01/02、FE-MEM-02、API-03 会员路由）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/frontend-design-system`，基于 `dev`）。前端 Node 25.2.1、npm 11.6.2，Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`，本机未安装 Chromium）；后端用主检出的 `.venv`（Python 3.13.9、pytest 8.4.2）。
+- **原型侧**：用本地脚本（未入库）对最终原型测得 1440 / 390 宽下无横向滚动、行高 48、表头 40、控件 44、分段项 42、每页一个 `h1`；对比度按 WCAG 2.x 公式算浅色主体、炭黑面、深色主题三组共 72 对配对全部达标（最低是成功提示条左条 3.77:1，图形要求 3:1；悬停行上的「有效」徽章 4.80:1）。
+- **前端单元**：`frontend/` 下 `npx vitest run`，13 个文件 90 项通过（本轮新增 `pagination-bar.test.ts` 5 项、`design-tokens.test.ts` 2 项，列表页回退第 1 页、接口取消信号、关键字去空白各 1 项；外壳与列表页的既有断言随类名调整）。
+- **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过，产物含 Barlow Condensed 四个字体文件（woff2 每个约 22 KB）。
+- **前端浏览器（模拟响应）**：`PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`，25 项通过（基线 11 项，新增 14 项 `design-system.spec.ts`）：1440 / 1024 / 390 三种宽度下无横向滚动、每页一个 `h1`、行高 48 / 表头 40、按钮 / 输入框 / 下拉 / 分页按钮 / 导航项 ≥ 44px、分段项 ≥ 42px、侧栏常驻或收进抽屉；记分牌的总数、页码、筛选摘要与加载骨架条；一页只有一个主按钮；跳到内容链接、侧栏当前项与表格行的焦点环，炭黑侧栏与登录页左栏的焦点环用青柠且按公式对底色 ≥ 3:1；浅色与深色主题各 14 对配对的计算对比度 ≥ 4.5:1；`prefers-reduced-motion` 下过渡为 `0s`、旋转圈无动画；窄屏抽屉的 `aria-expanded`、焦点移入与归还、Esc 与路由变化关闭；字体随包且页面无外部请求。
+- **后端（模拟 Logic）**：工作树根目录 `python -B -X utf8 -m pytest tests/api -q`，52 项通过（含 `tests/api/test_members.py` 30 项）。
+- **发现与修正**：
+  1. `toHaveText('位')` 读到「位会员」：`toHaveText` 比较的是 `textContent`，包含 `display: none` 的 `.board__unit-extra`（只在窄屏显示的「会员」）；改用 `{ useInnerText: true }`。
+  2. 「筛选无结果时没有主按钮」的断言与定案相反：筛选条上的「建档」在筛选无结果时保持主按钮，只有空库且无筛选时才降为次按钮；按定案修正断言。
+  3. 「正在更新…」不可见：它放在 `.sheet` 内，而 `.sheet` 为了圆角 `overflow: hidden`，`top: -22px` 的提示被裁掉。把提示移到外层 `.table-block`（`position: relative`），`.sheet` 只包表格。
+  4. 扣住「第二次请求」的用例找不到 `.updating`：同一接口先后注册两个 `page.route()` 时后注册的先匹配，初始列表请求已由第一个拦截返回，第二个拦截的首次调用就是带 `status` 的请求，按调用次序计数扣错了；改为按 query 是否带 `status` 判断。
+  5. `test.use({ reducedMotion: 'reduce' })`（describe 级与文件级）在 Playwright 1.57 + Edge 通道下没有生效，`matchMedia('(prefers-reduced-motion: reduce)').matches` 仍为 `false`；改用 `page.emulateMedia({ reducedMotion: 'reduce' })`。
+  6. 审计后修正：炭黑面（侧栏、登录页左栏）上的焦点环原是墨黑，对炭黑底几乎看不见；改为青柠，分段控件选中项的环色取当前文字色，环画在内侧避免被圆角裁掉，用例按 WCAG 公式核对环色对底色 ≥ 3:1。
+  7. 审计后修正：列表查询键补上当前账号，查询函数把 TanStack Query 的取消信号交给接口适配，与前端合同一致（原先查询键只有参数，旧请求也不中止）；单元测试断言请求带 `signal`。
+  8. 审计后修正：地址栏页码超出范围（数据变少后打开收藏链接）时原先停在一张空页；现在自动回到第 1 页，并补第三种空状态文案「这一页没有会员记录」；`keyword` 去首尾空白并按上限截断。
+  9. 审计后清理：删掉未被调用的 `invalidFields()`（随建档表单与测试一起回来）、未使用的 `.btn-sm` / `.group` / `.input-id` 类；登录页主区补 `#main-content` 落点，`theme-color` 改为炭黑，隐藏搜索框原生的清除按钮。
+  10. 变异核对：去掉侧栏 `aria-current`、把未实现入口设为不可点、`.btn` 最小高度改 36px，分别被 `shell.test.ts`、`members-list.spec.ts`「管理员外壳与占位页」、`design-system.spec.ts`「布局 1440 宽」抓住；还原后文件与备份逐字节一致。
+  11. 文档与实际不一致：`frontend/README.md` 写着「浏览器测试会 grep 核对」组件里不写颜色，实际只有提交前手动 grep；补 `design-tokens.test.ts` 读取组件源码核对这条规则和「字体包只在 `main.ts` 导入」（变异核对：往组件里塞 `#fff`、`data-theme`、`@fontsource` 后两项都失败）。在 jsdom 环境下 `import.meta.url` 不是 `file` 协议，改用 `process.cwd()` 定位 `src/`。
+- **rebase 后回归**：rebase 到 `origin/dev`（`1a8b0ff`，含 #22 通知、#23 推荐）后重跑上述四项，结果相同（Vitest 90、Playwright 25、`pytest tests/api` 52）；冲突只在三份开发记录，两侧条目都保留，本分支条目在前。
+- **未运行**：真实 API 联调 0 项（本轮未启动真实后端与数据库；认证 Logic 与会员路由已实现，列表页的真实联调待执行）；MySQL 集成测试未在本分支运行（本分支的后端改动只有 `src/web` 会员路由与 `tests/api`，Logic、Service、Repository 未改动）；Chromium 通道未验证（本机未安装）。
+
 ### [2026-11-30] 初始脚本索引契约：bookings 组合索引与单列唯一声明
 
 - **用例设计**：`tests/contracts/test_sql_indexes.py`（2 项，不需要数据库）按 `test_sql_foreign_keys.py` 的方式用正则切出 CREATE TABLE 块。一项断言 `bookings` 声明了列顺序为 `(member_id, status, session_id)` 的索引（合同 13.10 第 6 条、15.2.7）；另一项先取出所有 `ALTER TABLE … MODIFY COLUMN … UNIQUE` 的（表, 列），断言这些列没有在 CREATE TABLE 里被声明为单列唯一（列定义内联 `UNIQUE`，或只含一列的表级唯一索引），再断言 `accounts.username`、`equipment.asset_code`、`reviews.booking_id` 在 CREATE TABLE 里声明唯一。`tests/integration/test_schema_indexes.py`（2 项，MySQL）用 `initialized_mysql_database` 夹具在空库执行初始化脚本后查 `information_schema.statistics`，按 `index_name` 分组、按 `seq_in_index` 排序列，断言 `bookings` 上存在该列顺序的索引，且三列各自的唯一索引恰为 `[(列名,)]`——只有一个唯一索引且只含该列，`<列名>_2` 重复索引和唯一性丢失两种回归都会被抓到。TEST-08 的结构比对用例 `tests/integration/test_database_init.py` 以脚本为准逐个核对索引，另在 `_assert_key_constraints` 固定断言 `ix_booking_member_status_session` 非唯一且列顺序为 `member_id → status → session_id`，防止后续改脚本时丢掉。
@@ -69,6 +122,16 @@
 - **发现**：8 处变异存活，即错误实现仍能通过全部测试——登录的 5 个拒绝分支、`link_*` 的角色匹配、`relink_coach` 的幂等与停用顺序、日志失败不影响主流程、`log_event` 写失败返回 `False`、翻页沿用同一快照、`AuthLogic.query_logs` 透传快照、日志查询的管理员权限。其中 `relink_coach` 是真实缺陷：停用判断在幂等判断之前，对已停用教练重复提交相同关联会抛 `InvalidState`，与合同 9.2「目标关联已是当前关联时返回当前结果」不符；其余是测试缺口。
 - **修复与验证**：修正 `relink_coach` 顺序；补 22 项单元用例。对每处新用例重做变异（共 10 个）确认全部被捕获。本地 `python -m src.cmd.test unit` 509 项通过、33 项 MySQL 用例排除；`python -m pytest tests/contracts -q` 10 项通过；环境 Windows 11，Python 3.13.9，pytest 8.4.2。专用测试环境（labs）结果见 [2026-11-28] PR #18 评审修正条目。
 - **教训**：变异测试暴露的缺口集中在“分支存在但没有用例走到”，而不是断言写错；补测时按分支列表逐条对照，比按功能点补更可靠。
+
+### [2026-11-28] 会员路由与会员列表页验证（FE-MEM-02、API-03）
+
+- **环境**：Windows，独立工作树（分支 `feat/frontend-members`，基于 `dev` 的 `c23d81b`）。后端用主检出的 `.venv`（Python 3.13.9、pytest 8.4.2）；前端 Node 25.2.1、npm 11.6.2，浏览器用 Edge 通道。
+- **后端（模拟 Logic）**：工作树根目录运行 `python -B -X utf8 -m src.cmd.test unit`，446 项通过，24 项 MySQL 用例按模式排除。其中新增 `tests/api/test_members.py` 30 项，用 Logic 替身检查：查询参数映射与默认值、camelCase 与 `…Z` 序列化、非法查询参数在进入 Logic 前返回 422 并列出字段名、五条路由未登录返回 401、`PermissionDenied` / `NotFoundError` / `ConflictError` 映射 403 / 404 / 409、`OutcomeUnknownError` 映射 503 `verify` 并带 `requestId` 与 `recordId`、非法请求体列出字段名且不回显取值、非法路径编号返回 422 `fields == ["member_id"]`、BIGINT 编号保持整数、无时区时间按 UTC 输出。
+- **前端单元（模拟响应）**：`frontend/` 下 `npx vitest run`，11 个文件 81 项通过（基线 56 项，新增 25 项）：`navigation`（四种角色分组与条目数、入口实现状态、各角色首页）、`format`（脱敏与时间格式）、`members-api`（请求方法、路径与参数）、`member-list-page`（首次加载、筛选写回地址栏与接口参数、状态分段、编号校验、空库与筛选无结果、失败原因与重试、分页与进入详情）、`shell`（侧栏当前项、未实现入口、占位块）、`states`（重试文案与空结果动作插槽）。
+- **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过。
+- **前端浏览器（模拟响应）**：`PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`，11 项通过（基线 5 项，新增 6 项）。`members-list.spec.ts` 用 `page.route()` 拦截 `/api/auth/me` 与 `/api/members`，覆盖前台首页进入列表、表格与脱敏、侧栏分组与未实现入口变暗、管理员与教练首页、筛选写入地址栏与刷新还原、加载失败与重试、403 提示；`shell.spec.ts` 的占位文案与顶栏断言随外壳调整更新。
+- **未运行**：真实 API 联调 0 项。认证 Logic 仍为占位，无法用真实登录取得令牌调用 `/api/members`；MySQL 集成测试未在本分支运行（本轮未改动 Logic、Service、Repository）。
+- **发现与修正**：`vue-tsc` 报 `RouteMeta.roles` 必填，补齐测试路由的 `meta`；e2e 首次断言默认请求不带 `page`/`pageSize`，实际 `toListParams` 始终发送两者（合同默认值由后端兜底），按实际行为修正断言。
 
 ### [2026-11-28] 合并 origin/dev 后回归
 

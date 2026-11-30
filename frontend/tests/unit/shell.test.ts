@@ -1,0 +1,114 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import App from '../../src/app/App.vue'
+import AppSidebar from '../../src/shared/components/AppSidebar.vue'
+import FeaturePage from '../../src/shared/components/FeaturePage.vue'
+import NotImplementedState from '../../src/shared/components/NotImplementedState.vue'
+import { appContextKey } from '../../src/app/context'
+import { featureRoutes } from '../../src/features/routes'
+import type { Actor } from '../../src/shared/api/types'
+import type { AuthStore } from '../../src/features/auth/store'
+
+function contextFor(actor: Actor | null) {
+  return { [appContextKey as symbol]: { auth: { actor } as unknown as AuthStore, fatalMessage: ref<string | null>(null) } }
+}
+
+const routes = featureRoutes.map(({ path }) => ({ path, component: { template: '<div />' } }))
+
+async function mountSidebar(path: string, actor: Actor | null) {
+  const router = createRouter({ history: createMemoryHistory(), routes })
+  router.push(path)
+  await router.isReady()
+  const wrapper = mount(AppSidebar, { global: { plugins: [router], provide: contextFor(actor) } })
+  await flushPromises()
+  return { wrapper, router }
+}
+
+describe('侧栏与占位页', () => {
+  it('按角色分组渲染入口：当前页高亮，未实现的入口只变暗且仍可点击', async () => {
+    const actor: Actor = { accountId: '1', role: 'receptionist', memberId: null, coachId: null }
+    const { wrapper, router } = await mountSidebar('/front/members/12/edit', actor)
+    expect(wrapper.findAll('h2').map(heading => heading.text())).toEqual(['会员', '销售与收款', '入场与预约', '公共'])
+    const links = wrapper.findAll('nav a')
+    expect(links).toHaveLength(9)
+    const members = links[0]!
+    expect(members.text()).toBe('会员资料')
+    expect(members.attributes('aria-current')).toBe('page')
+    expect(members.classes()).not.toContain('todo')
+    const sales = links[1]!
+    expect(sales.text()).toBe('销售办理')
+    expect(sales.classes()).toContain('todo')
+    expect(sales.attributes('aria-current')).toBeUndefined()
+    await sales.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/front/sales')
+  })
+
+  it('没有身份时不渲染菜单', async () => {
+    const { wrapper } = await mountSidebar('/front/members', null)
+    expect(wrapper.findAll('nav a')).toHaveLength(0)
+  })
+
+  it('未实现的功能页显示“相关功能未实现”、路由说明和返回首页链接', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/front/sales', component: FeaturePage, meta: { title: '销售办理', description: '办理健身卡与私教课包销售。', roles: ['receptionist'] } }] })
+    router.push('/front/sales')
+    await router.isReady()
+    const wrapper = mount(FeaturePage, { global: { plugins: [router] } })
+    expect(wrapper.text()).toContain('相关功能未实现')
+    expect(wrapper.text()).toContain('办理健身卡与私教课包销售。')
+    expect(wrapper.get('a').text()).toBe('返回首页')
+    expect(wrapper.find('button').exists()).toBe(false)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  })
+
+  it('占位组件没有说明时只显示标题', () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] })
+    const wrapper = mount(NotImplementedState, { global: { plugins: [router] } })
+    expect(wrapper.get('h2').text()).toBe('相关功能未实现')
+    expect(wrapper.find('p').exists()).toBe(false)
+  })
+})
+
+describe('外壳抽屉与桌面断点', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('抽屉打开期间进入桌面布局：主区不再 inert、抽屉收起；卸载时移除断点监听', async () => {
+    type LayoutListener = (event: { matches: boolean }) => void
+    const listeners = new Set<LayoutListener>()
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: (_type: 'change', listener: LayoutListener) => { listeners.add(listener) },
+      removeEventListener: (_type: 'change', listener: LayoutListener) => { listeners.delete(listener) },
+    }))
+    const actor: Actor = { accountId: '1', role: 'receptionist', memberId: null, coachId: null }
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/front/members', component: { template: '<div>会员列表</div>' }, meta: { title: '会员资料', roles: ['receptionist'] } }] })
+    router.push('/front/members')
+    await router.isReady()
+    const wrapper = mount(App, { attachTo: document.body, global: { plugins: [router], provide: contextFor(actor) } })
+    await flushPromises()
+    const main = wrapper.get('.app__main').element as HTMLElement
+    // 浏览器里 Vue 把 inert 设为 DOM 属性，jsdom 没有这个反射，落成 HTML 属性；两种都认。
+    const isInert = () => main.inert === true || main.hasAttribute('inert')
+    expect(listeners.size).toBe(1)
+    expect(isInert()).toBe(false)
+
+    await wrapper.get('#menu-button').trigger('click')
+    await flushPromises()
+    expect(isInert()).toBe(true)
+
+    for (const listener of listeners) listener({ matches: true })
+    await flushPromises()
+    expect(isInert()).toBe(false)
+    expect(wrapper.get('.app').classes()).not.toContain('is-open')
+
+    // 没有抽屉时断点变化不做任何事，也不报错。
+    for (const listener of listeners) listener({ matches: true })
+    await flushPromises()
+    expect(isInert()).toBe(false)
+
+    wrapper.unmount()
+    expect(listeners.size).toBe(0)
+  })
+})

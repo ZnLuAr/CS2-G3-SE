@@ -1,0 +1,368 @@
+import { expect, test, type Page } from '@playwright/test'
+import { signIn } from './support'
+
+// 设计系统（方向 A「运动表现 / 记分牌」，令牌与样式类见 src/app/styles.css）在真实渲染结果上的核对：
+// 布局尺寸、触控目标、记分牌、一页一个主按钮、焦点环、对比度、减少动效、深色主题、抽屉、字体随包。
+const RECEPTIONIST = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
+const CREATED = '2026-10-19T02:00:00Z'
+// 形状按合同 MemberView；20 条正好一页。
+const MEMBERS = Array.from({ length: 20 }, (_, index) => ({
+  id: String(1042 + index),
+  name: `会员${index}`,
+  phone: index % 4 === 2 ? null : `1380000${String(index).padStart(4, '0')}`,
+  status: index % 5 === 4 ? 'archived' : 'active',
+  archivedAt: null,
+  createdAt: CREATED,
+  updatedAt: CREATED,
+}))
+const PAGE = { items: MEMBERS, total: 128, page: 1, pageSize: 20 }
+const EMPTY_PAGE = { items: [], total: 0, page: 1, pageSize: 20 }
+const LIST_URL = /\/api\/members(\?|$)/
+const LIME = 'rgb(198, 240, 0)'
+const BONE = 'rgb(243, 242, 238)'
+
+async function openList(page: Page, path = '/front/members'): Promise<void> {
+  await signIn(page, RECEPTIONIST)
+  await page.route(LIST_URL, route => route.fulfill({ json: PAGE }))
+  await page.goto(path)
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+}
+
+/** 一组元素的外框高度（CSS 像素）。 */
+async function heights(page: Page, selector: string): Promise<number[]> {
+  return page.locator(selector).evaluateAll(elements =>
+    elements.map(element => (element as HTMLElement).getBoundingClientRect().height))
+}
+
+/** 按 WCAG 2.x 公式算两个元素的计算样式颜色对比度；前后景可以是同一个元素。 */
+async function contrast(page: Page, foreground: string, background: string): Promise<number> {
+  return page.evaluate(([fgSelector, bgSelector]) => {
+    const channels = (css: string) => css.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+    const luminance = ([r, g, b]: number[]) => {
+      const linear = (v: number) => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    const fg = channels(getComputedStyle(document.querySelector(fgSelector)!).color)
+    const bg = channels(getComputedStyle(document.querySelector(bgSelector)!).backgroundColor)
+    const a = luminance(fg)
+    const b = luminance(bg)
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  }, [foreground, background] as const)
+}
+
+async function outline(page: Page, selector: string): Promise<[string, string, string]> {
+  return page.locator(selector).first().evaluate(element => {
+    const style = getComputedStyle(element)
+    return [style.outlineStyle, style.outlineWidth, style.outlineColor]
+  })
+}
+
+/** 焦点环颜色对元素自身底色的对比度（WCAG 2.x 公式），图形要求 ≥ 3:1。 */
+async function outlineContrast(page: Page, selector: string): Promise<number> {
+  return page.locator(selector).first().evaluate(element => {
+    const style = getComputedStyle(element)
+    const channels = (css: string) => css.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+    const luminance = ([r, g, b]: number[]) => {
+      const linear = (v: number) => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    const a = luminance(channels(style.outlineColor))
+    const b = luminance(channels(style.backgroundColor))
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  })
+}
+
+// 浅色与深色主题共用同一组配对：正文类要求 ≥ 4.5:1。
+const CONTRAST_PAIRS: ReadonlyArray<[foreground: string, background: string]> = [
+  ['tbody tr td.c-name', '.sheet'],
+  ['tbody tr td.c-created', '.sheet'],
+  ['.badge-ok', '.sheet'],
+  ['.badge-muted', '.sheet'],
+  ['.data th', '.data th'],
+  ['.board__label', '.board'],
+  ['.board__text', '.board'],
+  ['.rail a[aria-current="page"]', '.rail'],
+  ['.rail a.todo', '.rail'],
+  ['.btn-primary', '.btn-primary'],
+  ['.btn-secondary', '.btn-secondary'],
+  ['.pages button[aria-current="page"]', '.pages button[aria-current="page"]'],
+  ['.footnote', 'body'],
+  ['.topbar .role', '.topbar'],
+]
+
+for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
+  test(`布局 ${width} 宽：无横向滚动、一页一个 h1、行高与触控尺寸`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openList(page)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+
+    const rows = await heights(page, 'tbody tr')
+    expect(rows).toHaveLength(20)
+    if (width >= 720) {
+      expect(rows).toEqual(rows.map(() => 48))
+      expect(await heights(page, 'thead th')).toEqual([40, 40, 40, 40, 40])
+    } else {
+      for (const row of rows) expect(row).toBeGreaterThanOrEqual(48)
+      await expect(page.locator('thead')).toBeHidden()
+      // 表头只是视觉隐藏：读屏软件仍能按列名读值，按角色还能找到列标题。
+      await expect(page.getByRole('columnheader', { name: '姓名' })).toHaveCount(1)
+    }
+
+    // 触控目标：按钮、输入框、下拉、分页按钮、导航项 44px；分段项 42px 加 1px 外框。
+    for (const selector of ['.btn:not(.btn-quiet)', '.input', '.select', '.pages button', '#app-sidebar nav a']) {
+      for (const value of await heights(page, selector)) expect(value, selector).toBeGreaterThanOrEqual(44)
+    }
+    for (const value of await heights(page, '.seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    expect((await heights(page, '.seg'))[0]).toBeGreaterThanOrEqual(44)
+
+    // 侧栏：≥1024px 常驻且没有菜单按钮；更窄时收进抽屉（完全在视口外、不可聚焦），顶栏出现菜单按钮。
+    if (width >= 1024) {
+      await expect(page.locator('#menu-button')).toBeHidden()
+      expect((await page.locator('#app-sidebar').boundingBox())!.x).toBe(0)
+    } else {
+      await expect(page.locator('#menu-button')).toBeVisible()
+      expect((await heights(page, '#menu-button'))[0]).toBe(44)
+      await expect(page.locator('#app-sidebar')).toBeHidden()
+    }
+    // 触屏宽度下不显示「回车」键帽。
+    if (width < 768) await expect(page.locator('.search kbd')).toBeHidden()
+    else await expect(page.locator('.search kbd')).toBeVisible()
+  })
+}
+
+test('记分牌条：数字来自列表接口，筛选摘要复述地址栏条件，窄屏折成一行', async ({ page }) => {
+  await openList(page)
+  const board = page.locator('.board')
+  await expect(board).toHaveAttribute('aria-label', '列表概览')
+  await expect(board.locator('.board__big')).toHaveText('128')
+  await expect(board.locator('.board__big')).toHaveCSS('color', LIME)
+  await expect(board.locator('.board__unit')).toHaveText('位', { useInnerText: true })
+  await expect(board).toContainText('每页 20 条')
+  await expect(board.locator('.board__mid')).toHaveText('1 / 7')
+  await expect(board.locator('.board__cell--filter .board__text')).toHaveText(['未筛选'])
+
+  await page.goto('/front/members?keyword=%E4%BC%9A%E5%91%981&status=archived')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await expect(board.locator('.board__cell--filter .board__text')).toHaveText(['关键词「会员1」', '状态 已归档'])
+  await expect(board.locator('.board__mid')).toHaveText('1 / 7')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/front/members')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await expect(board.locator('.board__unit')).toHaveText('位会员', { useInnerText: true })
+  // 未筛选时摘要格不占行，整条记分牌不超过 72px。
+  await expect(board.locator('.board__cell--filter')).toBeHidden()
+  expect((await board.boundingBox())!.height).toBeLessThanOrEqual(72)
+})
+
+test('记分牌条：加载期间显示骨架条，拿到数据后替换为数字', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(LIST_URL, async route => {
+    await gate
+    await route.fulfill({ json: PAGE })
+  })
+  await page.goto('/front/members')
+  await expect(page.locator('.board .skeleton')).toHaveCount(2)
+  await expect(page.getByText('正在加载会员列表…')).toBeVisible()
+  release()
+  await expect(page.locator('.board .skeleton')).toHaveCount(0)
+  await expect(page.locator('.board__big')).toHaveText('128')
+})
+
+test('一页只有一个主按钮：有数据或筛选无结果时在筛选条，空库时在空状态卡里', async ({ page }) => {
+  await openList(page)
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  await expect(page.locator('.filters .btn-primary')).toHaveText('建档')
+
+  await page.route(LIST_URL, route => route.fulfill({ json: EMPTY_PAGE }))
+  await page.goto('/front/members')
+  await expect(page.getByText('还没有会员档案')).toBeVisible()
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  await expect(page.locator('.state--empty .btn-primary')).toHaveText('建档')
+  await expect(page.locator('.state--empty')).toHaveAttribute('role', 'status')
+  await expect(page.locator('.filters a.btn')).toHaveClass(/btn-secondary/)
+  await expect(page.locator('.board__big')).toHaveText('0')
+
+  await page.goto('/front/members?keyword=none')
+  await expect(page.getByText('没有找到匹配的会员')).toBeVisible()
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  await expect(page.locator('.filters .btn-primary')).toHaveText('建档')
+  await expect(page.locator('.state--empty .btn')).toHaveClass(/btn-secondary/)
+})
+
+test('焦点环：跳到内容链接与表格行画墨黑 2px 实线，炭黑侧栏用青柠', async ({ page }) => {
+  await openList(page)
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.skip')).toBeFocused()
+  expect(await outline(page, '.skip')).toEqual(['solid', '2px', 'rgb(0, 0, 0)'])
+  // 回车后焦点落到内容区的落点，它同样有 2px 环（画在内侧，贴着视口边缘不被裁掉）。
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#main-content')).toBeFocused()
+  expect(await outline(page, '#main-content')).toEqual(['solid', '2px', 'rgb(0, 0, 0)'])
+
+  await page.locator('#app-sidebar nav a[aria-current="page"]').focus()
+  expect(await outline(page, '#app-sidebar nav a[aria-current="page"]')).toEqual(['solid', '2px', LIME])
+
+  const firstRow = page.locator('tbody tr').first()
+  await firstRow.locator('a.name').focus()
+  await expect(firstRow.locator('a.name')).toBeFocused()
+  expect(await outline(page, 'tbody tr')).toEqual(['solid', '2px', 'rgb(0, 0, 0)'])
+
+  // 炭黑底上的焦点环不能再用墨黑：分段选中项取当前文字色，登录页左栏的品牌链接取青柠。
+  await page.locator('.seg button[aria-pressed="true"]').focus()
+  expect((await outline(page, '.seg button[aria-pressed="true"]'))[0]).toBe('solid')
+  expect(await outlineContrast(page, '.seg button[aria-pressed="true"]')).toBeGreaterThanOrEqual(3)
+})
+
+test('登录页：左栏炭黑底上的品牌链接焦点环用青柠，「跳转到内容」有落点', async ({ page }) => {
+  // 不写登录态：已登录时守卫会把 /login 送回角色首页。
+  await page.goto('/login')
+  await page.locator('.login-brand').focus()
+  expect(await outline(page, '.login-brand')).toEqual(['solid', '2px', LIME])
+  expect(await outlineContrast(page, '.login-brand')).toBeGreaterThanOrEqual(3)
+  expect(await page.locator('#main-content').count()).toBe(1)
+})
+
+test('对比度：浅色主题的正文与徽章配对都达到 4.5:1', async ({ page }) => {
+  await openList(page)
+  await expect(page.locator('body')).toHaveCSS('background-color', BONE)
+  for (const [foreground, background] of CONTRAST_PAIRS) {
+    expect(await contrast(page, foreground, background), `${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('深色主题：data-theme="dark" 切换令牌，号牌 / 分段选中项 / 当前页码反转为浅底深字，对比度达标', async ({ page }) => {
+  await openList(page)
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(18, 19, 21)')
+  await expect(page.locator('.sheet')).toHaveCSS('background-color', 'rgb(28, 29, 33)')
+  await expect(page.locator('.plate').first()).toHaveCSS('background-color', BONE)
+  await expect(page.locator('.plate').first()).toHaveCSS('color', 'rgb(18, 19, 21)')
+  await expect(page.locator('.seg button[aria-pressed="true"]')).toHaveCSS('background-color', BONE)
+  await expect(page.locator('.pages button[aria-current="page"]')).toHaveCSS('background-color', BONE)
+  for (const [foreground, background] of CONTRAST_PAIRS) {
+    expect(await contrast(page, foreground, background), `${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('重新请求期间表格右上方显示「正在更新」，旋转圈有动画', async ({ page }) => {
+  await openList(page)
+  // 后注册的拦截先匹配：只扣住点了「有效」之后那次带 status 的请求，初始列表仍由 openList 的拦截直接返回。
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(LIST_URL, async route => {
+    if (new URL(route.request().url()).searchParams.has('status')) await gate
+    await route.fulfill({ json: PAGE })
+  })
+  await page.getByRole('button', { name: '有效', exact: true }).click()
+  await expect(page.locator('.updating')).toBeVisible()
+  expect(await page.locator('.updating').evaluate(element => getComputedStyle(element, '::before').animationName)).toBe('spin')
+  // 重新请求期间保留上一页数据，表格不闪成加载态。
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  release()
+  await expect(page.locator('.updating')).toHaveCount(0)
+})
+
+test('prefers-reduced-motion: reduce 时关闭全部过渡与动画', async ({ page }) => {
+    // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await openList(page)
+    expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true)
+    for (const selector of ['.rail a', '.btn-primary', '.data tbody tr']) {
+      expect(await page.locator(selector).first().evaluate(element => getComputedStyle(element).transitionDuration), selector).toBe('0s')
+    }
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    await page.route(LIST_URL, async route => {
+      if (new URL(route.request().url()).searchParams.has('status')) await gate
+      await route.fulfill({ json: PAGE })
+    })
+    await page.getByRole('button', { name: '有效', exact: true }).click()
+    await expect(page.locator('.updating')).toBeVisible()
+    expect(await page.locator('.updating').evaluate(element => getComputedStyle(element, '::before').animationName)).toBe('none')
+    release()
+})
+
+test('窄屏抽屉：菜单按钮打开侧栏并把焦点移进去，Esc 关闭并把焦点还给按钮，路由变化时自动关闭', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openList(page)
+  const menu = page.locator('#menu-button')
+  const sidebar = page.locator('#app-sidebar')
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  await expect(menu).toHaveAttribute('aria-controls', 'app-sidebar')
+  await expect(sidebar).toBeHidden()
+
+  await menu.click()
+  await expect(menu).toHaveAttribute('aria-expanded', 'true')
+  await expect(sidebar).toBeVisible()
+  await expect(page.locator('.scrim')).toBeVisible()
+  await expect(sidebar.locator('nav a').first()).toBeFocused()
+  await expect.poll(async () => (await sidebar.boundingBox())!.x).toBe(0)
+
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  await expect(menu).toBeFocused()
+  await expect(sidebar).toBeHidden()
+
+  // 点遮罩同样关闭并把焦点还给按钮。
+  await menu.click()
+  await expect(sidebar).toBeVisible()
+  await page.mouse.click(370, 400)
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  await expect(menu).toBeFocused()
+  await expect(sidebar).toBeHidden()
+
+  await menu.click()
+  await expect(sidebar).toBeVisible()
+  await sidebar.getByRole('link', { name: '销售办理', exact: true }).click()
+  await expect(page).toHaveURL(/\/front\/sales$/)
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  await expect(sidebar).toBeHidden()
+})
+
+test('窄屏抽屉打开后放大到桌面布局：抽屉收起，主区恢复可聚焦', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openList(page)
+  await page.locator('#menu-button').click()
+  await expect(page.locator('#app-sidebar')).toBeVisible()
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(page.locator('#menu-button')).toBeHidden()
+  await expect(page.locator('.scrim')).toBeHidden()
+  await expect(page.locator('#app-sidebar')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => (document.querySelector('.app__main') as HTMLElement).inert)).toBe(false)
+  await page.locator('input[aria-label="姓名"]').focus()
+  await expect(page.locator('input[aria-label="姓名"]')).toBeFocused()
+})
+
+test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加载，数字用它渲染', async ({ page }) => {
+  const external: string[] = []
+  page.on('request', request => {
+    if (!request.url().startsWith('http://127.0.0.1:5173/') && !request.url().startsWith('data:')) external.push(request.url())
+  })
+  await openList(page)
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1A1B1E')
+  expect(external).toEqual([])
+  const loaded = await page.evaluate(async () => {
+    await document.fonts.ready
+    return [...document.fonts]
+      .filter(font => font.family.replace(/"/g, '') === 'Barlow Condensed' && font.status === 'loaded')
+      .map(font => font.weight)
+  })
+  expect(loaded).toEqual(['600', '700'])
+  expect(await page.evaluate(() => document.fonts.check('600 16px "Barlow Condensed"'))).toBe(true)
+  await expect(page.locator('.board__big')).toHaveCSS('font-family', /Barlow Condensed/)
+  await expect(page.locator('.plate').first()).toHaveCSS('font-family', /Barlow Condensed/)
+})
