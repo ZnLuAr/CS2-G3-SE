@@ -19,6 +19,14 @@
 
 ## 决策记录
 
+### [2026-11-30] 单列唯一只在 CREATE TABLE 声明，MODIFY COLUMN 不重复 UNIQUE
+
+- **背景**：初始化脚本用 `ALTER TABLE … MODIFY COLUMN … COMMENT '…'` 给列补注释，其中 `accounts.username`、`equipment.asset_code`、`reviews.booking_id` 三处把 CREATE TABLE 列定义里的 `UNIQUE` 也一并重写了。MySQL 对 `MODIFY COLUMN` 里的 `UNIQUE` 不是保持原状而是再建一个索引：建表时已有以列名命名的索引 `username`，新索引自动命名为 `username_2`，每列多出一个冗余的唯一索引。合同 15.2.7 要求按初始脚本核对全部索引，重复声明让脚本与实际建出的索引对不上。
+- **选项**：保持脚本，让结构测试容忍 `<列名>_2`；去掉 `MODIFY COLUMN` 里的 `UNIQUE`，唯一性只由 CREATE TABLE 的内联 `UNIQUE` 声明；或把三列的内联 `UNIQUE` 改成命名的 `UNIQUE KEY uq_…`，再去掉 `MODIFY COLUMN` 里的 `UNIQUE`。
+- **决定**：去掉三处 `MODIFY COLUMN` 里的 `UNIQUE`，CREATE TABLE 不动，索引名保持 `username`、`asset_code`、`booking_id`。同一提交为 `bookings` 补上合同 13.10 第 6 条与 15.2.7 要求的 `(member_id, status, session_id)` 索引，命名沿用脚本已有的 `ix_booking_<列>` 风格（`ix_booking_member_status_session`），放在 `ix_booking_session_status` 之前，与 `lesson_packages` 先会员列、后其他列的排列一致。
+- **理由**：MySQL 的 `MODIFY COLUMN` 只重写列定义，不携带也不删除索引属性，建表时创建的唯一索引在去掉 `UNIQUE` 后仍然存在，三列的唯一性（合同 9.2 用户名重复、13.7.1 重复评价、14.2 重复资产编号都抛 `ConflictError`）不受影响。容忍 `_2` 索引会让库多建三个用不到的唯一索引，并让“脚本即结构合同”多出一条例外；改成命名约束会改掉现有索引名，超出本次范围，且现有代码按 MySQL 1062 判断重复、不依赖索引名。新增契约测试固定两条规则：`bookings` 须声明 `(member_id, status, session_id)`；合同要求唯一的单列须在 CREATE TABLE 声明唯一，且 `MODIFY COLUMN` 不得对 CREATE TABLE 已声明唯一的列再写 `UNIQUE`。
+- **影响**：`sql/001_initial_schema.sql`；`tests/contracts/test_sql_indexes.py`、`tests/integration/test_schema_indexes.py`、`tests/integration/test_database_init.py`（固定断言的索引列表加一项）。合同文本不变。
+
 ### [2026-11-30] 数据库命令与启动路径共用一套结构核对提示
 
 - **背景**：合同 7.3 要求“表或版本核对失败时，命令提示重新初始化空数据库或使用符合目标结构版本的数据库”，但提示分散在三处各写一份：`check` 对缺表只列出表名，没有恢复提示；启动路径对版本低于和高于 4 分别写“版本过低”“版本不匹配”；表都在但缺版本记录时 `check` 提示“请先运行 init”，而 `init` 对非空库直接拒绝，照提示操作无法恢复；`seed` 不先检查连接，连不上数据库时报“版本检查失败”；`init` 在版本记录写入失败时仍写“建表失败”。
