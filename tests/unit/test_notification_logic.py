@@ -165,7 +165,7 @@ def test_mark_all_read_commits_once_and_returns_the_count(parts):
     session.rollback.assert_not_called()
 
 
-def test_mark_all_read_unknown_commit_has_no_single_record(parts):
+def test_mark_all_read_unknown_commit_has_no_single_record(parts, events):
     session, factory, service = parts
     service.mark_all_read.return_value = RESULT
     session.commit.side_effect = SQLAlchemyError("connection lost")
@@ -176,6 +176,7 @@ def test_mark_all_read_unknown_commit_has_no_single_record(parts):
     assert caught.value.record_id is None
     session.commit.assert_called_once_with()
     session.rollback.assert_called_once_with()
+    assert events == []
 
 
 def test_each_use_case_gets_its_own_session(parts):
@@ -264,5 +265,6 @@ def test_log_failure_keeps_the_result_and_reports_the_operation_once(parts, monk
 
     assert NotificationLogic(factory, service).mark_all_read(MEMBER) == RESULT
 
-    assert capsys.readouterr().err == "操作日志记录失败（notification.read_all，OSError）\n"
-    assert "private path" not in capsys.readouterr().err
+    stderr = capsys.readouterr().err
+    assert stderr == "操作日志记录失败（notification.read_all，OSError）\n"
+    assert "private path" not in stderr

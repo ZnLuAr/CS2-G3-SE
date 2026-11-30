@@ -40,8 +40,8 @@
 
 - **变更内容**：`Operation` 枚举新增 8 个操作名：`notification.list`、`notification.read`、`notification.read_all`、`course_tag.list`、`course_tag.add`、`course_tag.remove`、`recommendation.query`、`recommendation.refresh`。推荐服务与推荐用例层原有的日志调用（查询失败、标签添加与删除成功、快照刷新失败）改为引用枚举；CLI 通知菜单与推荐菜单的操作名同步改为枚举，CLI 记录失败与拒绝时用同一个名字。通知用例层补成功日志：`mark_read` 在事务提交成功后、仓储在本事务内实际写入了已读时刻时记录一次 `notification.read`（`result_id` 为通知编号）；`mark_all_read` 在实际更新数大于 0 时记录一次 `notification.read_all`。日志写入失败只向标准错误输出固定提示，不改变业务结果。
 - **原因**：合同 11.1 要求 `log_event` 接收固定操作名记录成功、拒绝与失败，但通知与标签推荐此前没有操作名，CLI 用字面量记失败与拒绝，用例层成功路径不记。按用户决定补齐，另开 PR。
-- **文档**：合同 `backend.md` 不列操作名、功能清单没有日志条目，均不改；测试笔记与设计决策各加一条；通知条目的遗留问题删去日志一项。
-- **遗留问题**：评价、体测、报表菜单仍有 19 个字面量操作名（`review.get`、`review.list`、`measurement.get`、`measurement.compare`、`measurement.list`、`report.*` 11 个）未入枚举，补枚举另开 PR；`notification_logic.py` 与 `recommendation_logic.py` 各有一个 `_log_success`，跨模块合并另开 PR。
+- **文档**：合同 `backend.md` 不列操作名，功能清单 LOG-02「业务操作日志」的验收要求与备注仍准确，均不改；测试笔记与设计决策各加一条；通知条目的遗留问题删去日志一项。
+- **遗留问题**：评价、体测、报表菜单仍有 17 个字面量操作名（`review.get`、`review.list`、`measurement.get`、`measurement.list`、`measurement.compare`、`measurement.record`、`report.*` 11 个）未改为枚举引用，其中 `measurement.record` 枚举已有、菜单仍用字面量，其余待补枚举，另开 PR；`notification_logic.py` 与 `recommendation_logic.py` 各有一个 `_log_success`，跨模块合并另开 PR。
 
 ### [2026-11-30] 补齐 bookings 组合索引并去掉脚本冗余的唯一声明
 
