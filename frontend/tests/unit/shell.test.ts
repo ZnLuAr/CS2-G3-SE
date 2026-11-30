@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import App from '../../src/app/App.vue'
 import AppSidebar from '../../src/shared/components/AppSidebar.vue'
 import FeaturePage from '../../src/shared/components/FeaturePage.vue'
 import NotImplementedState from '../../src/shared/components/NotImplementedState.vue'
@@ -67,5 +68,47 @@ describe('侧栏与占位页', () => {
     const wrapper = mount(NotImplementedState, { global: { plugins: [router] } })
     expect(wrapper.get('h2').text()).toBe('相关功能未实现')
     expect(wrapper.find('p').exists()).toBe(false)
+  })
+})
+
+describe('外壳抽屉与桌面断点', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('抽屉打开期间进入桌面布局：主区不再 inert、抽屉收起；卸载时移除断点监听', async () => {
+    type LayoutListener = (event: { matches: boolean }) => void
+    const listeners = new Set<LayoutListener>()
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: (_type: 'change', listener: LayoutListener) => { listeners.add(listener) },
+      removeEventListener: (_type: 'change', listener: LayoutListener) => { listeners.delete(listener) },
+    }))
+    const actor: Actor = { accountId: '1', role: 'receptionist', memberId: null, coachId: null }
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/front/members', component: { template: '<div>会员列表</div>' }, meta: { title: '会员资料', roles: ['receptionist'] } }] })
+    router.push('/front/members')
+    await router.isReady()
+    const wrapper = mount(App, { attachTo: document.body, global: { plugins: [router], provide: contextFor(actor) } })
+    await flushPromises()
+    const main = wrapper.get('.app__main').element as HTMLElement
+    // 浏览器里 Vue 把 inert 设为 DOM 属性，jsdom 没有这个反射，落成 HTML 属性；两种都认。
+    const isInert = () => main.inert === true || main.hasAttribute('inert')
+    expect(listeners.size).toBe(1)
+    expect(isInert()).toBe(false)
+
+    await wrapper.get('#menu-button').trigger('click')
+    await flushPromises()
+    expect(isInert()).toBe(true)
+
+    for (const listener of listeners) listener({ matches: true })
+    await flushPromises()
+    expect(isInert()).toBe(false)
+    expect(wrapper.get('.app').classes()).not.toContain('is-open')
+
+    // 没有抽屉时断点变化不做任何事，也不报错。
+    for (const listener of listeners) listener({ matches: true })
+    await flushPromises()
+    expect(isInert()).toBe(false)
+
+    wrapper.unmount()
+    expect(listeners.size).toBe(0)
   })
 })

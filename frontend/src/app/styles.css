@@ -321,7 +321,8 @@ svg { display: block; }
   .board__cell--filter .board__label { display: inline; font-size: 12px; }
   .board__cell--filter.is-empty { display: none; }
   .board__text { font-size: 16px; }
-  .data thead { display: none; }
+  /* 卡片式布局不显示表头，但表头留在无障碍树里（视觉隐藏，不用 display: none）：读屏软件仍按列名读出每个值 */
+  .data thead th { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .data tbody, .data tr, .data td { display: block; width: 100%; }
   .data tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-1) var(--s-2); padding: var(--s-2); border-bottom: 1px solid var(--line); }
   .data tbody tr:last-child { border-bottom: 0; }

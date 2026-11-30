@@ -31,4 +31,10 @@ describe('设计令牌', () => {
       .filter(path => /@fontsource/.test(read(path)))
     expect(importers).toEqual(['main.ts'])
   })
+
+  it('窄屏卡片式表格的表头只是视觉隐藏：不用 display: none，表头留在无障碍树里', () => {
+    const narrow = read('app/styles.css').split('@media (max-width: 719px)')[1]!
+    expect(narrow).not.toMatch(/\.data thead\s*\{[^}]*display:\s*none/)
+    expect(narrow).toMatch(/\.data thead th\s*\{[^}]*position:\s*absolute[^}]*clip:/)
+  })
 })

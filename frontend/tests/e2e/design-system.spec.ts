@@ -113,6 +113,8 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
     } else {
       for (const row of rows) expect(row).toBeGreaterThanOrEqual(48)
       await expect(page.locator('thead')).toBeHidden()
+      // 表头只是视觉隐藏：读屏软件仍能按列名读值，按角色还能找到列标题。
+      await expect(page.getByRole('columnheader', { name: '姓名' })).toHaveCount(1)
     }
 
     // 触控目标：按钮、输入框、下拉、分页按钮、导航项 44px；分段项 42px 加 1px 外框。
@@ -328,6 +330,21 @@ test('窄屏抽屉：菜单按钮打开侧栏并把焦点移进去，Esc 关闭�
   await expect(page).toHaveURL(/\/front\/sales$/)
   await expect(menu).toHaveAttribute('aria-expanded', 'false')
   await expect(sidebar).toBeHidden()
+})
+
+test('窄屏抽屉打开后放大到桌面布局：抽屉收起，主区恢复可聚焦', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openList(page)
+  await page.locator('#menu-button').click()
+  await expect(page.locator('#app-sidebar')).toBeVisible()
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(page.locator('#menu-button')).toBeHidden()
+  await expect(page.locator('.scrim')).toBeHidden()
+  await expect(page.locator('#app-sidebar')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => (document.querySelector('.app__main') as HTMLElement).inert)).toBe(false)
+  await page.locator('input[aria-label="姓名"]').focus()
+  await expect(page.locator('input[aria-label="姓名"]')).toBeFocused()
 })
 
 test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加载，数字用它渲染', async ({ page }) => {

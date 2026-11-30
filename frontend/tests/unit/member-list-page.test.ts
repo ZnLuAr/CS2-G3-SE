@@ -29,7 +29,7 @@ interface Harness {
   listMembers: ReturnType<typeof vi.fn>
 }
 
-async function mountList(url = '/front/members', listMembers = vi.fn().mockResolvedValue(reply([ALICE, EVE, BOB]))): Promise<Harness> {
+async function mountList(url = '/front/members', listMembers = vi.fn().mockResolvedValue(reply([ALICE, EVE, BOB])), queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -41,7 +41,6 @@ async function mountList(url = '/front/members', listMembers = vi.fn().mockResol
   })
   router.push(url)
   await router.isReady()
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = mount(MemberListPage, {
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
@@ -127,6 +126,27 @@ describe('会员列表页（模拟响应）', () => {
     expect(router.currentRoute.value.query).toEqual({})
   })
 
+  it('清除筛选时一并清掉输入框里的草稿：只按状态筛选时，没提交的关键词不会留在输入框', async () => {
+    const { wrapper, router } = await mountList('/front/members?status=active')
+    await wrapper.get('input[aria-label="姓名"]').setValue('Bob')
+    await wrapper.get('.filters .btn-quiet').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({})
+    expect((wrapper.get('input[aria-label="姓名"]').element as HTMLInputElement).value).toBe('')
+    expect(wrapper.get('.board__cell--filter .board__text').text()).toBe('未筛选')
+  })
+
+  it('挂载时直接命中缓存的越界空页也回到第 1 页：守卫对初始值生效', async () => {
+    // 两条列表路由共用查询键：管理员路由先在第 3 页缓存了一个空结果。
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const first = await mountList('/admin/members?page=3', vi.fn().mockResolvedValue(reply([], 0, 3, 20)), queryClient)
+    first.wrapper.unmount()
+
+    const { wrapper, router } = await mountList('/front/members?page=3', vi.fn().mockResolvedValue(reply([], 0, 3, 20)), queryClient)
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(wrapper.text()).not.toContain('这一页没有会员记录')
+  })
+
   it('地址栏页码超出范围时回到第 1 页，不停在空页上', async () => {
     const { wrapper, router, listMembers } = await mountList('/front/members?page=99', vi.fn().mockResolvedValue(reply([], 128, 99, 20)))
     expect(listMembers).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
@@ -198,6 +218,10 @@ describe('会员列表页（模拟响应）', () => {
     expect(wrapper.find('.state').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('还没有会员档案')
     expect(wrapper.get('.updating').text()).toBe('正在更新…')
+    // 占位期间记分牌不拿上一查询的总数（0）和清除后的「未筛选」并排显示，先给骨架条。
+    expect(wrapper.findAll('.board .skeleton')).toHaveLength(2)
+    expect(wrapper.find('.board__big').exists()).toBe(false)
+    expect(wrapper.get('.board__cell--filter .board__text').text()).toBe('未筛选')
     // 占位期间没有空状态卡，筛选条上的「建档」仍是本页唯一的主按钮。
     expect(wrapper.findAll('.btn-primary')).toHaveLength(1)
     expect(wrapper.get('.filters .btn-primary').text()).toBe('建档')
@@ -206,6 +230,8 @@ describe('会员列表页（模拟响应）', () => {
     await flushPromises()
     expect(wrapper.findAll('tbody tr')).toHaveLength(3)
     expect(wrapper.find('.updating').exists()).toBe(false)
+    expect(wrapper.find('.board .skeleton').exists()).toBe(false)
+    expect(wrapper.get('.board__big').text()).toBe('3')
   })
 
   it('页码越界守卫只对当前查询的完整结果生效：占位的空结果不会把页码改写', async () => {

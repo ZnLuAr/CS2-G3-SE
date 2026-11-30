@@ -28,7 +28,7 @@
   </main>
 </template>
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppContext } from './context'
 import AppSidebar from '../shared/components/AppSidebar.vue'
@@ -39,6 +39,17 @@ const route = useRoute()
 
 // 窄屏下侧栏是抽屉：菜单按钮打开，遮罩、Escape 或路由变化关闭。
 const menuOpen = ref(false)
+
+// 抽屉打开期间把窗口放大到桌面布局（styles.css 里 1023px 以下才是抽屉）：侧栏常驻、遮罩和菜单按钮都隐藏，
+// 主区不能继续 inert，所以进入桌面布局时收起抽屉。
+const desktopLayout = window.matchMedia('(min-width: 1024px)')
+
+function onLayoutChange(event: MediaQueryListEvent): void {
+  if (event.matches) void closeMenu(false)
+}
+
+onMounted(() => desktopLayout.addEventListener('change', onLayoutChange))
+onBeforeUnmount(() => desktopLayout.removeEventListener('change', onLayoutChange))
 
 watch(() => route.fullPath, () => { menuOpen.value = false })
 

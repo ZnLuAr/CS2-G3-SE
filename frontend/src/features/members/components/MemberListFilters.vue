@@ -24,7 +24,7 @@
       <button v-for="option in STATUS_OPTIONS" :key="option.value" type="button" :aria-pressed="(status ?? 'all') === option.value" @click="select(option.value)">{{ option.label }}</button>
     </div>
     <span class="btns">
-      <button v-if="showClear" type="button" class="btn btn-quiet" @click="$emit('clear')">清除筛选</button>
+      <button v-if="showClear" type="button" class="btn btn-quiet" @click="clear">清除筛选</button>
       <button type="submit" class="btn btn-secondary">搜索</button>
       <RouterLink class="btn" :class="createPrimary ? 'btn-primary' : 'btn-secondary'" :to="CREATE_MEMBER_PATH">建档</RouterLink>
     </span>
@@ -77,6 +77,13 @@ function onIdInput(event: Event): void {
 
 function submit(): void {
   if (!memberIdInvalid.value) emit('apply', draft(props.status))
+}
+
+/** 清除筛选前先清掉输入框里的草稿：只按状态筛选时 props 里的关键词没变，地址栏清空后 watch 不会触发。 */
+function clear(): void {
+  keyword.value = ''
+  memberId.value = ''
+  emit('clear')
 }
 
 function select(value: 'all' | MemberStatus): void {

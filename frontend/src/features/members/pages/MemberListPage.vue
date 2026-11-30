@@ -1,11 +1,12 @@
 <template>
   <div class="page">
-    <!-- 只有替换式错误态才撤掉记分牌；后台刷新失败时表格与分页都保留，记分牌也保留 -->
+    <!-- 只有替换式错误态才撤掉记分牌；后台刷新失败时表格与分页都保留，记分牌也保留。
+         翻页或改条件期间 data 还是上一查询的占位数据，总数不能和新的筛选摘要并排显示，先给骨架条 -->
     <Scoreboard
       v-if="!isError || settled"
       label="会员"
       unit="位"
-      :total="data?.total ?? null"
+      :total="settled && data ? data.total : null"
       :page="list.page"
       :page-size="list.pageSize"
       :filters="activeFilters"
@@ -116,10 +117,12 @@ const settled = computed(() => data.value !== undefined && !isPlaceholderData.va
 /**
  * 地址栏里的页码超出范围（收藏的链接在数据变少后打开、手改地址栏）时回到第 1 页，不停在一张空页上。
  * 只 watch data：筛选变化不会触发它，页码从 list 读；只对当前查询的完整结果生效，占位的空结果不算。
+ * immediate：两条会员列表路由共用查询缓存，退回到某个越界页时挂载就可能直接命中缓存的空结果，
+ * 之后的数据引用不变，不立即检查一次就一直停在「正在回到第 1 页」。
  */
 watch(data, (value) => {
   if (value && settled.value && value.items.length === 0 && list.value.page > 1) writeQuery({ page: 1 })
-})
+}, { immediate: true })
 
 /** 记分牌第三格的筛选摘要，只复述地址栏里已有的条件，每个条件一段。 */
 const activeFilters = computed(() => {
