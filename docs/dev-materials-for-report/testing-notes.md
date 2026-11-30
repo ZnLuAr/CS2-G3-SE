@@ -7,6 +7,20 @@
 
 ## 测试思路与策略
 
+### [2026-12-01] 会员资料修改页第四轮审计修正的验证（PR #31）
+
+- **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在第五轮及其复核补充的 `5b64145` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道；浏览器测试照旧先起 `npm run dev`、跑完按 PID 停掉并确认 5173 端口释放。
+- **准备**：核实期间让页面自己的详情查询后台刷新（`queryClient.refetchQueries`，刷新前等 5 毫秒）并把指定的值写进缓存，核实 `GET` 用 `deferred` 扣住、稍后放行另一个读数，造出“缓存与核实读数不同”；未得出结论的用例把 `getMember` 替身之后的重新取数扣住不返回——确认离开时的失效发生在跳转之前，页面自己的详情查询有订阅者，重新取数一返回失效标记就被清掉。
+- **前端单元**：`npx vitest run`，20 个文件 268 项通过、3 项 `it.todo`（基线 261；`member-edit-page` 86 → 93）。改写 2 条：核实期间后台刷新写入提交值 B 而核实读到 A → 路由到详情、标记被读到、缓存仍是 B、详情键被失效（页面仍挂着时失效会立刻触发重新取数并清掉标记，所以核对 `invalidateQueries` 的调用）；“正在确认…”用例（`PUT` 以非 `ApiError` 结束）改为核实 `GET` 扣住，断言按钮文字与禁用、路由仍在修改页，放行取回提交值后再断言回详情与标记。新增 7 条：缓存写入第三方值 → 冲突提示并“载入最新值”回填顾清清；缓存写入原值而核实读到提交值 → 仍提示“保存没有成功”、留在表单、不留标记；缓存被写入不是会员对象的值 → 退回核实读数、视为已保存回详情；未得出结论时点“返回详情”确认放弃、点侧栏确认放弃、换会员确认放弃各让原会员的详情键与列表键 `isInvalidated` 为 true、数据仍是保存前的值、`updateMember` 只调用一次；打开确认又“继续修改” → `invalidateQueries` 没有被调用、仍在未得出结论态、`getMember` 仍只调用两次。
+- **变异核对**：第六轮新增 6 个变异（`-edit/tmp/mutate-pr31-r6.py`），各自改回旧逻辑后跑 `member-edit-page` 与 `member-detail-page`（文件改回后 sha256 核对），全部被抓：`verify` 不用缓存里的观察值（3）、不看写入时间（7）、用缓存值不校验是会员对象（1）；确认离开时不失效缓存（3）、对话框关掉时也失效（2）、任何阶段确认离开都失效（6——换会员用例里多出一次对原会员的重新取数，422 与核实 404 的“不失效”用例抓到）。第五轮的 18 个变异重跑仍全部被抓。
+- **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过。
+- **前端浏览器（模拟响应）**：预起 `npm run dev`，`PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`，52 项通过；跑完按 PID 停掉，5173 只剩 TIME_WAIT。本轮没有改动浏览器用例，重跑确认页面改动没有破坏既有流程。
+- **发现与修正**：
+  1. 第一版把缓存值直接赋回 `let view: unknown`，`vue-tsc` 报后续 `canonicalMemberInput(view)` 等四处参数是 `unknown`（赋值后类型收窄丢失）；改为新的 `const observed = isMemberView(cached) ? cached : view`，后续只用 `observed`。
+  2. 四条新用例一开始直接断言详情键 `isInvalidated` 为 true，实际为 false：这些失效发生在页面仍挂载时（确认离开的回调里、回详情跳转之前），页面自己的详情查询有订阅者，失效立刻触发重新取数并把标记清掉；确认离开的三条把重新取数扣住（`getMember` 替身之后的调用返回挂起的 Promise）后标记留得住，“已保存”那条改核对 `invalidateQueries` 的调用。
+  3. 测试里 `page.get('dialog').exists()` 过不了类型检查（`get` 的返回类型去掉了 `exists`），改用 `find`。
+- **未运行**：真实 API 联调 0 项；Chromium 通道未验证。
+
 ### [2026-12-01] 会员资料修改页第三轮审计修正的验证（PR #31）
 
 - **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在第四轮的 `09cc6ad` 之上追加本轮修正，主会话复核后再补 4 条单元用例）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道；浏览器测试照旧先起 `npm run dev`、跑完按 PID 停掉并确认 5173 端口释放。
