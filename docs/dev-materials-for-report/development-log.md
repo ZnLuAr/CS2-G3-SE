@@ -17,6 +17,14 @@
 
 ## 日志
 
+### [2026-11-30] 补齐 bookings 组合索引并去掉脚本冗余的唯一声明
+
+- **变更内容**：`sql/001_initial_schema.sql` 在 `bookings` 建表段新增 `KEY ix_booking_member_status_session (member_id, status, session_id)`；`accounts.username`、`equipment.asset_code`、`reviews.booking_id` 三处 `MODIFY COLUMN` 去掉 `UNIQUE`，类型、排序规则、NOT NULL 和 COMMENT 不变。新增 `tests/contracts/test_sql_indexes.py`（静态核对脚本）与 `tests/integration/test_schema_indexes.py`（空库初始化后查 `information_schema.statistics`）；TEST-08 的结构比对用例 `tests/integration/test_database_init.py` 把该索引加进固定断言的索引列表。
+- **原因**：后端合同 13.10 第 6 条与 15.2.7 要求 `bookings(member_id, status, session_id)` 索引，脚本缺失，也没有契约测试检查。三列的唯一性在 CREATE TABLE 的列定义里已内联 `UNIQUE`，`MODIFY COLUMN … UNIQUE` 是第二次声明，MySQL 会为它另建一个同列唯一索引（`<列名>_2`）；这是 TEST-08 在真实 MySQL 上初始化空库时实测发现的。
+- **文档**：合同文本不变；权衡见设计决策 [2026-11-30]，验证记录见测试笔记 [2026-11-30]。
+- **验证**：专用测试环境（labs，MySQL 8.4）全套 `all` 模式在提交 `4602aac` 上 617 项中 616 项通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`），报告 `20261129-142430-sqlfix-4602aac.log`；rebase 到合并 #21 之后的 dev 并并入结构比对断言后的提交 `3469a42` 上 918 项中 917 项通过、1 项失败（同一已知基线），用时 451 秒，报告 `20261129-225652-sqlfix-4-3469a42.log`。
+- **遗留问题**：已按旧脚本初始化的数据库不会自动获得新索引，需重新初始化。
+
 ### [2026-11-30] 结构初始化一致性用例、运行指引与数据库命令提示统一
 
 - **变更内容**：新增 `tests/integration/test_database_init.py`（TEST-08，13 项 MySQL 用例）：空库 `init` 后从 `information_schema` 核对 35 张表的列顺序、主键、索引、外键、CHECK 与 `sql/001_initial_schema.sql` 一致且版本为 4；重复 `init` 被拒且已有账号、会员行不变；删表、删版本记录或把版本改为 3、5 后 `check`、普通启动与 `seed` 给出同一提示且不修复；连不上 MySQL 时三个命令与启动都报告连接失败；`init` 中途失败（含驱动报告连接失效）与版本记录写入失败后列出已完成表与失败步骤，再次 `init` 提示改用全新数据库；`seed` 生成 4 个演示账号且第二次执行拒绝。解析脚本与比对索引的规则放在 `tests/support/schema_script.py`：脚本声明的索引逐个核对，未声明的索引必须与没有声明前缀索引的外键一一对应（列完全相同、非唯一），`MODIFY COLUMN … UNIQUE` 另建的 `<列名>_2` 只允许出现在脚本中有该语句的表上；`tests/unit/test_schema_script_rules.py` 用构造的索引结果固定这条规则。为按 `python -m` 形式启动子进程，`tests/support/cli.py` 抽出共用的进程启动与回收逻辑并新增 `run_module_process` 与 `run_module` fixture，`tests/unit/test_cli_process_cleanup.py` 补 7 项用例。fix(db)：`check`、启动与 `seed` 共用连接层的 `read_schema_version` 和一套提示（缺表、缺版本记录时提示改用全新数据库；版本高于或低于 4 用同一句），`seed` 先检查连接，`init` 在版本记录写入失败时按步骤措辞；单元测试补齐各分支（见设计决策同日条目）。按 TEST-07 在新建虚拟环境中实际执行安装、`--help`、缺配置启动和默认测试，把 `docs/README.md`「安装与测试命令」改写为带前提、目录、预期结果和常见失败的运行指引；根 README 的数据库命令段落改为链接到该节，`tests/README.md` 的用例目录表补上结构初始化与演示数据。
@@ -487,7 +495,6 @@
 - **minor**：`_MEMBER_CREATE_ROLES` 更名为 `_MEMBER_WRITE_ROLES`，注释同步为"建档与改资料"。
 - **测试**：五份会员测试文件 Ran 4 / 14 / 38 / 10 / 3，合计 69 个用例通过；本机无 `.venv` 与 MySQL，真实依赖的全量测试与集成用例由评审环境执行。
 - **遗留问题**：`tests/integration/test_member_idempotency.py` 需在 MySQL 测试库运行；会员 CLI 与 Web 入口未接入。
-
 
 ### [2026-11-27] PR #11 合并后的会员域审计修正
 
