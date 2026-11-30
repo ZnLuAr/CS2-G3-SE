@@ -24,6 +24,7 @@
 - **测试**：Vitest 新增 `pending-commands` 15 项、`requests` 9 项、`member-validation` 4 项、`form-components` 9 项、`member-create-page` 14 项，`api` / `members-api` / `application` 各补 2 / 2 / 1 项；Playwright 新增 `member-create.spec.ts` 8 项与 `design-system.spec.ts` 建档页布局 1 项。
 - **负责人复审**（rebase 到 `feat/frontend-member-detail` 的 `39ad15d` 之后）：外壳判断「建档页不显示横幅」改为 `app/pendingOperations.ts` 的 `isPendingHandler(path)`，不再直接依赖会员领域的路径常量；进入页面时只接管 `create_member` 的记录；`send` / `verify` 遇到非 `ApiError` 的异常不再卡在「正在…」，补 1 项单元测试。
 - **合并前 rebase**（详情页分支挪到 dev 之后，rebase 到 `d6e4c1b`）：代码无冲突；dev 新增的外壳抽屉用例要挂载 `App`，`shell.test.ts` 的应用上下文替身补 `pendingCommands`（恒为空的存储替身）；三份文档的冲突按两边内容合并，测试计数改为 rebase 后的实测。PR #26 合并后再 rebase 到 dev 的 `53e9781`：代码无冲突，前端架构分册第 8 节、`frontend/README.md` 与 `frontend/tests/README.md` 三处冲突按两边内容合并，计数改为 163 / 43。
+- **PR #30 审计修正**：外壳横幅按路由记录判断处理页（带尾斜杠的地址不再叠加横幅）；建档页卸载后请求才成功时不清除待核实记录，避免刷新后重复建档；`POST` 与核实的 2xx 响应体先过 `isMemberView` 再进成功态；读回的冻结输入必须原样通过规范化；设计系统测试里待核实提示条的对比度对着自己的背景量。补单测 5 项；Vitest 168 项、`npm run build`、Edge Playwright 43 项通过，细节见测试笔记同日条目。
 - **文档**：前端架构分册补建档页段落与测试计数；`frontend/README.md`、`frontend/tests/README.md`、`frontend/src/features/README.md` 与功能清单 FE-MEM-01 / 02 同步。
 - **遗留问题**：真实联调（真实后端加数据库）待执行；记录只存 `sessionStorage`，标签页关闭即丢失；定案 5.12 的文字（标签 → 输入 → 提示或错误）与原型截图（帮助在输入框上方）不一致，按截图实现，待用户确认；结果面板脚注「办理销售：相关功能未实现」随 FE-CARD-02 实现后换成入口。
 
