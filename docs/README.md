@@ -110,19 +110,19 @@ npm run dev
 
 ### 安装与测试命令
 
-在仓库根目录创建 Python 3.10 以上的虚拟环境后安装 `requirements/all.txt` 和 `requirements/dev.txt`。复制
-`config.json.example` 为 `config.json` 填写日常数据库；需要 MySQL 集成测试时，再复制
-`config.test.json.example` 为 `config.test.json`，将数据库名保持为 `_test` 结尾，并设置
-`TEST_DB_PASSWORD`。日常密码变量 `DB_PASSWORD` 不会被测试命令传入子进程。
+前提：已安装 Python 3.10 以上版本。连接真实数据库时另需可访问的 MySQL 8.4、一个全新的空数据库（例如 `gym_system`）和一个对该库有 `CREATE`、`ALTER`、`INDEX`、`INSERT`、`SELECT`、`UPDATE`、`DELETE` 权限的账号（建外键另需 `REFERENCES`）：`init` 建表、追加索引与外键并写入结构版本记录，只有建表权限的账号会在追加索引或写版本记录时失败；`check` 只读取结构，`SELECT` 即可；`seed` 写入演示账号与档案，需要 `INSERT`；应用运行期间的登记、约课、消课等操作还要 `UPDATE`、`DELETE`。以下命令除特别说明外都在仓库根目录（能看到 `main.py` 的目录）执行；带 `-B -X utf8` 的写法让 Python 不写字节码并按 UTF-8 输出中文。
 
-首次准备环境时，在仓库根目录执行：
+#### 准备虚拟环境并安装依赖
+
+在仓库根目录执行：
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
+python -c "import sys; print(sys.executable)"
 ```
 
-激活成功后，`python -c "import sys; print(sys.executable)"` 应指向本仓库的 `.venv`。若 PowerShell 阻止激活脚本，将后续命令中的 `python` 替换为 `.\.venv\Scripts\python.exe`；Linux 与 macOS 使用 `source .venv/bin/activate`。本工作区的后端检查使用该虚拟环境执行。
+第三条命令应指向本仓库的 `.venv`。若 PowerShell 阻止激活脚本，将后续命令中的 `python` 替换为 `.\.venv\Scripts\python.exe`；Linux 与 macOS 使用 `source .venv/bin/activate`。本工作区的后端检查使用该虚拟环境执行。
 
 依赖按运行场景分组：
 
@@ -136,15 +136,44 @@ python -m venv .venv
 ```bash
 python -m pip install -r requirements/all.txt
 python -m pip install -r requirements/dev.txt
-python -m src.cmd.test                 # 运行不连接 MySQL 的测试
-python -m src.cmd.test mysql --config config.test.json  # 仅 MySQL 测试
-python -m src.cmd.test all --config config.test.json    # 全部测试
+python -B -X utf8 -m src.cmd.test                                   # 运行不连接 MySQL 的测试
+python -B -X utf8 -m src.cmd.test mysql --config config.test.json  # 仅 MySQL 测试
+python -B -X utf8 -m src.cmd.test all --config config.test.json    # 全部测试
 ```
 
-默认测试成功返回 0；测试失败、未收集到测试或测试环境不可用返回 1。`mysql` 和 `all`
-模式缺少配置、测试库名不以 `_test` 结尾或数据库命名锁被占用时，在清理前返回 1。
+默认测试成功返回 0，最后一行列出通过数和 `deselected` 数（按模式排除的 MySQL 用例），形如 `548 passed, 46 deselected`，数字随用例数变化；测试失败、未收集到测试或测试环境不可用返回 1。`mysql` 和 `all` 模式需要复制 `config.test.json.example` 为 `config.test.json`，数据库名保持为 `_test` 结尾，并设置 `TEST_DB_PASSWORD`；日常密码变量 `DB_PASSWORD` 不会被测试命令传入子进程。这两个模式在缺少配置、测试库名不以 `_test` 结尾或数据库命名锁被占用时，在清理前返回 1；测试会清理专用库的结构或业务数据，完整前提和失败处理见[后端测试说明](../tests/README.md#mysql-集成测试)。终端界面 `--tui` 的依赖不需要安装：执行 `python -B -X utf8 main.py --tui` 只会输出 `TUI 尚未就绪，请使用默认 CLI 启动。` 并返回 1。
 
-依赖安装、默认测试和契约检查已有执行记录；`all` 模式已随 CI（持续集成）在 MySQL 8.4 上运行，结果记入测试笔记。本地启动真实数据库的步骤和 `init`、`check`、`seed` 命令行入口待在专用测试库验证。数据库测试会清理专用库的结构或业务数据，完整前提和失败处理见[后端测试说明](../tests/README.md#mysql-集成测试)。
+在 Git Bash 这类以管道接收输出的终端里看到中文乱码时，保留命令中的 `-X utf8`，或设置环境变量 `PYTHONUTF8=1`；两者都让 Python 按 UTF-8 输出。依赖安装、默认测试和契约检查已有执行记录；`all` 模式已随 CI（持续集成）在 MySQL 8.4 上运行，结果记入测试笔记。
+
+#### 配置数据库连接
+
+复制 `config.json.example` 为 `config.json`，填写 `database` 下的 `host`、`port`、`database`、`username` 和 `password`。`password` 可以留空，改由环境变量 `DB_PASSWORD` 提供（环境变量存在时覆盖文件中的密码）；其余字段保持示例值。
+
+这一步可以先不连数据库核对：`python -B -X utf8 main.py --help` 输出 `健身房管理系统` 的参数说明并返回 0；`python -B -X utf8 main.py` 在没有 `config.json` 时输出 `启动失败：找不到配置文件：config.json`，缺少字段时指出字段名，例如 `启动失败：database.port 必须是 1-65535 的整数`，退出码均为 1。
+
+#### 初始化、检查数据库并生成演示数据
+
+三个数据库命令由集成测试 `tests/integration/test_database_init.py` 在 MySQL 8.4 上运行验证，结果见[测试笔记](dev-materials-for-report/testing-notes.md)；其中 `seed` 隐藏输入密码的过程由测试替换输入函数验证，尚未在真实终端手工执行。
+
+```bash
+python -B -X utf8 -m src.cmd.db init --config config.json
+python -B -X utf8 -m src.cmd.db check --config config.json
+python -B -X utf8 -m src.cmd.db seed --config config.json
+```
+
+- `init` 在空数据库中按 v4 合同建表并写入结构版本。成功时输出 `✓ 成功创建 35 张表` 和 `✓ 数据库版本：4`，返回 0。目标库已有表时输出 `操作失败：数据库不为空，请使用全新数据库`，已有数据不变；此时新建一个空数据库，改好 `config.json` 后重新执行。
+- `check` 只核对必需表和结构版本，不改数据库。成功时输出 `✓ 当前结构版本：4` 和 `✓ 要求结构版本：4`。未初始化时输出 `操作失败：数据库未初始化，请先运行：python -m src.cmd.db init`；缺表时输出 `操作失败：数据库结构不完整，缺少：<表名>；请使用全新数据库重新运行：python -m src.cmd.db init`；表都在但版本表没有记录时输出 `操作失败：数据库版本记录缺失；请使用全新数据库重新运行：python -m src.cmd.db init`；版本不是 4 时输出 `操作失败：数据库结构版本为 <当前版本>，要求版本为 4；请使用符合目标结构版本的数据库`。
+- `seed` 依次提示输入会员、教练、前台、管理员四个演示账号的密码，每个密码输入两次；密码为 6–32 位字母、数字、下划线或短横线。成功时输出创建的账号和档案数，以及 `demo_member`、`demo_coach`、`demo_receptionist`、`demo_admin` 四个账号名。再次执行输出 `操作失败：演示数据已存在，无需重复生成`，已有记录不变。该命令需要能隐藏输入的交互式终端，在管道等无法隐藏输入的环境运行时输出 `操作失败：终端无法隐藏密码输入，请在交互式终端运行`。
+
+`init` 中途失败时返回 1，输出 `初始化失败：<原因>；已确认完成：<表名列表>；失败步骤：<步骤>；结果未知：<是或否>`。建表语句失败的原因是 `建表失败（已确认完成 N 张表）`，版本记录写入失败的原因是 `写入结构版本记录失败（已确认完成 35 张表）`，失败步骤分别是出错的表和 `schema_versions.version`；这两种情况只有在数据库驱动报告连接已失效时才是 `结果未知：是`，否则为 `结果未知：否`。版本记录提交失败时原因是 `版本记录提交结果未知，请核实 schema_versions`，建表途中按 Ctrl+C 中断时原因是 `初始化被中断，部分结构可能已经存在`，这两种情况都是 `结果未知：是`。MySQL 的建表语句不能回滚，已建的表会留在库中：先执行 `check` 查看缺少的表或版本记录缺失的提示，再换一个空数据库重新 `init`；不要在残留结构的库上继续，它已有表，再次 `init` 只会输出 `数据库不为空`。连接失败时 `init`、`check`、`seed` 都输出 `数据库错误：数据库连接失败`；检查 MySQL 服务和 `config.json` 的连接信息后重试。
+
+#### 启动 CLI
+
+```bash
+python -B -X utf8 main.py --config config.json
+```
+
+省略 `--config` 时读取当前目录的 `config.json`。启动只检查必需表和结构版本，不建表也不改版本记录：结构为 v4 时显示登录菜单；`schema_versions` 表不存在时输出 `启动失败：数据库未初始化，请先运行：python -m src.cmd.db init`；缺表时输出 `启动失败：数据库结构不完整，缺少：<表名>；请使用全新数据库重新运行：python -m src.cmd.db init`；版本表没有记录时输出 `启动失败：数据库版本记录缺失；请使用全新数据库重新运行：python -m src.cmd.db init`；版本不是 4 时输出 `启动失败：数据库结构版本为 <N>，要求版本为 4；请使用符合目标结构版本的数据库`。这些情况退出码均为 1；提示与 `check` 的输出只差前缀，处理方法相同。连接失败时输出 `启动失败：数据库连接失败`。操作日志写入 `config.json` 所在目录下的 `logs/`，见[启动 Web API](#启动-web-api)。
 
 如果卡住，把下面的信息发给相关组员或写进测试笔记，通常比只说“跑不了”更容易定位：
 

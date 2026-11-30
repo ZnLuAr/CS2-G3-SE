@@ -150,15 +150,7 @@ python main.py --help
 python -m src.cmd.test
 ```
 
-数据库操作命令的命令行入口待在专用 MySQL 环境验证；建表与结构检查函数已随 CI 在 MySQL 8.4 上运行。先创建空数据库，将连接信息填入本地 `config.json`，再按需执行：
-
-```bash
-python -m src.cmd.db init --config config.json
-python -m src.cmd.db check --config config.json
-python -m src.cmd.db seed --config config.json
-```
-
-`init` 建立 v4 表结构，`check` 核对必需表和结构版本，`seed` 交互输入四类演示密码。连接失败时检查 MySQL 服务和配置；目标库已有对象时，改用新建空库初始化。专用测试库准备与清理规则见[后端测试说明](./tests/README.md#mysql-集成测试)。
+数据库命令 `init`（建立 v4 表结构）、`check`（核对必需表和结构版本）和 `seed`（交互输入四类演示密码；测试中密码输入由测试替换，未在真实终端手工执行）已随集成测试在 MySQL 8.4 上运行验证。先创建空数据库，将连接信息填入本地 `config.json`，再按[安装与测试命令](./docs/README.md#安装与测试命令)中的步骤执行；命令、预期输出和常见失败的处理都写在该节。专用测试库准备与清理规则见[后端测试说明](./tests/README.md#mysql-集成测试)。
 
 文档组织、协作步骤和技术合同见本项目的参与指引、项目规范与架构分册。
 

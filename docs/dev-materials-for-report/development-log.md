@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-11-30] 结构初始化一致性用例、运行指引与数据库命令提示统一
+
+- **变更内容**：新增 `tests/integration/test_database_init.py`（TEST-08，13 项 MySQL 用例）：空库 `init` 后从 `information_schema` 核对 35 张表的列顺序、主键、索引、外键、CHECK 与 `sql/001_initial_schema.sql` 一致且版本为 4；重复 `init` 被拒且已有账号、会员行不变；删表、删版本记录或把版本改为 3、5 后 `check`、普通启动与 `seed` 给出同一提示且不修复；连不上 MySQL 时三个命令与启动都报告连接失败；`init` 中途失败（含驱动报告连接失效）与版本记录写入失败后列出已完成表与失败步骤，再次 `init` 提示改用全新数据库；`seed` 生成 4 个演示账号且第二次执行拒绝。解析脚本与比对索引的规则放在 `tests/support/schema_script.py`：脚本声明的索引逐个核对，未声明的索引必须与没有声明前缀索引的外键一一对应（列完全相同、非唯一），`MODIFY COLUMN … UNIQUE` 另建的 `<列名>_2` 只允许出现在脚本中有该语句的表上；`tests/unit/test_schema_script_rules.py` 用构造的索引结果固定这条规则。为按 `python -m` 形式启动子进程，`tests/support/cli.py` 抽出共用的进程启动与回收逻辑并新增 `run_module_process` 与 `run_module` fixture，`tests/unit/test_cli_process_cleanup.py` 补 7 项用例。fix(db)：`check`、启动与 `seed` 共用连接层的 `read_schema_version` 和一套提示（缺表、缺版本记录时提示改用全新数据库；版本高于或低于 4 用同一句），`seed` 先检查连接，`init` 在版本记录写入失败时按步骤措辞；单元测试补齐各分支（见设计决策同日条目）。按 TEST-07 在新建虚拟环境中实际执行安装、`--help`、缺配置启动和默认测试，把 `docs/README.md`「安装与测试命令」改写为带前提、目录、预期结果和常见失败的运行指引；根 README 的数据库命令段落改为链接到该节，`tests/README.md` 的用例目录表补上结构初始化与演示数据。
+- **原因**：功能清单 TEST-07、TEST-08 要求记录脚本、结构检查和独立 MySQL 测试库的实际结果，原运行文档把数据库命令标为“待验证”；SYS-03、SYS-04 要求缺表或版本不符时给出明确结果、连接失败不给出伪成功，而原提示彼此不一致且有一条照做无法恢复。
+- **审计后修正**：按 CodeRabbit 对 PR #21 的两条意见修正。`read_schema_version` 原先只要没有 `schema_versions` 表就提示「数据库未初始化，请先运行 init」，但库里有部分表（init 中途失败留下的）时 init 会拒绝非空库，用户照提示做仍无法恢复；改为只有空库才提示运行 init，已有表却缺版本表时提示换全新数据库。运行指引「安装与测试命令」的前提补上账号所需的数据库权限（`init` 要 `CREATE`、`ALTER`、`INDEX`、`INSERT`，`check` 只要 `SELECT`，`seed` 要 `INSERT`）。
+- **遗留问题**：`seed` 在真实终端隐藏输入密码的过程只由替换输入函数的测试覆盖；以下两点待负责人决定——脚本中 `accounts`、`equipment`、`reviews` 三处 `MODIFY COLUMN … UNIQUE` 在 MySQL 上各多建一个同列唯一索引；后端合同 13.10 第 6 条与 15.2.7 要求的 `bookings` 上 `member_id`、`status`、`session_id` 组合索引在脚本中不存在，也没有契约测试检查。
+
 ### [2026-11-30] 课程标签与基础推荐落地（TAG-01～03、REC-02、REC-01）
 
 - **变更内容**：推荐域三层从占位改为实现。仓储 `recommendation_repo.py` 提供标签增删查、快照输入读取（课程、行为、标签）、推荐查询所需的实时过滤读取（会员已预约、已签到、已完成或候补中的课程；每门课程最多 3 个有余量的 `scheduled` 课次）。服务 `recommendation_service.py` 提供标签三个用例、`load_snapshot_source`（去重取最高权重）和 `recommend_courses`（校验、权限、快照不可用降级、分层打分与理由）。新增 `recommendation_snapshot.py`：纯函数 `build_recommendation_snapshot` 计算整数共现矩阵 BᵀB、会员画像、热门统计和标签，`RecommendationSnapshotStore` 只同步快照引用与刷新请求。用例层 `recommendation_logic.py` 提供标签用例（提交后申请刷新）、`recommend_courses` 和系统入口 `refresh_snapshot`（独立 Session 读取、关闭后计算、一次替换；失败保留旧快照并记录脱敏日志）。CLI 菜单 12 新增「课程推荐」，会员、前台、管理员可用；管理员的标签查询、添加、删除顺延为 2～4。

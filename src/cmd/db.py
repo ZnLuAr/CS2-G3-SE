@@ -69,8 +69,8 @@ def init_database(connection: Connection) -> InitResult:
     返回：InitResult
 
     可能的错误：
-    - 数据库不为空 → InvalidState
-    - 建表失败 → StorageError
+    - 数据库不为空或结构锁被占用 → InvalidState
+    - 建表或写入版本记录失败 → InitializationError（携带已确认完成的表、失败步骤和结果是否未知）
 
     注意：不使用 DROP TABLE IF EXISTS
     """
@@ -203,8 +203,10 @@ def init_database(connection: Connection) -> InitResult:
             outcome_unknown=True,
         ) from exc
     except Exception as e:
+        # 措辞与失败步骤一致：版本记录写入失败不再写成建表失败。
+        action = "写入结构版本记录失败" if current_step == "schema_versions.version" else "建表失败"
         raise InitializationError(
-            f"建表失败（已确认完成 {len(completed_tables)} 张表）",
+            f"{action}（已确认完成 {len(completed_tables)} 张表）",
             completed_tables=tuple(completed_tables),
             failed_step=current_step or "schema_versions.version",
             outcome_unknown=bool(getattr(e, "connection_invalidated", False)),
@@ -226,48 +228,26 @@ def check_database_schema(connection: Connection) -> SchemaCheckResult:
 
     输入：命令持有的专用数据库连接。
     返回：SchemaCheckResult；记录当前版本和要求版本。
-    数据变更：无。读取必需表和 schema_versions，确认结构版本为 4。
+    数据变更：无。必需表与版本的核对和提示由连接层的 read_schema_version 提供，
+    与普通启动的结构检查共用同一套措辞。
     """
-    from sqlalchemy import text
     from sqlalchemy.exc import SQLAlchemyError
     from src.errors.business import InvalidState
     from src.errors.storage import StorageError
-    from src.db.connection import CURRENT_SCHEMA_VERSION, REQUIRED_SCHEMA_TABLES
+    from src.db.connection import (
+        CURRENT_SCHEMA_VERSION,
+        SCHEMA_CHECK_FAILED_MESSAGE,
+        read_schema_version,
+    )
 
     try:
-        result = connection.execute(
-            text(
-                "SELECT table_name FROM information_schema.tables "
-                "WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'"
-            )
-        )
-        actual_tables = {row[0] for row in result.fetchall()}
-        if "schema_versions" not in actual_tables:
-            raise InvalidState("数据库未初始化，请先运行：python -m src.cmd.db init")
-        missing = sorted(set(REQUIRED_SCHEMA_TABLES) - actual_tables)
-        if missing:
-            raise InvalidState(f"数据库结构不完整，缺少：{', '.join(missing)}")
-        current = connection.execute(
-            text("SELECT version FROM schema_versions ORDER BY version DESC LIMIT 1")
-        ).fetchone()
+        current_version = read_schema_version(connection, CURRENT_SCHEMA_VERSION)
     except InvalidState:
         raise
     except SQLAlchemyError as exc:
-        driver_error = getattr(exc, "orig", None)
-        driver_args = getattr(driver_error, "args", ())
-        if driver_args and driver_args[0] == 1146:
-            raise InvalidState("数据库版本记录缺失，请先运行：python -m src.cmd.db init") from exc
-        raise StorageError("数据库结构检查失败") from exc
-    if current is None:
-        raise InvalidState("数据库版本记录缺失，请先运行：python -m src.cmd.db init")
-    previous_version = int(current[0])
-    if previous_version != CURRENT_SCHEMA_VERSION:
-        raise InvalidState(
-            f"数据库结构版本为 {previous_version}，要求版本为 {CURRENT_SCHEMA_VERSION}；"
-            "请使用符合目标结构版本的数据库"
-        )
+        raise StorageError(SCHEMA_CHECK_FAILED_MESSAGE) from exc
     return SchemaCheckResult(
-        current_version=previous_version,
+        current_version=current_version,
         required_version=CURRENT_SCHEMA_VERSION,
     )
 
@@ -522,6 +502,8 @@ def main(argv: list[str] | None = None) -> int:
             exit_code = 0
 
         elif options.command == "seed":
+            # 与 init、check 一样先确认连接：连接失败三个命令给出同一句提示，而不是结构检查失败。
+            check_connection(engine)
             check_schema(engine, required_version=CURRENT_SCHEMA_VERSION)
             print("正在生成演示数据...")
             passwords: dict[str, str] = {}
