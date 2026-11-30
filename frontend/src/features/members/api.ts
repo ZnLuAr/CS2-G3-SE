@@ -15,6 +15,12 @@ export interface MemberView {
   updatedAt: string
 }
 
+/** 合同 12.2.2 `MemberInput` 的 HTTP 表示：联系方式未填写时为 null，空字符串不合法。 */
+export interface MemberInput {
+  name: string
+  phone: string | null
+}
+
 /** 合同 `MemberQuery` 的列表参数；未填写的筛选项不带参数。 */
 export interface MemberListParams {
   page: number
@@ -31,6 +37,12 @@ export function createMemberApi(client: ApiClient) {
       client.request<Page<MemberView>>({ method: 'GET', url: '/members', params, signal }),
     getMember: (memberId: EntityId, signal?: AbortSignal) =>
       client.request<MemberView>({ method: 'GET', url: `/members/${memberId}`, signal }),
+    /** 建档命令：请求体带 requestId，同一编号重试时后端返回原结果；命令不接取消信号，离开页面后结果仍要落回待核实记录。 */
+    createMember: (input: MemberInput, requestId: string) =>
+      client.request<MemberView>({ method: 'POST', url: '/members', data: { ...input, requestId } }),
+    /** 按请求编号核实建档结果（合同 17.5）：查到返回 MemberView，查不到 404，编号被别的操作使用 409。 */
+    getMemberByRequest: (requestId: string) =>
+      client.request<MemberView>({ method: 'GET', url: `/members/by-request/${requestId}` }),
   }
 }
 

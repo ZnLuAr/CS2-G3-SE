@@ -7,12 +7,20 @@ import AppSidebar from '../../src/shared/components/AppSidebar.vue'
 import FeaturePage from '../../src/shared/components/FeaturePage.vue'
 import NotImplementedState from '../../src/shared/components/NotImplementedState.vue'
 import { appContextKey } from '../../src/app/context'
+import { pendingSpecs } from '../../src/app/pendingOperations'
 import { featureRoutes } from '../../src/features/routes'
+import type { PendingCommandsStore } from '../../src/shared/pendingCommands'
 import type { Actor } from '../../src/shared/api/types'
 import type { AuthStore } from '../../src/features/auth/store'
 
 function contextFor(actor: Actor | null) {
-  return { [appContextKey as symbol]: { auth: { actor } as unknown as AuthStore, fatalMessage: ref<string | null>(null) } }
+  // 外壳里的待核实横幅只读当前账号的记录；这里没有待核实的提交，给一个恒为空的存储替身。
+  const pendingCommands = { listFor: () => [] } as unknown as PendingCommandsStore
+  return {
+    [appContextKey as symbol]: {
+      auth: { actor } as unknown as AuthStore, fatalMessage: ref<string | null>(null), pendingCommands, pendingSpecs,
+    },
+  }
 }
 
 const routes = featureRoutes.map(({ path }) => ({ path, component: { template: '<div />' } }))

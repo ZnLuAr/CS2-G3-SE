@@ -18,7 +18,11 @@
         :menu-open="menuOpen"
         @toggle-menu="toggleMenu"
       />
-      <main id="main-content" class="content" tabindex="-1" :aria-labelledby="route.meta.title ? 'page-title' : undefined"><RouterView /></main>
+      <!-- 待核实横幅挂在内容区顶部，各业务页都能看到；操作自己的处理页有待核实面板，不再重复显示 -->
+      <main id="main-content" class="content" tabindex="-1" :aria-labelledby="route.meta.title ? 'page-title' : undefined">
+        <PendingCommandsBanner v-if="!isPendingHandler(route.path)" />
+        <RouterView />
+      </main>
     </div>
   </div>
   <!-- 没有外壳的页面（身份失效后的服务不可用页、未登录时的 404）：标题只给读屏软件，视觉上由状态卡承担。 -->
@@ -31,7 +35,9 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppContext } from './context'
+import { isPendingHandler } from './pendingOperations'
 import AppSidebar from '../shared/components/AppSidebar.vue'
+import PendingCommandsBanner from '../shared/components/PendingCommandsBanner.vue'
 import TopBar from './TopBar.vue'
 
 const { auth } = useAppContext()

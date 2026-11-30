@@ -30,17 +30,7 @@
       />
       <section class="detail-block" aria-label="基本资料">
         <div class="detail-grid">
-          <!-- 会员卡是实体会员卡的记号：炭黑底、左缘青柠跑道、右下条码纹；条码只是装饰，读屏软件跳过 -->
-          <div class="member-card on-dark">
-            <div class="member-card__top">
-              <span class="member-card__label">会员编号</span>
-              <StatusBadge :status="data.status" on-dark />
-            </div>
-            <div class="member-card__num num">{{ data.id }}</div>
-            <div class="member-card__name">{{ data.name }}</div>
-            <div class="member-card__since">建档于 <span class="num">{{ formatDate(data.createdAt) || '—' }}</span></div>
-            <span class="member-card__barcode" aria-hidden="true"></span>
-          </div>
+          <MemberCard :member="data" />
 
           <div class="sheet detail">
             <dl class="kv">
@@ -86,9 +76,10 @@ import LoadingState from '../../../shared/components/LoadingState.vue'
 import StatusBadge from '../../../shared/components/StatusBadge.vue'
 import { ApiError, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
-import { formatDate, formatDateTime } from '../../../shared/format'
+import { formatDateTime } from '../../../shared/format'
 import { frontRoles, roleHome } from '../../../shared/navigation'
 import { useMemberApi } from '../api'
+import MemberCard from '../components/MemberCard.vue'
 import { memberDetailPath } from '../listQuery'
 
 /** 「关联业务」节的八行；这些目标页面都还没有实现，所以只列名称，不做成链接。 */

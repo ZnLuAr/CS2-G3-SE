@@ -18,7 +18,7 @@
         :aria-describedby="memberIdInvalid ? 'member-id-error' : undefined"
         @input="onIdInput"
       />
-      <p v-if="memberIdInvalid" id="member-id-error" class="field-error">会员编号应是不以 0 开头的正整数。</p>
+      <p v-if="memberIdInvalid" id="member-id-error" class="field__error">会员编号应是不以 0 开头的正整数。</p>
     </div>
     <div class="seg" role="group" aria-label="档案状态">
       <button v-for="option in STATUS_OPTIONS" :key="option.value" type="button" :aria-pressed="(status ?? 'all') === option.value" @click="select(option.value)">{{ option.label }}</button>

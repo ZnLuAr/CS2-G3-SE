@@ -2,6 +2,10 @@ function pad(value: number): string {
   return String(value).padStart(2, '0')
 }
 
+function clock(date: Date): string {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 /** 合同里的时间带时区（ISO 8601）；按浏览器时区显示为 YYYY-MM-DD，无效值返回空串。 */
 export function formatDate(value: string | Date): string {
   const date = typeof value === 'string' ? new Date(value) : value
@@ -14,7 +18,15 @@ export function formatDateTime(value: string | null | undefined): string {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return `${formatDate(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return `${formatDate(date)} ${clock(date)}`
+}
+
+/** 空间紧张处（如待核实横幅）用的短时间：按浏览器时区显示为 MM-DD HH:mm，无效值返回空串。 */
+export function formatShortDateTime(value: string | null | undefined): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock(date)}`
 }
 
 /** 列表里的联系方式脱敏：11 位数字显示前 3 位和后 4 位，其他非空值只显示星号，未填写显示破折号。 */

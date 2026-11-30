@@ -1,8 +1,32 @@
 import { describe, expect, it, vi } from 'vitest'
 import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { createApiClient } from '../../src/shared/api/client'
-import { toApiError } from '../../src/shared/api/errors'
+import { ApiError, invalidFields, isUnknownOutcome, toApiError } from '../../src/shared/api/errors'
 import { isEntityId } from '../../src/shared/api/types'
+
+const rejection = (action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[]) =>
+  ({ message: '请求字段格式不正确', action, errorType: 'InvalidInputError', requestId: null, recordId: null, fields })
+
+describe('提交结果未知的判断与字段错误', () => {
+  it('网络错误、5xx 与 action=verify 都算结果未知；4xx 业务错误与 401 不算', () => {
+    expect(isUnknownOutcome(new ApiError(rejection('verify'), 503))).toBe(true)
+    expect(isUnknownOutcome(new ApiError(rejection('exit'), 500))).toBe(true)
+    expect(isUnknownOutcome(new ApiError(rejection(), null))).toBe(true)
+    expect(isUnknownOutcome(new ApiError(rejection('verify'), 400))).toBe(true)
+    expect(isUnknownOutcome(new ApiError(rejection(), 422))).toBe(false)
+    expect(isUnknownOutcome(new ApiError(rejection('login'), 401))).toBe(false)
+    expect(isUnknownOutcome(new ApiError(rejection(), 409))).toBe(false)
+    expect(isUnknownOutcome(new Error('Network Error'))).toBe(false)
+    expect(isUnknownOutcome(undefined)).toBe(false)
+  })
+
+  it('422 时取出后端附带的字段路径并丢弃非字符串项；其他状态或没有 fields 时为空数组', () => {
+    expect(invalidFields(new ApiError(rejection('continue', ['phone', 3, ''] as unknown as string[]), 422))).toEqual(['phone'])
+    expect(invalidFields(new ApiError(rejection(), 422))).toEqual([])
+    expect(invalidFields(new ApiError(rejection('continue', ['name']), 500))).toEqual([])
+    expect(invalidFields(new Error('Network Error'))).toEqual([])
+  })
+})
 
 describe('共享 HTTP 客户端（模拟传输）', () => {
   it('使用当前凭据并直接返回后端分页结构', async () => {
