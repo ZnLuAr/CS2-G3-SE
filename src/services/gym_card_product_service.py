@@ -1,20 +1,53 @@
-"""健身房卡产品服务。"""
+"""健身房卡产品服务。
+
+权限在服务层校验：调用方传入的 actor 先经 AuthService.verify_actor 在当前事务内复核。
+产品条款是"后续销售与赠送的快照来源"，创建后只改后续生效，不回溯历史卡。
+"""
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING
+
+from src.db.gym_card_product_repo import GymCardProductRepository
+from src.errors.business import InvalidInputError, NotFoundError, PermissionDenied
+from src.errors.storage import StorageError
+from src.models.contracts import (
+    Actor,
+    DurationGymCardProductTerms,
+    DurationGymCardProductView,
+    GymCardProductTerms,
+    GymCardProductView,
+    NamedQuery,
+    Page,
+    PageRequest,
+    VisitGymCardProductTerms,
+    VisitGymCardProductView,
+)
+from src.models.gym_card_product import (
+    DurationGymCardProduct,
+    GymCardProduct,
+    VisitGymCardProduct,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from src.services.auth_service import AuthService
-    from src.models.contracts import (
-        Actor,
-        GymCardProductTerms,
-        GymCardProductView,
-        NamedQuery,
-        Page,
-    )
+
+
+# 创建、修改与启停只允许管理员；前台只能查询可销售产品。
+_PRODUCT_WRITE_ROLES = ("admin",)
+_PRODUCT_READ_ROLES = ("receptionist", "admin")
+
+_PRICE_MIN = Decimal("0.01")
+_PRICE_MAX = Decimal("99999999.99")
+_PRICE_STEP = Decimal("0.01")
+_MAX_NAME_LENGTH = 100
+_MAX_KEYWORD_LENGTH = 100
+_MAX_PAGE_SIZE = 100
+_MAX_INT32 = 2**31 - 1
+_MAX_INT64 = 2**63 - 1
 
 
 class GymCardProductService:
@@ -27,56 +60,332 @@ class GymCardProductService:
     def create_gym_card_product(
         self, session: Session, actor: Actor, terms: GymCardProductTerms
     ) -> GymCardProductView:
-        """管理员输入按 kind 判别的完整条款，在同一事务创建根记录与对应子类型，返回 GymCardProductView。名称、金额、天数或次数非法抛 InvalidInputError，越权抛 PermissionDenied。
+        """管理员输入按 kind 判别的完整条款，在同一事务创建根记录与对应子类型。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        名称、金额、天数或次数非法抛 InvalidInputError，越权抛 PermissionDenied。
+        返回：GymCardProductView。数据变更由调用方 Logic 在本次事务中提交。
         """
-        raise NotImplementedError("GymCardProductService.create_gym_card_product 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        _require_admin(current, "创建健身房卡产品")
+
+        normalized = _normalize_terms(terms)
+        products = GymCardProductRepository(session)
+        if normalized.kind == "duration":
+            child: DurationGymCardProduct | VisitGymCardProduct = products.create_duration(
+                normalized
+            )
+        else:
+            child = products.create_visit(normalized)
+
+        root = products.get(child.product_id)
+        if root is None:  # pragma: no cover - 刚写入必然可读
+            raise StorageError("保存健身房卡产品失败")
+        return _to_view(root, child)
 
     def update_gym_card_product(
-        self, session: Session,
+        self,
+        session: Session,
         actor: Actor,
         product_id: int,
         terms: GymCardProductTerms,
     ) -> GymCardProductView:
-        """管理员输入产品编号与完整同种类条款，锁内更新后返回 GymCardProductView。新条款用于后续销售或赠送；种类或字段非法抛 InvalidInputError，不存在抛 NotFoundError。
+        """管理员输入产品编号与完整同种类条款，锁内更新后返回 GymCardProductView。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        新条款用于后续销售或赠送，不回溯历史卡；种类或字段非法抛 InvalidInputError，
+        不存在抛 NotFoundError。
         """
-        raise NotImplementedError("GymCardProductService.update_gym_card_product 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        _require_admin(current, "修改健身房卡产品")
+
+        target_id = _normalize_product_id(product_id)
+        normalized = _normalize_terms(terms)
+
+        products = GymCardProductRepository(session)
+        root = products.lock(target_id)
+        if root is None:
+            raise NotFoundError("健身房卡产品不存在")
+        if root.kind != normalized.kind:
+            raise InvalidInputError("产品种类不能修改")
+
+        if normalized.kind == "duration":
+            child: DurationGymCardProduct | VisitGymCardProduct = (
+                products.update_duration_terms(target_id, normalized)
+            )
+        else:
+            child = products.update_visit_terms(target_id, normalized)
+
+        updated = products.get(target_id)
+        return _to_view(updated or root, child)
 
     def get_gym_card_product(
         self, session: Session, actor: Actor, product_id: int
     ) -> GymCardProductView:
-        """输入产品编号，返回 GymCardProductView。前台查询可销售产品，管理员查询全部；不存在或不可见抛 NotFoundError，查询保持业务数据。
+        """输入产品编号，返回 GymCardProductView。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        前台查询可销售产品，管理员查询全部；不存在或不可见抛 NotFoundError。
         """
-        raise NotImplementedError("GymCardProductService.get_gym_card_product 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        if current.role not in _PRODUCT_READ_ROLES:
+            raise PermissionDenied("当前角色不能查询健身房卡产品")
+
+        target_id = _normalize_product_id(product_id)
+        products = GymCardProductRepository(session)
+        root = products.get(target_id)
+        if root is None or (current.role != "admin" and not root.is_sale_enabled):
+            raise NotFoundError("健身房卡产品不存在")
+
+        child = _read_terms(products, root)
+        return _to_view(root, child)
 
     def list_gym_card_products(
         self, session: Session, actor: Actor, query: NamedQuery
     ) -> Page[GymCardProductView]:
-        """输入名称、启用与分页条件，按 name ASC, id ASC 返回 Page[GymCardProductView]。前台范围限可销售产品，管理员可查全部；条件非法抛 InvalidInputError，查询保持业务数据。
+        """输入名称、启用与分页条件，按 name ASC, id ASC 返回 Page[GymCardProductView]。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        前台范围限可销售产品，管理员可查全部；条件非法抛 InvalidInputError。
         """
-        raise NotImplementedError("GymCardProductService.list_gym_card_products 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        if current.role not in _PRODUCT_READ_ROLES:
+            raise PermissionDenied("当前角色不能查询健身房卡产品")
+
+        normalized = _normalize_query(query)
+        if current.role != "admin":
+            normalized = NamedQuery(
+                keyword=normalized.keyword,
+                is_active=True,
+                paging=normalized.paging,
+            )
+
+        products = GymCardProductRepository(session)
+        roots, total = products.list(normalized)
+
+        duration_ids = [root.id for root in roots if root.kind == "duration"]
+        visit_ids = [root.id for root in roots if root.kind == "visit"]
+        terms: dict[int, DurationGymCardProduct | VisitGymCardProduct] = {}
+        terms.update(products.durations(duration_ids))
+        terms.update(products.visits(visit_ids))
+
+        items: list[GymCardProductView] = []
+        for root in roots:
+            child = terms.get(root.id)
+            if child is None:  # pragma: no cover - 外键保证子表存在
+                raise StorageError("健身房卡产品条款缺失")
+            items.append(_to_view(root, child))
+
+        return Page(
+            items=items,
+            total=total,
+            page=normalized.paging.page,
+            page_size=normalized.paging.page_size,
+        )
 
     def set_gym_card_product_sale_enabled(
         self, session: Session, actor: Actor, product_id: int, enabled: bool
     ) -> GymCardProductView:
-        """管理员输入产品编号与布尔销售状态，锁内更新并返回 GymCardProductView。历史卡按发放快照处理；输入非法抛 InvalidInputError，不存在抛 NotFoundError。
+        """管理员输入产品编号与布尔销售状态，锁内更新并返回 GymCardProductView。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        历史卡按发放快照处理；输入非法抛 InvalidInputError，不存在抛 NotFoundError。
         """
-        raise NotImplementedError("GymCardProductService.set_gym_card_product_sale_enabled 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        _require_admin(current, "变更健身房卡产品销售状态")
+
+        target_id = _normalize_product_id(product_id)
+        flag = _normalize_enabled(enabled)
+
+        products = GymCardProductRepository(session)
+        if products.lock(target_id) is None:
+            raise NotFoundError("健身房卡产品不存在")
+
+        updated = products.set_sale_enabled(target_id, flag)
+        child = _read_terms(products, updated)
+        return _to_view(updated, child)
 
     def set_gym_card_product_gift_enabled(
         self, session: Session, actor: Actor, product_id: int, enabled: bool
     ) -> GymCardProductView:
-        """管理员输入期限卡产品编号与布尔赠送状态，返回 GymCardProductView。按课包产品、赠卡规则、卡产品顺序取锁；停用时仍被启用规则引用抛 InvalidState，参数非法或目标不存在抛项目异常。
+        """管理员输入期限卡产品编号与布尔赠送状态，返回 GymCardProductView。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        只有期限卡有赠送开关；参数非法或目标不存在抛项目异常。
+        停用时"仍被启用赠卡规则引用"需要赠卡规则仓储（GIFT-01），当前该仓储仍为占位，
+        因此本方法暂不校验引用，待 GIFT-01 落地后补 InvalidState 分支。
         """
-        raise NotImplementedError("GymCardProductService.set_gym_card_product_gift_enabled 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        _require_admin(current, "变更健身房卡产品赠送状态")
+
+        target_id = _normalize_product_id(product_id)
+        flag = _normalize_enabled(enabled)
+
+        products = GymCardProductRepository(session)
+        root = products.lock(target_id)
+        if root is None:
+            raise NotFoundError("健身房卡产品不存在")
+        if root.kind != "duration":
+            raise InvalidInputError("只有期限卡产品可设置赠送状态")
+
+        child = products.set_duration_gift_enabled(target_id, flag)
+        return _to_view(root, child)
+
+
+# ---------------- 内部工具 ----------------
+
+
+def _require_admin(current: Actor, action: str) -> None:
+    if current.role not in _PRODUCT_WRITE_ROLES:
+        raise PermissionDenied(f"当前角色不能{action}")
+
+
+def _read_terms(
+    products: GymCardProductRepository, root: GymCardProduct
+) -> DurationGymCardProduct | VisitGymCardProduct:
+    """按产品种类读取子表条款；缺失视为数据不一致。"""
+    child = (
+        products.get_duration(root.id)
+        if root.kind == "duration"
+        else products.get_visit(root.id)
+    )
+    if child is None:  # pragma: no cover - 外键保证子表存在
+        raise StorageError("健身房卡产品条款缺失")
+    return child
+
+
+def _to_view(
+    root: GymCardProduct,
+    child: DurationGymCardProduct | VisitGymCardProduct,
+) -> GymCardProductView:
+    """把根记录与子表条款组装成对外视图。"""
+    if root.kind == "duration":
+        if not isinstance(child, DurationGymCardProduct):  # pragma: no cover
+            raise StorageError("期限卡产品条款与种类不一致")
+        return DurationGymCardProductView(
+            kind="duration",
+            id=root.id,
+            terms=DurationGymCardProductTerms(
+                kind="duration",
+                name=root.name,
+                price=root.price,
+                valid_days=child.valid_days,
+                start_policy=child.start_policy,
+            ),
+            is_sale_enabled=root.is_sale_enabled,
+            is_gift_enabled=child.is_gift_enabled,
+            created_at=root.created_at,
+            updated_at=root.updated_at,
+        )
+
+    if not isinstance(child, VisitGymCardProduct):  # pragma: no cover
+        raise StorageError("次卡产品条款与种类不一致")
+    return VisitGymCardProductView(
+        kind="visit",
+        id=root.id,
+        terms=VisitGymCardProductTerms(
+            kind="visit",
+            name=root.name,
+            price=root.price,
+            total_entries=child.total_entries,
+        ),
+        is_sale_enabled=root.is_sale_enabled,
+        created_at=root.created_at,
+        updated_at=root.updated_at,
+    )
+
+
+def _normalize_terms(terms: GymCardProductTerms) -> GymCardProductTerms:
+    """校验并规范化产品条款；只返回允许入库的值。"""
+    if isinstance(terms, DurationGymCardProductTerms):
+        name = _normalize_name(terms.name)
+        price = _normalize_price(terms.price)
+        valid_days = _normalize_positive_int(terms.valid_days, "有效天数")
+        if terms.start_policy not in ("immediate", "append"):
+            raise InvalidInputError("生效策略不合法")
+        return DurationGymCardProductTerms(
+            kind="duration",
+            name=name,
+            price=price,
+            valid_days=valid_days,
+            start_policy=terms.start_policy,
+        )
+
+    if isinstance(terms, VisitGymCardProductTerms):
+        name = _normalize_name(terms.name)
+        price = _normalize_price(terms.price)
+        total_entries = _normalize_positive_int(terms.total_entries, "总入场次数")
+        return VisitGymCardProductTerms(
+            kind="visit", name=name, price=price, total_entries=total_entries
+        )
+
+    raise InvalidInputError("产品条款格式不合法")
+
+
+def _normalize_name(name: str) -> str:
+    """名称去首尾空白后必须是 1 至 100 个字符。"""
+    if not isinstance(name, str):
+        raise InvalidInputError("产品名称格式不合法")
+    stripped = name.strip()
+    if not 1 <= len(stripped) <= _MAX_NAME_LENGTH:
+        raise InvalidInputError("产品名称不能为空，且不超过 100 个字符")
+    return stripped
+
+
+def _normalize_price(price: Decimal) -> Decimal:
+    """金额必须是两位小数的正数，范围 0.01 至 99999999.99。"""
+    if not isinstance(price, Decimal):
+        raise InvalidInputError("产品价格格式不合法")
+    try:
+        if price != price.quantize(_PRICE_STEP):
+            raise InvalidInputError("产品价格最多保留两位小数")
+    except InvalidOperation as exc:  # NaN / Infinity
+        raise InvalidInputError("产品价格格式不合法") from exc
+    if not _PRICE_MIN <= price <= _PRICE_MAX:
+        raise InvalidInputError("产品价格超出允许范围")
+    return price
+
+
+def _normalize_positive_int(value: int, label: str) -> int:
+    """正整数参数，排除 bool 与超范围值。"""
+    if type(value) is not int or not 1 <= value <= _MAX_INT32:
+        raise InvalidInputError(f"{label}必须是 1 以上的整数")
+    return value
+
+
+def _normalize_product_id(product_id: int) -> int:
+    """产品编号必须是 1 到 2^63-1 的整数，且不接受 bool。"""
+    if type(product_id) is not int or not 1 <= product_id <= _MAX_INT64:
+        raise InvalidInputError("产品编号不合法")
+    return product_id
+
+
+def _normalize_enabled(enabled: bool) -> bool:
+    """启停开关只接受布尔值。"""
+    if not isinstance(enabled, bool):
+        raise InvalidInputError("启用状态必须是布尔值")
+    return enabled
+
+
+def _normalize_query(query: NamedQuery) -> NamedQuery:
+    """校验查询条件与分页；页码从 1 开始，每页 1 至 100 条。"""
+    if not isinstance(query, NamedQuery):
+        raise InvalidInputError("查询条件格式不合法")
+
+    keyword = query.keyword
+    if not isinstance(keyword, str):
+        raise InvalidInputError("查询关键词格式不合法")
+    keyword = keyword.strip()
+    if len(keyword) > _MAX_KEYWORD_LENGTH:
+        raise InvalidInputError("查询关键词不超过 100 个字符")
+
+    if query.is_active is not None and not isinstance(query.is_active, bool):
+        raise InvalidInputError("启用状态筛选必须是布尔值")
+
+    paging = query.paging
+    page = paging.page
+    page_size = paging.page_size
+    if type(page) is not int or page < 1:
+        raise InvalidInputError("页码必须是从 1 开始的整数")
+    if type(page_size) is not int or not 1 <= page_size <= _MAX_PAGE_SIZE:
+        raise InvalidInputError("每页条数必须是 1 至 100 的整数")
+
+    return NamedQuery(
+        keyword=keyword,
+        is_active=query.is_active,
+        paging=PageRequest(page=page, page_size=page_size),
+    )
