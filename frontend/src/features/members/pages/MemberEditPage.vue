@@ -415,6 +415,9 @@ function rejected(error: ApiError): void {
  * 等于提交值视为已保存；等于原值按“没有保存”处理（保留输入、允许再保存）——这个读数不是保存没生效的证明，
  * PUT 可能仍在服务器上提交中；两者都不等说明被其他人改了。核实请求本身失败、
  * 或返回的响应体不是合同形状的会员对象时进入「未得出结论」：这次 PUT 可能已经生效，确认前不能再保存。
+ * 核实 `GET` 返回时详情缓存已被别的查询写过（写入时间晚于发出 `GET` 前记下的时间）且缓存里是会员对象的话，
+ * 用缓存里那份更晚的观察值做比较，而不是核实读数：保存已被服务器确认时照常回详情并留标记，被别人改了就按它提示冲突；
+ * 仍用核实读数会得出与缓存矛盾的结论（缓存已是提交值，页面却提示“保存没有成功”并允许再保存）。
  */
 async function verify(): Promise<void> {
   const current = attempt
@@ -454,21 +457,24 @@ async function verify(): Promise<void> {
     verifyFailed()
     return
   }
-  const latest = canonicalMemberInput(view)
+  // 核实期间详情缓存被别的查询写过时，缓存里那份是更晚的观察：用它做比较，核实读数只在缓存没有更新的值时使用。
+  const cached = cacheWrittenAt(current.key) > current.snapshotAt ? queryClient.getQueryData(current.key) : undefined
+  const observed = isMemberView(cached) ? cached : view
+  const latest = canonicalMemberInput(observed)
   if (sameMemberInput(latest, current.sent)) {
-    await syncCache(view, current)
+    await syncCache(observed, current)
     if (!owns(current)) return
-    await leaveAsSaved(current, view)
+    await leaveAsSaved(current, observed)
     return
   }
-  // 服务器上现在就是这份值（等于原值，或被别人改了）：同样先取消在途查询再写进详情缓存；
+  // 服务器上现在就是这份值（等于原值，或被别人改了）：同样先取消在途查询再写进详情缓存（缓存已被写过时只失效不覆盖）；
   // 页面已卸载、换到另一名会员或登录账号已变（用户在核实期间确认离开）时只让原会员的缓存失效，到此为止。
-  await syncCache(view, current)
+  await syncCache(observed, current)
   if (!owns(current)) return
   phase.value = 'idle'
   notice.value = sameMemberInput(latest, current.before)
     ? { variant: 'err', text: UNSAVED_MESSAGE, action: null }
-    : { variant: 'warn', text: CONFLICT_MESSAGE, action: 'load-latest', view }
+    : { variant: 'warn', text: CONFLICT_MESSAGE, action: 'load-latest', view: observed }
 }
 
 /** 核实没能得出结论（请求失败或响应体不是会员对象）：进入「未得出结论」态，黄条提示并提供「重新确认」；这次 PUT 可能已经生效，确认前不能再发。 */
@@ -514,10 +520,17 @@ onBeforeRouteUpdate((to, from) => {
   return new Promise<boolean>(resolve => { leaveResolver = resolve })
 })
 
+/**
+ * 结束一次离开确认：leave 为 true 是用户确认离开（放弃）。核实未得出结论时确认离开要顺手让原会员的缓存失效——
+ * PUT 可能已经提交，而页面上没有在途请求再替它做这件事（同样的失败若在离开后才到，会由核实的不拥有分支失效）；
+ * 只打开又关掉对话框不失效。不重发 PUT。
+ */
 function resolveLeave(leave: boolean): void {
   confirming.value = false
   const resolve = leaveResolver
   leaveResolver = null
+  const current = attempt
+  if (leave && current && phase.value === 'unresolved') expireCache(current)
   resolve?.(leave)
 }
 
