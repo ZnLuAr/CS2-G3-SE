@@ -110,7 +110,7 @@ npm run dev
 
 ### 安装与测试命令
 
-前提：已安装 Python 3.10 以上版本。连接真实数据库时另需可访问的 MySQL 8.4、一个全新的空数据库（例如 `gym_system`）和能在这个库里建表的账号。以下命令除特别说明外都在仓库根目录（能看到 `main.py` 的目录）执行；带 `-B -X utf8` 的写法让 Python 不写字节码并按 UTF-8 输出中文。
+前提：已安装 Python 3.10 以上版本。连接真实数据库时另需可访问的 MySQL 8.4、一个全新的空数据库（例如 `gym_system`）和一个对该库有 `CREATE`、`ALTER`、`INDEX`、`INSERT`、`SELECT`、`UPDATE`、`DELETE` 权限的账号（建外键另需 `REFERENCES`）：`init` 建表、追加索引与外键并写入结构版本记录，只有建表权限的账号会在追加索引或写版本记录时失败；`check` 只读取结构，`SELECT` 即可；`seed` 写入演示账号与档案，需要 `INSERT`；应用运行期间的登记、约课、消课等操作还要 `UPDATE`、`DELETE`。以下命令除特别说明外都在仓库根目录（能看到 `main.py` 的目录）执行；带 `-B -X utf8` 的写法让 Python 不写字节码并按 UTF-8 输出中文。
 
 #### 准备虚拟环境并安装依赖
 
