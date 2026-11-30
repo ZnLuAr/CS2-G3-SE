@@ -7,6 +7,21 @@
 
 ## 测试思路与策略
 
+### [2026-11-30] PR #25 第二轮审计意见修正与复核
+
+- **环境**：Windows 11，临时工作树 `cs2-group3-se-design`（分支 `feat/frontend-design-system`，rebase 到 `6a3868e` 后的 `ec336de` 之上），Node 25.2.1，Playwright 1.57 用 Edge 通道。CodeRabbit 在 rebase 后的 head 上 `full review` 给出 5 条意见，逐条核对都成立。
+- **外壳**：
+  1. 390px 打开抽屉再放大到 1440px，`menuOpen` 仍为 `true`：桌面布局下侧栏常驻、遮罩与菜单按钮隐藏，但主区一直 `inert`。监听 `matchMedia('(min-width: 1024px)')` 的 `change`，进入桌面布局时 `closeMenu(false)`，卸载时移除监听。单元用例用可控制的 `matchMedia` 替身挂载 `App.vue`：打开抽屉后主区 `inert`，触发断点变化后撤掉且 `is-open` 移除，没有抽屉时再触发无副作用，卸载后监听集合为空（jsdom 没有 `inert` 的反射，断言同时认 HTML 属性）。浏览器用例在真实渲染上放大视口后核对菜单按钮与遮罩隐藏、主区 `inert` 为 `false`、筛选框能获得焦点。
+- **样式与无障碍**：
+  2. 窄屏（≤719px）`.data thead { display: none }` 让表头离开无障碍树，单元格没有 `aria-label`。改为对 `th` 做视觉隐藏（1px 盒、`clip`），`thead` 没有在流内容、高度为 0，Playwright 仍判为隐藏；`page.getByRole('columnheader', { name: '姓名' })` 在 390px 下计数为 1，说明 Chromium 在 `tr` 改为 `grid`、`td` 改为 `block` 后仍保留表格语义。`design-tokens.test.ts` 读取 `styles.css` 的窄屏段，断言不再出现 `display: none`、表头规则含 `position: absolute` 与 `clip`。
+- **会员列表页**：
+  3. 只按状态筛选、输入未提交的关键词再点「清除筛选」：`keyword` / `memberId` props 不变、`watch` 不触发，输入框留着「Bob」。清除处理先清空两个草稿再 emit。单元用例从 `?status=active` 挂载，输入后清除，断言输入框为空、地址栏为空、摘要为「未筛选」。
+  4. `keepPreviousData` 期间记分牌显示上一查询的 `total`，与新的筛选摘要并排（筛选无结果后清除筛选会显示「0 位会员 | 未筛选」）。总数改绑 `settled && data ? data.total : null`，占位期间记分牌给骨架条；后台刷新期间 `settled` 为真、总数保留（既有用例已断言刷新失败时总数仍为 3）。在既有「筛选无结果后清除筛选」用例里补断言：占位期间 2 个骨架条、没有 `.board__big`，数据到达后总数为 3。
+  5. 两条会员列表路由共用查询键，退回到越界页时挂载即命中缓存的空结果，`watch(data)` 不触发，页面停在「正在回到第 1 页」。加 `{ immediate: true }`，保留 `settled` 守卫。单元用例先用管理员路由在第 3 页缓存空结果并卸载，再用同一 QueryClient 在 `/front/members?page=3` 挂载，断言地址栏回到 `{}`、不显示越界空状态。
+- **变异核对**：去掉 `immediate` → 用例 5 失败；总数改回 `data?.total ?? null` → 用例 4 的骨架断言失败；清除筛选改回直接 emit → 用例 3 失败；去掉断点监听 → 用例 1 失败。四处各只挂一项，均已恢复。
+- **结果**：`npx vitest run` 13 个文件 97 项通过（新增 3 项：清除草稿、命中缓存空页、抽屉断点；既有用例补断言）；`npm run build` 通过；`PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1` 27 项通过（新增 1 项，390px 布局用例补列标题角色断言）。
+- **未运行**：没有改后端，未跑 pytest 与 MySQL 集成；真实 API 联调 0 项；Chromium 通道未验证。
+
 ### [2026-11-30] PR #25 审计意见修正与复核（设计系统、外壳与会员列表页）
 
 - **环境**：Windows 11，临时工作树（分支 `feat/frontend-design-system`，基于 `3317046`），Node 25.2.1、npm 11.6.2，Playwright 1.57 用 Edge 通道。7 条意见逐条核对后都成立，修正与对应验证如下。
