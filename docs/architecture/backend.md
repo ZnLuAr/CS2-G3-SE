@@ -4740,6 +4740,35 @@ class EquipmentService:
 
 报修锁定器械，要求状态为 `available` 且不存在未完成维修，然后在同一事务创建维修记录并改为 `maintenance`。完成维修先解析器械编号，再按器械、维修记录顺序锁定，同一事务填写完成字段并改为 `available`。报废要求没有未完成维修，将状态永久改为 `retired`。详情不存在抛 `NotFoundError`，重复资产编号或重复未完成维修抛 `ConflictError`，状态不允许时抛 `InvalidState`。
 
+### 14.3 器械与体测统计
+
+只读统计由 `src/services/statistics_service.py` 计算，结果类型定义在 `src/models/statistics.py`。统计函数接收已经查询到的 `EquipmentView`、`MaintenanceView` 和 `MeasurementView`，不创建数据库连接，也不绕过体测可见范围。调用体测统计前，记录必须已经由 `MeasurementService` 按会员本人或教练预约授权查询取得。
+
+```python
+def summarize_equipment(
+    equipment: Iterable[EquipmentView],
+    maintenance: Iterable[MaintenanceView] = (),
+) -> EquipmentStatistics: ...
+
+def summarize_measurements(
+    measurements: Iterable[MeasurementView],
+) -> MeasurementStatistics: ...
+```
+
+- `EquipmentStatistics` 汇总可用、维修中、报废的器械数量与百分比，并给出维修记录总数、未完成数、完成数和解决率。百分比在分母为零时为 `None`；`by_location` 按位置文字升序，每个位置同时给出四种数量。
+- 维修记录必须指向输入中的器械，完成时刻和完成人必须同时为空或同时存在。记录类型、重复编号、器械状态或维修字段不一致时抛 `InvalidInputError`。
+- `MeasurementStatistics` 按会员编号升序汇总记录数、体脂记录数和首末次测量变化。会员内部按 `(measured_at, id)` 升序排序；只有一条记录时，身高、体重和体脂变化均为 `None`；首末次任一体脂率为空时，体脂变化为 `None`。
+- 体测输入必须是同一授权范围、同一查询快照中的完整记录集，不能只传分页结果的第一页；重复体测编号或测量时刻缺少时区时抛 `InvalidInputError`。数据量较大时，应在该快照内用 SQL 聚合或稳定游标读取完整范围后再展示结果。
+- 体测报告的首末测时刻从 UTC 转换到调用方传入的门店时区后显示；器械位置文字在终端报告中对控制字符做转义。
+
+仓库根目录可用固定演示数据运行统计示例：
+
+```bash
+python -B -X utf8 statistics_demo.py
+```
+
+示例不连接数据库，不读取真实会员资料。业务接入时先取得已授权的 View 记录，再调用上述函数。
+
 ## 15. 结构版本与验证合同
 
 ### 15.1 结构版本
