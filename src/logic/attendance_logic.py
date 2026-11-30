@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Callable
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from src.db.connection import transaction
+from src.db.support import is_duplicate_key
 from src.errors import StorageError
 from src.logging import Operation, Outcome, log_event
 from src.logging.events import report_log_failure
@@ -113,7 +114,7 @@ class AttendanceLogic:
                 settled = session.info.pop(ATTENDANCE_SETTLEMENT_KEY, False)
         except IntegrityError as exc:
             # 唯一约束冲突交给 complete 换新事务核实；其他完整性错误转成 StorageError。
-            if _is_duplicate_key(exc):
+            if is_duplicate_key(exc):
                 raise
             raise StorageError("保存消课失败") from exc
         except SQLAlchemyError as exc:
@@ -144,9 +145,3 @@ class AttendanceLogic:
             )
         except Exception as exc:
             report_log_failure(operation.value, exc)
-
-
-def _is_duplicate_key(exc: IntegrityError) -> bool:
-    """判断是否为 MySQL 1062（唯一键重复）；只有这类冲突才换新事务核实原消课记录。"""
-    args = getattr(exc.orig, "args", ())
-    return bool(args) and args[0] == 1062

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, bindparam, column, select, table, text
@@ -18,10 +18,6 @@ _CONSUMPTIONS = table(
     "consumption_records", column("id"), column("booking_id"), column("lesson_package_id"),
     column("lessons_used"), column("completed_at", DateTime), column("operator_id"),
 )
-
-
-def _utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 class ConsumptionRepository:
@@ -79,5 +75,5 @@ class ConsumptionRepository:
         )
         return ConsumptionView(
             id=int(result.lastrowid), booking_id=booking_id, lesson_package_id=lesson_package_id,
-            lessons_used=lessons_used, completed_at=_utc(completed_at), operator_id=operator_id,
+            lessons_used=lessons_used, completed_at=from_db_utc(completed_at), operator_id=operator_id,
         )

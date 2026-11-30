@@ -22,26 +22,10 @@ from src.models.contracts import (
     PageRequest,
 )
 from src.services.auth_service import AuthService
+from src.services.validation import MAX_ID, require_positive_id, require_timestamp
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
-
-
-def _positive_id(value: int) -> None:
-    if type(value) is not int or not 1 <= value <= 2**63 - 1:
-        raise InvalidInputError("记录编号必须是有效的正整数")
-
-
-def _timestamp(value: datetime) -> datetime:
-    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
-        raise InvalidInputError("时刻必须包含时区信息")
-    try:
-        utc = value.astimezone(timezone.utc)
-    except (OverflowError, ValueError) as exc:
-        raise InvalidInputError("时刻超出数据库可用范围") from exc
-    if utc.year < 1000:
-        raise InvalidInputError("时刻超出数据库可用范围")
-    return utc
 
 
 def _number(value: Decimal, minimum: str, maximum: str, label: str) -> Decimal:
@@ -81,8 +65,8 @@ class MeasurementService:
         异常：InvalidInputError、PermissionDenied、NotFoundError、InvalidState。"""
         if not isinstance(data, MeasurementInput):
             raise InvalidInputError("体测输入格式不正确")
-        _positive_id(data.member_id)
-        measured_at = _timestamp(data.measured_at)
+        require_positive_id(data.member_id)
+        measured_at = require_timestamp(data.measured_at)
         data = replace(
             data, measured_at=measured_at,
             height_cm=_number(data.height_cm, "100.00", "250.00", "身高"),
@@ -115,7 +99,7 @@ class MeasurementService:
         数据访问必须带服务生成的身份范围和查询时刻；范围外或不存在均抛 NotFoundError。
         返回：MeasurementView。不修改业务数据。
         异常：InvalidInputError、PermissionDenied、NotFoundError。"""
-        _positive_id(measurement_id)
+        require_positive_id(measurement_id)
         actor = self._auth.verify_actor(session, actor)
         member_id, coach_id = self._scope(actor)
         result = MeasurementRepository(session).get(
@@ -135,21 +119,21 @@ class MeasurementService:
         异常：InvalidInputError、PermissionDenied。"""
         if not isinstance(query, MeasurementQuery) or not isinstance(query.paging, PageRequest):
             raise InvalidInputError("体测查询格式不正确")
-        _positive_id(query.member_id)
+        require_positive_id(query.member_id)
         paging = query.paging
         if (
-            type(paging.page) is not int or not 1 <= paging.page <= 2**63 - 1
+            type(paging.page) is not int or not 1 <= paging.page <= MAX_ID
             or type(paging.page_size) is not int
         ):
             raise InvalidInputError("分页参数必须是正整数")
         if not 1 <= paging.page_size <= 100:
             raise InvalidInputError("每页条数必须在 1 至 100 之间")
-        if (paging.page - 1) * paging.page_size > 2**63 - 1:
+        if (paging.page - 1) * paging.page_size > MAX_ID:
             raise InvalidInputError("分页位置超出数据库可用范围")
         if query.window is not None:
             if not isinstance(query.window, DateWindow):
                 raise InvalidInputError("时间窗格式不正确")
-            start, end = _timestamp(query.window.start), _timestamp(query.window.end)
+            start, end = require_timestamp(query.window.start), require_timestamp(query.window.end)
             if start >= end:
                 raise InvalidInputError("开始时刻必须早于结束时刻")
             query = replace(query, window=DateWindow(start=start, end=end))
@@ -170,8 +154,8 @@ class MeasurementService:
         两个编号必须不同，并按 (measured_at, id) 使用与列表相同的稳定先后顺序。
         返回：MeasurementComparison。不修改业务数据。
         异常：InvalidInputError、PermissionDenied、NotFoundError。"""
-        _positive_id(before_id)
-        _positive_id(after_id)
+        require_positive_id(before_id)
+        require_positive_id(after_id)
         if before_id == after_id:
             raise InvalidInputError("请选择两条不同的体测记录")
         actor = self._auth.verify_actor(session, actor)

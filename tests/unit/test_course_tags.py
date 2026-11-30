@@ -248,6 +248,16 @@ def test_remove_validates_course_and_tag_before_database_access(auth, course_id,
     auth.verify_actor.assert_not_called()
 
 
+@pytest.mark.parametrize("call", [
+    lambda service: service.add_course_tag(Mock(), ADMIN, CourseTagInput(course_id=0, tag="yoga")),
+    lambda service: service.remove_course_tag(Mock(), ADMIN, 0, "yoga"),
+], ids=["add", "remove"])
+def test_invalid_course_id_is_named_in_the_message(auth, call):
+    """编号校验并入共享模块后，提示仍点明是课程编号。"""
+    with pytest.raises(InvalidInputError, match="^课程编号必须是有效的正整数$"):
+        call(service_for(auth))
+
+
 # ---- TAG-01 查询 ----
 
 def test_list_returns_tags_of_course_sorted_and_paged(db, auth):

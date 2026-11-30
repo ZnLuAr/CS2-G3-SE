@@ -43,6 +43,7 @@ from src.security.passwords import (
     verify_against_dummy,
     verify_password,
 )
+from src.services.validation import MAX_ID, require_positive_id
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -54,22 +55,16 @@ _AUTH_FAILED = "用户名或密码不正确"
 _IDENTITY_FAILED = "当前登录身份已失效，请重新登录"
 
 
-def _positive_id(value: int, label: str) -> int:
-    if type(value) is not int or not 1 <= value <= 2**63 - 1:
-        raise InvalidInputError(f"{label}必须是有效的正整数")
-    return value
-
-
 def _actor_shape_valid(actor: object) -> bool:
     """复核进程内 Actor 的字段类型和角色档案不变量。"""
     if not isinstance(actor, Actor):
         return False
-    if type(actor.account_id) is not int or not 1 <= actor.account_id <= 2**63 - 1:
+    if type(actor.account_id) is not int or not 1 <= actor.account_id <= MAX_ID:
         return False
     if actor.role not in _ROLES:
         return False
     if any(
-        value is not None and (type(value) is not int or not 1 <= value <= 2**63 - 1)
+        value is not None and (type(value) is not int or not 1 <= value <= MAX_ID)
         for value in (actor.member_id, actor.coach_id)
     ):
         return False
@@ -205,7 +200,7 @@ class AuthService:
         异常：非管理员抛 PermissionDenied；账号不存在抛 NotFoundError。
         """
         self._require_admin(session, actor)
-        _positive_id(account_id, "账号编号")
+        require_positive_id(account_id, "账号编号")
         repository = AccountRepository(session)
         try:
             view = repository.get_view(account_id)
@@ -253,7 +248,7 @@ class AuthService:
         同一条查询还包含全部启用管理员。锁内复核操作者、目标状态和管理员数量。
         返回：AccountView。数据变更由调用方 Logic 在本次事务中提交。
         """
-        _positive_id(account_id, "账号编号")
+        require_positive_id(account_id, "账号编号")
         if type(active) is not bool:
             raise InvalidInputError("启用状态必须是布尔值")
         if not _actor_shape_valid(actor):
@@ -294,8 +289,8 @@ class AuthService:
         """
         if not isinstance(data, MemberAccountLinkInput):
             raise InvalidInputError("会员账号关联输入格式不正确")
-        _positive_id(data.account_id, "账号编号")
-        _positive_id(data.member_id, "会员编号")
+        require_positive_id(data.account_id, "账号编号")
+        require_positive_id(data.member_id, "会员编号")
         repository = AccountRepository(session)
         target = self._lock_target_account(session, actor, data.account_id)
         if target.role != "member":
@@ -332,8 +327,8 @@ class AuthService:
         """将教练档案关联到教练账号；重复关联返回当前结果。"""
         if not isinstance(data, CoachAccountLinkInput):
             raise InvalidInputError("教练账号关联输入格式不正确")
-        _positive_id(data.account_id, "账号编号")
-        _positive_id(data.coach_id, "教练编号")
+        require_positive_id(data.account_id, "账号编号")
+        require_positive_id(data.coach_id, "教练编号")
         repository = AccountRepository(session)
         target = self._lock_target_account(session, actor, data.account_id)
         if target.role != "coach":
@@ -374,8 +369,8 @@ class AuthService:
         先升序锁操作者与目标账号，再升序锁旧、新会员档案。
         新档案已被其他账号关联时抛 ConflictError。
         """
-        _positive_id(account_id, "账号编号")
-        _positive_id(member_id, "会员编号")
+        require_positive_id(account_id, "账号编号")
+        require_positive_id(member_id, "会员编号")
         repository = AccountRepository(session)
         target = self._lock_target_account(session, actor, account_id)
         if target.role != "member":
@@ -415,8 +410,8 @@ class AuthService:
         同一事务释放原关联并建立新关联；目标已是当前关联时返回当前结果（档案已停用也返回），
         新关联的教练停用抛 InvalidState，档案已关联其他账号抛 ConflictError。
         """
-        _positive_id(account_id, "账号编号")
-        _positive_id(coach_id, "教练编号")
+        require_positive_id(account_id, "账号编号")
+        require_positive_id(coach_id, "教练编号")
         repository = AccountRepository(session)
         target = self._lock_target_account(session, actor, account_id)
         if target.role != "coach":
@@ -462,9 +457,9 @@ class AuthService:
         """
         if (
             not isinstance(actor, Actor) or type(actor.account_id) is not int
-            or not 1 <= actor.account_id <= 2**63 - 1
+            or not 1 <= actor.account_id <= MAX_ID
             or actor.role not in ("admin", "receptionist", "member", "coach")
-            or any(value is not None and (type(value) is not int or not 1 <= value <= 2**63 - 1)
+            or any(value is not None and (type(value) is not int or not 1 <= value <= MAX_ID)
                    for value in (actor.member_id, actor.coach_id))
         ):
             raise AuthenticationError("当前登录身份已失效，请重新登录")

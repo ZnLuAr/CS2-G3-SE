@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Callable
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from src.db.connection import transaction
+from src.db.support import is_duplicate_key
 from src.errors import OutcomeUnknownError, StorageError
 from src.logging import Operation, Outcome, log_event
 from src.logging.events import report_log_failure
@@ -73,7 +74,7 @@ class MemberLogic:
         except IntegrityError as exc:
             # 同一 request_id 的唯一约束冲突交给 create_member 换新事务回放；
             # 其他完整性错误和其他数据库错误一样转成 StorageError。
-            if _is_duplicate_key(exc):
+            if is_duplicate_key(exc):
                 raise
             raise StorageError("保存会员档案失败") from exc
         except SQLAlchemyError as exc:
@@ -121,12 +122,6 @@ class MemberLogic:
     def set_member_status(self, actor: Actor, member_id: int, status: MemberStatus) -> MemberView:
         """设置会员状态；属于 MEM-06，尚未实现。"""
         raise NotImplementedError("MemberLogic.set_member_status 尚未实现")
-
-
-def _is_duplicate_key(exc: IntegrityError) -> bool:
-    """判断是否为 MySQL 1062（唯一键重复）；只有这类冲突才按 12.7.3 回放胜者结果。"""
-    args = getattr(exc.orig, "args", ())
-    return bool(args) and args[0] == 1062
 
 
 def _log_operation(
