@@ -132,7 +132,8 @@ def read_schema_version(
         )
         actual = {row[0] for row in result.fetchall()}
         if "schema_versions" not in actual:
-            raise InvalidState(UNINITIALIZED_MESSAGE)
+            # 空库可以运行 init；已有表却没有版本表多半是 init 中途失败留下的，init 会拒绝非空库，只能换全新数据库。
+            raise InvalidState(UNINITIALIZED_MESSAGE if not actual else VERSION_ROW_MISSING_MESSAGE)
         missing = sorted(set(REQUIRED_SCHEMA_TABLES) - actual)
         if missing:
             raise InvalidState(incomplete_schema_message(missing))

@@ -279,6 +279,29 @@ def test_check_database_schema_reports_missing_version_row_with_fresh_database_h
     assert "全新数据库" in str(caught.value)
 
 
+def test_check_database_schema_tells_an_empty_database_to_run_init():
+    """库里一张表都没有时才提示运行 init。"""
+    connection = _InitConnection(actual_tables=set())
+
+    with pytest.raises(InvalidState) as caught:
+        check_database_schema(connection)
+
+    assert str(caught.value) == UNINITIALIZED_MESSAGE
+    assert "全新数据库" not in str(caught.value)
+
+
+def test_check_database_schema_hints_fresh_database_when_tables_exist_without_version_table():
+    """init 中途失败会留下部分表而没有版本表；init 拒绝非空库，所以不能提示运行 init。"""
+    connection = _InitConnection(schema_version=None, actual_tables={"accounts"})
+
+    with pytest.raises(InvalidState) as caught:
+        check_database_schema(connection)
+
+    assert str(caught.value) == VERSION_ROW_MISSING_MESSAGE
+    assert "请先运行" not in str(caught.value)
+    assert len(connection.statements) == 1
+
+
 def test_check_database_schema_hints_fresh_database_for_missing_tables():
     """缺表提示列出缺少的表，并指向用全新数据库重新初始化（合同 7.3）。"""
     connection = _InitConnection(
@@ -304,9 +327,10 @@ def test_check_database_schema_names_both_versions_when_they_differ(schema_versi
 
 
 def _schema_states():
-    """结构检查的四种失败状态：未初始化、缺表、版本记录缺失、版本不符。"""
+    """结构检查的五种失败状态：未初始化、部分表且无版本表、缺表、版本记录缺失、版本不符。"""
     return [
         _InitConnection(actual_tables=set()),
+        _InitConnection(schema_version=None, actual_tables={"accounts"}),
         _InitConnection(schema_version=4, actual_tables=set(REQUIRED_SCHEMA_TABLES) - {"reviews"}),
         _InitConnection(schema_version=None),
         _InitConnection(schema_version=3),
@@ -314,7 +338,8 @@ def _schema_states():
 
 
 @pytest.mark.parametrize(
-    "state", _schema_states(), ids=["uninitialized", "missing-table", "no-version-row", "version-mismatch"],
+    "state", _schema_states(),
+    ids=["uninitialized", "partial-tables-no-version-table", "missing-table", "no-version-row", "version-mismatch"],
 )
 def test_check_command_and_startup_share_the_same_messages(state):
     """check 命令与普通启动（seed 也走同一函数）对同一状态给出逐字相同的提示。"""
