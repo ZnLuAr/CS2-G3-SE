@@ -31,7 +31,7 @@ CREATE TABLE accounts (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 ALTER TABLE accounts COMMENT='账号表：登录凭据与角色，支持会员、教练、前台和管理员';
-ALTER TABLE accounts MODIFY COLUMN username VARCHAR(50) COLLATE utf8mb4_bin NOT NULL UNIQUE COMMENT '用户名：规范化后的小写用户名，3~50位字母数字下划线，二进制排序保证大小写敏感';
+ALTER TABLE accounts MODIFY COLUMN username VARCHAR(50) COLLATE utf8mb4_bin NOT NULL COMMENT '用户名：规范化后的小写用户名，3~50位字母数字下划线，二进制排序保证大小写敏感';
 ALTER TABLE accounts MODIFY COLUMN password_hash VARCHAR(255) NOT NULL COMMENT '密码哈希：使用 Argon2 等成熟算法的哈希值，不存储明文密码';
 ALTER TABLE accounts MODIFY COLUMN role VARCHAR(16) NOT NULL COMMENT '角色：member=会员, coach=教练, receptionist=前台, admin=管理员';
 ALTER TABLE accounts MODIFY COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE COMMENT '启用状态：停用账号 (FALSE) 保留记录但无法登录';
@@ -256,7 +256,7 @@ CREATE TABLE equipment (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 ALTER TABLE equipment COMMENT='器械表：健身房器械资产，记录位置和状态';
-ALTER TABLE equipment MODIFY COLUMN asset_code VARCHAR(50) COLLATE utf8mb4_bin NOT NULL UNIQUE COMMENT '资产编码：器械唯一标识，二进制排序保证大小写敏感';
+ALTER TABLE equipment MODIFY COLUMN asset_code VARCHAR(50) COLLATE utf8mb4_bin NOT NULL COMMENT '资产编码：器械唯一标识，二进制排序保证大小写敏感';
 ALTER TABLE equipment MODIFY COLUMN location VARCHAR(100) NOT NULL COMMENT '位置：器械摆放位置';
 ALTER TABLE equipment MODIFY COLUMN status VARCHAR(16) NOT NULL DEFAULT 'available' COMMENT '状态：available=可用, maintenance=维修中, retired=已报废';
 
@@ -679,6 +679,7 @@ CREATE TABLE bookings (
     UNIQUE KEY uq_booking_owner (id, member_id),
     UNIQUE KEY uq_booking_member_session (member_id, session_id),
     UNIQUE KEY uq_booking_package (id, lesson_package_id),
+    KEY ix_booking_member_status_session (member_id, status, session_id),
     KEY ix_booking_session_status (session_id, status, id),
     CHECK (status IN ('reserved', 'cancelled', 'checked_in', 'completed', 'no_show')),
     CHECK ((status = 'reserved' AND checked_in_at IS NULL AND closed_at IS NULL)
@@ -793,5 +794,5 @@ CREATE TABLE reviews (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 ALTER TABLE reviews COMMENT='评价表：会员评价课节，一对一关联预约';
-ALTER TABLE reviews MODIFY COLUMN booking_id BIGINT NOT NULL UNIQUE COMMENT '预约ID：与预约一对一，保证每个预约只评价一次';
+ALTER TABLE reviews MODIFY COLUMN booking_id BIGINT NOT NULL COMMENT '预约ID：与预约一对一，保证每个预约只评价一次';
 ALTER TABLE reviews MODIFY COLUMN rating INT NOT NULL COMMENT '评分：1~5星';

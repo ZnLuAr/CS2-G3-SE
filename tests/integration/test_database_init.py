@@ -231,6 +231,7 @@ def _assert_key_constraints(engine) -> None:
     assert indexes[("gym_entries", "uq_entry_member_day")] == [True, ["member_id", "business_date"]]
     assert indexes[("lesson_package_gift_rules", "uq_gift_rule_active_trigger")] == [True, ["active_trigger_product_id"]]
     assert indexes[("course_sessions", "ix_session_coach")] == [False, ["coach_id", "starts_at", "id"]]
+    assert indexes[("bookings", "ix_booking_member_status_session")] == [False, ["member_id", "status", "session_id"]]
 
 
 def test_init_creates_v4_schema_on_empty_database(empty_mysql_database, test_settings, tmp_path, run_module):
