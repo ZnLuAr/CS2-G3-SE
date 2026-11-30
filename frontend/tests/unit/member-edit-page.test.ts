@@ -1,84 +1,816 @@
-import { describe, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { reactive, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia } from 'pinia'
+import MemberEditPage from '../../src/features/members/pages/MemberEditPage.vue'
+import { appContextKey } from '../../src/app/context'
+import { createAppRouter } from '../../src/app/router'
+import { createAuthStore } from '../../src/features/auth/store'
+import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
+import { memberRoutes } from '../../src/features/members/routes'
+import { takeMemberSaved } from '../../src/features/members/savedNotice'
+import { ApiError } from '../../src/shared/api/errors'
+import type { Actor, ApiErrorPayload, Role } from '../../src/shared/api/types'
 
 /**
- * 会员资料修改页（FE-MEM-03）的测试清单骨架。
- *
- * 这里只列行为，不引入页面组件：页面 MemberEditPage.vue 与它依赖的 NoticeBar、FormField、ConfirmDialog、
- * validation.ts、errors.ts 的 isUnknownOutcome / invalidFields、api.ts 的 updateMember 都随 PR #3 与 PR #4 落地。
- * PR #3 合并后按 tmp/frontend-edit-plan.md 填实现：挂载方式沿用 member-detail-page.test.ts
- * （内存路由 + VueQueryPlugin + provide memberApiKey 与 appContextKey），用 vi.fn 模拟 getMember / updateMember。
+ * 会员资料修改页（FE-MEM-03）的测试，全部用模拟响应。
+ * 挂载方式沿用建档页测试：内存路由经 RouterView 渲染页面（onBeforeRouteLeave 才会挂到路由上），
+ * 根模板额外放一个指向会员列表的链接，代替侧栏入口；用 vi.fn 模拟 getMember / updateMember。
  *
  * 模拟数据沿用详情页测试：会员 1043「林晓棠」，联系方式 13900000002；前台账号 3、管理员账号 4。
- * 每条写清：准备了什么数据、做了什么、期望什么。
  */
+
+// jsdom 没有实现 <dialog> 的 showModal / close。打桩时顺带模拟规范里的焦点行为：
+// showModal 记下当前焦点并把焦点移到对话框里第一个可聚焦元素，close 派发 close 事件并把焦点还给打开前的元素。
+let dialogOpener: HTMLElement | null = null
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+    dialogOpener = document.activeElement as HTMLElement | null
+    this.setAttribute('open', '')
+    this.querySelector<HTMLElement>('button, [href], input, select, textarea')?.focus()
+  }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+    dialogOpener?.focus()
+  }
+})
+
+const CREATED = '2026-10-19T12:00:00Z'
+const UPDATED = '2026-10-26T12:00:00Z'
+const RECEPTIONIST: Actor = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
+const ADMIN: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const ALICE: MemberView = { id: '1043', name: '林晓棠', phone: '13900000002', status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: UPDATED }
+const EVE: MemberView = { id: '14', name: 'Eve', phone: null, status: 'archived', archivedAt: UPDATED, createdAt: CREATED, updatedAt: UPDATED }
+/** 保存成功后服务器返回的档案：姓名已改。 */
+const RENAMED: MemberView = { ...ALICE, name: '林晓棠（已更新）' }
+/** 其他人先改过的情况，核实取回的第三方值。 */
+const OTHER: MemberView = { ...ALICE, name: '顾清清', phone: '13800000000' }
+const EDIT = '/front/members/1043/edit'
+const EDIT_PATH = '/front/members/:memberId/edit'
+
+type Mock = ReturnType<typeof vi.fn>
+
+function failure(status: number | null, message: string, action: ApiErrorPayload['action'] = 'continue', extra: Partial<ApiErrorPayload> = {}) {
+  return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId: null, ...extra }, status)
+}
+
+function networkFailure() {
+  return failure(null, '暂时无法连接服务，请稍后重试。', 'continue', { errorType: 'NetworkError' })
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+/** 等路由的异步步骤（守卫、懒加载页面、导航）都跑完；真实路由表里的页面是动态 import，多刷几轮。 */
+async function settle(): Promise<void> {
+  for (let round = 0; round < 4; round += 1) await flushPromises()
+}
+
+interface Harness {
+  /** 修改页组件；离开页面后它已卸载，断言留下的 DOM 要用 wrapper。 */
+  page: VueWrapper
+  wrapper: VueWrapper
+  router: ReturnType<typeof createRouter>
+  getMember: Mock
+  updateMember: Mock
+  queryClient: QueryClient
+}
+
+interface MountOptions {
+  actor?: Actor
+  path?: string
+  getMember?: Mock
+  updateMember?: Mock
+  /** 进入修改页之前先经过的路径，用来造出浏览器后退可用的历史记录。 */
+  trail?: string[]
+}
+
+async function mountEdit(options: MountOptions = {}): Promise<Harness> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: EDIT_PATH, component: MemberEditPage },
+      { path: '/front/members/:memberId', component: { template: '<div>详情 {{ $route.params.memberId }}</div>' } },
+      { path: '/front/members', component: { template: '<div>会员列表</div>' } },
+      { path: '/admin/members', component: { template: '<div>会员管理</div>' } },
+    ],
+  })
+  for (const path of options.trail ?? []) await router.push(path)
+  await router.push(options.path ?? EDIT)
+  await router.isReady()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const actor = options.actor ?? RECEPTIONIST
+  const getMember = options.getMember ?? vi.fn().mockResolvedValue(ALICE)
+  const updateMember = options.updateMember ?? vi.fn()
+  // 根模板里的链接代替侧栏的「会员资料」入口。挂到 document.body 上：jsdom 只让连着文档的元素获得焦点，焦点规则那条用例要用 document.activeElement。
+  const wrapper = mount({ template: '<nav><RouterLink to="/front/members">会员资料</RouterLink></nav><RouterView />' }, {
+    attachTo: document.body,
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [memberApiKey as symbol]: { getMember, updateMember } as unknown as MemberApi,
+        // 页面从应用上下文取账号放进查询键、取角色决定返回入口；Pinia store 读出来就是解包后的值，这里用 reactive 对齐。
+        [appContextKey as symbol]: { auth: reactive({ actor }), fatalMessage: ref<string | null>(null) },
+      },
+    },
+  })
+  await flushPromises()
+  return { page: wrapper.findComponent(MemberEditPage), wrapper, router, getMember, updateMember, queryClient }
+}
+
+/** 走真实的路由表与守卫：角色不符时在解析页面组件之前就被转到 /forbidden。 */
+async function mountGuarded(role: Role, path: string, getMember: Mock = vi.fn().mockResolvedValue(ALICE)) {
+  const actor: Actor = { accountId: '7', role, memberId: role === 'member' ? '12' : null, coachId: role === 'coach' ? '5' : null }
+  const auth = createAuthStore({
+    storage: sessionStorage,
+    clearPrivateState: vi.fn(),
+    api: {
+      login: vi.fn().mockResolvedValue({ actor, accessToken: 'token', expiresAt: '2099-01-01T00:00:00Z', tokenType: 'bearer' }),
+      me: vi.fn().mockResolvedValue(actor), logout: vi.fn(),
+    },
+  })(createPinia())
+  await auth.login({ username: 'tester', password: 'Pass_123' })
+  const router = createAppRouter(auth, createMemoryHistory())
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const wrapper = mount({ template: '<RouterView />' }, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [memberApiKey as symbol]: { getMember, updateMember: vi.fn() } as unknown as MemberApi,
+        [appContextKey as symbol]: { auth, fatalMessage: ref<string | null>(null) },
+      },
+    },
+  })
+  await router.push(path)
+  await settle()
+  return { wrapper, router, getMember }
+}
+
+const input = (page: VueWrapper, selector: string) => (page.get(selector).element as HTMLInputElement).value
+
+async function save(page: VueWrapper): Promise<void> {
+  await page.get('form').trigger('submit')
+  await flushPromises()
+}
+
+const noticeBody = (page: VueWrapper) => page.get('.notice .notice__body').text()
+
+// 每条用例挂载的组件在用例结束后卸载，顺带从 document.body 摘掉。
+enableAutoUnmount(afterEach)
+
+beforeEach(() => sessionStorage.clear())
 
 describe('会员资料修改页（模拟响应）', () => {
   describe('载入', () => {
-    it.todo('进入 /front/members/1043/edit 先显示「正在加载会员资料…」，getMember 以 1043 调用一次；返回后姓名输入框为「林晓棠」、联系方式输入框为「13900000002」，上下文行显示号牌 1043 与姓名')
-    it.todo('会员 14 Eve 的 phone 为 null：联系方式输入框为空字符串，字段下显示帮助「可留空，最多 32 个字符。」')
-    it.todo('getMember 返回 404：显示「没有找到这名会员」与「这名会员的档案不存在，或当前账号无法查看。」，前台带「返回会员列表」指向 /front/members、管理员指向 /admin/members，不渲染表单，updateMember 不被调用')
-    it.todo('getMember 先返回网络错误再返回 403 再成功：错误态显示 loadFailureMessage 给出的原因与「重试」，两次重试后表单回填原值，getMember 共调用三次')
-    it.todo('路径编号为 abc / 012 / 9223372036854775808：不发请求，显示「没有找到这名会员」与编号格式提示')
-    it.todo('载入期间与失败时不出现输入框和「保存修改」按钮')
+    it('进入 /front/members/1043/edit 先显示「正在加载会员资料…」，getMember 以 1043 调用一次；返回后姓名输入框为「林晓棠」、联系方式输入框为「13900000002」，上下文行显示号牌 1043 与姓名', async () => {
+      const pending = deferred<MemberView>()
+      const getMember = vi.fn().mockReturnValue(pending.promise)
+      const { page } = await mountEdit({ getMember })
+      expect(getMember).toHaveBeenCalledTimes(1)
+      expect(getMember.mock.calls[0]![0]).toBe('1043')
+      expect(page.get('[role="status"]').text()).toBe('正在加载会员资料…')
+
+      pending.resolve(ALICE)
+      await flushPromises()
+      expect(page.get('form').attributes('aria-label')).toBe('修改资料')
+      expect(input(page, '#member-name')).toBe('林晓棠')
+      expect(input(page, '#member-phone')).toBe('13900000002')
+      expect(page.get('.form__context .plate').text()).toBe('1043')
+      expect(page.get('.form__context').text()).toContain('林晓棠')
+      expect(page.get('#member-name').attributes('aria-required')).toBe('true')
+      expect(page.get('.back').text()).toBe('返回详情')
+    })
+
+    it('会员 14 Eve 的 phone 为 null：联系方式输入框为空字符串，字段下显示帮助「可留空，最多 32 个字符。」', async () => {
+      const { page, getMember } = await mountEdit({ path: '/front/members/14/edit', getMember: vi.fn().mockResolvedValue(EVE) })
+      expect(getMember).toHaveBeenCalledWith('14', expect.any(AbortSignal))
+      expect(input(page, '#member-phone')).toBe('')
+      expect(page.get('#member-phone-hint').text()).toBe('可留空，最多 32 个字符。')
+      expect(input(page, '#member-name')).toBe('Eve')
+    })
+
+    it('getMember 返回 404：显示「没有找到这名会员」与「这名会员的档案不存在，或当前账号无法查看。」，前台带「返回会员列表」指向 /front/members、管理员指向 /admin/members，不渲染表单，updateMember 不被调用', async () => {
+      const notFound = () => vi.fn().mockRejectedValue(failure(404, '会员档案不存在', 'continue', { errorType: 'NotFoundError' }))
+      const front = await mountEdit({ getMember: notFound() })
+      const alert = front.wrapper.get('[role="alert"]')
+      expect(alert.text()).toContain('没有找到这名会员')
+      expect(alert.text()).toContain('这名会员的档案不存在，或当前账号无法查看。')
+      expect(alert.get('a').text()).toBe('返回会员列表')
+      expect(alert.get('a').attributes('href')).toBe('/front/members')
+      // 状态卡已经带了返回动作，页面顶部不再放一个指向详情的链接。
+      expect(front.wrapper.find('form').exists()).toBe(false)
+      expect(front.wrapper.find('.back').exists()).toBe(false)
+      expect(front.updateMember).not.toHaveBeenCalled()
+
+      const admin = await mountEdit({ actor: ADMIN, getMember: notFound() })
+      expect(admin.wrapper.get('[role="alert"] a').attributes('href')).toBe('/admin/members')
+      expect(admin.wrapper.find('form').exists()).toBe(false)
+    })
+
+    it('getMember 先返回网络错误再返回 403 再成功：错误态显示 loadFailureMessage 给出的原因与「重试」，两次重试后表单回填原值，getMember 共调用三次', async () => {
+      const getMember = vi.fn()
+        .mockRejectedValueOnce(networkFailure())
+        .mockRejectedValueOnce(failure(403, '当前角色不能查询会员资料', 'continue', { errorType: 'PermissionDenied' }))
+        .mockResolvedValueOnce(ALICE)
+      const { page, updateMember } = await mountEdit({ getMember })
+      const alert = page.get('[role="alert"]')
+      expect(alert.text()).toContain('会员资料加载失败')
+      expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
+      expect(alert.get('button').text()).toBe('重试')
+      expect(page.find('form').exists()).toBe(false)
+
+      await alert.get('button').trigger('click')
+      await flushPromises()
+      expect(page.get('[role="alert"]').text()).toContain('当前角色不能查询会员资料')
+      expect(getMember).toHaveBeenCalledTimes(2)
+
+      await page.get('[role="alert"] button').trigger('click')
+      await flushPromises()
+      expect(page.find('[role="alert"]').exists()).toBe(false)
+      expect(input(page, '#member-name')).toBe('林晓棠')
+      expect(input(page, '#member-phone')).toBe('13900000002')
+      expect(getMember).toHaveBeenCalledTimes(3)
+      expect(updateMember).not.toHaveBeenCalled()
+    })
+
+    it('路径编号为 abc / 012 / 9223372036854775808：不发请求，显示「没有找到这名会员」与编号格式提示', async () => {
+      for (const id of ['abc', '012', '9223372036854775808']) {
+        const { wrapper, getMember } = await mountEdit({ path: `/front/members/${id}/edit` })
+        expect(getMember, id).not.toHaveBeenCalled()
+        const alert = wrapper.get('[role="alert"]')
+        expect(alert.text(), id).toContain('没有找到这名会员')
+        expect(alert.text(), id).toContain('会员编号应是不以 0 开头的正整数')
+        expect(alert.get('a').text(), id).toBe('返回会员列表')
+        expect(wrapper.find('form').exists(), id).toBe(false)
+        expect(wrapper.find('.loading').exists(), id).toBe(false)
+      }
+    })
+
+    it('载入期间与失败时不出现输入框和「保存修改」按钮', async () => {
+      const pending = deferred<MemberView>()
+      const loading = await mountEdit({ getMember: vi.fn().mockReturnValue(pending.promise) })
+      expect(loading.wrapper.find('#member-name').exists()).toBe(false)
+      expect(loading.wrapper.find('#member-phone').exists()).toBe(false)
+      expect(loading.wrapper.find('button[type="submit"]').exists()).toBe(false)
+      expect(loading.wrapper.findAll('.btn-primary')).toHaveLength(0)
+
+      const failed = await mountEdit({ getMember: vi.fn().mockRejectedValue(failure(403, '无权查看')) })
+      expect(failed.wrapper.find('#member-name').exists()).toBe(false)
+      expect(failed.wrapper.find('button[type="submit"]').exists()).toBe(false)
+      expect(failed.wrapper.findAll('.btn-primary')).toHaveLength(0)
+    })
   })
 
   describe('校验（前端先于请求）', () => {
-    it.todo('把姓名清空后点「保存修改」：姓名字段下显示「请填写姓名。」，联系方式保留，updateMember 不被调用')
-    it.todo('姓名输入 101 个字符：显示「姓名不能超过 100 个字符。」，不发 PUT')
-    it.todo('联系方式输入 33 个字符：显示「联系方式不能超过 32 个字符。」，不发 PUT')
-    it.todo('姓名输入「  林晓棠  」、联系方式输入「 139 0000 0002 」后保存：PUT 请求体为 { name: "林晓棠", phone: "139 0000 0002" }（去首尾空白）')
-    it.todo('联系方式清空后保存：PUT 请求体 phone 为 null，不是空字符串')
-    it.todo('有行内错误时对应字段带 aria-invalid="true"，错误通过 aria-describedby 关联')
+    it('把姓名清空后点「保存修改」：姓名字段下显示「请填写姓名。」，联系方式保留，updateMember 不被调用', async () => {
+      const { page, updateMember } = await mountEdit()
+      await page.get('#member-name').setValue('')
+      await save(page)
+      expect(page.get('#member-name-error').text()).toBe('请填写姓名。')
+      expect(input(page, '#member-phone')).toBe('13900000002')
+      expect(updateMember).not.toHaveBeenCalled()
+      // 改动这个字段后，它的错误说明随之消失。
+      await page.get('#member-name').setValue('林晓棠')
+      expect(page.find('#member-name-error').exists()).toBe(false)
+    })
+
+    it('姓名输入 101 个字符：显示「姓名不能超过 100 个字符。」，不发 PUT', async () => {
+      const { page, updateMember } = await mountEdit()
+      await page.get('#member-name').setValue('林'.repeat(101))
+      await save(page)
+      expect(page.get('#member-name-error').text()).toBe('姓名不能超过 100 个字符。')
+      expect(updateMember).not.toHaveBeenCalled()
+    })
+
+    it('联系方式输入 33 个字符：显示「联系方式不能超过 32 个字符。」，不发 PUT', async () => {
+      const { page, updateMember } = await mountEdit()
+      await page.get('#member-phone').setValue('1'.repeat(33))
+      await save(page)
+      expect(page.get('#member-phone-error').text()).toBe('联系方式不能超过 32 个字符。')
+      expect(updateMember).not.toHaveBeenCalled()
+    })
+
+    it('姓名输入「  林晓棠  」、联系方式输入「 139 0000 0002 」后保存：提交给 updateMember 的输入为 { name: "林晓棠", phone: "139 0000 0002" }（去首尾空白）', async () => {
+      const updateMember = vi.fn().mockResolvedValue({ ...ALICE, phone: '139 0000 0002' })
+      const { page } = await mountEdit({ updateMember })
+      await Promise.all([page.get('#member-name').setValue('  林晓棠  '), page.get('#member-phone').setValue(' 139 0000 0002 ')])
+      await save(page)
+      expect(updateMember.mock.calls[0]!.slice(0, 2)).toEqual(['1043', { name: '林晓棠', phone: '139 0000 0002' }])
+      takeMemberSaved('1043')
+    })
+
+    it('联系方式清空后保存：提交的输入 phone 为 null，不是空字符串', async () => {
+      const updateMember = vi.fn().mockResolvedValue({ ...ALICE, phone: null })
+      const { page } = await mountEdit({ updateMember })
+      await page.get('#member-phone').setValue('')
+      await save(page)
+      expect(updateMember.mock.calls[0]![1]).toEqual({ name: '林晓棠', phone: null })
+      takeMemberSaved('1043')
+    })
+
+    it('有行内错误时对应字段带 aria-invalid="true"，错误通过 aria-describedby 关联', async () => {
+      const { page } = await mountEdit()
+      await Promise.all([page.get('#member-name').setValue(''), page.get('#member-phone').setValue('x'.repeat(33))])
+      await save(page)
+      expect(page.get('#member-name').attributes('aria-invalid')).toBe('true')
+      expect(page.get('#member-name').attributes('aria-describedby')).toBe('member-name-error')
+      expect(page.get('#member-phone').attributes('aria-invalid')).toBe('true')
+      expect(page.get('#member-phone').attributes('aria-describedby')).toBe('member-phone-error')
+    })
   })
 
   describe('保存成功', () => {
-    it.todo('改姓名为「林晓棠（已更新）」后点「保存修改」：调用 updateMember("1043", { name: "林晓棠（已更新）", phone: "13900000002" })，请求体不含 requestId 与 id；保存中按钮文字为「正在保存…」且 disabled，输入框 disabled')
-    it.todo('PUT 返回 200 与新的 MemberView：详情查询键 ["member", "3", "1043"] 的缓存被写为返回值，["members", "3"] 前缀的列表查询被失效，随后路由到 /front/members/1043，history.state 带 memberSaved 标记')
-    it.todo('成功跳转时不弹离开确认对话框（脏标记在跳转前已清掉）')
+    it('改姓名为「林晓棠（已更新）」后点「保存修改」：调用 updateMember("1043", { name: "林晓棠（已更新）", phone: "13900000002" })，输入里没有 requestId 与 id；保存中按钮文字为「正在保存…」且 disabled，输入框 disabled', async () => {
+      const pending = deferred<MemberView>()
+      const updateMember = vi.fn().mockReturnValue(pending.promise)
+      const { page } = await mountEdit({ updateMember })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(1)
+      expect(updateMember.mock.calls[0]![0]).toBe('1043')
+      expect(updateMember.mock.calls[0]![1]).toEqual({ name: '林晓棠（已更新）', phone: '13900000002' })
+      expect(updateMember.mock.calls[0]![1]).not.toHaveProperty('requestId')
+      expect(updateMember.mock.calls[0]![1]).not.toHaveProperty('id')
+      const button = page.get('button[type="submit"]')
+      expect(button.text()).toBe('正在保存…')
+      expect(button.attributes('disabled')).toBeDefined()
+      expect(page.get('#member-name').attributes('disabled')).toBeDefined()
+      expect(page.get('#member-phone').attributes('disabled')).toBeDefined()
+      // 等待期间再提交表单不会重复发送。
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(1)
+
+      pending.resolve(RENAMED)
+      await flushPromises()
+      expect(page.exists()).toBe(false)
+      takeMemberSaved('1043')
+    })
+
+    it('PUT 返回 200 与新的 MemberView：详情查询键 ["member", "3", "1043"] 的缓存被写为返回值，["members", "3"] 前缀的列表查询被失效，随后路由到 /front/members/1043，并留下一次性的「资料已保存」标记', async () => {
+      const { page, router, queryClient } = await mountEdit({ updateMember: vi.fn().mockResolvedValue(RENAMED) })
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+      expect(queryClient.getQueryData(['member', '3', '1043'])).toEqual(ALICE)
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(queryClient.getQueryData(['member', '3', '1043'])).toEqual(RENAMED)
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['members', '3'] })
+      expect(router.currentRoute.value.path).toBe('/front/members/1043')
+      // 标记读一次即清，详情页只在这次回来时显示「资料已保存」。
+      expect(takeMemberSaved('1043')).toBe(true)
+      expect(takeMemberSaved('1043')).toBe(false)
+    })
+
+    it('成功跳转时不弹离开确认对话框（脏标记在跳转前已清掉）', async () => {
+      const { page, wrapper, router } = await mountEdit({ updateMember: vi.fn().mockResolvedValue(RENAMED) })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(router.currentRoute.value.path).toBe('/front/members/1043')
+      expect(wrapper.find('dialog').exists()).toBe(false)
+      takeMemberSaved('1043')
+    })
+
     it.todo('未修改任何字段时「保存修改」为 disabled，点击不调用 updateMember（待确认 Q1）')
-    it.todo('页面里没有 h1，`.btn-primary` 只有一个且文字为「保存修改」')
+
+    it('页面里没有 h1，`.btn-primary` 只有一个且文字为「保存修改」', async () => {
+      const { page } = await mountEdit()
+      expect(page.findAll('h1')).toHaveLength(0)
+      expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['保存修改'])
+      expect(page.get('.form__legend').text()).toBe('带 * 的为必填项')
+    })
   })
 
   describe('保存失败：字段错误（422）', () => {
-    it.todo('PUT 返回 422、fields 为 ["phone"]、message「请求字段格式不正确」：联系方式字段下显示该 message，姓名字段没有错误，两个输入框保留已改的值，按钮恢复为「保存修改」')
-    it.todo('PUT 返回 422、无 fields（服务层 InvalidInputError，message「姓名不能为空，且不超过 100 个字符」）：表单顶部显示 err 提示条，内容为该 message，输入保留，再次点击保存会再发一次 PUT')
+    it('PUT 返回 422、fields 为 ["phone"]、message「请求字段格式不正确」：联系方式字段下显示该 message，姓名字段没有错误，两个输入框保留已改的值，按钮恢复为「保存修改」', async () => {
+      const updateMember = vi.fn().mockRejectedValue(failure(422, '请求字段格式不正确', 'continue', { errorType: 'RequestValidationError', fields: ['phone'] }))
+      const { page } = await mountEdit({ updateMember })
+      await Promise.all([page.get('#member-name').setValue('林晓棠（已更新）'), page.get('#member-phone').setValue('abc')])
+      await save(page)
+      expect(page.get('#member-phone-error').text()).toBe('请求字段格式不正确')
+      expect(page.get('#member-phone').attributes('aria-invalid')).toBe('true')
+      expect(page.find('#member-name-error').exists()).toBe(false)
+      expect(page.find('.notice').exists()).toBe(false)
+      expect(input(page, '#member-name')).toBe('林晓棠（已更新）')
+      expect(input(page, '#member-phone')).toBe('abc')
+      const button = page.get('button[type="submit"]')
+      expect(button.text()).toBe('保存修改')
+      expect(button.attributes('disabled')).toBeUndefined()
+    })
+
+    it('PUT 返回 422、无 fields（服务层 InvalidInputError，message「姓名不能为空，且不超过 100 个字符」）：表单顶部显示 err 提示条，内容为该 message，输入保留，再次点击保存会再发一次 PUT', async () => {
+      const second = deferred<MemberView>()
+      const updateMember = vi.fn()
+        .mockRejectedValueOnce(failure(422, '姓名不能为空，且不超过 100 个字符', 'continue', { errorType: 'InvalidInputError' }))
+        .mockReturnValueOnce(second.promise)
+      const { page } = await mountEdit({ updateMember })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      const notice = page.get('.notice--err')
+      expect(notice.attributes('role')).toBe('alert')
+      expect(noticeBody(page)).toBe('姓名不能为空，且不超过 100 个字符')
+      expect(page.find('#member-name-error').exists()).toBe(false)
+      expect(page.find('.notice__actions').exists()).toBe(false)
+      expect(input(page, '#member-name')).toBe('林晓棠（已更新）')
+
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(2)
+      expect(updateMember.mock.calls[1]![1]).toEqual({ name: '林晓棠（已更新）', phone: '13900000002' })
+      // 新一次提交发出时，上一次的提示条随之消失。
+      expect(page.find('.notice').exists()).toBe(false)
+      second.resolve(RENAMED)
+      await flushPromises()
+      takeMemberSaved('1043')
+    })
   })
 
   describe('保存失败：业务拒绝（403 / 404）', () => {
-    it.todo('PUT 返回 403、message「当前角色不能修改会员资料」：表单级 err 提示条显示该 message，输入保留，没有重试按钮，「保存修改」仍可点')
-    it.todo('PUT 返回 404、message「会员档案不存在」：表单级 err 提示条显示「这名会员的档案不存在，或当前账号无法查看。」，带次按钮「返回会员列表」，点击后到 /front/members；输入保留')
-    it.todo('403 / 404 后再点「保存修改」会重新发 PUT（每次点击恰好一次）')
+    it('PUT 返回 403、message「当前角色不能修改会员资料」：表单级 err 提示条显示该 message，输入保留，没有重试按钮，「保存修改」仍可点', async () => {
+      const { page } = await mountEdit({ updateMember: vi.fn().mockRejectedValue(failure(403, '当前角色不能修改会员资料', 'continue', { errorType: 'PermissionDenied' })) })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      const notice = page.get('.notice--err')
+      expect(notice.attributes('role')).toBe('alert')
+      expect(noticeBody(page)).toBe('当前角色不能修改会员资料')
+      expect(page.find('.notice__actions').exists()).toBe(false)
+      expect(input(page, '#member-name')).toBe('林晓棠（已更新）')
+      const button = page.get('button[type="submit"]')
+      expect(button.text()).toBe('保存修改')
+      expect(button.attributes('disabled')).toBeUndefined()
+    })
+
+    it('PUT 返回 404、message「会员档案不存在」：表单级 err 提示条显示「这名会员的档案不存在，或当前账号无法查看。」，带次按钮「返回会员列表」，点击后到 /front/members；输入保留', async () => {
+      const { page, wrapper, router } = await mountEdit({ updateMember: vi.fn().mockRejectedValue(failure(404, '会员档案不存在', 'continue', { errorType: 'NotFoundError' })) })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      const notice = page.get('.notice--err')
+      expect(noticeBody(page)).toBe('这名会员的档案不存在，或当前账号无法查看。')
+      expect(notice.get('.notice__actions a').text()).toBe('返回会员列表')
+      expect(notice.get('.notice__actions a').attributes('href')).toBe('/front/members')
+      expect(input(page, '#member-name')).toBe('林晓棠（已更新）')
+      // 档案已不存在，表单里的修改无处保存：返回列表不再弹离开确认。
+      await notice.get('a').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('dialog').exists()).toBe(false)
+      expect(router.currentRoute.value.path).toBe('/front/members')
+    })
+
+    it('403 / 404 后再点「保存修改」会重新发 PUT（每次点击恰好一次）', async () => {
+      const third = deferred<MemberView>()
+      const updateMember = vi.fn()
+        .mockRejectedValueOnce(failure(403, '当前角色不能修改会员资料'))
+        .mockRejectedValueOnce(failure(404, '会员档案不存在'))
+        .mockReturnValueOnce(third.promise)
+      const { page } = await mountEdit({ updateMember })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(1)
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(2)
+      expect(noticeBody(page)).toBe('这名会员的档案不存在，或当前账号无法查看。')
+      // 404 的提示条带着返回入口，保存按钮仍可点。
+      expect(page.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(3)
+      expect(updateMember.mock.calls[2]![1]).toEqual({ name: '林晓棠（已更新）', phone: '13900000002' })
+      third.resolve(RENAMED)
+      await flushPromises()
+      takeMemberSaved('1043')
+    })
   })
 
   describe('保存失败：网络或未知结果（不发第二次 PUT）', () => {
-    it.todo('PUT 以网络错误（status null）失败：不调用第二次 updateMember，自动 getMember("1043") 一次；核实中按钮 disabled 且文字为「正在确认…」')
-    it.todo('PUT 网络失败后 getMember 返回提交值 { name: "林晓棠（已更新）", phone: "13900000002" }：视为已保存，路由到 /front/members/1043 并带 memberSaved 标记，updateMember 仍只调用一次')
-    it.todo('PUT 返回 503、action=verify、errorType=OutcomeUnknownError、recordId="1043"：同样只发 GET 核实；getMember 返回原值（林晓棠 / 13900000002）→ 留在表单，显示 err 提示「保存没有成功，修改过的内容还在，改好后请再保存。」，输入保留，按钮恢复可点')
-    it.todo('「保存没有成功」后再点「保存修改」：再发一次 PUT，请求体与第一次相同')
-    it.todo('PUT 网络失败后 getMember 返回第三方值 { name: "顾清清", phone: "13800000000" }：留在表单，显示 warn 提示「保存结果未能确认，这份档案刚被其他人修改。」与次按钮「载入最新值」；输入框仍是用户改过的值')
-    it.todo('点「载入最新值」：输入框变为「顾清清」/「13800000000」，提示条消失，原值更新为最新值（此时「保存修改」为 disabled），不发 PUT')
-    it.todo('冲突态下不点「载入最新值」、直接再点「保存修改」：按表单里的值发 PUT，updateMember 共调用两次')
+    it('PUT 以网络错误（status null）失败：不调用第二次 updateMember，自动 getMember("1043") 一次；核实中按钮 disabled 且文字为「正在确认…」', async () => {
+      const checking = deferred<MemberView>()
+      const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockReturnValueOnce(checking.promise)
+      const updateMember = vi.fn().mockRejectedValue(networkFailure())
+      const { page } = await mountEdit({ getMember, updateMember })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(1)
+      expect(getMember).toHaveBeenCalledTimes(2)
+      expect(getMember.mock.calls[1]![0]).toBe('1043')
+      const button = page.get('button[type="submit"]')
+      expect(button.text()).toBe('正在确认…')
+      expect(button.attributes('disabled')).toBeDefined()
+      expect(page.get('#member-name').attributes('disabled')).toBeDefined()
+      expect(page.find('.notice').exists()).toBe(false)
+      // 核实期间再提交表单也不会发第二次 PUT。
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(1)
+
+      checking.resolve(ALICE)
+      await flushPromises()
+      expect(updateMember).toHaveBeenCalledTimes(1)
+    })
+
+    it('PUT 网络失败后 getMember 返回提交值 { name: "林晓棠（已更新）", phone: "13900000002" }：视为已保存，路由到 /front/members/1043 并留下「资料已保存」标记，updateMember 仍只调用一次', async () => {
+      const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValueOnce(RENAMED)
+      const updateMember = vi.fn().mockRejectedValue(networkFailure())
+      const { page, router, queryClient } = await mountEdit({ getMember, updateMember })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(1)
+      expect(getMember).toHaveBeenCalledTimes(2)
+      expect(router.currentRoute.value.path).toBe('/front/members/1043')
+      expect(queryClient.getQueryData(['member', '3', '1043'])).toEqual(RENAMED)
+      expect(takeMemberSaved('1043')).toBe(true)
+    })
+
+    it('PUT 返回 503、action=verify、errorType=OutcomeUnknownError、recordId="1043"：同样只发 GET 核实；getMember 返回原值（林晓棠 / 13900000002）→ 留在表单，显示 err 提示「保存没有成功，修改过的内容还在，改好后请再保存。」，输入保留，按钮恢复可点', async () => {
+      const getMember = vi.fn().mockResolvedValue(ALICE)
+      const updateMember = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'verify', { errorType: 'OutcomeUnknownError', recordId: '1043' }))
+      const { page, router } = await mountEdit({ getMember, updateMember })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(1)
+      expect(getMember).toHaveBeenCalledTimes(2)
+      expect(router.currentRoute.value.path).toBe(EDIT)
+      const notice = page.get('.notice--err')
+      expect(notice.attributes('role')).toBe('alert')
+      expect(noticeBody(page)).toBe('保存没有成功，修改过的内容还在，改好后请再保存。')
+      expect(notice.find('button').exists()).toBe(false)
+      expect(input(page, '#member-name')).toBe('林晓棠（已更新）')
+      expect(input(page, '#member-phone')).toBe('13900000002')
+      const button = page.get('button[type="submit"]')
+      expect(button.text()).toBe('保存修改')
+      expect(button.attributes('disabled')).toBeUndefined()
+      expect(takeMemberSaved('1043')).toBe(false)
+    })
+
+    it('「保存没有成功」后再点「保存修改」：再发一次 PUT，输入与第一次相同', async () => {
+      const second = deferred<MemberView>()
+      const getMember = vi.fn().mockResolvedValue(ALICE)
+      const updateMember = vi.fn()
+        .mockRejectedValueOnce(networkFailure())
+        .mockReturnValueOnce(second.promise)
+      const { page } = await mountEdit({ getMember, updateMember })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(noticeBody(page)).toBe('保存没有成功，修改过的内容还在，改好后请再保存。')
+
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(2)
+      expect(updateMember.mock.calls[1]).toEqual(updateMember.mock.calls[0])
+      expect(page.find('.notice').exists()).toBe(false)
+      // 这次是明确的新提交，不再自动核实。
+      expect(getMember).toHaveBeenCalledTimes(2)
+      second.resolve(RENAMED)
+      await flushPromises()
+      takeMemberSaved('1043')
+    })
+
+    it('PUT 网络失败后 getMember 返回第三方值 { name: "顾清清", phone: "13800000000" }：留在表单，显示 warn 提示「保存结果未能确认，这份档案刚被其他人修改。」与次按钮「载入最新值」；输入框仍是用户改过的值', async () => {
+      const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValueOnce(OTHER)
+      const updateMember = vi.fn().mockRejectedValue(networkFailure())
+      const { page, router } = await mountEdit({ getMember, updateMember })
+      await Promise.all([page.get('#member-name').setValue('林晓棠（已更新）'), page.get('#member-phone').setValue('13900000002')])
+      await save(page)
+      expect(router.currentRoute.value.path).toBe(EDIT)
+      const notice = page.get('.notice--warn')
+      expect(notice.attributes('role')).toBe('status')
+      expect(noticeBody(page)).toBe('保存结果未能确认，这份档案刚被其他人修改。')
+      expect(notice.get('.notice__actions button').text()).toBe('载入最新值')
+      expect(input(page, '#member-name')).toBe('林晓棠（已更新）')
+      expect(input(page, '#member-phone')).toBe('13900000002')
+      expect(page.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+      // 上下文行仍是载入时的姓名，直到用户选择载入最新值。
+      expect(page.get('.form__context').text()).toContain('林晓棠')
+    })
+
+    it('点「载入最新值」：输入框变为「顾清清」/「13800000000」，提示条消失，原值更新为最新值（此时「保存修改」为 disabled），不发 PUT', async () => {
+      const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValueOnce(OTHER)
+      const updateMember = vi.fn().mockRejectedValue(networkFailure())
+      const { page } = await mountEdit({ getMember, updateMember })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      await page.get('.notice__actions button').trigger('click')
+      await flushPromises()
+      expect(input(page, '#member-name')).toBe('顾清清')
+      expect(input(page, '#member-phone')).toBe('13800000000')
+      expect(page.get('.form__context').text()).toContain('顾清清')
+      expect(page.find('.notice').exists()).toBe(false)
+      const button = page.get('button[type="submit"]')
+      expect(button.text()).toBe('保存修改')
+      expect(button.attributes('disabled')).toBeDefined()
+      expect(updateMember).toHaveBeenCalledTimes(1)
+      expect(getMember).toHaveBeenCalledTimes(2)
+      // 原值已是最新值：改回提交时的姓名才算脏。
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      expect(button.attributes('disabled')).toBeUndefined()
+    })
+
+    it('冲突态下不点「载入最新值」、直接再点「保存修改」：按表单里的值发 PUT，updateMember 共调用两次', async () => {
+      const second = deferred<MemberView>()
+      const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValueOnce(OTHER)
+      const updateMember = vi.fn()
+        .mockRejectedValueOnce(networkFailure())
+        .mockReturnValueOnce(second.promise)
+      const { page } = await mountEdit({ getMember, updateMember })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(noticeBody(page)).toBe('保存结果未能确认，这份档案刚被其他人修改。')
+
+      await save(page)
+      expect(updateMember).toHaveBeenCalledTimes(2)
+      expect(updateMember.mock.calls[1]![1]).toEqual({ name: '林晓棠（已更新）', phone: '13900000002' })
+      expect(getMember).toHaveBeenCalledTimes(2)
+      expect(page.find('.notice').exists()).toBe(false)
+      second.resolve(RENAMED)
+      await flushPromises()
+      takeMemberSaved('1043')
+    })
+
     it.todo('PUT 网络失败后 getMember 本身也失败（网络错误）：留在表单，显示 warn 提示「暂时无法确认保存结果，请稍后再试。」与次按钮「重新确认」，不发第二次 PUT；点「重新确认」只再调 getMember（待确认 Q2）')
-    it.todo('PUT 返回 503、action=exit 或 500：交给全局 onError，页面不弹提示、不发 GET（与建档页一致）')
-    it.todo('PUT 返回 401、action=login：交给全局 onError，页面不自行处理')
-    it.todo('比较用规范化口径：原值 phone 为 null、用户只把姓名从「 林晓棠 」改成「林晓棠」（去空白后相同）不算脏，不发 PUT')
+
+    it('PUT 返回 503、action=exit 或 500：交给全局 onError，页面不弹提示、不发 GET（与建档页一致）', async () => {
+      const errors = [
+        failure(503, '服务暂时不可用', 'exit', { errorType: 'StorageError' }),
+        failure(500, '服务器内部错误', 'exit'),
+      ]
+      for (const error of errors) {
+        const getMember = vi.fn().mockResolvedValue(ALICE)
+        const { page, router } = await mountEdit({ getMember, updateMember: vi.fn().mockRejectedValue(error) })
+        await page.get('#member-name').setValue('林晓棠（已更新）')
+        await save(page)
+        expect(getMember, error.message).toHaveBeenCalledTimes(1)
+        expect(page.find('.notice').exists()).toBe(false)
+        expect(router.currentRoute.value.path).toBe(EDIT)
+        // 全局处理器会跳转离开；跳转前页面不该卡在「正在保存…」。
+        expect(page.get('button[type="submit"]').text()).toBe('保存修改')
+        expect(takeMemberSaved('1043')).toBe(false)
+      }
+    })
+
+    it('PUT 返回 401、action=login：交给全局 onError，页面不自行处理', async () => {
+      const getMember = vi.fn().mockResolvedValue(ALICE)
+      const { page, router } = await mountEdit({ getMember, updateMember: vi.fn().mockRejectedValue(failure(401, '登录已失效', 'login')) })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(getMember).toHaveBeenCalledTimes(1)
+      expect(page.find('.notice').exists()).toBe(false)
+      expect(router.currentRoute.value.path).toBe(EDIT)
+      expect(page.get('button[type="submit"]').text()).toBe('保存修改')
+    })
+
+    it('比较用规范化口径：原值 phone 为 null、用户只把姓名从「 林晓棠 」改成「林晓棠」（去空白后相同）不算脏，不发 PUT', async () => {
+      const padded: MemberView = { ...ALICE, name: ' 林晓棠 ', phone: null }
+      const { page, updateMember } = await mountEdit({ getMember: vi.fn().mockResolvedValue(padded) })
+      expect(input(page, '#member-name')).toBe(' 林晓棠 ')
+      const button = page.get('button[type="submit"]')
+      expect(button.attributes('disabled')).toBeDefined()
+      await page.get('#member-name').setValue('林晓棠')
+      expect(button.attributes('disabled')).toBeDefined()
+      // 即使绕过按钮直接提交表单，也不发请求。
+      await save(page)
+      expect(updateMember).not.toHaveBeenCalled()
+      // 真正改了内容才算脏。
+      await page.get('#member-name').setValue('林晓棠二')
+      expect(button.attributes('disabled')).toBeUndefined()
+    })
   })
 
   describe('权限', () => {
-    it.todo('会员角色（accountId 7、memberId 12）访问 /front/members/12/edit：路由守卫转到 /forbidden，不挂载页面，getMember 不被调用')
-    it.todo('教练角色访问 /front/members/1043/edit：同样转到 /forbidden')
-    it.todo('管理员从 /admin/members 进详情再点「修改资料」：正常挂载并回填原值；404 时返回入口指向 /admin/members')
-    it.todo('/profile 渲染的详情页没有「修改资料」链接（沿用 member-detail-page.test.ts 的断言，这里只确认编辑路径不被会员路由声明）')
+    it('会员角色（accountId 7、memberId 12）访问 /front/members/12/edit：路由守卫转到 /forbidden，不挂载页面，getMember 不被调用', async () => {
+      const { wrapper, router, getMember } = await mountGuarded('member', '/front/members/12/edit')
+      expect(router.currentRoute.value.name).toBe('forbidden')
+      expect(wrapper.text()).toContain('无权访问')
+      expect(wrapper.find('form').exists()).toBe(false)
+      expect(getMember).not.toHaveBeenCalled()
+    })
+
+    it('教练角色访问 /front/members/1043/edit：同样转到 /forbidden', async () => {
+      const { wrapper, router, getMember } = await mountGuarded('coach', EDIT)
+      expect(router.currentRoute.value.name).toBe('forbidden')
+      expect(wrapper.text()).toContain('无权访问')
+      expect(wrapper.find('form').exists()).toBe(false)
+      expect(getMember).not.toHaveBeenCalled()
+    })
+
+    it('管理员进详情再点「修改资料」：正常挂载并回填原值；404 时返回入口指向 /admin/members', async () => {
+      const { wrapper, router, getMember } = await mountGuarded('admin', '/front/members/1043')
+      expect(getMember).toHaveBeenCalledWith('1043', expect.any(AbortSignal))
+      await wrapper.get('.btn-primary').trigger('click')
+      await settle()
+      expect(router.currentRoute.value.path).toBe(EDIT)
+      expect(input(wrapper, '#member-name')).toBe('林晓棠')
+      expect(input(wrapper, '#member-phone')).toBe('13900000002')
+      // 顶部「返回详情」对管理员也回这条详情路径，与详情页的「修改资料」入口对称。
+      expect(wrapper.get('.back').attributes('href')).toBe('/front/members/1043')
+
+      const missing = await mountEdit({ actor: ADMIN, getMember: vi.fn().mockRejectedValue(failure(404, '会员档案不存在')) })
+      expect(missing.wrapper.get('[role="alert"] a').attributes('href')).toBe('/admin/members')
+    })
+
+    it('/profile 渲染的详情页没有「修改资料」链接（沿用 member-detail-page.test.ts 的断言，这里只确认编辑路径不被会员路由声明）', async () => {
+      const edit = memberRoutes.find(route => route.path === EDIT_PATH)
+      expect(edit?.roles).toEqual(['receptionist', 'admin'])
+      expect(edit?.navigation).toBe(false)
+      expect(edit?.page).toBeDefined()
+      expect(memberRoutes.find(route => route.path === '/profile')?.roles).toEqual(['member'])
+
+      const { wrapper } = await mountGuarded('member', '/profile', vi.fn().mockResolvedValue({ ...ALICE, id: '12' }))
+      expect(wrapper.find('.btn-primary').exists()).toBe(false)
+      expect(wrapper.find('a[href$="/edit"]').exists()).toBe(false)
+    })
   })
 
   describe('导航与返回', () => {
-    it.todo('顶部「返回详情」链接的 href 为 /front/members/1043，文字为「返回详情」')
-    it.todo('未修改时点「返回详情」：直接到 /front/members/1043，不出现对话框')
-    it.todo('改了姓名后点「返回详情」：弹出对话框，标题「放弃已修改的内容？」、正文「返回后这次修改不会保存。」，有「继续修改」（主按钮）与「放弃」；点「继续修改」留在 /front/members/1043/edit，输入框仍是改过的值')
-    it.todo('同一对话框点「放弃」：路由到 /front/members/1043，updateMember 不被调用')
-    it.todo('有未保存修改时 router.back()（浏览器后退）：同样弹对话框，「继续修改」后路由不变')
+    it('顶部「返回详情」链接的 href 为 /front/members/1043，文字为「返回详情」', async () => {
+      const { page } = await mountEdit()
+      const back = page.get('.back')
+      expect(back.text()).toBe('返回详情')
+      expect(back.attributes('href')).toBe('/front/members/1043')
+    })
+
+    it('未修改时点「返回详情」：直接到 /front/members/1043，不出现对话框', async () => {
+      const { page, wrapper, router } = await mountEdit()
+      await page.get('.back').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('dialog').exists()).toBe(false)
+      expect(router.currentRoute.value.path).toBe('/front/members/1043')
+    })
+
+    it('改了姓名后点「返回详情」：弹出对话框，标题「放弃已修改的内容？」、正文「返回后这次修改不会保存。」，有「继续修改」（主按钮）与「放弃」；点「继续修改」留在 /front/members/1043/edit，输入框仍是改过的值', async () => {
+      const { page, router } = await mountEdit()
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await page.get('.back').trigger('click')
+      await flushPromises()
+      const dialog = page.get('dialog')
+      expect(dialog.attributes('open')).toBeDefined()
+      expect(dialog.get('.dialog__title').text()).toBe('放弃已修改的内容？')
+      expect(dialog.get('.dialog__message').text()).toBe('返回后这次修改不会保存。')
+      const buttons = dialog.findAll('button')
+      expect(buttons.map(button => button.text())).toEqual(['继续修改', '放弃'])
+      expect(buttons[0]!.classes()).toContain('btn-primary')
+      expect(buttons[1]!.classes()).toContain('btn-danger')
+
+      await buttons[0]!.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe(EDIT)
+      expect(page.find('dialog').exists()).toBe(false)
+      expect(input(page, '#member-name')).toBe('林晓棠（已更新）')
+    })
+
+    it('同一对话框点「放弃」：路由到 /front/members/1043，updateMember 不被调用', async () => {
+      const { page, router, updateMember } = await mountEdit()
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await page.get('.back').trigger('click')
+      await flushPromises()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/front/members/1043')
+      expect(updateMember).not.toHaveBeenCalled()
+    })
+
+    it('有未保存修改时 router.back()（浏览器后退）：同样弹对话框，「继续修改」后路由不变', async () => {
+      const { page, router } = await mountEdit({ trail: ['/front/members/1043'] })
+      expect(router.currentRoute.value.path).toBe(EDIT)
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      router.back()
+      await flushPromises()
+      const dialog = page.get('dialog')
+      expect(dialog.attributes('open')).toBeDefined()
+      await dialog.findAll('button').find(button => button.text() === '继续修改')!.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe(EDIT)
+      expect(page.find('dialog').exists()).toBe(false)
+      expect(input(page, '#member-name')).toBe('林晓棠（已更新）')
+    })
+
     it.todo('保存中（PUT 未返回）点「返回详情」：弹同一对话框（待确认 Q4）')
-    it.todo('点侧栏「会员资料」离开且有未保存修改：同样弹对话框')
-    it.todo('离开确认对话框打开时焦点落在对话框内，关闭后回到触发它的元素（设计系统 7 节焦点规则）')
+
+    it('点侧栏「会员资料」离开且有未保存修改：同样弹对话框', async () => {
+      const { page, wrapper, router } = await mountEdit()
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await wrapper.get('nav a').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('dialog').attributes('open')).toBeDefined()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/front/members')
+    })
+
+    it('离开确认对话框打开时焦点落在对话框内，关闭后回到触发它的元素（设计系统 7 节焦点规则）', async () => {
+      const { page, router } = await mountEdit()
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      const back = page.get('.back')
+      ;(back.element as HTMLElement).focus()
+      await back.trigger('click')
+      await flushPromises()
+      const dialog = page.get('dialog')
+      expect(dialog.element.contains(document.activeElement)).toBe(true)
+      expect((document.activeElement as HTMLElement).textContent?.trim()).toBe('继续修改')
+
+      await dialog.findAll('button').find(button => button.text() === '继续修改')!.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe(EDIT)
+      expect(document.activeElement).toBe(back.element)
+    })
   })
 })

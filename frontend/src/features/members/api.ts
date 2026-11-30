@@ -59,6 +59,14 @@ export function createMemberApi(client: ApiClient) {
     /** 按请求编号核实建档结果（合同 17.5）：查到返回 MemberView，查不到 404，编号被别的操作使用 409。 */
     getMemberByRequest: (requestId: string) =>
       client.request<MemberView>({ method: 'GET', url: `/members/by-request/${requestId}` }),
+    /**
+     * 修改资料命令：请求体只有姓名与联系方式（合同 12.3.1 `update_member` 完整提交两项），不带请求编号，也不写待核实记录。
+     * signal 是可选的取消信号，与读取接口一致。
+     */
+    updateMember: (memberId: EntityId, input: MemberInput, signal?: AbortSignal) =>
+      client.request<MemberView>({
+        method: 'PUT', url: `/members/${memberId}`, data: { name: input.name, phone: input.phone }, signal,
+      }),
   }
 }
 

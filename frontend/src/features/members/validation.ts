@@ -14,12 +14,25 @@ function length(text: string): number {
 }
 
 /**
+ * 提交时的规范化口径：去首尾空白，空字符串转为 null；不做长度校验。
+ * 修改资料页用同一个口径比较原值、提交值与核实取回的最新值，三者是否相同只看内容。
+ */
+export function canonicalMemberInput(raw: { name: string; phone: string | null }): MemberInput {
+  const phone = (raw.phone ?? '').trim()
+  return { name: raw.name.trim(), phone: phone || null }
+}
+
+/** 两份输入规范化后是否相同。 */
+export function sameMemberInput(left: MemberInput, right: MemberInput): boolean {
+  return left.name === right.name && left.phone === right.phone
+}
+
+/**
  * 建档与修改资料共用的前端校验（合同 12.3.1 `create_member` 的输入规则）：
  * 去首尾空白后姓名 1～100 字，联系方式留空或 1～32 字。通过时返回规范化后的输入，不通过时 errors 里有对应字段的提示。
  */
 export function normalizeMemberInput(raw: { name: string; phone: string }): { input: MemberInput | null; errors: MemberFormErrors } {
-  const name = raw.name.trim()
-  const phone = raw.phone.trim()
+  const { name, phone } = canonicalMemberInput(raw)
   const errors: MemberFormErrors = {}
   if (!name) errors.name = '请填写姓名。'
   else if (length(name) > NAME_MAX_LENGTH) errors.name = `姓名不能超过 ${NAME_MAX_LENGTH} 个字符。`
