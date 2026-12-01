@@ -162,21 +162,23 @@ class GymCardProductRepository:
     # ---------------- 读取 ----------------
 
     def get(self, product_id: int) -> GymCardProduct | None:
-        """查询健身房卡产品根记录；未找到返回 None。"""
-        row = self._fetch_one(
-            f"SELECT {_PRODUCT_COLUMNS} FROM gym_card_products WHERE id = :product_id",
-            {"product_id": product_id},
-        )
-        return None if row is None else _to_product(row)
+        """查询根记录并按 12.5.4 校验与 kind 匹配的子表存在；未找到返回 None。
+
+        缺少子表视为持久化完整性错误，抛 StorageError。
+        """
+        root = self._read_root(product_id)
+        if root is None:
+            return None
+        self._require_child(root)
+        return root
 
     def lock(self, product_id: int) -> GymCardProduct | None:
-        """锁定并读取最新产品根记录；用于服务事务。"""
-        row = self._fetch_one(
-            f"SELECT {_PRODUCT_COLUMNS} FROM gym_card_products "
-            "WHERE id = :product_id FOR UPDATE",
-            {"product_id": product_id},
-        )
-        return None if row is None else _to_product(row)
+        """锁定并读取最新根记录，同时校验匹配子表存在；用于服务事务。"""
+        root = self._read_root(product_id, for_update=True)
+        if root is None:
+            return None
+        self._require_child(root)
+        return root
 
     def get_duration(self, product_id: int) -> DurationGymCardProduct | None:
         """以普通一致性读查询期限型产品子表；未找到返回 None。
@@ -270,6 +272,25 @@ class GymCardProductRepository:
             "UPDATE gym_card_products SET name = :name, price = :price WHERE id = :product_id",
             {"product_id": product_id, "name": name, "price": price},
         )
+
+    def _read_root(
+        self, product_id: int, *, for_update: bool = False
+    ) -> GymCardProduct | None:
+        sql = f"SELECT {_PRODUCT_COLUMNS} FROM gym_card_products WHERE id = :product_id"
+        if for_update:
+            sql += " FOR UPDATE"
+        row = self._fetch_one(sql, {"product_id": product_id})
+        return None if row is None else _to_product(row)
+
+    def _require_child(self, root: GymCardProduct) -> None:
+        """根记录存在时必须能读到同种类子表，否则视为持久化完整性错误。"""
+        child = (
+            self._read_duration(root.id)
+            if root.kind == "duration"
+            else self._read_visit(root.id)
+        )
+        if child is None:
+            raise StorageError("健身房卡产品条款缺失")
 
     def _read_durations(self, product_ids: list[int]) -> list[DurationGymCardProduct]:
         if not product_ids:

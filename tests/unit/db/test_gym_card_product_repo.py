@@ -57,6 +57,7 @@ def _install_sqlalchemy_stub() -> None:
 _install_sqlalchemy_stub()
 
 from src.db.gym_card_product_repo import GymCardProductRepository  # noqa: E402
+from src.errors import StorageError  # noqa: E402
 from src.models.contracts import (  # noqa: E402
     DurationGymCardProductTerms,
     NamedQuery,
@@ -204,7 +205,9 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("UPDATE duration_gym_card_products", session.calls[1][0])
 
     def test_set_sale_enabled_updates_and_reads_back(self):
-        session = _FakeSession([_Result(), _Result(rows=[_product_row(is_sale_enabled=0)])])
+        session = _FakeSession(
+            [_Result(), _Result(rows=[_product_row(is_sale_enabled=0)]), _Result(rows=[_duration_row()])]
+        )
         updated = GymCardProductRepository(session).set_sale_enabled(7, False)
 
         self.assertFalse(updated.is_sale_enabled)
@@ -219,14 +222,14 @@ class ReadTest(unittest.TestCase):
         self.assertIsNone(GymCardProductRepository(session).get(7))
 
     def test_get_attaches_utc(self):
-        session = _FakeSession([_Result(rows=[_product_row()])])
+        session = _FakeSession([_Result(rows=[_product_row()]), _Result(rows=[_duration_row()])])
         product = GymCardProductRepository(session).get(7)
 
         self.assertEqual(product.created_at.tzinfo.utcoffset(None).total_seconds(), 0)
         self.assertIsNotNone(product.created_at.tzinfo)
 
     def test_lock_uses_for_update(self):
-        session = _FakeSession([_Result(rows=[_product_row()])])
+        session = _FakeSession([_Result(rows=[_product_row()]), _Result(rows=[_duration_row()])])
         GymCardProductRepository(session).lock(7)
         self.assertIn("FOR UPDATE", session.calls[0][0])
 
@@ -264,6 +267,14 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(repo.durations([]), {})
         self.assertEqual(repo.visits([]), {})
         self.assertEqual(session.calls, [])
+
+
+    def test_get_raises_storage_error_when_child_missing(self):
+        """12.5.4：根记录存在但缺少匹配子表，视为持久化完整性错误。"""
+        session = _FakeSession([_Result(rows=[_product_row()]), _Result()])
+
+        with self.assertRaises(StorageError):
+            GymCardProductRepository(session).get(7)
 
 
 class ListTest(unittest.TestCase):
