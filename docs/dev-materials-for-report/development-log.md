@@ -576,4 +576,5 @@
 - **测试**：新增 44 项单元测试（仓储 14、服务 30）。
 - **推送前数据库测试**：提交 `43608a6` 经 labs 以 `all` 模式运行全套，1044 项中 1043 项通过、1 项失败（已知基线），用时 500.21 秒，报告 `20261201-032621-feat-product-management-43608a6.log`。
 - **评审修正**：PR #33 首次推送的 CI 失败于 `test_bulk_reads_use_single_in_query`——真实 SQLAlchemy 的 `str(TextClause)` 返回编译结果，expanding 参数为 `IN (__[POSTCOMPILE_ids])`。改为读取 `statement.text` / `statement.sql` 的字面 SQL。
+- **代码审计修正**：按 backend.md 12.5.4「一次调用装载根表与匹配子表」在仓储 `get` / `lock` 内补子表校验（缺子表抛 `StorageError`），同步 12.5.4 的四个只读方法声明与说明、功能清单状态；仓储用例增至 15 项，单元合计 45 项。修正后在 `6c1c23c` 上复跑 labs：1045 项中 1044 项通过、1 项失败（已知基线），用时 471.13 秒。
 - **遗留问题**：`set_gym_card_product_gift_enabled` 的「停用仍被启用赠卡规则引用」校验待 GIFT-01 落地后补；卡产品 MySQL 并发与约束用例属 TEST-06；CLI 与 Web 入口未接入。
