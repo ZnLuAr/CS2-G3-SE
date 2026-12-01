@@ -97,6 +97,14 @@ def test_equipment_statistics_rejects_duplicate_and_orphan_records():
         summarize_equipment([equipment(1)], [maintenance(11, 2)])
 
 
+def test_equipment_statistics_rejects_invalid_status_and_incomplete_repair():
+    with pytest.raises(InvalidInputError, match="状态"):
+        summarize_equipment([equipment(1, status="broken")])
+    incomplete = replace(maintenance(11, 1), resolved_at=NOW)
+    with pytest.raises(InvalidInputError, match="同时存在或同时为空"):
+        summarize_equipment([equipment(1)], [incomplete])
+
+
 def test_measurement_statistics_uses_chronological_first_and_last():
     stats = summarize_measurements([
         measurement(33, day=29, weight="75.00", body_fat=None),
@@ -111,6 +119,15 @@ def test_measurement_statistics_uses_chronological_first_and_last():
     assert member.height_delta_cm == Decimal("0.00")
     assert member.weight_delta_kg == Decimal("-5.00")
     assert member.body_fat_delta_pct is None
+
+
+def test_measurement_statistics_calculates_body_fat_delta():
+    stats = summarize_measurements([
+        measurement(31, day=1, body_fat="24.00"),
+        measurement(32, day=2, body_fat="18.00"),
+    ])
+
+    assert stats.members[0].body_fat_delta_pct == Decimal("-6.00")
 
 
 def test_measurement_statistics_separates_members_and_single_records():
