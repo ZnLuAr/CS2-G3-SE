@@ -37,9 +37,9 @@
 - **PR #26 审计修正**：已有资料后后台刷新失败时保留会员卡与键值，只在上方显示“会员资料刷新失败”与重试（原来整块换成错误页）；刷新时改回 404 仍按“没有找到这名会员”处理；单元与浏览器测试固定在 UTC+8 时区运行（Vitest `test.env.TZ`、Playwright `timezoneId`），日期断言不随运行机器的时区变化。
 ### [2026-11-30] 新增器械与体测统计汇总
 
-- **变更内容**：新增 `src/models/statistics.py` 定义器械状态、位置和会员体测变化结果；新增 `src/services/statistics_service.py` 实现 `summarize_equipment` 与 `summarize_measurements`；新增 `statistics_demo.py`，用固定数据展示两种统计；新增 7 项单元测试。统计函数只接收已授权的 View，不新增数据库查询，也不绕过 `MeasurementService` 的本人和教练可见范围。
+- **变更内容**：新增 `src/models/statistics.py` 定义器械状态、位置和会员体测变化结果；新增 `src/services/statistics_service.py` 实现 `summarize_equipment` 与 `summarize_measurements`；新增 `statistics_demo.py`，用固定数据展示两种统计；新增 10 项单元测试。统计函数只接收已授权的 View，不新增数据库查询，也不绕过 `MeasurementService` 的本人和教练可见范围。
 - **原因**：器械和体测已有基础数据对象，但缺少适合课程展示与验收的汇总结果。先实现纯计算层，可以在数据库环境尚未联调时独立验证状态计数、百分比、维修完成情况、会员分组和首末次数值变化。
-- **验证**：`python -B -X utf8 statistics_demo.py` 运行成功；`python -m pytest tests/unit/test_equipment_measurement_statistics.py -q` 为 8 项通过。当前环境没有项目 MySQL 测试库，未运行数据库集成测试。
+- **验证**：`python -B -X utf8 statistics_demo.py` 运行成功；`python -m pytest tests/unit/test_equipment_measurement_statistics.py -q` 为 10 项通过。当前环境没有项目 MySQL 测试库，未运行数据库集成测试。
 
 ### [2026-11-30] 处理 PR #25 第二轮审计意见（桌面断点、表头无障碍、筛选草稿、记分牌与越界守卫）
 
