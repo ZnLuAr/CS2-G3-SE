@@ -523,3 +523,13 @@
 - 在隔离的 MySQL 8.4.13 测试库使用项目 MySQL 测试入口，验证相同内容、不同内容和不同操作者的同编号并发建档，3 项通过。测试同步两次首次查询，确认一次写入触发唯一键冲突；冲突事务回滚后检查最终只有一条会员记录和一条操作记录，并按原编号核实结果。
 - 不同操作者场景使用真实身份复核；同一操作者场景使用身份替身，使请求能同时到达唯一键竞态。
 - 会员仓储、服务、用例重试与合同测试共 65 项通过。完整 MySQL 测试套件未在本次运行。
+
+
+
+### [2026-12-01] 健身房卡产品实现与推送前数据库测试（CARD-01 / 05 / 06 / 07）
+
+- **实现范围**：`GymCardProductRepository` 的创建（根表与子表同事务写入）、条款更新、销售启停、详情与列表读取；`GymCardProductService` 的管理员写权限、前台可销售范围、条款与分页校验；`ProductLogic` 的 6 个用例入口。
+- **本地替身测试**：本机未安装 sqlalchemy 与 MySQL，`tests/unit/db/test_gym_card_product_repo.py`（14 项）与 `tests/unit/test_gym_card_product_service.py`（30 项）以带标记的替身运行，44 项通过。
+- **推送前数据库测试**：按 `AGENTS.md`「测试环境」接入专用测试环境（labs），在提交 `43608a6` 上执行 `git push test HEAD`，服务器以 `all` 模式运行全套：1044 项中 1043 项通过、1 项失败，用时 500.21 秒，唯一失败是已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`（周期任务回调仍为占位），报告 `20261201-032621-feat-product-management-43608a6.log`。
+- **缺陷记录**：首次推送后 CI 的后端与数据库作业失败，根因是 `test_bulk_reads_use_single_in_query` 断言 `str(TextClause)` 含字面 `IN :ids`；真实 SQLAlchemy 下 `str()` 会编译语句，expanding 参数显示为 `IN (__[POSTCOMPILE_ids])`。改为优先读取 `statement.text`（真实包）或 `statement.sql`（替身）的字面 SQL 后通过。该缺陷本应由 labs 在推送前暴露，首次推送未走 labs，属流程缺失。
+- **未覆盖**：卡产品的 MySQL 并发与约束用例未单独编写（属 TEST-06）；CLI 与 Web 入口未接入。
