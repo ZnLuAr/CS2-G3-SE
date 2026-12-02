@@ -377,6 +377,8 @@ def _normalize_query(query: NamedQuery) -> NamedQuery:
         raise InvalidInputError("启用状态筛选必须是布尔值")
 
     paging = query.paging
+    if not isinstance(paging, PageRequest):
+        raise InvalidInputError("分页条件格式不合法")
     page = paging.page
     page_size = paging.page_size
     if type(page) is not int or page < 1:

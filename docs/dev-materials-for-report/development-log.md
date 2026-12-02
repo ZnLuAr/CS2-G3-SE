@@ -556,6 +556,7 @@
 - **minor**：`_log_operation` 改用 `logging.getLogger(__name__).exception`，输出 operation / actor_id / result_id，去掉 `print` 与 `sys` 依赖。
 - **minor**：`_MEMBER_CREATE_ROLES` 更名为 `_MEMBER_WRITE_ROLES`，注释同步为"建档与改资料"。
 - **测试**：五份会员测试文件 Ran 4 / 14 / 38 / 10 / 3，合计 69 个用例通过；本机无 `.venv` 与 MySQL，真实依赖的全量测试与集成用例由评审环境执行。
+- **同类修正（与 #36 评审一致）**：仓储 `_to_product` 把 MySQL 的 `is_sale_enabled`、`_to_duration` 把 `is_gift_enabled` 归一为 `bool`；服务 `_normalize_query` 在读取分页字段前校验 `PageRequest` 实例；两个测试模块改用共用 `tests/support/sqlalchemy_stub.py`，不再互相覆盖替身（两种导入顺序各 48 项通过）。
 - **遗留问题**：`tests/integration/test_member_idempotency.py` 需在 MySQL 测试库运行；会员 CLI 与 Web 入口未接入。
 
 ### [2026-11-27] PR #11 合并后的会员域审计修正

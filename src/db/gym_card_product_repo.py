@@ -365,11 +365,17 @@ def _escape_like(value: str) -> str:
 
 
 def _to_product(row: dict) -> GymCardProduct:
-    return GymCardProduct(**_timestamps(row))
+    """根记录：时间补时区，is_sale_enabled 由 TINYINT 归一为 bool。"""
+    values = _timestamps(row)
+    values["is_sale_enabled"] = bool(values.get("is_sale_enabled"))
+    return GymCardProduct(**values)
 
 
 def _to_duration(row: dict) -> DurationGymCardProduct:
-    return DurationGymCardProduct(**row)
+    """期限卡子表：is_gift_enabled 同样是 TINYINT，归一为 bool。"""
+    values = dict(row)
+    values["is_gift_enabled"] = bool(values.get("is_gift_enabled"))
+    return DurationGymCardProduct(**values)
 
 
 def _to_visit(row: dict) -> VisitGymCardProduct:

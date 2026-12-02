@@ -9,52 +9,21 @@ from datetime import datetime
 from decimal import Decimal
 
 
-class _Text:
-    def __init__(self, sql: str) -> None:
-        self.sql = sql
+import pathlib
+import sys
 
-    def bindparams(self, *args, **kwargs):
-        return self
+for _parent in pathlib.Path(__file__).resolve().parents:
+    _support = _parent / "tests" / "support"
+    if _support.is_dir():
+        if str(_support) not in sys.path:
+            sys.path.insert(0, str(_support))
+        break
+else:  # pragma: no cover
+    raise RuntimeError("找不到 tests/support")
 
-    def __str__(self) -> str:
-        return self.sql
+from sqlalchemy_stub import install_sqlalchemy_stub  # noqa: E402
 
-
-def _install_sqlalchemy_stub() -> None:
-    existing = sys.modules.get("sqlalchemy")
-    if existing is not None and not getattr(existing, "__dsh_stub__", False):
-        return
-    if existing is None:
-        try:
-            import sqlalchemy as existing  # noqa: F401
-
-            return
-        except ModuleNotFoundError:
-            existing = None
-        if existing is not None:
-            return
-    if existing is None:
-        existing = types.ModuleType("sqlalchemy")
-        existing.__dsh_stub__ = True
-        existing.__path__ = []
-        sys.modules["sqlalchemy"] = existing
-    existing.text = lambda sql: _Text(sql)
-    existing.bindparam = lambda *args, **kwargs: object()
-    for name in ("Numeric", "DateTime"):
-        if not hasattr(existing, name):
-            setattr(existing, name, lambda *args, **kwargs: None)
-    if not hasattr(existing, "exc"):
-        exc = types.ModuleType("sqlalchemy.exc")
-
-        class SQLAlchemyError(Exception):
-            pass
-
-        exc.SQLAlchemyError = SQLAlchemyError
-        sys.modules["sqlalchemy.exc"] = exc
-        existing.exc = exc
-
-
-_install_sqlalchemy_stub()
+install_sqlalchemy_stub()
 
 from src.db.gym_card_product_repo import GymCardProductRepository  # noqa: E402
 from src.errors import StorageError  # noqa: E402
@@ -221,6 +190,15 @@ class ReadTest(unittest.TestCase):
         session = _FakeSession([_Result()])
         self.assertIsNone(GymCardProductRepository(session).get(7))
 
+    def test_get_normalizes_boolean_column(self):
+        """MySQL 的 BOOLEAN 实际是 TINYINT，仓储读出来要归一成 bool。"""
+        session = _FakeSession(
+            [_Result(rows=[_product_row(is_sale_enabled=1)]), _Result(rows=[_duration_row()])]
+        )
+        product = GymCardProductRepository(session).get(7)
+
+        self.assertIs(product.is_sale_enabled, True)
+
     def test_get_attaches_utc(self):
         session = _FakeSession([_Result(rows=[_product_row()]), _Result(rows=[_duration_row()])])
         product = GymCardProductRepository(session).get(7)
@@ -244,6 +222,13 @@ class ReadTest(unittest.TestCase):
         session = _FakeSession([_Result(rows=[_duration_row()])])
         GymCardProductRepository(session).get_duration(7)
         self.assertNotIn("FOR UPDATE", session.calls[0][0])
+
+    def test_lock_duration_normalizes_gift_flag(self):
+        """期限卡的 is_gift_enabled 同样需要归一为 bool。"""
+        session = _FakeSession([_Result(rows=[_duration_row(is_gift_enabled=1)])])
+        child = GymCardProductRepository(session).lock_duration(7)
+
+        self.assertIs(child.is_gift_enabled, True)
 
     def test_bulk_reads_use_single_in_query(self):
         session = _FakeSession(
