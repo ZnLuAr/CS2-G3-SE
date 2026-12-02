@@ -10,69 +10,21 @@ from decimal import Decimal
 from unittest.mock import patch
 
 
-def _install_sqlalchemy_stub() -> None:
-    """真实包存在时用真包；否则注入通用替身（导入链会牵出其他仓储）。"""
-    existing = sys.modules.get("sqlalchemy")
-    if existing is not None and not getattr(existing, "__dsh_stub__", False):
-        return
-    if existing is None:
-        try:
-            import sqlalchemy as existing  # noqa: F401
+import pathlib
+import sys
 
-            return
-        except ModuleNotFoundError:
-            existing = None
-        if existing is not None:
-            return
+for _parent in pathlib.Path(__file__).resolve().parents:
+    _support = _parent / "tests" / "support"
+    if _support.is_dir():
+        if str(_support) not in sys.path:
+            sys.path.insert(0, str(_support))
+        break
+else:  # pragma: no cover
+    raise RuntimeError("找不到 tests/support")
 
-    class _StubModule(types.ModuleType):
-        def __getattr__(self, item):
-            if item.startswith("__") and item.endswith("__"):
-                raise AttributeError(item)
-            child = _StubModule(f"{self.__name__}.{item}")
-            setattr(self, item, child)
-            return child
+from sqlalchemy_stub import install_sqlalchemy_stub  # noqa: E402
 
-        def __call__(self, *args, **kwargs):
-            return self
-
-    root = _StubModule("sqlalchemy")
-    root.__dsh_stub__ = True
-    root.__path__ = []
-    sys.modules["sqlalchemy"] = root
-
-    exc_module = _StubModule("sqlalchemy.exc")
-
-    class SQLAlchemyError(Exception):
-        pass
-
-    class IntegrityError(SQLAlchemyError):
-        pass
-
-    class OperationalError(SQLAlchemyError):
-        pass
-
-    class ProgrammingError(SQLAlchemyError):
-        pass
-
-    exc_module.SQLAlchemyError = SQLAlchemyError
-    exc_module.IntegrityError = IntegrityError
-    exc_module.OperationalError = OperationalError
-    exc_module.ProgrammingError = ProgrammingError
-    sys.modules["sqlalchemy.exc"] = exc_module
-    root.exc = exc_module
-
-    for sub in ("orm", "engine", "dialects", "dialects.mysql", "pool", "types", "sql"):
-        module = _StubModule(f"sqlalchemy.{sub}")
-        module.__path__ = []
-        sys.modules[f"sqlalchemy.{sub}"] = module
-        parent_name, _, leaf = f"sqlalchemy.{sub}".rpartition(".")
-        parent = sys.modules.get(parent_name)
-        if parent is not None:
-            setattr(parent, leaf, module)
-
-
-_install_sqlalchemy_stub()
+install_sqlalchemy_stub()
 
 import src.services.lesson_package_product_service as service_module  # noqa: E402
 from src.errors import InvalidInputError, NotFoundError, PermissionDenied  # noqa: E402
@@ -313,6 +265,11 @@ class ListTest(ServiceTestBase):
             None, _actor("receptionist"), NamedQuery()
         )
         self.assertTrue(self.repo.list_query.is_active)
+
+    def test_rejects_missing_paging(self):
+        """paging 被显式置 None 时应抛 InvalidInputError，而不是 AttributeError。"""
+        with self.assertRaises(InvalidInputError):
+            self.service.list_lesson_package_products(None, _actor(), NamedQuery(paging=None))
 
     def test_rejects_invalid_paging(self):
         for paging in (

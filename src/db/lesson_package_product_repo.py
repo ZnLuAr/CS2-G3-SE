@@ -187,10 +187,15 @@ def _escape_like(value: str) -> str:
 
 
 def _to_product(values: dict) -> LessonPackageProduct:
-    """把数据库行转换为存储模型；时间列按 UTC 补回时区。"""
+    """把数据库行转换为存储模型；时间列按 UTC 补回时区，布尔列归一为 bool。
+
+    MySQL 的 BOOLEAN 实际是 TINYINT(1)，驱动返回 int；视图声明为 bool，
+    这里统一转换，避免出现 1/0 而不是 True/False。
+    """
     row = dict(values)
     for key in ("created_at", "updated_at"):
         value = row.get(key)
         if value is not None:
             row[key] = from_db_utc(value)
+    row["is_sale_enabled"] = bool(row.get("is_sale_enabled"))
     return LessonPackageProduct(**row)

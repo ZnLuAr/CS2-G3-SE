@@ -576,4 +576,5 @@
 - **与卡产品的差异**：课包产品是单表，不存在 12.5.4 那样的根表与子表完整性校验；服务不引入额外的只读方法，全部读写走 12.5.6 已声明的六个方法。
 - **测试**：新增 36 项单元测试（仓储 11、服务 25），以带标记的替身运行；断言取字面 SQL（`statement.text` / `.sql`），不使用 `str(TextClause)`。
 - **推送前数据库测试**：提交 `822c8d4` 经 labs 以 `all` 模式运行全套（推送到临时 ref `labs-run-20261201` 触发）：1036 项中 1035 项通过、1 项失败，用时 414.59 秒，唯一失败为已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，报告 `20261201-084425-labs-run-20261201-822c8d4.log`。
+- **评审修正（CodeRabbit #36）**：仓储 `_to_product` 把 MySQL 的 `is_sale_enabled`（TINYINT）归一为 `bool`；服务 `_normalize_query` 在读取分页字段前校验 `PageRequest` 实例，`paging=None` 改抛 `InvalidInputError`；两个测试模块改用共用的 `tests/support/sqlalchemy_stub.py`，不再互相覆盖替身（同进程两种导入顺序均通过，38 项）。
 - **待办**：赠卡规则的 5 个服务方法仍为占位，属 GIFT-01/02/03；CLI 与 Web 入口未接入。

@@ -13,55 +13,21 @@ from datetime import datetime
 from decimal import Decimal
 
 
-class _Text:
-    def __init__(self, sql: str) -> None:
-        self.sql = sql
+import pathlib
+import sys
 
-    def bindparams(self, *args, **kwargs):
-        return self
+for _parent in pathlib.Path(__file__).resolve().parents:
+    _support = _parent / "tests" / "support"
+    if _support.is_dir():
+        if str(_support) not in sys.path:
+            sys.path.insert(0, str(_support))
+        break
+else:  # pragma: no cover
+    raise RuntimeError("找不到 tests/support")
 
-    def __str__(self) -> str:
-        return self.sql
+from sqlalchemy_stub import install_sqlalchemy_stub  # noqa: E402
 
-
-def _install_sqlalchemy_stub() -> None:
-    existing = sys.modules.get("sqlalchemy")
-    if existing is not None and not getattr(existing, "__dsh_stub__", False):
-        return
-    if existing is None:
-        try:
-            import sqlalchemy as existing  # noqa: F401
-
-            return
-        except ModuleNotFoundError:
-            existing = None
-        if existing is not None:
-            return
-    if existing is None:
-        existing = types.ModuleType("sqlalchemy")
-        existing.__dsh_stub__ = True
-        existing.__path__ = []
-        sys.modules["sqlalchemy"] = existing
-    existing.text = lambda sql: _Text(sql)
-    for name in ("Numeric", "DateTime", "bindparam"):
-        if not hasattr(existing, name):
-            setattr(existing, name, lambda *args, **kwargs: None)
-    if not hasattr(existing, "exc"):
-        exc = types.ModuleType("sqlalchemy.exc")
-
-        class SQLAlchemyError(Exception):
-            pass
-
-        class IntegrityError(SQLAlchemyError):
-            pass
-
-        exc.SQLAlchemyError = SQLAlchemyError
-        exc.IntegrityError = IntegrityError
-        sys.modules["sqlalchemy.exc"] = exc
-        existing.exc = exc
-
-
-_install_sqlalchemy_stub()
+install_sqlalchemy_stub()
 
 from src.db.lesson_package_product_repo import (  # noqa: E402
     LessonPackageProductRepository,
@@ -172,6 +138,13 @@ class ReadTest(unittest.TestCase):
 
         self.assertIsNotNone(product.created_at.tzinfo)
         self.assertEqual(product.created_at.utcoffset().total_seconds(), 0)
+
+    def test_get_normalizes_boolean_column(self):
+        """MySQL 的 BOOLEAN 实际是 TINYINT，仓储读出来要归一成 bool。"""
+        session = _FakeSession([_Result(rows=[_row(is_sale_enabled=1)])])
+        product = LessonPackageProductRepository(session).get(7)
+
+        self.assertIs(product.is_sale_enabled, True)
 
     def test_lock_uses_for_update(self):
         session = _FakeSession([_Result(rows=[_row()])])
