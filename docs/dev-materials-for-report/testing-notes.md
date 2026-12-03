@@ -523,3 +523,13 @@
 - 在隔离的 MySQL 8.4.13 测试库使用项目 MySQL 测试入口，验证相同内容、不同内容和不同操作者的同编号并发建档，3 项通过。测试同步两次首次查询，确认一次写入触发唯一键冲突；冲突事务回滚后检查最终只有一条会员记录和一条操作记录，并按原编号核实结果。
 - 不同操作者场景使用真实身份复核；同一操作者场景使用身份替身，使请求能同时到达唯一键竞态。
 - 会员仓储、服务、用例重试与合同测试共 65 项通过。完整 MySQL 测试套件未在本次运行。
+
+
+
+### [2026-12-01] 私教课包产品实现与推送前数据库测试（PKG-01 / 02 / 03 / 07）
+
+- **实现范围**：`LessonPackageProductRepository` 的创建、详情、锁定读、列表与条款/启停更新（单表，无子表）；`LessonPackageProductService` 的创建、修改、详情、列表与销售启停；`ProductLogic` 的 5 个用例入口。
+- **本地替身测试**：本机未安装 sqlalchemy 与 MySQL，`tests/unit/db/test_lesson_package_product_repo.py`（11 项）与 `tests/unit/test_lesson_package_product_service.py`（25 项）以带标记的替身运行，36 项通过；断言取字面 SQL（`statement.text` / `.sql`），不使用 `str(TextClause)`。
+- **推送前数据库测试**：按 `AGENTS.md`「测试环境」接入 labs。首次 `git push test HEAD` 在服务器跑测试、回传结果时连接中断（`curl 18`），分支已建立但输出丢失；改用临时 ref 重跑：`git push test HEAD:refs/heads/labs-run-20261201`，在提交 `822c8d4` 上以 `all` 模式运行全套——1036 项中 1035 项通过、1 项失败，用时 414.59 秒，唯一失败是已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`（周期任务回调仍为占位），报告 `20261201-084425-labs-run-20261201-822c8d4.log`。用例数与基线一致：dev 基线 1000 项 + 本次新增 36 项。
+- **评审修正后复跑（#36）**：按 CodeRabbit 意见修正布尔归一、分页校验与共用测试替身后，在提交 `88558d9` 上执行 `git push test HEAD:refs/heads/labs-pkg-review-88558d9`：1038 项中 1037 项通过、1 项失败，用时 514.84 秒，唯一失败仍是已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，报告 `20261202-050707-labs-pkg-review-88558d9.log`。
+- **未覆盖**：赠卡规则的 5 个服务方法仍为占位（GIFT-01/02/03）；课包产品的 MySQL 并发与约束用例未单独编写（属 TEST-06）；CLI 与 Web 入口未接入。

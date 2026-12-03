@@ -566,3 +566,15 @@
 - **测试**：五份会员测试文件删除 sqlalchemy 替身，改用仓库依赖中的真实包；补 SQL 全串与参数、UTC 时间戳来源、输入类型校验、重试使用新会话、日志失败等断言。单元测试有效性审计用 71 处变异核对，按其发现补齐 `MemberRepository.lock` 的 FOR UPDATE 语句、LIMIT 与 OFFSET 可区分的绑定、改资料提交未知、`_to_view` 的状态与时间戳字段、列表按编号筛选的校验、核实接口对会员和教练不可见、失败路径会话释放、日志级别等断言。会员域单元测试由 69 项增至 98 项，非 MySQL 全套 444 项通过。新增 `tests/integration/test_member_profile.py`（4 项，覆盖管理员、非法输入不覆盖旧值、能发现漏转义的关键字），已在专用测试环境（labs）的 MySQL 8.4 上通过。
 - **文档**：后端架构补 12.3.1 `get_member_by_request` 小节与各小节的异常、事务说明，12.5.12 `OperationRepository` 与 12.7.3 会员建档例外；功能清单 MEM-01～MEM-04 的状态与备注、根 README、参与指引和架构总览按实际更新，负责人列未改；几处“MySQL 建表待验证”的过期表述按 CI 实际结果改写；测试说明补“推送前的数据库测试”与 labs 测试通道的接入步骤；CI 数据库作业的已知失败提示不再写死用例数。
 - **遗留问题**：CLI 与 Web 入口未接入；1062 判断在 `cmd/db.py`、`review_repo.py` 和 `member_logic.py` 各有一处，出现第四处时再抽到公共模块。
+
+
+
+### [2026-12-01] 私教课包产品实现（PKG-01 / 02 / 03 / 07）
+
+- **完成内容**：实现 `LessonPackageProductRepository` 的 `create` / `get` / `lock` / `list` / `update_terms` / `set_sale_enabled`（单表，无子表）；`LessonPackageProductService` 的创建、修改、详情、列表与销售启停；`ProductLogic` 的 5 个用例入口，每入口一个事务、数据库异常统一转 `StorageError`。
+- **合同对齐**：按 12.3.3 与 12.5.6——产品管理仅管理员，前台只能查询可销售产品；`lesson_credits` 正整数，`valid_days` 为 `None` 或正整数；列表按 `name ASC, id ASC` 稳定排序，`COUNT` 与分页共用同一组过滤条件；关键词 LIKE 按字面量转义并使用 `ESCAPE`；`is_sale_enabled` 只影响后续销售。
+- **与卡产品的差异**：课包产品是单表，不存在 12.5.4 那样的根表与子表完整性校验；服务不引入额外的只读方法，全部读写走 12.5.6 已声明的六个方法。
+- **测试**：新增 36 项单元测试（仓储 11、服务 25），以带标记的替身运行；断言取字面 SQL（`statement.text` / `.sql`），不使用 `str(TextClause)`。
+- **推送前数据库测试**：提交 `822c8d4` 经 labs 以 `all` 模式运行全套（推送到临时 ref `labs-run-20261201` 触发）：1036 项中 1035 项通过、1 项失败，用时 414.59 秒，唯一失败为已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，报告 `20261201-084425-labs-run-20261201-822c8d4.log`。
+- **评审修正（CodeRabbit #36）**：仓储 `_to_product` 把 MySQL 的 `is_sale_enabled`（TINYINT）归一为 `bool`；服务 `_normalize_query` 在读取分页字段前校验 `PageRequest` 实例，`paging=None` 改抛 `InvalidInputError`；两个测试模块改用共用的 `tests/support/sqlalchemy_stub.py`，不再互相覆盖替身（同进程两种导入顺序均通过，38 项）。
+- **待办**：赠卡规则的 5 个服务方法仍为占位，属 GIFT-01/02/03；CLI 与 Web 入口未接入。
