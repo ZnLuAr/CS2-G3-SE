@@ -50,7 +50,7 @@
 - **选项**：在统计服务中直接访问两张表并自行判断权限；让统计函数接收已经由业务服务取得并完成授权的记录；只在 CLI 中临时循环打印，不建立固定结果类型。
 - **决定**：统计函数只接收 `EquipmentView`、`MaintenanceView` 和 `MeasurementView` 可迭代对象，返回冻结数据类。体测调用方必须先经过 `MeasurementService`；统计层不查询数据库、不接受会员编号作为访问凭据。
 - **理由**：权限仍由既有服务层唯一负责，统计代码可用固定数据独立测试，后续接入数据库时只需把已查询到的 Page 记录传入。固定结果类型避免同一统计在列表、字典和临时文本之间变化。
-- **影响**：新增 `src/models/statistics.py`、`src/services/statistics_service.py`、`statistics_demo.py` 与对应单元测试；架构分册第 14.3 节记录接口和计算规则。
+- **影响**：新增 `src/models/statistics.py`、`src/services/statistics_service.py`、`examples/statistics_demo.py` 与对应单元测试；架构分册第 14.3 节记录接口和计算规则。
 
 ### [2026-11-30] 前端视觉按「运动表现 / 记分牌」方向重做，设计令牌集中管理，数字字体随包分发
 

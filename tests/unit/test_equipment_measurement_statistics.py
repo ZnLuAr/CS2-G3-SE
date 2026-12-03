@@ -11,7 +11,7 @@ import pytest
 from src.errors import InvalidInputError
 from src.models.contracts import EquipmentView, MaintenanceView, MeasurementView
 from src.services.statistics_service import summarize_equipment, summarize_measurements
-from statistics_demo import format_measurement_statistics
+from examples.statistics_demo import format_measurement_statistics
 
 NOW = datetime(2026, 11, 1, 8, tzinfo=timezone.utc)
 

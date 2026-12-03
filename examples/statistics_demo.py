@@ -1,7 +1,7 @@
 """器械与体测统计的可运行示例。
 
 运行前提：在包含本文件的仓库根目录执行。
-运行命令：python -B -X utf8 statistics_demo.py
+运行命令：python -B -X utf8 -m examples.statistics_demo
 示例使用固定演示数据，不连接 MySQL，也不读取真实会员资料。
 """
 

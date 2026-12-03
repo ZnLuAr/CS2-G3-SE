@@ -4770,7 +4770,7 @@ def summarize_measurements(
 仓库根目录可用固定演示数据运行统计示例：
 
 ```bash
-python -B -X utf8 statistics_demo.py
+python -B -X utf8 -m examples.statistics_demo
 ```
 
 示例不连接数据库，不读取真实会员资料。业务接入时先取得已授权的 View 记录，再调用上述函数。
