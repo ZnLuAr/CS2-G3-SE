@@ -7,6 +7,13 @@
 
 ## 测试思路与策略
 
+### [2026-12-03] 合并统计实现与示例后的验证
+
+- **环境**：Windows，Python 3.10.20，pytest 8.4.2，SQLAlchemy 2.0.58，tzdata 2026.6；隔离依赖目录运行，不连接数据库。
+- **范围**：PR #32 的统计模型、服务、测试和文档，合并 PR #35 的示例整理；最终只保留 `examples/statistics_demo.py`，删除不含骨架的单文件重复实现。
+- **结果**：`python -m pytest tests/unit/test_equipment_measurement_statistics.py -q` 为 10 项通过；后端合同检查 9 项通过；`python -B -X utf8 -m examples.statistics_demo` 输出与固定数据预期一致；`git diff --check` 通过。
+- **未运行**：labs 真实 MySQL 全套测试尚未执行。当前环境没有组长提供的 labs 地址和凭据；数据库测试结果应在推送前补入本文件，文件路径与提交号以最终推送版本为准。
+
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-create`，基于 `feat/frontend-member-detail` 的 `8a71adc` 开发，负责人复审后 rebase 到 `39ad15d`，合并前再 rebase 到 `d6e4c1b`（详情页分支挪到 dev 之后），PR #26 合并后再 rebase 到 dev 的 `53e9781`，计数为最后一次 rebase 后的实测）。前端 Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；跑浏览器测试前用 `netstat -ano | grep :5173` 确认端口空闲，不复用别的工作树起的服务。
@@ -35,6 +42,14 @@
 - **发现与修正**：`shell.spec.ts` 点“我的资料”的用例原本靠 Vite 代理失败落到占位断言，详情页接入后会真的请求 `/api/members/<编号>`；给该用例补 `page.route` 拦截并断言会员卡出现。
 - **PR #26 审计修正**（CodeRabbit 两条 Minor）：① 详情页已有资料后后台刷新失败时，模板把错误分支排在数据分支之前，整块换成错误页；改为只在没有任何资料时用替换式错误态，刷新失败保留资料并在上方显示“会员资料刷新失败”与重试，刷新时改回 404 仍按“没有找到这名会员”处理。补 Vitest 2 项（先成功再刷新失败：详情仍在、出现提示、重试后撤掉；刷新 404）与 Playwright 1 项（`page.clock.install()` 后推进 31 秒让数据过期——应用给查询设了 30 秒过期时间，30 秒内窗口重新可见不会刷新——再派发 `visibilitychange` 触发后台刷新）。② 单元与浏览器测试固定在 UTC+8 时区运行：`vitest.config.ts` 设 `test.env.TZ`，`playwright.config.ts` 设 `timezoneId`，夹具注释同步；实际验证过配置生效——临时改成 Pacific/Auckland 时单测的建档日期断言变成 10-20，改成 America/Sao_Paulo 时浏览器断言变成 10-18。修正后重跑：Vitest 14 个文件 107 项、`npm run build`、Edge Playwright 34 项全部通过。
 - **未运行**：真实 API 联调 0 项（本机无 MySQL）；Chromium 通道未验证。
+### [2026-11-30] 器械与体测统计纯计算验证
+
+- **环境**：Windows，Python 3.10.20，pytest 8.4.2。项目声明的完整虚拟环境依赖未在当前机器安装，单元测试使用隔离的依赖目录运行。
+- **准备数据**：4 台器械覆盖可用、维修中和报废状态，分布在“力量区”和“有氧区”；2 条维修记录各覆盖未完成和已完成；4 条体测记录覆盖 2 名会员、乱序输入、缺体脂和单条记录。
+- **执行与期望**：器械总数为 4，可用 2 台，维修中 1 台，报废 1 台，可用率 50.00%，维修解决率 50.00%，位置分组稳定；会员 7 按时间排序后体重从 80.00 kg 变为 75.00 kg，首末任一体脂为空时变化为 `None`；会员 8 只有一条记录，身高和体重变化为 `None`。
+- **结果**：`python -m pytest tests/unit/test_equipment_measurement_statistics.py -q`，10 项通过；`python -B -X utf8 -m examples.statistics_demo` 输出与上述结果一致。
+- **边界与失败**：空器械列表返回零值和未定义百分比；空体测列表返回零记录和空会员元组；重复器械、重复体测、维修指向范围外器械、非法器械状态、维修完成字段不成对和体测时刻缺时区均抛 `InvalidInputError`；体脂首末均存在时计算差值；UTC 20:00 的测量时刻按上海门店时区显示为次日 04:00。
+- **未运行**：未连接 MySQL，未验证真实器械查询和体测授权数据接入；未运行项目完整 pytest 套件，因为当前机器缺少项目声明的完整测试环境。
 
 ### [2026-11-30] PR #25 第二轮审计意见修正与复核
 

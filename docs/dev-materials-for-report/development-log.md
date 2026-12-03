@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-03] 合并统计实现与示例，只保留骨架版演示
+
+- **变更内容**：将 PR #32 的统计模型、正式服务、测试和文档 rebase 到最新 `dev`，再把 PR #35 接到整理后的 #32 上，使 #35 包含 #32 的全部提交。删除不含骨架的单文件重复实现，把根目录演示移动到 `examples/statistics_demo.py`；示例直接导入 `src/models/contracts.py`、`src/models/statistics.py` 和 `src/services/statistics_service.py`，不再复制统计规则。同步架构、测试说明和开发记录中的运行路径。
+- **原因**：同一统计能力分成两个 PR、两套实现会产生合并顺序不清和修一处漏一处的风险。最终由一个 PR 交付正式实现、测试、文档和唯一示例，后续修复只需修改一处正式服务。
+- **验证**：统计单元测试 10 项通过，后端合同检查 9 项通过，`python -B -X utf8 -m examples.statistics_demo` 运行成功，`git diff --check` 通过。
+- **遗留问题**：labs 数据库测试需要在合并后的分支上执行，并把通道结果写入测试笔记后才能推送；当前环境没有 labs 地址和凭据。
+
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。
@@ -35,6 +42,11 @@
 - **测试**：`member-detail-page.test.ts` 10 项、`member-detail.spec.ts` 6 项、`design-system.spec.ts` 详情布局 1 项；`shell.spec.ts` 的“我的资料”用例补上详情接口拦截。
 - **遗留问题**：页内“返回会员列表”回各自的列表首页，不还原来时的筛选条件（浏览器后退能保留，筛选在地址栏）；会员在 `/profile` 看到同一组“关联业务”名称；条码纹是 90° 条纹而非 45° 跑道斜线；真实联调待执行。
 - **PR #26 审计修正**：已有资料后后台刷新失败时保留会员卡与键值，只在上方显示“会员资料刷新失败”与重试（原来整块换成错误页）；刷新时改回 404 仍按“没有找到这名会员”处理；单元与浏览器测试固定在 UTC+8 时区运行（Vitest `test.env.TZ`、Playwright `timezoneId`），日期断言不随运行机器的时区变化。
+### [2026-11-30] 新增器械与体测统计汇总
+
+- **变更内容**：新增 `src/models/statistics.py` 定义器械状态、位置和会员体测变化结果；新增 `src/services/statistics_service.py` 实现 `summarize_equipment` 与 `summarize_measurements`；新增 `examples/statistics_demo.py`，用固定数据展示两种统计；新增 10 项单元测试。统计函数只接收已授权的 View，不新增数据库查询，也不绕过 `MeasurementService` 的本人和教练可见范围。
+- **原因**：器械和体测已有基础数据对象，但缺少适合课程展示与验收的汇总结果。先实现纯计算层，可以在数据库环境尚未联调时独立验证状态计数、百分比、维修完成情况、会员分组和首末次数值变化。
+- **验证**：`python -B -X utf8 -m examples.statistics_demo` 运行成功；`python -m pytest tests/unit/test_equipment_measurement_statistics.py -q` 为 10 项通过。当前环境没有项目 MySQL 测试库，未运行数据库集成测试。
 
 ### [2026-11-30] 处理 PR #25 第二轮审计意见（桌面断点、表头无障碍、筛选草稿、记分牌与越界守卫）
 
