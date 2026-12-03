@@ -112,7 +112,7 @@ class App:
         gym_card_products = GymCardProductService(auth)
         lesson_package_products = LessonPackageProductService(auth)
         sales = SalesService(auth)
-        entitlements = EntitlementQueryService(auth)
+        entitlements = EntitlementQueryService(auth, timezone_name=zone)
         access = AccessService(auth)
         coaches = CoachService(auth)
         courses = CourseService(auth)

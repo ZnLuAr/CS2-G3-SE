@@ -145,6 +145,7 @@ class Operation(str, Enum):
     COURSE_TAG_REMOVE = "course_tag.remove"
     RECOMMENDATION_QUERY = "recommendation.query"
     RECOMMENDATION_REFRESH = "recommendation.refresh"
+    GYM_CARD_VOID = "gym_card.void"
 
 
 class Outcome(str, Enum):

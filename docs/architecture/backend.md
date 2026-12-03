@@ -2079,7 +2079,7 @@ class EntitlementQueryService:
 
 查询不修改数据。会员越权和记录不存在统一抛 NotFoundError。
 
-作废接口仅管理员可调用，返回作废后的固定 View。作废不可恢复；已作废时返回当前 View。`void_gym_card` 锁卡并设置 `status="void"`，保留历史订单、付款和入场。`void_lesson_package` 按会员、课包、预约顺序锁定，要求 `reserved_lessons=0` 且不存在 `reserved/checked_in` 预约，否则抛 `InvalidState`；成功后设置 `status="void"`，保留历史订单、付款和消课。两个接口均记录结构化审计日志；不存在抛 `NotFoundError`，越权抛 `PermissionDenied`，存储故障抛项目存储异常。
+作废接口仅管理员可调用，返回作废后的固定 View。作废不可恢复；已作废时返回当前 View。`void_gym_card` 锁卡并设置 `status="void"`，保留历史订单、付款和入场。`void_lesson_package` 按会员、课包、预约顺序锁定，要求 `reserved_lessons=0` 且不存在 `reserved/checked_in` 预约，否则抛 `InvalidState`；成功后设置 `status="void"`，保留历史订单、付款和消课。两个接口均记录结构化审计日志（`gym_card.void` / `lesson_package.void`）；不存在抛 `NotFoundError`，越权抛 `PermissionDenied`，存储故障抛项目存储异常。
 
 #### 12.3.5 SalesService
 
@@ -2766,9 +2766,13 @@ class GymCardRepository(Protocol):
     def set_status(
         self, gym_card_id: int, status: GymCardStatus
     ) -> GymCard: ...
+
+    def origins(
+        self, gym_card_ids: tuple[int, ...]
+    ) -> dict[int, GymCardOriginView]: ...
 ```
 
-详情和分页列表返回完整的 `GymCardAggregate`，包含卡根记录及对应的期限卡或次卡详情；服务可据此构造固定的 `GymCardView`，并通过批量查询避免逐卡读取子表。`latest_term_end_locked` 只扫描未作废期限卡，包括尚未生效的期限卡，以锁定当前读返回最大 `valid_until`。`decrement_visit_entry` 要求已持有次卡行锁，并以 `remaining_entries > 0` 为条件原子减一；未命中时映射为 `GymCardNotEligible`。
+`origins` 批量读取购买或赠送来源（一次查询），供服务构造 `GymCardView.origin`，避免逐卡查询。详情和分页列表返回完整的 `GymCardAggregate`，包含卡根记录及对应的期限卡或次卡详情；服务可据此构造固定的 `GymCardView`，并通过批量查询避免逐卡读取子表。`latest_term_end_locked` 只扫描未作废期限卡，包括尚未生效的期限卡，以锁定当前读返回最大 `valid_until`。`decrement_visit_entry` 要求已持有次卡行锁，并以 `remaining_entries > 0` 为条件原子减一；未命中时映射为 `GymCardNotEligible`。
 
 #### 12.5.6 LessonPackageProductRepository
 

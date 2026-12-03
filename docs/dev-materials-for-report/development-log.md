@@ -936,3 +936,10 @@
 - **变更内容**：后端分册 16.3.5 由待确认项改为两条约定：`cancelled` 的会员可以再次加入同一课次，`closed` 的不可以；课次有等待队列时普通预约优先，空位不为候补预留，取消提交到递补提交之间空位被占走时递补不做写入。同步改写 16.3.2、16.3.3 与 `waitlist_entries` 表说明里引用待确认项的句子，16.3.3 的递补终止条件补上「复核没有空位」，前端分册三处；功能清单 11 行只改状态与开发备注：WAI-01、02、04、05 与 FE-WAI-01、02 由「待确认」改为「待开发」，WAI-03、COURSE-03、BOOK-02 的开发备注去掉待确认的说法，FE-COURSE-03、FE-BOOK-01 去掉「随合同确认后验收」的条件。
 - **原因**：候补的五个后端条目、三个页面与 JOB-02（候补残留状态核对）都以这两条规则为前提，项目发起人确认后可以开工。
 - **遗留问题**：契约测试 `test_waitlist_history_rule_is_not_frozen_by_unique_constraint` 的说明文字仍写着规则未确认，随候补实现单元一并更正。表结构没有变化；纯文档提交，未改代码与用例，未重跑测试。
+
+### [2026-12-03] 权益查询（卡侧）：单卡、列表、会员资格与作废（CARD-03/09/10/12）
+
+- **变更内容**：`GymCardRepository` 实现 `get`/`lock`/`lock_duration`/`lock_visit`/`list`/`list_eligible_ids`/`set_status`/`decrement_visit_entry`/`create_*` 与批量来源 `origins`；`EntitlementQueryService` 实现 `get_gym_card`、`list_gym_cards`、`get_gym_membership`、`void_gym_card`，会员只能查本人（列表在计数与分页前强制范围）、前台与管理员可查全部、教练拒绝；作废仅管理员，锁卡后置 void，重复作废返回当前视图；`EntitlementLogic` 只读查询开只读会话、作废开事务并在提交后记 `gym_card.void`。
+- **原因**：CARD-03/09/10/12 的合同与仓储骨架早已就位，卡侧查询与作废不依赖销售与预约；`origins` 解决“服务构造 origin 又不能逐卡查库”的缺口，已同步到 12.5.5。
+- **测试**：新增 `tests/unit/db/test_gym_card_entitlement_repo.py`（12 项）与 `tests/unit/test_entitlement_query_service.py`（22 项），共用 `tests/support/sqlalchemy_stub.py`；契约测试 9 项通过。
+- **遗留问题**：课包侧查询与作废（PKG-05/06/08）、销售（CARD-02/PKG-04）与三路入场（CARD-11）仍未实现；CLI/Web 入口未接入。
