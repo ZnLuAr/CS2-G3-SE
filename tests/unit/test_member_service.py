@@ -69,6 +69,7 @@ class _FakeMemberRepo:
     list_result: tuple[list[Member], int] = ([], 0)
     last_query = None
     calls: list[str] = []
+    status_args: list[tuple] = []
 
     def __init__(self, session):
         self._session = session
@@ -79,6 +80,13 @@ class _FakeMemberRepo:
         self.created.append(data)
         member = _member(member_id=_FakeMemberRepo.next_id, name=data.name, phone=data.phone)
         _FakeMemberRepo.rows[member.id] = member
+        return member
+
+    def set_status(self, member_id, status, archived_at):
+        type(self).calls.append("set_status")
+        type(self).status_args.append((member_id, status, archived_at))
+        member = _member(member_id=member_id, status=status, archived_at=archived_at)
+        type(self).rows[member_id] = member
         return member
 
     def get(self, member_id):
@@ -124,6 +132,7 @@ class MemberServiceTestBase(unittest.TestCase):
         _FakeMemberRepo.list_result = ([], 0)
         _FakeMemberRepo.last_query = None
         _FakeMemberRepo.calls = []
+        _FakeMemberRepo.status_args = []
         _FakeOperationRepo.instances.clear()
         _FakeOperationRepo.existing = None
         _FakeOperationRepo.created = []
@@ -620,6 +629,94 @@ class UpdateMemberTest(MemberServiceTestBase):
         service = MemberService(_FakeAuth())
         with self.assertRaises(InvalidInputError):
             service.update_member(None, _actor(), True, MemberInput(name="李四", phone=None))
+
+
+class SetMemberStatusTest(MemberServiceTestBase):
+    """合同 12.3.1：归档与恢复仅管理员，锁定后复核状态，已是目标状态幂等返回。"""
+
+    def test_admin_can_archive_member(self):
+        _FakeMemberRepo.rows[7] = _member(7)
+        service = MemberService(_FakeAuth())
+        before = datetime.now(timezone.utc)
+
+        view = service.set_member_status(None, _actor(role="admin"), 7, "archived")
+
+        after = datetime.now(timezone.utc)
+        self.assertEqual(view.status, "archived")
+        member_id, status, archived_at = _FakeMemberRepo.status_args[0]
+        self.assertEqual((member_id, status), (7, "archived"))
+        # 归档时刻是锁后生成的带 UTC 时区的当前时刻。
+        self.assertEqual(archived_at.tzinfo, timezone.utc)
+        self.assertTrue(before <= archived_at <= after)
+        self.assertEqual(view.archived_at, archived_at)
+
+    def test_admin_can_restore_member(self):
+        _FakeMemberRepo.rows[7] = _member(7, status="archived", archived_at=LATER)
+        service = MemberService(_FakeAuth())
+
+        view = service.set_member_status(None, _actor(role="admin"), 7, "active")
+
+        self.assertEqual(view.status, "active")
+        self.assertIsNone(view.archived_at)
+        member_id, status, archived_at = _FakeMemberRepo.status_args[0]
+        self.assertEqual((member_id, status, archived_at), (7, "active", None))
+
+    def test_non_admin_roles_are_denied(self):
+        service = MemberService(_FakeAuth())
+        for role in ("receptionist", "coach", "member"):
+            with self.subTest(role=role), self.assertRaises(PermissionDenied):
+                service.set_member_status(
+                    None,
+                    _actor(role=role, member_id=7 if role == "member" else None),
+                    7,
+                    "archived",
+                )
+        self.assertEqual(_FakeMemberRepo.calls, [])
+        self.assertEqual(_FakeMemberRepo.status_args, [])
+
+    def test_missing_member_raises_not_found(self):
+        service = MemberService(_FakeAuth())
+        with self.assertRaises(NotFoundError):
+            service.set_member_status(None, _actor(role="admin"), 999, "archived")
+        self.assertEqual(_FakeMemberRepo.calls, ["lock"])
+        self.assertEqual(_FakeMemberRepo.status_args, [])
+
+    def test_invalid_status_raises_invalid_input(self):
+        """合同 12.8.1：取值非法在触库前按输入校验拒绝，不进入锁定与写入。"""
+        service = MemberService(_FakeAuth())
+        for bad in ("frozen", "", None, True):
+            with self.subTest(status=bad), self.assertRaises(InvalidInputError):
+                service.set_member_status(None, _actor(role="admin"), 7, bad)
+        self.assertEqual(_FakeMemberRepo.calls, [])
+
+    def test_invalid_member_id_rejected_before_lock(self):
+        service = MemberService(_FakeAuth())
+        for bad in (True, 0, -1, 2**63, "7", 7.0):
+            with self.subTest(member_id=bad), self.assertRaises(InvalidInputError):
+                service.set_member_status(None, _actor(role="admin"), bad, "archived")
+        self.assertEqual(_FakeMemberRepo.calls, [])
+
+    def test_repeat_archive_returns_current_view(self):
+        """已是目标状态时幂等返回当前视图，不重复刷新归档时刻。"""
+        _FakeMemberRepo.rows[7] = _member(7, status="archived", archived_at=LATER)
+        service = MemberService(_FakeAuth())
+
+        view = service.set_member_status(None, _actor(role="admin"), 7, "archived")
+
+        self.assertEqual(view.status, "archived")
+        self.assertEqual(view.archived_at, LATER)
+        self.assertEqual(_FakeMemberRepo.calls, ["lock"])
+        self.assertEqual(_FakeMemberRepo.status_args, [])
+
+    def test_repeat_restore_returns_current_view(self):
+        _FakeMemberRepo.rows[7] = _member(7)
+        service = MemberService(_FakeAuth())
+
+        view = service.set_member_status(None, _actor(role="admin"), 7, "active")
+
+        self.assertEqual(view.status, "active")
+        self.assertEqual(_FakeMemberRepo.calls, ["lock"])
+        self.assertEqual(_FakeMemberRepo.status_args, [])
 
 
 if __name__ == "__main__":

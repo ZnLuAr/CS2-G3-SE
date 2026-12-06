@@ -42,6 +42,8 @@ class Operation(str, Enum):
     # 会员
     MEMBER_CREATE = "member.create"
     MEMBER_UPDATE = "member.update"
+    MEMBER_QUERY = "member.query"
+    MEMBER_SET_STATUS = "member.set_status"
     MEMBER_ACTIVATE = "member.activate"
     MEMBER_DEACTIVATE = "member.deactivate"
 

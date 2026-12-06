@@ -82,13 +82,13 @@ class _FakeSession:
         return _FakeResult(row=self._rows.get(params["member_id"]))
 
 
-def _row(member_id=7, *, phone="13800000000") -> dict:
+def _row(member_id=7, *, phone="13800000000", status="active", archived_at=None) -> dict:
     return {
         "id": member_id,
         "name": "张三",
         "phone": phone,
-        "status": "active",
-        "archived_at": None,
+        "status": status,
+        "archived_at": archived_at,
         "created_at": NAIVE_UTC,
         "updated_at": NAIVE_UTC,
     }
@@ -295,12 +295,55 @@ class ListMembersTest(unittest.TestCase):
         self.assertEqual(rows[0].created_at.tzinfo, timezone.utc)
 
 
-class PlaceholderTest(unittest.TestCase):
-    """MEM-06 尚未实现，占位方法保持显式失败。"""
+class SetStatusTest(unittest.TestCase):
+    """合同 12.5.1：状态写入只改 status、archived_at、updated_at 三列并按主键回读。"""
 
-    def test_set_status_still_placeholder(self):
-        with self.assertRaises(NotImplementedError):
-            MemberRepository(_FakeSession()).set_status(7, "archived", None)
+    UPDATE_SQL = (
+        "UPDATE members SET status = :status, archived_at = :archived_at, "
+        "updated_at = :updated_at WHERE id = :member_id"
+    )
+
+    def test_writes_status_archive_time_and_rereads(self):
+        archived_at = AWARE_UTC
+        session = _FakeSession(rows={7: _row(status="archived", archived_at=NAIVE_UTC)})
+        member = MemberRepository(session).set_status(7, "archived", archived_at)
+
+        sql, params = session.calls[0]
+        self.assertEqual(sql, self.UPDATE_SQL)
+        self.assertEqual(params["status"], "archived")
+        # 带时区的入库时刻去掉时区后写库；updated_at 同样是无时区 UTC。
+        self.assertEqual(params["archived_at"], NAIVE_UTC)
+        self.assertIsNone(params["archived_at"].tzinfo)
+        self.assertIsNone(params["updated_at"].tzinfo)
+        self.assertEqual(params["member_id"], 7)
+        self.assertEqual(set(params), {"status", "archived_at", "updated_at", "member_id"})
+        # 第二条语句是按主键回读，返回锁内数据库实际保存的最新值。
+        self.assertEqual(session.calls[1], (SELECT_BY_ID_SQL, {"member_id": 7}))
+        self.assertEqual(member.status, "archived")
+        self.assertEqual(member.archived_at, AWARE_UTC)
+        self.assertEqual(member.archived_at.tzinfo, timezone.utc)
+
+    def test_restore_binds_null_archive_time(self):
+        session = _FakeSession(rows={7: _row(status="active", archived_at=None)})
+        member = MemberRepository(session).set_status(7, "active", None)
+
+        params = session.calls[0][1]
+        self.assertEqual(params["status"], "active")
+        self.assertIsNone(params["archived_at"])
+        self.assertEqual(member.status, "active")
+        self.assertIsNone(member.archived_at)
+
+    def test_updated_at_comes_from_utc_clock(self):
+        session = _FakeSession(rows={7: _row()})
+        with patch("datetime.datetime", UtcClock):
+            MemberRepository(session).set_status(7, "archived", AWARE_UTC)
+
+        self.assertEqual(session.calls[0][1]["updated_at"], AWARE_NOW.replace(tzinfo=None))
+
+    def test_raises_when_row_disappears(self):
+        session = _FakeSession(rows={})
+        with self.assertRaises(StorageError):
+            MemberRepository(session).set_status(7, "archived", AWARE_UTC)
 
 
 if __name__ == "__main__":
