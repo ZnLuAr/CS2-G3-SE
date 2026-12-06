@@ -282,9 +282,11 @@ test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主�
   await expect(page.locator('.member-card .badge')).toHaveText('已归档')
   await checkLayout()
   // 恢复按钮（次按钮）同样自带底色（styles.css 的 .btn-secondary），对按钮自身量；
-  // 「已归档」徽标没有底色，文字直接画在键值面板上，对 .sheet.detail 量。
+  // 「已归档」徽标没有底色，文字直接画在键值面板上，对 .sheet.detail 量。页面上会员卡（黑底）与
+  // 键值面板各有一枚徽标，裸 .badge-muted 会命中卡上那枚（深底上的浅色字，对面板背景对比无意义），
+  // 所以前景限定到面板内。
   const archivedPairs: ReadonlyArray<[string, string]> = [
-    ['.detail-actions .btn-secondary', '.detail-actions .btn-secondary'], ['.badge-muted', '.sheet.detail'],
+    ['.detail-actions .btn-secondary', '.detail-actions .btn-secondary'], ['.sheet.detail .badge-muted', '.sheet.detail'],
   ]
   await checkContrast(archivedPairs, '浅色')
   await setTheme('dark')
