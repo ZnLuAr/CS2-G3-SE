@@ -129,9 +129,12 @@ def format_course(view: CourseView, *, timezone_name: str) -> str:
     details = _lines([
         ("编号", view.id),
         ("名称", view.name),
+        ("说明", view.description),
         ("类型", _WORDS[view.kind]),
         ("时长（分钟）", view.duration_minutes),
         ("启用", view.is_active),
+        ("创建时刻", view.created_at),
+        ("更新时间", view.updated_at),
     ], timezone_name)
     return details
 
