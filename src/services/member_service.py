@@ -1,6 +1,5 @@
-"""会员档案服务；建档、按请求编号核实、详情、分页列表与改资料已实现。
+"""会员档案服务；建档、按请求编号核实、详情、分页列表、改资料与状态设置已实现。
 
-设置会员状态（MEM-06）保留显式占位。
 权限在服务层校验：调用方传入的 actor 先经 AuthService.verify_actor 在当前事务内复核。
 """
 
@@ -192,12 +191,38 @@ class MemberService:
         return _to_view(members.update_profile(target_id, normalized.name, normalized.phone))
 
     def set_member_status(self, session: Session, actor: Actor, member_id: int, status: MemberStatus) -> MemberView:
-        """设置会员状态（启用/归档）。
+        """设置会员状态（归档/恢复）。
 
-        返回：MemberView。数据变更由调用方 Logic 在本次事务中提交。
-        异常：当前为 NotImplementedError；属于 MEM-06。
+        权限：仅管理员（合同 12.8.2 档案归档仅管理员）；归档会员本人也不例外。
+        输入：member_id 为 1 至 2^63-1 的整数；status 只接受 active 与 archived。
+        返回：写入后的 MemberView；档案已是目标状态时直接返回当前视图，不重复写入。
+        归档不要求清空开放预约或有效卡，也不删除任何业务记录。
+        异常：PermissionDenied 角色不允许；NotFoundError 档案不存在；
+        InvalidInputError 编号或状态值不合法（合同 12.8.1 取值非法统一按输入校验处理）。
+        事务：锁定档案并复核当前状态；数据变更由调用方 Logic 在本次事务中提交。
         """
-        raise NotImplementedError("MemberService.set_member_status 尚未实现")
+        from datetime import datetime, timezone
+
+        current = self._auth.verify_actor(session, actor)
+        if current.role != "admin":
+            raise PermissionDenied("当前角色不能归档或恢复会员")
+
+        target_id = _normalize_member_id(member_id)
+        if status not in ("active", "archived"):
+            raise InvalidInputError("状态值只接受 active 或 archived")
+
+        members = MemberRepository(session)
+        member = members.lock(target_id)
+        if member is None:
+            raise NotFoundError("会员档案不存在")
+
+        # 已是目标状态时幂等返回当前视图，不重复刷新归档时刻（合同 13.2.1 同状态重复启停的口径）。
+        if member.status == status:
+            return _to_view(member)
+
+        # 全部业务锁取得后生成一次当前时刻：归档记录此刻，恢复清空归档时刻。
+        archived_at = datetime.now(timezone.utc) if status == "archived" else None
+        return _to_view(members.set_status(target_id, status, archived_at))
 
     # ---------- 内部工具 ----------
 
