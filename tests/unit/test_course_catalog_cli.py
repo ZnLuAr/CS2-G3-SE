@@ -65,6 +65,8 @@ ADMIN_ITEMS = [
     ("15", "新增场地", "room.create"), ("16", "修改场地", "room.update"),
     ("17", "场地详情", "room.query"), ("18", "场地列表", "room.query"),
     ("19", "停用场地", "room.deactivate"), ("20", "恢复场地", "room.activate"),
+    ("21", "排课", "session.create"), ("22", "按请求编号核实课次", "session.query"),
+    ("23", "结束课次", "session.complete"),
 ]
 
 MEMBER_ITEMS = [
@@ -73,6 +75,9 @@ MEMBER_ITEMS = [
     ("5", "课次详情", "session.query"), ("6", "课表浏览", "session.query"),
     ("7", "场地详情", "room.query"), ("8", "场地列表", "room.query"),
 ]
+
+# 教练在查询项之外多一个结束课次入口；会员与前台只有查询项。
+COACH_ITEMS = MEMBER_ITEMS + [("9", "结束课次", "session.complete")]
 
 
 def test_menu_labels_separate_template_and_session():
@@ -99,7 +104,7 @@ def test_menu_operations_are_operation_members():
 @pytest.mark.parametrize("role, expected", [
     ("admin", ADMIN_ITEMS),
     ("receptionist", MEMBER_ITEMS),
-    ("coach", MEMBER_ITEMS),
+    ("coach", COACH_ITEMS),
     ("member", MEMBER_ITEMS),
 ])
 def test_menu_items_follow_role(role, expected):
