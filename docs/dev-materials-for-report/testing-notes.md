@@ -7,6 +7,21 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 器械域 MySQL 集成验证（EQ-01～07）
+
+- **环境**：Windows 11 独立工作树（分支 `feat/equipment`，基线 `87e63ef`）；本机无 MySQL，MySQL 集成用例通过 labs 测试通道在真实 MySQL 8.4 上运行（推非分支 ref `refs/audit/be4-*` 后由服务器脚本串行执行 `-k equipment` 子集，跑完删除临时 ref）。
+- **单元与替身**：服务 61、用例层 22、CLI 18、仓储替身 23 项通过；仓储 SQL 用替身会话逐字核对（LIKE 转义、FOR UPDATE、参数绑定与分页），因为 labs 当时不可达，仓储语句不能只靠集成用例。收尾全量 `python -B -X utf8 -m src.cmd.test unit`：1028 passed, 111 deselected。
+- **集成用例**：16 条（`tests/integration/test_equipment.py`），覆盖资产编号唯一与并发同编号恰一胜、LIKE 通配符按字面、稳定分页与一致性读（断言列表语句不带 FOR UPDATE）、报修记录与状态同事务且注入写入失败全回滚、完成维修成对写入与重复完成幂等、历史降序与已修复/未修复区分、报废终态与历史保留、并发报修与并发报废竞争、`before_cursor_execute` 验证锁序。
+- **labs 四轮**：
+  1. 首轮（`8775eb2`）13 条出结果 11 失败：根因是 fixture 只建账号没建 member/coach 档案关联，`verify_actor` 复核失败抛 AuthenticationError；2 个通过的是纯 admin 用例，印证根因。修复为 fixture 预置 `members(10)`/`coaches(20)` 与双向关联、Actor 带编号（`ca0e844`）。
+  2. 首轮第 15 条并发用例挂起 26 分钟占住测试锁，堵住其他分支的测试排队；CPU 时间不涨确认进程死锁后杀进程解锁。根因是测试代码 `pool.submit(retire).result()` 先收结果再提交第二个任务，retire 停在 Barrier(2) 等不到队友；且函数体漏写业务调用，只返回字面量。修复：两个任务都提交后再收结果、三处 Barrier.wait 与 result 都加 60 秒超时兜底（`e5e384b`）。
+  3. 第二轮（`e5e384b`）12 过 4 败：回滚用例的 `set_status` 替身设在类上缺 `self`；并发报废用例漏调业务方法；列表一致性读断言把身份复核的锁账号语句也算进去了（收窄到 `FROM equipment`）；以及一条真实行为问题——报废器械上重复完成维修被幂等返回静默吞掉。
+  4. 第三轮（`888a5cc`）15 过 1 败：复核顺序改过头，正常重复完成时器械已回到 available，先判状态一致性把合法幂等误拒。最终顺序定为报废优先、幂等返回次之、状态一致性最后（`ad5d130`），第四轮 16 条全部通过。
+- **发现与修正**：
+  1. 报废后完成维修的幂等遮蔽：合同写「状态不允许时抛 InvalidState」，但实现先判「记录已完成直接返回」，报废器械上的完成请求被静默吞掉。修正为报废优先于幂等，并补单元用例「记录已完成且器械已报废仍拒绝」。
+  2. 并发测试的模式教训：Barrier 同步的两个任务必须都提交后再收结果，替身方法设在类上要带 `self`，捕获语句的断言要排除身份复核等前置语句。
+- **结果**：labs 第四轮（`ad5d130`）`-k equipment` 16 条全部通过（服务器报告 `20261206-123305-be4-ad5d130-ad5d130-subset.log`）；已知基线失败 `test_mysql_cli_reaches_login_and_exits` 不在该子集内。功能清单 EQ-01～07 更新为待验收。
+
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-create`，基于 `feat/frontend-member-detail` 的 `8a71adc` 开发，负责人复审后 rebase 到 `39ad15d`，合并前再 rebase 到 `d6e4c1b`（详情页分支挪到 dev 之后），PR #26 合并后再 rebase 到 dev 的 `53e9781`，计数为最后一次 rebase 后的实测）。前端 Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；跑浏览器测试前用 `netstat -ano | grep :5173` 确认端口空闲，不复用别的工作树起的服务。

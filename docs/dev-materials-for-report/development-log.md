@@ -21,8 +21,9 @@
 
 - **变更内容**：实现器械域全链路。`src/db/equipment_repo.py`：`EquipmentRepository`（get/list/create/update/set_status/lock）与 `MaintenanceRepository`（get/lock/list/create/finish/has_open），LIKE 关键词转义，列表按 id 升序、历史按 reported_at 降序稳定分页，`has_open` 以 `FOR UPDATE` 检查未完成维修；`src/services/equipment_service.py`：8 个方法按合同 14.2 做身份复核、角色权限矩阵（创建、修改、完成维修、报废与查看维修明细仅管理员，查询与报修对所有已登录角色开放）与状态机；`src/logic/equipment_logic.py`：8 个入口管理事务、异常映射（重复资产编号转 `ConflictError` 不重试）与提交后的成功日志；`src/ui/cli/handlers/equipment.py` 8 个处理器带筛选交互与确认，`equipment_menu` 8 项按角色过滤，`format_maintenance` 增加「未修复/已修复」状态行，`events.py` 增查询操作名 `EQUIPMENT_QUERY`。
 - **状态机与锁序**：available → maintenance → available（报修、完成维修）、available → retired（报废，要求没有未完成维修），retired 是终态；修改资料对三种状态都允许且只写名称与位置。锁序固定为器械行锁在前、维修记录锁在后，报修与完成维修的时刻都在全部业务锁取得并复核后单次生成。
-- **测试**：新增 `tests/unit/test_equipment_service.py`（60 项）、`test_equipment_logic.py`（22 项）、`test_equipment_cli.py`（18 项）、`tests/unit/db/test_equipment_repo.py`（23 项）与 `tests/integration/test_equipment.py`（16 项，MySQL）；菜单与契约测试、`tests/api` 全量通过。
-- **遗留问题**：MySQL 集成用例需在专用测试环境验证；Web 路由未接入（前端线另行接入）。
+- **测试**：新增 `tests/unit/test_equipment_service.py`（61 项）、`test_equipment_logic.py`（22 项）、`test_equipment_cli.py`（18 项）、`tests/unit/db/test_equipment_repo.py`（23 项）与 `tests/integration/test_equipment.py`（16 项，MySQL）；菜单与契约测试、`tests/api` 全量通过；收尾全量 `src.cmd.test unit` 1028 项通过。
+- **labs 验证**（2026-12-07）：MySQL 集成用例经 labs 通道四轮后 16 条全部通过。首轮失败根因是 fixture 缺 member/coach 档案关联（`verify_actor` 复核失败）；期间还修掉并发用例的 Barrier 死锁（先收结果再提交第二个任务、函数体漏调业务方法，补 60 秒超时兜底）；第二轮暴露真实行为问题——报废器械上重复完成维修被幂等返回静默吞掉，改为报废优先于幂等返回并补单元用例；第三轮复核顺序改过头误拒正常重复完成，最终定为报废优先、幂等次之、状态一致性最后。细节见测试笔记同日条目。
+- **遗留问题**：Web 路由未接入（前端线另行接入）。
 
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
