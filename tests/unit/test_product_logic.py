@@ -111,8 +111,9 @@ class _FakeSession:
 
 
 class _FakeTransaction:
-    def __init__(self, session):
+    def __init__(self, session, events):
         self._session = session
+        self._events = events
         self.entered = False
         self.exited_with = None
 
@@ -122,6 +123,10 @@ class _FakeTransaction:
 
     def __exit__(self, exc_type, exc, tb):
         self.exited_with = exc_type
+        # 与日志写入共用同一事件序列：干净退出记 commit，异常路径（回滚）不记，
+        # 供断言成功日志晚于事务提交。
+        if exc_type is None:
+            self._events.append("commit")
         return False
 
 
@@ -191,16 +196,18 @@ class ProductLogicTestBase(unittest.TestCase):
         self.session = _FakeSession()
         self.opened: list[_FakeSession] = []
         self.transactions: list[_FakeTransaction] = []
+        self.events: list[str] = []
         self.logged: list[dict] = []
         self.log_event_error: Exception | None = None
 
         def transaction_factory(session):
-            tx = _FakeTransaction(session)
+            tx = _FakeTransaction(session, self.events)
             self.transactions.append(tx)
             return tx
 
         def log_event(*args, **kwargs):
             self.logged.append({"args": args, "kwargs": kwargs})
+            self.events.append("log")
             if self.log_event_error is not None:
                 raise self.log_event_error
             return True
@@ -229,9 +236,10 @@ class ProductLogicTestBase(unittest.TestCase):
         )
 
     def assert_success_log(self, operation, result_id):
-        """提交成功后恰有一条 INFO 成功日志，带操作者与结果编号。
+        """提交成功后恰有一条 INFO 成功日志，带操作者与结果编号，且晚于事务提交。
 
-        产品操作没有请求编号：log_event 不带 request_id 字段。
+        事务替身与日志替身向同一事件序列分别追加 "commit" 与 "log"，
+        据此断言日志写在事务提交之后；产品操作没有请求编号：log_event 不带 request_id 字段。
         """
         self.assertEqual(len(self.logged), 1)
         entry = self.logged[0]
@@ -242,6 +250,7 @@ class ProductLogicTestBase(unittest.TestCase):
         self.assertEqual(kwargs["actor_id"], 10)
         self.assertNotIn("request_id", kwargs)
         self.assertEqual(kwargs["result_id"], result_id)
+        self.assertEqual(self.events, ["commit", "log"])
 
 
 class CardWriteLoggingTest(ProductLogicTestBase):
@@ -292,6 +301,30 @@ class CardWriteLoggingTest(ProductLogicTestBase):
                 )
 
                 self.assertEqual(result.id, 7)
+                self.assert_success_log(expected, 7)
+
+    def test_success_log_written_after_transaction_commit(self):
+        """成功日志写在事务提交之后：先 commit 后 log（卡产品创建、修改与销售启停）。"""
+        self._logic(_FakeCardService(result=_duration_view())).create_gym_card_product(
+            _actor(), _duration_terms()
+        )
+        self.assert_success_log(Operation.PRODUCT_CREATE, 7)
+
+        self.setUp()
+        self._logic(_FakeCardService(result=_duration_view())).update_gym_card_product(
+            _actor(), 7, _duration_terms()
+        )
+        self.assert_success_log(Operation.PRODUCT_UPDATE, 7)
+
+        for enabled, expected in (
+            (True, Operation.PRODUCT_SALE_ACTIVATE),
+            (False, Operation.PRODUCT_SALE_DEACTIVATE),
+        ):
+            with self.subTest(enabled=enabled):
+                self.setUp()
+                self._logic(_FakeCardService(result=_duration_view())).set_gym_card_product_sale_enabled(
+                    _actor(), 7, enabled
+                )
                 self.assert_success_log(expected, 7)
 
 
@@ -355,6 +388,8 @@ class ErrorPathTest(ProductLogicTestBase):
         self.assertEqual(self.transactions[0].exited_with, InvalidInputError)
         self.assertTrue(self.session.closed)
         self.assertEqual(self.logged, [])
+        # 异常路径按回滚处理，事件序列不记 commit，也不记任何日志。
+        self.assertEqual(self.events, [])
 
     def test_sqlalchemy_error_maps_to_storage_error_without_logging(self):
         for call, args in (
