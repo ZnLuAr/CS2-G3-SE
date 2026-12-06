@@ -19,7 +19,7 @@
 
 ### [2026-12-07] 修复测试连接池的会话级设置泄漏
 
-- **变更内容**：测试引擎在连接归还连接池时把 `innodb_lock_wait_timeout` 恢复为服务器默认值（`tests/support/mysql.py`）；新增守护用例 `tests/integration/test_session_settings.py`；`tests/README.md` 补充连接池与会话级设置的说明。
+- **变更内容**：测试引擎在连接归还连接池时把 `innodb_lock_wait_timeout` 恢复为服务器默认值（`tests/support/mysql.py`）；新增守护用例 `tests/integration/test_session_settings.py`；`tests/README.md` 补充连接池与会话级设置的说明。审计后补充：归还监听对已失效的连接（SQLAlchemy 以空连接调用 `checkin`）直接返回，监听提到模块级并补 3 条替身单元用例；README 写明恢复范围只有 `innodb_lock_wait_timeout`。
 - **原因**：并发用例把锁等待超时调到 1 秒后，连接带着这个会话级设置回到池里，后续取到它的用例继承了 1 秒超时；产品仓储的行锁用例因此以 1205（锁等待超时）失败，而且随连接分发顺序时过时不过。
 - **遗留问题**：无。
 
