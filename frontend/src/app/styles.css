@@ -122,7 +122,8 @@ svg { display: block; }
 .page { display: grid; gap: var(--s-3); align-content: start; min-width: 0; }
 
 /* ---------- 按钮：一页一个主按钮 ---------- */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1); min-height: var(--ctl-h); padding: 0 var(--s-3); border: 1px solid transparent; border-radius: var(--r-m); font-size: 14px; font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s; }
+/* 基类透明底：变体各自带底色（primary/secondary/danger/disabled），不设的话次要变体露出浏览器默认灰底，深色主题下对比度不足 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1); min-height: var(--ctl-h); padding: 0 var(--s-3); background: transparent; border: 1px solid transparent; border-radius: var(--r-m); font-size: 14px; font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s; }
 .btn-primary { background: var(--signal); color: var(--on-signal); border-color: var(--on-signal); }
 .btn-primary:hover { background: var(--signal-hover); }
 .btn-primary:active { background: var(--signal-active); }

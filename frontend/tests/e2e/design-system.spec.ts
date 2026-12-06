@@ -571,6 +571,8 @@ test('通知页对比度：标题、正文、元信息与顶栏入口在浅色�
     ['.notice-item__title', '.sheet'],
     ['.notice-item__body', '.sheet'],
     ['.notice-item__meta', '.sheet'],
+    // 「标为已读」是透明底的次要按钮：核对文字对所在面（.sheet）的对比度，深色下不露浏览器默认灰底。
+    ['.notice-item .btn-quiet', '.sheet'],
     ['.topbar-notify', '.topbar'],
     // 号牌自配色对（炭黑底白字，深色下反转），前后景取同一元素。
     ['.topbar .plate', '.topbar .plate'],
