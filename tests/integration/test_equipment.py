@@ -1,12 +1,12 @@
 """EQ-01～07：在 MySQL v4 结构验证器械台账持久化、状态机、锁和并发。"""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timezone
+from datetime import datetime, timezone
 from threading import Barrier
 
 import pytest
 from sqlalchemy import event, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from src.config import LogConfig
@@ -280,6 +280,38 @@ def test_finish_updates_pair_and_restores_equipment(
     # 不存在的维修记录。
     with pytest.raises(NotFoundError, match="维修记录不存在"):
         equipment_logic.finish_maintenance(ADMIN, 999)
+
+
+def test_check_constraint_rejects_unpaired_resolution(
+    initialized_mysql_database, equipment_logic,
+):
+    """结构约束负向用例：直接写违反成对 CHECK 的行，锁定 schema 不漂移。
+
+    maintenance_records 的 CHECK（resolved_at 与 resolved_by 同时为空或同时非空）
+    在契约测试里只核对列声明、不锁表达式；这里绕过业务层直接 INSERT 解决时刻
+    非空而解决人编号为空的行，断言数据库拒绝（MySQL 8 的 CHECK 违反按驱动
+    版本可能映射为 OperationalError 或 IntegrityError），并确认没有写入。
+    """
+    engine = initialized_mysql_database
+    created = _create(equipment_logic)
+    with pytest.raises((IntegrityError, OperationalError)):
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO maintenance_records "
+                "(equipment_id, description, reported_at, resolved_at, operator_id) "
+                "VALUES (:equipment_id, :description, :reported_at, :resolved_at, :operator_id)",
+            ), {
+                "equipment_id": created.id,
+                "description": "成对约束负向用例",
+                "reported_at": datetime(2026, 12, 7, 10, 0, 0),
+                "resolved_at": datetime(2026, 12, 7, 11, 0, 0),
+                "operator_id": ADMIN.account_id,
+            })
+    with engine.connect() as connection:
+        assert connection.scalar(
+            text("SELECT COUNT(*) FROM maintenance_records WHERE equipment_id = :id"),
+            {"id": created.id},
+        ) == 0
 
 
 def test_finish_requires_admin(initialized_mysql_database, equipment_logic):
