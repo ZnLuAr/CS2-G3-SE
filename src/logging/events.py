@@ -79,6 +79,7 @@ class Operation(str, Enum):
     # 预约
     BOOKING_CREATE = "booking.create"
     BOOKING_CANCEL = "booking.cancel"
+    BOOKING_QUERY = "booking.query"   # 预约详情、按编号核实与预约列表的菜单项 operation；成功不记日志
 
     # 签到与消课
     ATTENDANCE_CHECKIN = "attendance.checkin"

@@ -295,8 +295,33 @@ class CourseService:
         raise NotImplementedError("CourseService.complete_session 尚未实现")
 
     def cancel_session(self, session: Session, actor: Actor, session_id: int, request_id: str) -> SessionView:
-        """管理员取消课次；由后续单元实现。"""
-        raise NotImplementedError("CourseService.cancel_session 尚未实现")
+        """管理员取消课次；本方法维护课程状态和操作记录。
+
+        ReservationLogic 统筹同事务内的预约占用释放、候补关闭与通知：
+        本方法在候选集合稳定、全部行锁已取得的编排最后一步被调用，课次行
+        已由 Logic 锁定，这里重入锁复核最新状态后写 cancelled 与操作记录。
+        开课边界与当前时刻的复核在 Logic；候选漂移的重开循环也在 Logic。
+        非管理员抛 PermissionDenied；课次已完成或已取消抛 InvalidState。
+        """
+        current = self._auth.verify_actor(session, actor)
+        if current.role != "admin":
+            raise PermissionDenied("只有管理员可以取消课次")
+        require_positive_id(session_id, "课次编号")
+        canonical_request_id = normalize_request_id(request_id)
+        target = SessionRepository(session).lock(session_id)
+        if target is None:
+            raise NotFoundError("课次不存在")
+        if target.status == "completed":
+            raise InvalidState("课次已完成，不能取消")
+        if target.status == "cancelled":
+            raise InvalidState("课次已取消")
+        view = SessionRepository(session).set_status(session_id, "cancelled")
+        payload_hash = _cancel_session_payload_hash(session_id)
+        OperationRepository(session).create(
+            request_id=canonical_request_id, actor_id=current.account_id,
+            operation="cancel_session", payload_hash=payload_hash, result_id=session_id,
+        )
+        return view
 
     def _replay_create_session(
         self,
@@ -345,6 +370,16 @@ def _validate_session_window(data: SessionInput) -> tuple[datetime, datetime]:
     if gap.total_seconds() % 60 != 0:
         raise InvalidInputError("起止时间差必须是整分钟且等于模板时长")
     return starts_at, ends_at
+
+
+def _cancel_session_payload_hash(session_id: int) -> str:
+    """按合同 12.7.1 计算取消课次请求内容摘要：规范载荷只含 session_id。
+
+    不含 request_id；使用 separators=(",", ":")、ensure_ascii=False，再对
+    UTF-8 字节取 SHA-256 小写十六进制。
+    """
+    encoded = json.dumps({"session_id": session_id}, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _payload_hash(data: SessionInput, *, starts_at: datetime, ends_at: datetime) -> str:
