@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-07] 账号管理页的可用性修正（视觉评审）
+
+- **变更内容**：按视觉评审报告修正账号管理页七处应修并采纳两条可访问性建议。点行打开详情面板后面板按 `block:start` 滚入视口（`scroll-margin-top` 预留吸顶顶栏，窄屏顶栏折两行另放宽一档），焦点移到面板内视觉隐藏的标题上，收起后焦点回到触发行（行不在文档时回列表表格）；表格行焦点环画在内侧不再被 `.sheet` 裁掉；无关联档案的表格格与窄屏卡片显示「—」；关联面板搜索结果行改为「编号（不伸缩）+ 姓名与状态（可收缩容器、状态不折行）+ 选择按钮」，编号直输限宽 320、按钮按内容宽；窄屏下详情面板动作按钮补触控高度、账号表格用户名格放开折行（限定账号表格，不动会员页）；「移交/关联档案」按钮补 `aria-expanded`；两个分支的编号输入用共享 `FormField` 补可见标签。
+- **原因**：列表滚动后详情面板在视口外展开（P1），其余为焦点环被裁、空值留白、面板排布与窄屏触控目标的问题（P2）。
+- **验证**：Vitest 222 项通过（24 个文件，较修正前的 218 项新增 4 项），`npm run build` 通过；Playwright 用例补「空格显示—」与「面板标题获得焦点」两条断言（只写未跑，e2e 由负责人统一执行）。
+
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。

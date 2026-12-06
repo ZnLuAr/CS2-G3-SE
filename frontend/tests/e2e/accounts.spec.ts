@@ -40,6 +40,8 @@ test('mock：列表渲染编号、用户名、角色、状态与关联档案，�
   await expect(rows.nth(0)).toContainText('会员 34')
   await expect(rows.nth(1)).toContainText('停用')
   await expect(rows.nth(1)).toContainText('教练 13')
+  // 无关联档案的账号（管理员）在关联档案列显示「—」，不留白。
+  await expect(rows.nth(2).locator('td.c-link')).toHaveText('—')
   const nav = page.getByRole('navigation', { name: '功能导航' })
   await expect(nav.getByRole('link', { name: '账号管理', exact: true })).toHaveAttribute('aria-current', 'page')
 })
@@ -51,6 +53,8 @@ test('mock：点行打开详情面板，再点同一行收回；面板内显示�
   await page.locator('tbody tr').nth(0).click()
   const detail = page.locator('[aria-label="账号详情"]')
   await expect(detail).toBeVisible()
+  // 面板打开后滚入视口并把焦点移到面板内的标题（视觉隐藏）上，键盘与读屏用户立即落在面板内容。
+  await expect(detail.locator('h3')).toBeFocused()
   await expect(detail).toContainText('alice')
   await expect(detail).toContainText('林晓棠')
   // 再点同一行收回面板。
