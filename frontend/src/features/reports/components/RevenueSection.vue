@@ -35,7 +35,7 @@
         :to="to"
       />
       <div class="table-block">
-        <span v-if="isFetching && settled" class="updating" role="status">正在更新…</span>
+        <span v-if="isFetching" class="updating" role="status">正在更新…</span>
         <div class="sheet">
           <table class="data data--stats">
             <thead>
@@ -73,8 +73,10 @@ const props = defineProps<{ params: RevenueParams; from: string; to: string; own
 const emit = defineEmits<{ export: [kind: ExportKind] }>()
 
 const api = useReportsApi()
+// queryKey 里放 computed 引用而不是 props.params 的快照：vue-query 解包 ref 时才建立响应依赖，日期范围变化能触发重新请求。
+const params = computed<RevenueParams>(() => props.params)
 const { data, isPending, isError, error, isFetching, isPlaceholderData, refetch } = useQuery({
-  queryKey: ['reports', props.owner, 'revenue', props.params],
+  queryKey: ['reports', props.owner, 'revenue', params],
   queryFn: ({ queryKey, signal }) => api.getRevenue(queryKey[3] as RevenueParams, signal),
   placeholderData: keepPreviousData,
 })

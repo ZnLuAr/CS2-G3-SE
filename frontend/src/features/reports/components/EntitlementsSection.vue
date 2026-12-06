@@ -6,7 +6,7 @@
       </button>
     </SectionHead>
     <p v-if="data" class="footnote">
-      统计时刻 {{ formatDateTime(data.asOf) }}（统计日期 {{ data.businessDate }}）<span v-if="isFetching && settled">，正在更新…</span>
+      统计时刻 {{ formatDateTime(data.asOf) }}（统计日期 {{ data.businessDate }}）<span v-if="isFetching">，正在更新…</span>
     </p>
     <LoadingState v-if="isPending" message="正在加载会员与权益统计…" />
     <ErrorState
