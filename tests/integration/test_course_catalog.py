@@ -50,6 +50,7 @@ def course_logic(initialized_mysql_database):
            (3, 'catalog_coach1', 'unused', 'coach'), (4, 'catalog_coach2', 'unused', 'coach'),
            (5, 'catalog_admin', 'unused', 'admin'), (6, 'catalog_reception', 'unused', 'receptionist')""",
         "INSERT INTO members (id, name) VALUES (10, 'Member 1'), (11, 'Member 2')",
+        "INSERT INTO coaches (id, name) VALUES (20, 'Coach 1'), (21, 'Coach 2')",
         "INSERT INTO member_account_links (account_id, member_id, linked_at, linked_by) VALUES (1, 10, :t, 5), (2, 11, :t, 5)",
         "INSERT INTO coach_account_links (account_id, coach_id, linked_at, linked_by) VALUES (3, 20, :t, 5), (4, 21, :t, 5)",
     ]
@@ -68,16 +69,16 @@ def _utc(value: datetime) -> str:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
-def _seed_session(engine, *, session_id, coach_id=20, room_id=1, status="scheduled",
+def _seed_session(engine, *, session_id, course_id=1, coach_id=20, room_id=1, status="scheduled",
                   starts_at="2026-12-20 10:00:00", ends_at="2026-12-20 11:00:00",
                   capacity=1):
-    """直插一节已排课次，用于停用检查与课次查询；快照列取自已建的模板。"""
+    """直插一节已排课次，用于停用检查与课次查询；course_id 由调用方传入。"""
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO course_sessions (id, course_id, coach_id, room_id, course_name, kind, "
             "starts_at, ends_at, capacity, status) "
-            "VALUES (:id, 1, :coach, :room, '私教体验课', 'private', :starts, :ends, :capacity, :status)"
-        ), {"id": session_id, "coach": coach_id, "room": room_id,
+            "VALUES (:id, :course, :coach, :room, '私教体验课', 'private', :starts, :ends, :capacity, :status)"
+        ), {"id": session_id, "course": course_id, "coach": coach_id, "room": room_id,
             "starts": starts_at, "ends": ends_at, "capacity": capacity, "status": status})
 
 
@@ -139,7 +140,7 @@ def test_deactivate_coach_rejected_with_scheduled_session(course_logic, initiali
     view = course_logic.create_coach(ADMIN, COACH_DATA)
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
-    _seed_session(initialized_mysql_database, session_id=90, coach_id=view.id, room_id=room.id)
+    _seed_session(initialized_mysql_database, session_id=90, course_id=course.id, coach_id=view.id, room_id=room.id)
     with pytest.raises(InvalidState, match="该教练仍有未结束课次，不能停用"):
         course_logic.set_coach_active(ADMIN, view.id, False)
     assert course_logic.get_coach(ADMIN, view.id).is_active is True
@@ -153,9 +154,9 @@ def test_deactivate_coach_rejected_with_scheduled_session(course_logic, initiali
 def test_deactivate_coach_keeps_history(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
     view = course_logic.create_coach(ADMIN, COACH_DATA)
-    course_logic.create_course(ADMIN, COURSE_DATA)
+    course = course_logic.create_course(ADMIN, COURSE_DATA)
     course_logic.create_room(ADMIN, ROOM_DATA)
-    _seed_session(initialized_mysql_database, session_id=91, coach_id=view.id, status="completed")
+    _seed_session(initialized_mysql_database, session_id=91, course_id=course.id, coach_id=view.id, status="completed")
     course_logic.set_coach_active(ADMIN, view.id, False)
     with initialized_mysql_database.connect() as connection:
         row = connection.execute(
@@ -199,7 +200,7 @@ def test_list_sessions_ignores_course_active(course_logic, initialized_mysql_dat
     view = course_logic.create_course(ADMIN, COURSE_DATA)
     coach = course_logic.create_coach(ADMIN, COACH_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
-    _seed_session(initialized_mysql_database, session_id=92, coach_id=coach.id, room_id=room.id)
+    _seed_session(initialized_mysql_database, session_id=92, course_id=view.id, coach_id=coach.id, room_id=room.id)
     course_logic.set_course_active(ADMIN, view.id, False)
     # 归档模板的已有课次仍可处理与查询。
     assert course_logic.get_session(ADMIN, 92).course.id == view.id
@@ -218,9 +219,9 @@ def test_create_room_persists_and_reads_back(course_logic):
 def test_deactivate_room_rejected_with_scheduled_session(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
     coach = course_logic.create_coach(ADMIN, COACH_DATA)
-    course_logic.create_course(ADMIN, COURSE_DATA)
+    course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
-    _seed_session(initialized_mysql_database, session_id=93, coach_id=coach.id, room_id=room.id)
+    _seed_session(initialized_mysql_database, session_id=93, course_id=course.id, coach_id=coach.id, room_id=room.id)
     with pytest.raises(InvalidState, match="该场地仍有未结束课次，不能停用"):
         course_logic.set_room_active(ADMIN, room.id, False)
     assert course_logic.get_room(ADMIN, room.id).is_active is True
@@ -229,9 +230,9 @@ def test_deactivate_room_rejected_with_scheduled_session(course_logic, initializ
 def test_deactivate_room_keeps_history(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
     coach = course_logic.create_coach(ADMIN, COACH_DATA)
-    course_logic.create_course(ADMIN, COURSE_DATA)
+    course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
-    _seed_session(initialized_mysql_database, session_id=94, coach_id=coach.id, room_id=room.id, status="completed")
+    _seed_session(initialized_mysql_database, session_id=94, course_id=course.id, coach_id=coach.id, room_id=room.id, status="completed")
     after = course_logic.set_room_active(ADMIN, room.id, False)
     assert after.is_active is False
     assert course_logic.get_session(ADMIN, 94).room.id == room.id
@@ -241,9 +242,9 @@ def test_deactivate_room_keeps_history(course_logic, initialized_mysql_database)
 def test_list_sessions_counts_occupied_correctly(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
     coach = course_logic.create_coach(ADMIN, COACH_DATA)
-    course_logic.create_course(ADMIN, COURSE_DATA)
+    course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
-    _seed_session(initialized_mysql_database, session_id=95, coach_id=coach.id, room_id=room.id)
+    _seed_session(initialized_mysql_database, session_id=95, course_id=course.id, coach_id=coach.id, room_id=room.id)
     _seed_booking(initialized_mysql_database, booking_id=70, session_id=95, status="reserved")
     _seed_booking(initialized_mysql_database, booking_id=71, session_id=95, status="checked_in")
     _seed_booking(initialized_mysql_database, booking_id=72, session_id=95, status="completed")
@@ -259,14 +260,14 @@ def test_list_sessions_counts_occupied_correctly(course_logic, initialized_mysql
 def test_list_sessions_orders_by_starts_at_and_id(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
     coach = course_logic.create_coach(ADMIN, COACH_DATA)
-    course_logic.create_course(ADMIN, COURSE_DATA)
+    course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
-    # 93 在 92 之后开始但先插入；同开始的 91/92 按编号稳定排序。
-    _seed_session(initialized_mysql_database, session_id=96, coach_id=coach.id, room_id=room.id,
+    # 96 在 97/98 之后开始但先插入；同开始的 97/98 按编号稳定排序。
+    _seed_session(initialized_mysql_database, session_id=96, course_id=course.id, coach_id=coach.id, room_id=room.id,
                   starts_at="2026-12-22 10:00:00", ends_at="2026-12-22 11:00:00")
-    _seed_session(initialized_mysql_database, session_id=97, coach_id=coach.id, room_id=room.id,
+    _seed_session(initialized_mysql_database, session_id=97, course_id=course.id, coach_id=coach.id, room_id=room.id,
                   starts_at="2026-12-21 10:00:00", ends_at="2026-12-21 11:00:00")
-    _seed_session(initialized_mysql_database, session_id=98, coach_id=coach.id, room_id=room.id,
+    _seed_session(initialized_mysql_database, session_id=98, course_id=course.id, coach_id=coach.id, room_id=room.id,
                   starts_at="2026-12-21 10:00:00", ends_at="2026-12-21 11:00:00")
     page = course_logic.list_sessions(ADMIN, SessionQuery(paging=PageRequest()))
     assert [item.id for item in page.items] == [97, 98, 96]
@@ -275,12 +276,12 @@ def test_list_sessions_orders_by_starts_at_and_id(course_logic, initialized_mysq
 def test_list_sessions_member_scope_and_window_filter(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
     coach = course_logic.create_coach(ADMIN, COACH_DATA)
-    course_logic.create_course(ADMIN, COURSE_DATA)
+    course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     # 未来 scheduled：会员可见；过去 scheduled：会员不可见。
-    _seed_session(initialized_mysql_database, session_id=99, coach_id=coach.id, room_id=room.id,
+    _seed_session(initialized_mysql_database, session_id=99, course_id=course.id, coach_id=coach.id, room_id=room.id,
                   starts_at="2026-12-25 10:00:00", ends_at="2026-12-25 11:00:00")
-    _seed_session(initialized_mysql_database, session_id=100, coach_id=coach.id, room_id=room.id,
+    _seed_session(initialized_mysql_database, session_id=100, course_id=course.id, coach_id=coach.id, room_id=room.id,
                   starts_at="2026-12-02 10:00:00", ends_at="2026-12-02 11:00:00")
     _seed_booking(initialized_mysql_database, booking_id=73, session_id=99)
 
@@ -297,7 +298,7 @@ def test_list_sessions_member_scope_and_window_filter(course_logic, initialized_
         course_logic.get_session(MEMBER, 100)
     # 教练只见本人课次。
     assert [item.id for item in course_logic.list_sessions(COACH, SessionQuery(paging=PageRequest())).items] == [99]
-    _seed_session(initialized_mysql_database, session_id=101, coach_id=21, room_id=room.id,
+    _seed_session(initialized_mysql_database, session_id=101, course_id=course.id, coach_id=21, room_id=room.id,
                   starts_at="2026-12-25 12:00:00", ends_at="2026-12-25 13:00:00")
     assert [item.id for item in course_logic.list_sessions(COACH, SessionQuery(paging=PageRequest())).items] == [99]
     other = course_logic.list_sessions(OTHER_COACH, SessionQuery(paging=PageRequest()))
@@ -318,7 +319,7 @@ def test_concurrent_deactivate_vs_schedule(course_logic, initialized_mysql_datab
 
     _seed_package(initialized_mysql_database)
     view = course_logic.create_coach(ADMIN, COACH_DATA)
-    course_logic.create_course(ADMIN, COURSE_DATA)
+    course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     engine = initialized_mysql_database
 
@@ -330,9 +331,9 @@ def test_concurrent_deactivate_vs_schedule(course_logic, initialized_mysql_datab
             other.execute(text(
                 "INSERT INTO course_sessions (id, course_id, coach_id, room_id, course_name, kind, "
                 "starts_at, ends_at, capacity, status) "
-                "VALUES (102, 1, :coach, :room, '私教体验课', 'private', "
+                "VALUES (102, :course, :coach, :room, '私教体验课', 'private', "
                 "'2026-12-26 10:00:00', '2026-12-26 11:00:00', 1, 'scheduled')"
-            ), {"coach": view.id, "room": room.id})
+            ), {"course": course.id, "coach": view.id, "room": room.id})
         # 同一事务内再次锁定当前读：必须看到新插入的 scheduled 课次。
         assert SessionRepository(session).has_scheduled_for_coach(view.id) is True
 
