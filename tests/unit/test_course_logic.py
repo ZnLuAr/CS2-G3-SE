@@ -396,9 +396,9 @@ class ReadEntryTest(CourseLogicTestBase):
                     call()
 
     def test_unimplemented_entries_raise_not_implemented(self):
+        # 排课与按请求编号核实已实现，用例见 test_course_session_logic.py；
+        # 结束课次随本单元后续提交实现。
         for call in (
-            lambda: self.logic.create_session(ADMIN, None, "rid"),
-            lambda: self.logic.get_session_by_request(ADMIN, "rid"),
             lambda: self.logic.complete_session(ADMIN, 1),
         ):
             with self.subTest(entry=call):

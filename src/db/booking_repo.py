@@ -107,8 +107,15 @@ class BookingRepository:
     def has_open_for_session(self, session_id: int) -> bool:
         """课次已加锁后，以锁定当前读检查 reserved/checked_in 预约。
 
-        不得沿用等待课次锁前建立的一致性读快照；不提交事务。当前仅占位。"""
-        raise NotImplementedError("BookingRepository.has_open_for_session 尚未实现")
+        不得沿用等待课次锁前建立的一致性读快照；返回查到至少一行即 True，
+        不提交事务。
+        """
+        row = self._session.execute(text("""
+            SELECT 1 FROM bookings
+            WHERE session_id = :session_id AND status IN ('reserved', 'checked_in')
+            LIMIT 1 FOR UPDATE
+        """), {"session_id": session_id}).first()
+        return row is not None
 
     def create(self, data: BookingInput, booked_at: datetime) -> BookingView:
         """保存预约，不在此处检查权益或提交事务。
