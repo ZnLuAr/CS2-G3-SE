@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-06] 器械台账、报修、完成维修与报废（EQ-01～07）
+
+- **变更内容**：实现器械域全链路。`src/db/equipment_repo.py`：`EquipmentRepository`（get/list/create/update/set_status/lock）与 `MaintenanceRepository`（get/lock/list/create/finish/has_open），LIKE 关键词转义，列表按 id 升序、历史按 reported_at 降序稳定分页，`has_open` 以 `FOR UPDATE` 检查未完成维修；`src/services/equipment_service.py`：8 个方法按合同 14.2 做身份复核、角色权限矩阵（创建、修改、完成维修、报废与查看维修明细仅管理员，查询与报修对所有已登录角色开放）与状态机；`src/logic/equipment_logic.py`：8 个入口管理事务、异常映射（重复资产编号转 `ConflictError` 不重试）与提交后的成功日志；`src/ui/cli/handlers/equipment.py` 8 个处理器带筛选交互与确认，`equipment_menu` 8 项按角色过滤，`format_maintenance` 增加「未修复/已修复」状态行，`events.py` 增查询操作名 `EQUIPMENT_QUERY`。
+- **状态机与锁序**：available → maintenance → available（报修、完成维修）、available → retired（报废，要求没有未完成维修），retired 是终态；修改资料对三种状态都允许且只写名称与位置。锁序固定为器械行锁在前、维修记录锁在后，报修与完成维修的时刻都在全部业务锁取得并复核后单次生成。
+- **测试**：新增 `tests/unit/test_equipment_service.py`（60 项）、`test_equipment_logic.py`（22 项）、`test_equipment_cli.py`（18 项）、`tests/unit/db/test_equipment_repo.py`（23 项）与 `tests/integration/test_equipment.py`（16 项，MySQL）；菜单与契约测试、`tests/api` 全量通过。
+- **遗留问题**：MySQL 集成用例需在专用测试环境验证；Web 路由未接入（前端线另行接入）。
+
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。
