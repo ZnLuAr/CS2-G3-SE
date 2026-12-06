@@ -201,9 +201,11 @@ class EquipmentService:
         """完成维修并恢复器械状态；完成字段与状态在同一事务内同时保存。
 
         权限：仅管理员。步骤：普通读解析器械编号，按器械、维修记录顺序锁定，
-        锁内复核——器械已报废或状态与记录不一致抛 InvalidState，已完成记录在
-        状态复核之后直接返回当前 View 不重复写入；全部锁取得后生成一次当前
-        时刻，成对写入 resolved_at 与 resolved_by 并把状态改回 available。
+        锁内复核——器械已报废抛 InvalidState（报废优先于一切），记录已完成则
+        幂等返回当前 View 不重复写入（正常重复完成时器械已回到 available，
+        状态一致性检查只能放在幂等之后），器械状态与未完成记录不一致抛
+        InvalidState；全部锁取得后生成一次当前时刻，成对写入 resolved_at 与
+        resolved_by 并把状态改回 available。
         返回：MaintenanceView。数据变更：maintenance_records 的 resolved_at、
         resolved_by 与 equipment.status。
         异常：PermissionDenied、InvalidInputError、NotFoundError、InvalidState。
@@ -224,11 +226,11 @@ class EquipmentService:
             raise NotFoundError("维修记录不存在")
         if equipment.status == "retired":
             raise InvalidState("器械已报废，不能完成维修")
-        if equipment.status != "maintenance":
-            raise InvalidState("器械状态与维修记录不一致，无法完成维修")
         if locked.resolved_at is not None:
             # 重复完成不重复写入：返回锁定的当前记录，调用方从解决时刻看出已完成。
             return locked
+        if equipment.status != "maintenance":
+            raise InvalidState("器械状态与维修记录不一致，无法完成维修")
         # 器械行与维修行都已锁定，生成一次当前时刻；表 CHECK 兜底时钟回拨。
         now = datetime.now(timezone.utc)
         finished = maintenance.finish(
