@@ -188,6 +188,8 @@ test('mock：导出收款明细保存服务端文件名并显示成功提示条'
   await expect(page.locator('.notice--ok')).toContainText('payments.csv')
   const download = await downloadPromise
   expect(download.suggestedFilename()).toBe('payments.csv')
+  // 下载要消费掉（cancel 不落盘）：Windows + Edge headless 下遗留未处理的 Download 会在 context 关闭时带崩浏览器进程。
+  await download.cancel()
   // 成功后按钮恢复可点。
   await expect(page.getByRole('button', { name: '导出收款明细' })).toBeEnabled()
 })
@@ -215,11 +217,14 @@ test('mock：导出网络失败提示检查网络后重试，按钮恢复可点'
   await page.getByRole('button', { name: '导出收款明细' }).click()
   await expect(page.locator('.notice--err')).toContainText('暂时无法连接服务，请检查网络后重试。')
   await expect(page.getByRole('button', { name: '导出收款明细' })).toBeEnabled()
-  // 恢复网络后重试成功：换成正常响应再点一次。
+  // 恢复网络后重试成功：换成正常响应再点一次。这次会触发真实下载，同样要接住并消费（见上方 cancel 的原因）。
   await page.route(EXPORT_PAYMENTS_URL, route =>
     route.fulfill({ status: 200, body: CSV_BODY, headers: EXPORT_HEADERS }))
+  const retryDownload = page.waitForEvent('download')
   await page.getByRole('button', { name: '导出收款明细' }).click()
   await expect(page.locator('.notice--ok')).toContainText('已导出')
+  const retriedDownload = await retryDownload
+  await retriedDownload.cancel()
 })
 
 test('mock：导出无权访问只影响提示条，已加载的四张报表保留', async ({ page }) => {
