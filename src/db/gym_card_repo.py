@@ -197,7 +197,8 @@ class GymCardRepository:
 
         条件更新只在 remaining_entries > 0 时扣减；未命中（余额为 0 或行不存在）按
         合同 12.5.5 映射为 GymCardNotEligible("次卡余额不足")。命中后以锁定当前读
-        回读整行（普通读会沿用事务旧快照，扣减值不可见），行消失抛 StorageError。
+        回读整行，与本仓储其他写入后回读保持同一锁定读口径，不依赖隔离级别细节；
+        行消失抛 StorageError。
 
         返回：VisitGymCard（扣减后的存储值）。
         """
