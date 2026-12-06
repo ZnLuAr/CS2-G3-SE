@@ -439,7 +439,9 @@ svg { display: block; }
 
 /* ===== 账号管理（FE-1） ===== */
 /* 账号详情面板：键值与动作纵向排布；复用 .sheet、.kv、.form__actions，只补面板自身的网格与间距 */
-.account-panel { display: grid; gap: var(--s-3); padding: var(--s-4); align-content: start; }
+/* 点行打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
+.account-panel, .account-create { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+.account-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 .account-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 /* 关联面板：目标账号 / 旧关联 / 待选档案三段，段标题层级一致；搜索结果行与表格行同高 */
 .account-link { display: grid; gap: var(--s-3); padding-top: var(--s-2); border-top: 1px solid var(--line); }
@@ -452,6 +454,8 @@ svg { display: block; }
 .account-link__results li:last-child { border-bottom: 0; }
 .account-link__results li > span:first-child { flex: 1; }
 @media (max-width: 719px) {
+  /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
+  .account-panel, .account-create { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
   /* 账号表格在窄屏折卡片时，角色与关联档案整行铺开，跟既有 c-phone / c-created 的处理一致 */
   .data td.c-role, .data td.c-link { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); }
   .account-link__picker .search { flex-wrap: wrap; }

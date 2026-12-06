@@ -1,5 +1,6 @@
 <template>
-  <table class="data">
+  <!-- tabindex="-1"：收起详情面板后触发行已不在文档里（翻页、筛选变化）时，焦点回到表格兜底 -->
+  <table ref="table" class="data" tabindex="-1">
     <thead>
       <tr>
         <th class="c-id" scope="col">账号编号</th>
@@ -10,7 +11,7 @@
       </tr>
     </thead>
     <tbody>
-      <tr v-for="account in rows" :key="account.id" tabindex="0" @click="emit('open', account.id)" @keydown.enter="emit('open', account.id)">
+      <tr v-for="account in rows" :key="account.id" tabindex="0" @click="openRow(account, $event)" @keydown.enter="openRow(account, $event)">
         <td class="c-id"><span class="plate num">{{ account.id }}</span></td>
         <td class="c-name">{{ account.username }}</td>
         <td class="c-role">{{ roleLabel(account.role) }}</td>
@@ -21,17 +22,31 @@
   </table>
 </template>
 <script setup lang="ts">
+import { ref } from 'vue'
 import type { AccountView } from '../api'
 import { roleLabel } from '../validation'
 import AccountStatusBadge from './AccountStatusBadge.vue'
 
 defineProps<{ rows: AccountView[] }>()
-const emit = defineEmits<{ open: [accountId: string] }>()
+const emit = defineEmits<{ open: [accountId: string, row: HTMLElement | null] }>()
+
+const table = ref<HTMLTableElement | null>(null)
+
+/** 收起详情面板后的焦点兜底：触发行不在文档里时由列表页调用。 */
+function focusTable(): void {
+  table.value?.focus()
+}
+defineExpose({ focusTable })
 
 /** 关联档案列的文案：只显示档案类型与编号（教练档案还没有查询接口，会员姓名在详情面板里查）。 */
 function linkText(account: AccountView): string {
   if (account.memberId !== null) return `会员 ${account.memberId}`
   if (account.coachId !== null) return `教练 ${account.coachId}`
   return ''
+}
+
+/** 行点击与回车都把触发行元素一起交给页面：收起面板后焦点要回到这一行。 */
+function openRow(account: AccountView, event: Event): void {
+  emit('open', account.id, event.currentTarget as HTMLElement | null)
 }
 </script>

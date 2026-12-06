@@ -1,5 +1,7 @@
 <template>
-  <section class="sheet account-panel" aria-label="账号详情">
+  <section ref="root" class="sheet account-panel" aria-label="账号详情">
+    <!-- 面板打开后的焦点落点：列表页把面板滚入视口后聚焦这里，读屏立即播报面板内容；视觉上隐藏 -->
+    <h3 class="sr-only" tabindex="-1" ref="heading">账号详情</h3>
     <!-- 后端对「账号不存在」统一返回 404：详情替换为说明卡，返回列表并刷新 -->
     <ErrorState v-if="notFound" title="没有找到这个账号" message="这个账号可能已被删除，请刷新账号列表。">
       <template #actions>
@@ -74,8 +76,8 @@
         >
           {{ data.isActive ? '停用账号' : '恢复账号' }}
         </button>
-        <!-- 会员与教练账号关联档案后才有业务身份；前台与管理员账号不关联档案，没有这个入口。 -->
-        <button v-if="data.role === 'member' || data.role === 'coach'" type="button" class="btn btn-secondary" :disabled="busy" @click="linkOpen = !linkOpen">
+        <!-- 会员与教练账号关联档案后才有业务身份；前台与管理员账号不关联档案，没有这个入口。aria-expanded 告诉读屏下方面板是否展开。 -->
+        <button v-if="data.role === 'member' || data.role === 'coach'" type="button" class="btn btn-secondary" :disabled="busy" :aria-expanded="linkOpen ? 'true' : 'false'" @click="linkOpen = !linkOpen">
           {{ hasLink(data) ? '移交档案' : '关联档案' }}
         </button>
         <button type="button" class="btn btn-quiet" :disabled="busy" @click="emit('close')">收起</button>
@@ -111,6 +113,17 @@ import AccountStatusBadge from './AccountStatusBadge.vue'
 
 const props = defineProps<{ accountId: string; openLink?: boolean }>()
 const emit = defineEmits<{ close: []; 'refresh-list': [] }>()
+
+const root = ref<HTMLElement | null>(null)
+const heading = ref<HTMLElement | null>(null)
+
+/** 列表页在面板打开或切换目标账号后调用：面板滚入视口（scroll-margin-top 预留吸顶顶栏的高度），焦点移到面板标题。 */
+function focusPanel(): void {
+  root.value?.scrollIntoView({ block: 'start' })
+  // preventScroll：滚动对齐已由 scrollIntoView 完成，聚焦本身不再触发浏览器的最小可见滚动。
+  heading.value?.focus({ preventScroll: true })
+}
+defineExpose({ focusPanel })
 
 const api = useAccountApi()
 const memberApi = useMemberApi()

@@ -226,4 +226,17 @@ describe('账号详情面板（模拟响应）', () => {
     expect(admin.wrapper.get('.account-panel__actions').text()).not.toContain('关联档案')
     expect(admin.wrapper.get('.account-panel__actions').text()).not.toContain('移交档案')
   })
+
+  it('移交档案按钮的 aria-expanded 随关联面板的展开状态切换', async () => {
+    const { wrapper } = await mountPanel({ account: ALICE })
+    const toggle = wrapper.get('.account-panel__actions button.btn-secondary')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('.account-link').exists()).toBe(false)
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('.account-link').exists()).toBe(true)
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('.account-link').exists()).toBe(false)
+  })
 })

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { ref } from 'vue'
@@ -34,6 +34,7 @@ async function mountList(
   url = '/admin/accounts',
   listAccounts = vi.fn().mockResolvedValue(reply([ALICE, BOB, CAROL])),
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  attachTo?: HTMLElement,
 ): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -48,6 +49,7 @@ async function mountList(
     getAccount: vi.fn(),
   }
   const wrapper = mount(AccountListPage, {
+    attachTo,
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
@@ -69,6 +71,11 @@ async function go(wrapper: VueWrapper, url: string): Promise<void> {
 }
 
 describe('账号列表页（模拟响应）', () => {
+  // jsdom 没有实现 scrollIntoView：打桩后断言调用，生产代码不做存在性判断。
+  const scrollIntoView = vi.fn()
+  beforeAll(() => { Element.prototype.scrollIntoView = scrollIntoView })
+  afterEach(() => { scrollIntoView.mockClear() })
+
   it('首次加载先显示加载反馈，随后按编号、用户名、角色、状态与关联档案渲染每一行', async () => {
     let resolve!: (value: ReturnType<typeof reply>) => void
     const pending = new Promise<ReturnType<typeof reply>>(done => { resolve = done })
@@ -221,6 +228,41 @@ describe('账号列表页（模拟响应）', () => {
     expect(wrapper.find('[aria-label="新建账号"]').exists()).toBe(true)
     // 新建面板打开时列表照常显示。
     expect(wrapper.findAll('tbody tr')).toHaveLength(3)
+  })
+
+  it('点行后面板滚入视口且焦点移到面板标题，收起后焦点回到触发行，切换目标再次滚动', async () => {
+    // 焦点断言要求元素挂在文档里：未连接的元素 focus 是 no-op，activeElement 不会变。
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    try {
+      const harness = await mountList('/admin/accounts', undefined, undefined, host)
+      const { wrapper } = harness
+      vi.mocked(harness.accountApi.getAccount).mockResolvedValue(ALICE)
+      const firstRow = wrapper.findAll('tbody tr')[0]!
+      await firstRow.trigger('click')
+      await flushPromises()
+      // 面板根按 block:start 滚入视口（scroll-margin-top 在样式表里预留顶栏），焦点落在面板内标题上。
+      const heading = wrapper.get('[aria-label="账号详情"] h3')
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+      expect(document.activeElement).toBe(heading.element)
+
+      // 切换到另一行：面板保持打开，再次滚入视口并把焦点带回标题。
+      scrollIntoView.mockClear()
+      vi.mocked(harness.accountApi.getAccount).mockResolvedValue(BOB)
+      const secondRow = wrapper.findAll('tbody tr')[1]!
+      await secondRow.trigger('click')
+      await flushPromises()
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+      expect(document.activeElement).toBe(wrapper.get('[aria-label="账号详情"] h3').element)
+
+      // 收起面板：焦点回到最后一次打开它的那一行。
+      await wrapper.get('.account-panel__actions .btn-quiet').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[aria-label="账号详情"]').exists()).toBe(false)
+      expect(document.activeElement).toBe(secondRow.element)
+    } finally {
+      document.body.removeChild(host)
+    }
   })
 
   it('分页与每页条数写回地址栏', async () => {

@@ -1,5 +1,7 @@
 <template>
-  <section v-if="phase === 'success' && result" class="sheet result-block account-create" aria-label="创建账号结果">
+  <section v-if="phase === 'success' && result" ref="root" class="sheet result-block account-create" aria-label="创建账号结果">
+    <!-- 面板打开后的焦点落点：列表页把面板滚入视口后聚焦这里；视觉上隐藏 -->
+    <h3 class="sr-only" tabindex="-1" ref="heading">创建账号结果</h3>
     <NoticeBar variant="ok" title="已创建账号" />
     <dl class="kv">
       <dt>账号编号</dt>
@@ -19,7 +21,9 @@
     </div>
   </section>
 
-  <form v-else class="sheet form account-create" novalidate aria-label="新建账号" @submit.prevent="submit">
+  <form v-else ref="root" class="sheet form account-create" novalidate aria-label="新建账号" @submit.prevent="submit">
+    <!-- 面板打开后的焦点落点：列表页把面板滚入视口后聚焦这里；视觉上隐藏 -->
+    <h3 class="sr-only" tabindex="-1" ref="heading">新建账号</h3>
     <!-- 结果未知：不重发创建请求，只按后端给的账号编号核实；面板顶部提示当前进展 -->
     <NoticeBar v-if="panel" variant="warn" title="创建结果待核实">
       <p v-if="phase === 'verifying'">正在查询创建结果…</p>
@@ -107,6 +111,17 @@ type Phase = 'form' | 'submitting' | 'verifying' | 'pending' | 'success'
 type Note = 'unchecked' | 'notFound' | 'failed' | 'noRecord'
 
 const emit = defineEmits<{ close: []; 'go-link': [accountId: string] }>()
+
+const root = ref<HTMLElement | null>(null)
+const heading = ref<HTMLElement | null>(null)
+
+/** 列表页在面板打开后调用：面板滚入视口（scroll-margin-top 预留吸顶顶栏的高度），焦点移到面板标题。表单与结果两个分支共用。 */
+function focusPanel(): void {
+  root.value?.scrollIntoView({ block: 'start' })
+  // preventScroll：滚动对齐已由 scrollIntoView 完成，聚焦本身不再触发浏览器的最小可见滚动。
+  heading.value?.focus({ preventScroll: true })
+}
+defineExpose({ focusPanel })
 
 const api = useAccountApi()
 const queryClient = useQueryClient()

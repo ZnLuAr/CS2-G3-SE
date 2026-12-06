@@ -80,6 +80,8 @@ describe('创建账号面板（模拟响应）', () => {
       this.removeAttribute('open')
       this.dispatchEvent(new Event('close'))
     }
+    // 面板经列表页打开时会滚入视口；jsdom 没有实现 scrollIntoView，打桩成空函数。
+    Element.prototype.scrollIntoView = vi.fn()
   })
 
   beforeEach(() => {

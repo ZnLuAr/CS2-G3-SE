@@ -22,11 +22,13 @@
     />
     <AccountCreatePanel
       v-if="showCreate"
+      ref="createPanel"
       @close="showCreate = false"
       @go-link="goLinkFromCreate"
     />
     <AccountDetailPanel
       v-else-if="openAccountId"
+      ref="detailPanel"
       :account-id="openAccountId"
       :open-link="openLinkOnOpen"
       @close="closeDetail"
@@ -71,7 +73,7 @@
           <!-- 重新请求期间浮在筛选条与表格之间间隙的右侧；放在 .sheet 外面，因为 .sheet 为了圆角裁切溢出 -->
           <span v-if="isFetching" class="updating" role="status">正在更新…</span>
           <div class="sheet">
-            <AccountTable :rows="data.items" @open="openDetail" />
+            <AccountTable ref="tableRef" :rows="data.items" @open="openDetail" />
           </div>
         </div>
         <PaginationBar
@@ -88,7 +90,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { keepPreviousData, useQuery } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
@@ -154,6 +156,17 @@ const showCreate = ref(false)
 const openAccountId = ref<string | null>(null)
 /** 打开详情面板时是否直接展开关联面板（从创建结果面板的「去关联档案」进来时）。 */
 const openLinkOnOpen = ref(false)
+/** 打开详情面板的那一行：收起面板后焦点回到这里。 */
+const triggerRow = ref<HTMLElement | null>(null)
+const detailPanel = ref<InstanceType<typeof AccountDetailPanel> | null>(null)
+const createPanel = ref<InstanceType<typeof AccountCreatePanel> | null>(null)
+const tableRef = ref<InstanceType<typeof AccountTable> | null>(null)
+
+/** 面板打开或切换目标后把它滚进视口并把焦点移到面板标题：列表滚动后再点行，面板不再落在视口外。 */
+watch([openAccountId, showCreate], () => {
+  if (openAccountId.value !== null) detailPanel.value?.focusPanel()
+  else if (showCreate.value) createPanel.value?.focusPanel()
+}, { flush: 'post' })
 
 function writeQuery(next: Partial<AccountListQuery>): void {
   void router.replace({ query: toLocationQuery({ ...list.value, ...next }) })
@@ -178,19 +191,38 @@ function changePageSize(pageSize: number): void {
 
 function toggleCreate(): void {
   showCreate.value = !showCreate.value
-  if (showCreate.value) openAccountId.value = null
+  if (showCreate.value) {
+    openAccountId.value = null
+    triggerRow.value = null
+  }
+}
+
+/** 收起面板后焦点回到打开面板的那一行；行已不在文档里（翻页、筛选变化）时回到列表表格。 */
+function returnFocusToRow(): void {
+  void nextTick(() => {
+    const row = triggerRow.value
+    if (row?.isConnected) row.focus()
+    else tableRef.value?.focusTable()
+  })
 }
 
 /** 点行打开详情，再点同一行收回；打开新面板时详情关闭（设计 §详情面板）。 */
-function openDetail(accountId: string): void {
+function openDetail(accountId: string, row: HTMLElement | null): void {
   openLinkOnOpen.value = false
   showCreate.value = false
-  openAccountId.value = openAccountId.value === accountId ? null : accountId
+  triggerRow.value = row
+  if (openAccountId.value === accountId) {
+    openAccountId.value = null
+    returnFocusToRow()
+  } else {
+    openAccountId.value = accountId
+  }
 }
 
 function closeDetail(): void {
   openAccountId.value = null
   openLinkOnOpen.value = false
+  returnFocusToRow()
 }
 
 /** 创建成功面板的「去关联档案」：打开该账号的详情面板并展开关联面板。 */
@@ -198,5 +230,6 @@ function goLinkFromCreate(accountId: string): void {
   openLinkOnOpen.value = true
   openAccountId.value = accountId
   showCreate.value = false
+  triggerRow.value = null
 }
 </script>
