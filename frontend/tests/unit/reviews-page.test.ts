@@ -102,7 +102,7 @@ describe('评价提交表单（模拟响应）', () => {
     expect(page.get('#review-comment-hint').text()).toBe('可留空，最多 1000 字。')
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['提交评价'])
     expect(page.text()).toContain('我的评价')
-    expect(page.text()).toContain('还没有评价记录')
+    expect(page.text()).toContain('还没有提交过评价')
   })
 
   it('前端校验：空编号、未选评分、超长留言都在字段下提示且不发请求；修正后错误消失', async () => {
@@ -181,7 +181,7 @@ describe('评价提交表单（模拟响应）', () => {
   it('409 InvalidState 提示预约未完成；409 ConflictError 提示已评价并刷新列表', async () => {
     const createReview = vi.fn()
       .mockRejectedValueOnce(failure(409, '这条预约还没有完成，完成后才能评价。', 'continue', undefined, 'InvalidState'))
-      .mockRejectedValueOnce(failure(409, '这条预约已经评价过了。', 'continue', undefined, 'ConflictError'))
+      .mockRejectedValueOnce(failure(409, '这条预约已有评价', 'continue', undefined, 'ConflictError'))
     const { page, queryClient } = await mountPage({ createReview })
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     await fill(page, '8', 4, '')
@@ -189,6 +189,7 @@ describe('评价提交表单（模拟响应）', () => {
     expect(page.get('.notice--err').text()).toBe('这条预约还没有完成，完成后才能评价。')
 
     await submit(page)
+    // 页面不透传后端消息「这条预约已有评价」，固定按「上次提交已成功」的结论提示。
     expect(page.get('.notice--err').text()).toBe('这条预约已经评价过了。')
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reviews', '2'] })
   })
@@ -229,7 +230,7 @@ describe('评价提交表单（模拟响应）', () => {
   it('网络错误（无 recordId）：待核实面板只有「按原内容重试」与说明；重试收到 409 已评价按成功处理', async () => {
     const createReview = vi.fn()
       .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
-      .mockRejectedValueOnce(failure(409, '这条预约已经评价过了。', 'continue', undefined, 'ConflictError'))
+      .mockRejectedValueOnce(failure(409, '这条预约已有评价', 'continue', undefined, 'ConflictError'))
     const { page, getReview } = await mountPage({ createReview })
     await fill(page, '8', 4, '')
     await submit(page)
@@ -240,6 +241,7 @@ describe('评价提交表单（模拟响应）', () => {
 
     await page.findAll('button').find(button => button.text() === '按原内容重试')!.trigger('click')
     await flushPromises()
+    // 重试的 409 用与页面固定文案不同的后端消息 mock，断言页面显示的仍是固定结论。
     expect(page.get('.notice--err').text()).toBe('这条预约已经评价过了。')
   })
 

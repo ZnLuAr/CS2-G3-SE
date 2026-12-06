@@ -136,7 +136,7 @@ test('mock：409 两种提示与列表刷新', async ({ page }) => {
     if (route.request().method() === 'GET') return route.fulfill({ json: EMPTY_PAGE })
     return route.fulfill({ status: 409, json: state === 0
       ? errorPayload('这条预约还没有完成，完成后才能评价。', 'continue', 'InvalidState')
-      : errorPayload('这条预约已经评价过了。', 'continue', 'ConflictError') })
+      : errorPayload('这条预约已有评价', 'continue', 'ConflictError') })
   })
   await page.goto('/reviews')
   await page.locator('#review-booking').fill('8')
@@ -145,7 +145,7 @@ test('mock：409 两种提示与列表刷新', async ({ page }) => {
   await page.getByRole('button', { name: '提交评价', exact: true }).click()
   await expect(page.locator('.notice--err')).toContainText('还没有完成')
 
-  // 已评价：文案切换。
+  // 已评价：mock 用后端消息「已有评价」，页面固定显示自己的结论「已经评价过了」。
   state = 1
   await page.getByRole('button', { name: '提交评价', exact: true }).click()
   await expect(page.locator('.notice--err')).toContainText('已经评价过了')

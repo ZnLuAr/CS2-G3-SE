@@ -8,7 +8,6 @@
       v-else-if="phase !== 'pending'"
       ref="formRef"
       :submitting="phase === 'submitting'"
-      :frozen="retrying"
       @submit="startSubmit"
     >
       <NoticeBar v-if="formError" variant="err">{{ formError }}</NoticeBar>
@@ -81,7 +80,6 @@ const busy = computed(() => phase.value === 'submitting' || phase.value === 'ver
 /** 待核实面板两个动作各自的进行中标记：面板只在 phase='pending' 之外显示，phase 的模板收窄不覆盖这两个值。 */
 const verifying = computed(() => phase.value === 'verifying')
 const resending = computed(() => phase.value === 'submitting')
-const retrying = computed(() => phase.value === 'pending' && busy.value)
 
 /** 提交入口：表单组件已做过前端校验，这里只发请求。 */
 async function startSubmit(input: ReviewFormInput): Promise<void> {
@@ -144,6 +142,8 @@ function rejected(error: ApiError): void {
   phase.value = 'form'
   if (error.status === 409 && error.payload.errorType === 'ConflictError') {
     // 重复评价：极大概率是上次「结果未知」的那次已经成功，按已提交处理并刷新列表。
+    // 这里刻意不用 error.payload.message：后端消息「这条预约已有评价」解释的是冲突原因，
+    // 页面要把 409 转述成「上次提交已成功」的结论，固定文案不随 backend 措辞变化。
     void queryClient.invalidateQueries({ queryKey: ['reviews', owner] })
     formError.value = '这条预约已经评价过了。'
     return

@@ -213,7 +213,9 @@ function errorTitle(refresh: boolean): string {
 const emptyTitle = computed(() => {
   if (filtered.value) return '没有找到匹配的评价'
   if (list.value.page > 1) return '这一页没有评价记录'
-  return props.variant === 'coach' ? '还没有收到课次评价' : '还没有评价记录'
+  if (props.variant === 'coach') return '还没有收到课次评价'
+  if (props.variant === 'admin') return '还没有评价记录'
+  return '还没有提交过评价'
 })
 
 const emptyMessage = computed(() => {

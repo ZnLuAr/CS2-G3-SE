@@ -48,7 +48,7 @@ def list_reviews(
     """评价列表，固定按 `created_at` 倒序、编号倒序。允许角色：member、coach、admin（由 `ReviewService` 判定）。
 
     会员固定查本人、教练固定查本人课次；`memberId`/`coachId` 只能缩小管理员
-    的查询范围，越权筛选由 Service 丢弃，路由不做范围判断。
+    的查询范围，越权筛选与本人范围求交集，只能缩小或清空结果，路由不做范围判断。
     """
     result = logic.reviews.list_reviews(
         actor,

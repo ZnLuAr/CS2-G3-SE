@@ -19,7 +19,7 @@
           name="bookingId"
           autocomplete="off"
           maxlength="19"
-          :readonly="frozen"
+          :readonly="submitting"
           :aria-invalid="invalid"
           :aria-required="required"
           :aria-describedby="describedby"
@@ -48,7 +48,7 @@
           v-model="comment"
           class="input textarea"
           name="comment"
-          :readonly="frozen"
+          :readonly="submitting"
           :aria-invalid="invalid"
           :aria-describedby="describedby"
         ></textarea>
@@ -78,7 +78,7 @@ export interface ReviewFormInput {
   comment: string
 }
 
-const props = defineProps<{ submitting: boolean; frozen?: boolean }>()
+const props = defineProps<{ submitting: boolean }>()
 const emit = defineEmits<{ submit: [input: ReviewFormInput] }>()
 
 const bookingId = ref('')
@@ -86,7 +86,6 @@ const rating = ref(0)
 const comment = ref('')
 const errors = reactive<{ bookingId?: string; rating?: string; comment?: string }>({})
 
-const frozen = computed(() => props.frozen || props.submitting)
 /** 留言按码点计数，与后端 Python len 的口径一致。 */
 const count = computed(() => Array.from(comment.value).length)
 
@@ -131,5 +130,5 @@ function setFieldError(field: 'bookingId' | 'rating' | 'comment', message: strin
   errors[field] = message
 }
 
-defineExpose({ reset, setFieldError, values: () => ({ bookingId: bookingId.value, rating: rating.value, comment: comment.value }) })
+defineExpose({ reset, setFieldError })
 </script>
