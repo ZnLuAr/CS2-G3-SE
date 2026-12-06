@@ -5455,6 +5455,21 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 `/measurements/compare` 等固定动作路由优先于 `/{id}` 匹配。路径的完整请求类型、返回类型和允许角色随对应 Logic 的字段与权限合同登记在路由声明中，OpenAPI 由同一类型声明生成。公开路由只连接用户用例；递补、关闭队列、快照刷新和 Worker 调度按系统用例执行。
 
+#### 账号路由细化
+
+账号路由族 `/api/accounts` 已按上表接入，逐条请求与响应如下（允许角色均为仅管理员，由账号服务校验，路由层不重复判断）。单条响应使用 HTTP 类型 `AccountResponse`：`id`、`memberId`、`coachId` 为业务编号字符串，未关联的档案编号为 `null`，其余字段为 `username: string`、`role: "member" | "coach" | "receptionist" | "admin"`、`isActive: boolean`。
+
+| 方法与路径 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/accounts` | 查询参数 `page`（整数 ≥1，默认 1）、`pageSize`（整数 1～100，默认 20）、`keyword`（string，默认空，服务端去首尾空白后 ≤50 字符）、`isActive`（`true` / `false`，可空，缺省不过滤） | `Page[AccountResponse]` |
+| `POST /api/accounts` | 请求体 `{username, password, role}`：`username` 为必填 string，去首尾空白并转小写后匹配 `^[a-z0-9_]{3,50}$`；`password` 为必填 string，6～32 位且匹配 `^[A-Za-z0-9_-]{6,32}$`，响应与日志不回显；`role` 为必填的四角色枚举之一 | `AccountResponse`（新账号，`memberId` / `coachId` 为 `null`） |
+| `GET /api/accounts/{accountId}` | 路径编号 `accountId` 为 `BusinessId`（`^[1-9][0-9]{0,18}$` 且 ≤ 2^63-1，非法 422 且 `fields=["account_id"]`，路径参数按函数参数名进入 `fields`） | `AccountResponse` |
+| `POST /api/accounts/{accountId}/active` | 路径编号同上；请求体 `{isActive: boolean}`（必填，非布尔 422） | `AccountResponse`（更新后的账号） |
+| `POST /api/accounts/{accountId}/profile-link` | 首次关联。路径编号同上；请求体字段为 `memberId` 与 `coachId`（均为 `BusinessId`，可空、默认 `null`），两者必须恰好提供一个，否则 422「memberId 与 coachId 必须恰好提供一个」；请求体不含账号编号字段，账号编号只在路径中，不存在与路径编号重复的处理 | `AccountResponse`（关联后的账号） |
+| `PUT /api/accounts/{accountId}/profile-link` | 移交。路径编号与请求体同上一条；账号当前可以没有关联或关联另一档案，目标已是当前关联时返回当前结果 | `AccountResponse` |
+
+失败映射沿用 §17.5 的统一结构。422（`action="continue"`）：请求字段或编号格式校验失败（附 `fields`）、`keyword` 去首尾空白后超过 50 字符、关联请求体未恰好提供一个档案编号（固定消息、无 `fields`）。403：非管理员。404：账号不存在；关联与移交里会员或教练档案不存在同样 404。409：停用最后一名启用管理员（仅 `POST /{accountId}/active` 的停用方向）；首次关联时目标账号已关联其他档案；移交时新档案已被另一账号关联；账号角色与档案类型不匹配、教练档案已停用（`InvalidState`）。503 `verify`：提交结果未知，`recordId` 为目标账号编号字符串，按详情路由核实；503 `exit`：存储故障。首次关联重复提交同一关联、移交目标与当前关联一致时，服务返回当前 `AccountResponse`，按成功处理。
+
 ### 17.5 请求恢复与错误响应
 
 `requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
