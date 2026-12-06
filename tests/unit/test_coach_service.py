@@ -273,14 +273,21 @@ class CoachServiceTest(unittest.TestCase):
         self.assertTrue(view.is_active)
         self.assertEqual(_FakeCoachRepo.calls, ["lock", "set_active"])
 
-    def test_set_coach_active_idempotent_same_state(self):
-        _FakeCoachRepo.lock_result = _coach(is_active=True)
+    def test_set_coach_active_idempotent_same_state_returns_locked_row(self):
+        # 同状态分支以锁定行构造 View：一致性读沿用事务先前快照可能返回旧状态，
+        # 替身故意让 get() 与锁定行不同，断言返回的是锁定行的状态。
+        _FakeCoachRepo.lock_result = Coach(
+            id=1, name="锁定行教练", phone="13800", is_active=True,
+            created_at=NOW, updated_at=LATER,
+        )
         _FakeCoachRepo.has_scheduled = True
-        _FakeCoachRepo.get_result = _view(is_active=True)
+        _FakeCoachRepo.get_result = _view(name="旧快照教练", is_active=False)
         view = self.service.set_coach_active(Mock(), ADMIN, 1, True)
+        self.assertEqual(view.name, "锁定行教练")
+        self.assertEqual(view.phone, "13800")
         self.assertTrue(view.is_active)
-        # 重复目标状态直接返回当前 View，不写数据、不检查课次。
-        self.assertEqual(_FakeCoachRepo.calls, ["lock", "get"])
+        # 重复目标状态不写数据、不检查课次，也不再回读。
+        self.assertEqual(_FakeCoachRepo.calls, ["lock"])
 
     def test_set_coach_active_missing_raises_not_found(self):
         _FakeCoachRepo.lock_result = None
