@@ -59,6 +59,9 @@ export function createMemberApi(client: ApiClient) {
     /** 按请求编号核实建档结果（合同 17.5）：查到返回 MemberView，查不到 404，编号被别的操作使用 409。 */
     getMemberByRequest: (requestId: string) =>
       client.request<MemberView>({ method: 'GET', url: `/members/by-request/${requestId}` }),
+    /** 归档 / 恢复命令：请求体只有 status；档案已是目标状态时后端幂等返回当前视图，重复提交同一目标安全。命令不接取消信号，迟到结果由页面按缓存口径处理。 */
+    setMemberStatus: (memberId: EntityId, status: MemberStatus) =>
+      client.request<MemberView>({ method: 'POST', url: `/members/${memberId}/status`, data: { status } }),
   }
 }
 

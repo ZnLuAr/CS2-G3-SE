@@ -259,7 +259,7 @@ svg { display: block; }
 .member-card__name { font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
 .member-card__since { margin-top: var(--s-1); font-size: 13px; color: var(--text-rail-heading); }
 .member-card__barcode { position: absolute; right: var(--s-3); bottom: var(--s-3); width: 80px; height: 20px; opacity: .85; background: repeating-linear-gradient(90deg, var(--text-rail-strong) 0 2px, transparent 2px 4px, var(--text-rail-strong) 4px 7px, transparent 7px 9px, var(--text-rail-strong) 9px 10px, transparent 10px 14px); }
-/* 键值面板：左键值两列，右上放「修改资料」主按钮 */
+/* 键值面板：左键值两列，右上是动作容器（修改资料、归档 / 恢复） */
 .sheet.detail { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); padding: var(--s-4); align-items: start; }
 .kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-2) var(--s-3); margin: 0; font-size: 16px; align-items: baseline; }
 .kv dt { font-size: 14px; color: var(--text-2); }
@@ -436,3 +436,6 @@ svg { display: block; }
   .login-intro h1 { font-size: 32px; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
+
+/* ---------- 详情页动作容器：修改资料与归档 / 恢复纵向排在键值面板右侧，窄屏折到键值下方左对齐 ---------- */
+.detail-actions { display: grid; gap: var(--s-2); justify-items: start; }
