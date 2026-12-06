@@ -17,6 +17,14 @@
 
 ## 日志
 
+### [2026-12-06] 评价域纵向切片（FE-REVIEW-01～04）
+
+- **变更内容**：后端新增 `src/web/routers/reviews.py`（`POST /api/reviews` 创建、`GET /api/reviews` 列表、`GET /api/reviews/{review_id}` 详情，权限与业务校验在 `ReviewService`，路由只透传），`schemas.py` 加 `ReviewCreateRequest`（`rating` 用 `Field(strict=True)` 拒绝小数与字符串）与 `ReviewResponse` / `ReviewPageResponse`，`main.py` 挂载路由；前端新增 `features/reviews/`：`api.ts`（三条接口适配与 `isReviewView`）、`listQuery.ts`（分页与筛选的地址栏解析）、`RatingPicker.vue`（原生 radio 组加 CSS 星形，触控目标 44px）、`ReviewCreateForm.vue`（预约编号、评分、留言三字段与前端校验）、`ReviewListPanel.vue`（按 `variant` 区分会员 / 教练 / 管理员三种形态）、`ReviewTable.vue`、`ReviewResultPanel.vue`、`MemberReviewsPage.vue`（单页上下两段）、`CoachReviewsPage.vue` 与 `AdminReviewsPage.vue`（薄页面壳），`routes.ts` 三条路由原地挂页，`createApplication.ts` 提供 `reviewApiKey`，`styles.css` 加评分星、留言框与计数样式。
+- **结果未知处理**：评价不是请求编号操作，请求体不带 `requestId`，也不登记待核实记录与横幅；提交结果未知（网络、超时、5xx、`action=verify`）时进「评价结果待核实」面板，响应体带 `recordId` 时自动按主键查详情核实（200 进成功面板，404 停留并提供「再查一次」与「按原内容重试」），没有 `recordId` 只提供重试；重试复用原输入，重试收到 409「已评价」按提交成功处理并刷新列表，数据库 `UNIQUE(booking_id)` 保证不会重复写库；提交在途离开页面时，迟到的成功只失效列表缓存，迟到的失败不提示。
+- **测试**：pytest `tests/api/test_reviews.py` 新增 36 项（参数映射、422 参数化、三种 401/403/404/409/503、透传与时间格式）；Vitest 新增 `reviews-api` 3 项、`reviews-page` 29 项、`reviews-list-page` 6 项，`navigation` 补新入口；Playwright 新增 `reviews.spec.ts` 9 项与 `design-system.spec.ts` 评价页布局 1 项。
+- **文档**：前端架构分册第 7 节补评价域行为段、第 8 节补测试计数；后端分册第 17 章补路由实现状态；功能清单 FE-REVIEW-01～04 改「开发中」；`frontend/tests/README.md` 补覆盖清单；本文件与设计决策、测试笔记各加一条。
+- **遗留问题**：只用模拟响应验证，真实联调待执行；预约选择（从本人预约列表选课次）待 FE-10 接入后再补，课次与教练本期只显示编号；e2e 用例只写未跑。
+
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。
