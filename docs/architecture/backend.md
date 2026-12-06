@@ -2684,9 +2684,27 @@ class GymCardProductRepository(Protocol):
     def set_duration_gift_enabled(
         self, product_id: int, enabled: bool
     ) -> DurationGymCardProduct: ...
+
+    def get_duration(
+        self, product_id: int
+    ) -> DurationGymCardProduct | None: ...
+
+    def get_visit(
+        self, product_id: int
+    ) -> VisitGymCardProduct | None: ...
+
+    def durations(
+        self, product_ids: list[int]
+    ) -> dict[int, DurationGymCardProduct]: ...
+
+    def visits(
+        self, product_ids: list[int]
+    ) -> dict[int, VisitGymCardProduct]: ...
 ```
 
 Repository 在一次调用中装载根表和与 `kind` 匹配的子表；缺少子表或同时存在两个子表视为持久化完整性错误。修改产品不得改变 `kind`；需要更换种类时创建新产品并停用旧产品。
+
+详情与列表的只读路径使用不加锁的 `get_duration` / `get_visit` 与 `durations` / `visits`：前者按编号读取单条子表，后者批量读取当页产品的子表，避免在只读事务里加行锁或产生逐行查询。
 
 #### 12.5.5 GymCardRepository
 

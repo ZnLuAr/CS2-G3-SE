@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Callable
 
+from sqlalchemy.exc import SQLAlchemyError
+
+from src.db.connection import transaction
+from src.errors import StorageError
+
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
     from src.models.contracts import (
@@ -35,22 +40,52 @@ class ProductLogic:
         self._lesson_package_product_service = lesson_package_product_service
 
     def create_gym_card_product(self, actor: Actor, terms: GymCardProductTerms) -> GymCardProductView:
-        raise NotImplementedError
+        """管理员创建健身房卡产品。单事务提交，失败转 StorageError。"""
+        try:
+            with self._session_factory() as session, transaction(session):
+                return self._gym_card_product_service.create_gym_card_product(session, actor, terms)
+        except SQLAlchemyError as exc:
+            raise StorageError("保存健身房卡产品失败") from exc
 
     def update_gym_card_product(self, actor: Actor, product_id: int, terms: GymCardProductTerms) -> GymCardProductView:
-        raise NotImplementedError
+        """管理员修改健身房卡产品条款。单事务提交，失败转 StorageError。"""
+        try:
+            with self._session_factory() as session, transaction(session):
+                return self._gym_card_product_service.update_gym_card_product(session, actor, product_id, terms)
+        except SQLAlchemyError as exc:
+            raise StorageError("保存健身房卡产品失败") from exc
 
     def get_gym_card_product(self, actor: Actor, product_id: int) -> GymCardProductView:
-        raise NotImplementedError
+        """按编号查询健身房卡产品详情。单事务提交，失败转 StorageError。"""
+        try:
+            with self._session_factory() as session, transaction(session):
+                return self._gym_card_product_service.get_gym_card_product(session, actor, product_id)
+        except SQLAlchemyError as exc:
+            raise StorageError("查询健身房卡产品失败") from exc
 
     def list_gym_card_products(self, actor: Actor, query: NamedQuery) -> Page[GymCardProductView]:
-        raise NotImplementedError
+        """按名称与启用条件分页查询健身房卡产品。单事务提交，失败转 StorageError。"""
+        try:
+            with self._session_factory() as session, transaction(session):
+                return self._gym_card_product_service.list_gym_card_products(session, actor, query)
+        except SQLAlchemyError as exc:
+            raise StorageError("查询健身房卡产品失败") from exc
 
     def set_gym_card_product_sale_enabled(self, actor: Actor, product_id: int, enabled: bool) -> GymCardProductView:
-        raise NotImplementedError
+        """管理员变更健身房卡产品销售状态。单事务提交，失败转 StorageError。"""
+        try:
+            with self._session_factory() as session, transaction(session):
+                return self._gym_card_product_service.set_gym_card_product_sale_enabled(session, actor, product_id, enabled)
+        except SQLAlchemyError as exc:
+            raise StorageError("保存健身房卡产品失败") from exc
 
     def set_gym_card_product_gift_enabled(self, actor: Actor, product_id: int, enabled: bool) -> GymCardProductView:
-        raise NotImplementedError
+        """管理员变更期限卡产品赠送状态。单事务提交，失败转 StorageError。"""
+        try:
+            with self._session_factory() as session, transaction(session):
+                return self._gym_card_product_service.set_gym_card_product_gift_enabled(session, actor, product_id, enabled)
+        except SQLAlchemyError as exc:
+            raise StorageError("保存健身房卡产品失败") from exc
 
     def create_lesson_package_product(self, actor: Actor, terms: LessonPackageProductTerms) -> LessonPackageProductView:
         raise NotImplementedError

@@ -556,6 +556,7 @@
 - **minor**：`_log_operation` 改用 `logging.getLogger(__name__).exception`，输出 operation / actor_id / result_id，去掉 `print` 与 `sys` 依赖。
 - **minor**：`_MEMBER_CREATE_ROLES` 更名为 `_MEMBER_WRITE_ROLES`，注释同步为"建档与改资料"。
 - **测试**：五份会员测试文件 Ran 4 / 14 / 38 / 10 / 3，合计 69 个用例通过；本机无 `.venv` 与 MySQL，真实依赖的全量测试与集成用例由评审环境执行。
+- **同类修正（与 #36 评审一致）**：仓储 `_to_product` 把 MySQL 的 `is_sale_enabled`、`_to_duration` 把 `is_gift_enabled` 归一为 `bool`；服务 `_normalize_query` 在读取分页字段前校验 `PageRequest` 实例；两个测试模块改用共用 `tests/support/sqlalchemy_stub.py`，不再互相覆盖替身（两种导入顺序各 48 项通过）。
 - **遗留问题**：`tests/integration/test_member_idempotency.py` 需在 MySQL 测试库运行；会员 CLI 与 Web 入口未接入。
 
 ### [2026-11-27] PR #11 合并后的会员域审计修正
@@ -566,3 +567,15 @@
 - **测试**：五份会员测试文件删除 sqlalchemy 替身，改用仓库依赖中的真实包；补 SQL 全串与参数、UTC 时间戳来源、输入类型校验、重试使用新会话、日志失败等断言。单元测试有效性审计用 71 处变异核对，按其发现补齐 `MemberRepository.lock` 的 FOR UPDATE 语句、LIMIT 与 OFFSET 可区分的绑定、改资料提交未知、`_to_view` 的状态与时间戳字段、列表按编号筛选的校验、核实接口对会员和教练不可见、失败路径会话释放、日志级别等断言。会员域单元测试由 69 项增至 98 项，非 MySQL 全套 444 项通过。新增 `tests/integration/test_member_profile.py`（4 项，覆盖管理员、非法输入不覆盖旧值、能发现漏转义的关键字），已在专用测试环境（labs）的 MySQL 8.4 上通过。
 - **文档**：后端架构补 12.3.1 `get_member_by_request` 小节与各小节的异常、事务说明，12.5.12 `OperationRepository` 与 12.7.3 会员建档例外；功能清单 MEM-01～MEM-04 的状态与备注、根 README、参与指引和架构总览按实际更新，负责人列未改；几处“MySQL 建表待验证”的过期表述按 CI 实际结果改写；测试说明补“推送前的数据库测试”与 labs 测试通道的接入步骤；CI 数据库作业的已知失败提示不再写死用例数。
 - **遗留问题**：CLI 与 Web 入口未接入；1062 判断在 `cmd/db.py`、`review_repo.py` 和 `member_logic.py` 各有一处，出现第四处时再抽到公共模块。
+
+
+
+### [2026-12-01] 健身房卡产品实现与推送前 labs 验证
+
+- **完成内容**：实现 CARD-01 创建、CARD-05 查询、CARD-06 修改、CARD-07 启停。仓储在同一事务内写根表与子表，列表按 `name ASC, id ASC` 稳定排序且总数与分页共用过滤条件；服务校验管理员写权限、前台可销售范围与条款字段；`ProductLogic` 接上 6 个用例入口，异常统一转 `StorageError`。
+- **接口扩展**：骨架只声明 `lock_duration` / `lock_visit`，详情与列表查询不应加锁，新增 `get_duration`、`get_visit`、`durations`、`visits`；后两者按编号批量读取，避免列表 N+1。
+- **测试**：新增 44 项单元测试（仓储 14、服务 30）。
+- **推送前数据库测试**：提交 `43608a6` 经 labs 以 `all` 模式运行全套，1044 项中 1043 项通过、1 项失败（已知基线），用时 500.21 秒，报告 `20261201-032621-feat-product-management-43608a6.log`。
+- **评审修正**：PR #33 首次推送的 CI 失败于 `test_bulk_reads_use_single_in_query`——真实 SQLAlchemy 的 `str(TextClause)` 返回编译结果，expanding 参数为 `IN (__[POSTCOMPILE_ids])`。改为读取 `statement.text` / `statement.sql` 的字面 SQL。
+- **代码审计修正**：按 backend.md 12.5.4「一次调用装载根表与匹配子表」在仓储 `get` / `lock` 内补子表校验（缺子表抛 `StorageError`），同步 12.5.4 的四个只读方法声明与说明、功能清单状态；仓储用例增至 15 项，单元合计 45 项。修正后在 `6c1c23c` 上复跑 labs：1045 项中 1044 项通过、1 项失败（已知基线），用时 471.13 秒。
+- **遗留问题**：`set_gym_card_product_gift_enabled` 的「停用仍被启用赠卡规则引用」校验待 GIFT-01 落地后补；卡产品 MySQL 并发与约束用例属 TEST-06；CLI 与 Web 入口未接入。
