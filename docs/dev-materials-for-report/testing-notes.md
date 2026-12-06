@@ -7,13 +7,24 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 通知页浏览器用例的运行与修正（FE-NOTIFY-01～03）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-notifications`）。Playwright 1.57 用 Edge 通道（环境变量 `PLAYWRIGHT_CHANNEL=msedge`），命令 `npx playwright test --workers=1`；开发服务器是 Vite（`127.0.0.1:5173`），用例用 `page.route()` 拦截 `/api/**` 返回模拟数据，不连真实后端与数据库。
+- **发现与修正**：失败均定位为用例问题，样式与页面实现没有改动。
+  1. 第一遍 52 项通过 / 2 项失败（提交 `52390e6` 修正）：通知页布局用例的主按钮计数把常驻 DOM、未打开的确认对话框（共享组件 `ConfirmDialog`）的取消按钮也数了进去，Playwright 里改按 `.btn-primary:visible` 计数；「未读分页签请求 unreadOnly=true，无未读时显示空态」用例的拦截写法有误，改为单个拦截内按请求参数区分应答。
+  2. 修正后重跑两遍均 53 项通过 / 1 项失败，失败都在「单条标记已读」用例：`click()` 之后、用例代码里切换模拟数据与列表重取有竞态，重取进 staleTime 后不再发请求；改为把切换放进触发那次请求的 `page.route` 回调里、`await route.fulfill(...)` 之后（提交 `b840d6b`）。
+  3. 第三遍（提交 `4d61c7d` 后）52 项通过 / 2 项失败（提交 `4c875b4` 修正）：深色主题下 `.notice-item .btn-quiet` 对 `.sheet` 的对比度量得 3.97，低于 4.5，根因是量在了 `.btn` 基类 0.12 秒颜色过渡的中途——实测切主题后 5 毫秒为 1.98、52 毫秒为 3.15、81 毫秒为 6.98，过渡结束后稳定在 8.86，改为用例开头 `await page.emulateMedia({ reducedMotion: 'reduce' })` 关闭过渡后量稳定色值（`test.use({ reducedMotion })` 在 Playwright 1.57 + Edge 通道下没有生效，沿用文件里已有的 `emulateMedia` 写法）；`getByText('没有未读通知')` 同时命中空态标题（h2）与说明文字「还没有未读通知。」，标题是说明文字的子串，触发 strict mode violation，改为 `getByRole('heading', { name: '没有未读通知' })`。
+- **经验**：前景或背景落在带过渡的元素上时，量测前先关闭过渡再取色值，否则会量到过渡中途的数值；这条对以后写对比度核对项同样适用。
+- **结果**：最终一遍在提交 `4c875b4` 上全量 54 项通过 / 0 失败 / 0 跳过（51.3 秒，基线 43 项 + 本单元 11 项：`notifications.spec.ts` 9 项、`design-system.spec.ts` 通知页布局与对比度 2 项）。
+- **未运行**：Chromium 通道未验证（本机只用 Edge 通道）；真实后端加数据库的联调待执行。
+
 ### [2026-12-06] 通知路由与通知页验证（FE-NOTIFY-01～03）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-notifications`，基于 `dev` 的 `87e63ef`）。后端 pytest（替身路由测试，不连数据库）；前端 Node、Vitest 4（jsdom）与 `npm run build`。
 - **准备**：后端替身测试沿用 `tests/api` 模式：`FakeNotificationLogic` 记录调用断言参数传递（`unread_only`、分页、通知编号），`FakeRuntime` 替换 `App`，monkeypatch 环境变量后用 `TokenManager` 造 Bearer；编号边界（2^53+1 大数、`abc` / `01` / `0` / 负数 / 超上界等非法路径编号 → 422 `fields=["notification_id"]`）、401 / 403 / 404 / 503（`verify` 带原 `recordId`）与 naive datetime 按 UTC 输出都在断言里。前端 jsdom 没实现 `<dialog>`，`showModal` / `close` 打桩后测确认对话框；轮询用 `vi.useFakeTimers` 推进 30 秒断言第二次请求。
 - **前端单元发现与修正**：`useUnreadCount` 首轮实现用了条件调用——把「查询库是否装配」放进 `enabled` 并在装配缺失时返回数据壳，但 `useQuery` 内部无条件调 `useQueryClient()`，enabled 挡不住装配缺失仍抛错；审计后改为生产代码无条件调用 `useQuery`（API 经 `useNotificationApi` 取用），装配缺失的场景不再存在于生产装配路径，外壳用例挂载 `App` 时补上 VueQueryPlugin 与不会被调用的通知 API 替身。替身的 `auth.actor` 用普通对象而不是 `ref`（组合式函数直接读 `auth.actor`）。
-- **结果**：`pytest tests/api` 74 项通过（基线 52 + 新增 22）；Vitest 196 项通过（基线 168 + 新增 28：notifications-api 6、notifications-page 15、notifications-unread 7；`navigation.test.ts` 的会员已实现入口断言随通知页挂页更新）；`npm run build` 通过。Playwright 用例（`notifications.spec.ts` 9 项、`design-system.spec.ts` 通知页布局与对比度 2 项）只写未跑，真实执行待后续统一安排。
-- **遗留问题**：模拟响应验证，真实联调待执行；Playwright 数字以实际运行为准。
+- **结果**：`pytest tests/api` 74 项通过（基线 52 + 新增 22）；Vitest 196 项通过（基线 168 + 新增 28：notifications-api 6、notifications-page 15、notifications-unread 7；`navigation.test.ts` 的会员已实现入口断言随通知页挂页更新）；`npm run build` 通过。Playwright 用例（`notifications.spec.ts` 9 项、`design-system.spec.ts` 通知页布局与对比度 2 项）的运行结果见 2026-12-07 条目。
+- **遗留问题**：模拟响应验证，真实联调待执行。
 
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 

@@ -17,12 +17,20 @@
 
 ## 日志
 
+### [2026-12-07] 通知页浏览器用例运行通过（FE-NOTIFY-01～03）
+
+- **变更内容**：通知页浏览器用例全量运行 54 项通过 / 0 失败 / 0 跳过（基线 43 + 本单元 11：`notifications.spec.ts` 9 项、`design-system.spec.ts` 通知页布局与对比度 2 项），Edge 通道、单 worker、模拟响应。运行中修正三类用例问题：主按钮计数改按 `.btn-primary:visible`，不再把未打开的确认对话框的取消按钮数进去；未读空态用例的拦截改单个拦截内按请求参数区分，已读用例把模拟数据切换移进触发请求的 `page.route` 回调、在应答之后执行，消除与列表重取的竞态；对比度用例先关颜色过渡再量稳定色值，空态标题改 `getByRole('heading')` 断言。样式与页面实现未因运行改动。
+- **原因**：用例此前只写未跑；真实执行暴露计数口径、拦截时序与量测时机的问题，修正均在用例侧。
+- **遗留问题**：真实联调（真实后端加数据库）待执行；Chromium 通道未验证（本机只用 Edge 通道）。
+
+---
+
 ### [2026-12-06] 我的通知页、顶栏未读入口与通知路由族（FE-NOTIFY-01～03）
 
 - **变更内容**：后端新增 `src/web/routers/notifications.py`（`GET /api/notifications` 带 `unreadOnly` / `page` / `pageSize`，`POST /api/notifications/{id}/read` 与 `/read-all`；允许角色仅 member，由通知服务判定），`schemas.py` 加 `NotificationResponse`、`NotificationPageResponse` 与 `NotificationReadResultResponse`，`main.py` 接入路由。前端新增 `features/notifications/`（api、listQuery、useUnread、routes、pages/NotificationsPage.vue、components/NotificationItem.vue），`TopBar.vue` 加会员的「通知」入口与未读数字牌，`createApplication.ts` 装配通知 API。
-- **测试**：替身路由测试 22 项、Vitest 新增 notifications-api 6 项、notifications-page 15 项、notifications-unread 7 项（`navigation.test.ts` 的会员已实现入口断言随通知页挂页更新为含 `/notifications`）；Playwright 新增 `notifications.spec.ts` 9 项与 `design-system.spec.ts` 通知页布局与对比度 2 项（只写未跑）。
+- **测试**：替身路由测试 22 项、Vitest 新增 notifications-api 6 项、notifications-page 15 项、notifications-unread 7 项（`navigation.test.ts` 的会员已实现入口断言随通知页挂页更新为含 `/notifications`）；Playwright 新增 `notifications.spec.ts` 9 项与 `design-system.spec.ts` 通知页布局与对比度 2 项（运行结果见 2026-12-07 条目）。
 - **文档**：`docs/architecture/backend.md` 第 17 章通知路由行注明已接入、§17.2 补实现状态；`docs/architecture/frontend.md` §1 状态句、§7 通知页段、§8 追加本单元测试计数；`docs/feature-list.csv` FE-NOTIFY-01～03 状态改「开发中」。
-- **遗留问题**：只用模拟响应验证，真实联调（真实后端加数据库）待执行；Playwright 用例待后续统一执行。
+- **遗留问题**：只用模拟响应验证，真实联调（真实后端加数据库）待执行。
 
 ---
 
