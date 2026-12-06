@@ -314,6 +314,18 @@ def test_finish_returns_current_view_when_already_resolved(repositories, auth):
     equipment.set_status.assert_not_called()
 
 
+def test_finish_rejects_retired_even_when_record_resolved(repositories, auth):
+    # 器械已报废时完成维修无效：状态复核先于幂等返回，已完成记录也不放行。
+    equipment, maintenance = repositories
+    maintenance.get.return_value = maintenance_view(resolved_at=NOW)
+    equipment.lock.return_value = _locked_equipment("retired")
+    maintenance.lock.return_value = maintenance_view(resolved_at=NOW)
+    with pytest.raises(InvalidState, match="器械已报废，不能完成维修"):
+        _service(auth).finish_maintenance(Mock(spec=Session), ADMIN, 30)
+    maintenance.finish.assert_not_called()
+    equipment.set_status.assert_not_called()
+
+
 @pytest.mark.parametrize("status,error,message", [
     ("retired", InvalidState, "器械已报废，不能完成维修"),
     ("available", InvalidState, "器械状态与维修记录不一致"),

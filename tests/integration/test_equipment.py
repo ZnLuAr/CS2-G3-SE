@@ -142,7 +142,10 @@ def test_list_filters_sorts_and_pages_stably(initialized_mysql_database, equipme
         equipment_logic.list_equipment(MEMBER, EquipmentQuery())
     finally:
         event.remove(engine, "before_cursor_execute", capture)
-    assert all("FOR UPDATE" not in statement for statement in statements)
+    # 只核对列表查询本身：身份复核等语句会带 FOR UPDATE 锁账号与关联行，不算列表读。
+    equipment_statements = [s for s in statements if "FROM equipment" in s]
+    assert equipment_statements
+    assert all("FOR UPDATE" not in s for s in equipment_statements)
 
 
 # ---- EQ-02 报修 ----
@@ -194,7 +197,7 @@ def test_write_failure_rolls_back_all_writes(
         # 让仓储在状态写入前抛数据库错误，验证维修行与状态一起回滚。
         from src.db.equipment_repo import EquipmentRepository
 
-        def broken_set_status(equipment_id, status):
+        def broken_set_status(self, equipment_id, status):
             raise SQLAlchemyError("injected failure")
 
         monkeypatch.setattr(EquipmentRepository, "set_status", broken_set_status)
@@ -392,6 +395,7 @@ def test_concurrent_retire_races_fault_report(
     def retire():
         barrier.wait(barrier_timeout)
         try:
+            equipment_logic.retire_equipment(ADMIN, created.id)
             return "retired", None
         except InvalidState as exc:
             return None, exc
@@ -399,6 +403,7 @@ def test_concurrent_retire_races_fault_report(
     def report():
         barrier.wait(barrier_timeout)
         try:
+            equipment_logic.report_fault(MEMBER, created.id, "并发报修")
             return "reported", None
         except (InvalidState, ConflictError) as exc:
             return None, exc
