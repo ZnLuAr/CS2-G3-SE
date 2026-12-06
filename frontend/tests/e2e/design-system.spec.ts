@@ -539,10 +539,14 @@ const REVIEW_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: n
 const REVIEW_PAGE = { items: [REVIEW], total: 1, page: 1, pageSize: 20 }
 const REVIEW_LIST_URL = /\/api\/reviews(\?|$)/
 
-/** 打开会员评价页（列表有一条）；管理员评价查询页用 variant='admin' 的同一接口。 */
+/** 打开会员评价页（列表有一条）；管理员评价查询页用 variant='admin' 的同一接口。
+ * 列表与创建共用路径：GET 返回 Page，POST（提交评价）返回一条 ReviewView。 */
 async function openReviewList(page: Page, actor: typeof REVIEW_MEMBER | typeof REVIEW_ADMIN, path: '/reviews' | '/admin/reviews'): Promise<void> {
   await signIn(page, actor)
-  await page.route(REVIEW_LIST_URL, route => route.fulfill({ json: REVIEW_PAGE }))
+  await page.route(REVIEW_LIST_URL, route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: REVIEW_PAGE })
+    return route.fulfill({ json: REVIEW })
+  })
   await page.goto(path)
   await expect(page.locator('tbody tr')).toHaveCount(1)
 }

@@ -1,6 +1,6 @@
 <template>
   <div class="page">
-    <section v-if="phase === 'success' && result" class="sheet result-block" aria-label="评价结果区">
+    <section v-if="phase === 'success' && result" class="sheet" aria-label="评价结果区">
       <ReviewResultPanel :review="result" @again="again" @browse="browse" />
     </section>
 

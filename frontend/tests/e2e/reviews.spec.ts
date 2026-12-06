@@ -42,10 +42,11 @@ test('mock：会员提交评价成功，表单校验与结果面板', async ({ p
   await expect(page.locator('#review-booking-error')).toBeVisible()
   await expect(page.locator('#review-rating-error')).toBeVisible()
 
-  // 填编号、选 4 星、留言；提交体无 requestId。
+  // 填编号、选 4 星、留言；再次点击提交，请求体无 requestId。
   await page.locator('#review-booking').fill('8')
   await page.locator('input[name="rating"]').nth(3).check()
   await page.locator('#review-comment').fill('教练很专业')
+  await page.getByRole('button', { name: '提交评价', exact: true }).click()
   await post
   await expect(page.locator('.notice--ok')).toContainText('已提交')
   await expect(page.locator('.result-block')).toContainText('预约 8 的评价已提交，评价编号 1062。')
