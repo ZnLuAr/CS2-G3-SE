@@ -48,12 +48,12 @@ function errorPayload(message: string, action: string, errorType: string) {
   return { message, action, errorType, requestId: null, recordId: null }
 }
 
-async function openLogs(page: Page, options: { snapshot?: object; entries?: object; url?: string } = {}): Promise<void> {
+async function openLogs(page: Page, options: { snapshot?: object; entries?: object; url?: string; rowCount?: number } = {}): Promise<void> {
   await signIn(page, ADMIN)
   await page.route(SNAPSHOT_URL, route => route.fulfill({ json: options.snapshot ?? SNAPSHOT_A }))
   await page.route(ENTRIES_URL, route => route.fulfill({ json: options.entries ?? PAGE }))
   await page.goto(options.url ?? '/admin/logs')
-  await expect(page.locator('tbody tr:not(.log-detail)')).toHaveCount(2)
+  await expect(page.locator('tbody tr:not(.log-detail)')).toHaveCount(options.rowCount ?? 2)
 }
 
 test('mock：管理员进入日志页自动创建快照，渲染快照信息、条目表格与展开详情', async ({ page }) => {
@@ -132,7 +132,7 @@ test('mock：「刷新快照」发第二次 POST 回第 1 页，失效操作在�
 })
 
 test('mock：空快照与筛选无结果文案区分；清除筛选还原地址栏', async ({ page }) => {
-  await openLogs(page, { entries: { items: [], total: 0, page: 1, pageSize: 20 } })
+  await openLogs(page, { entries: { items: [], total: 0, page: 1, pageSize: 20 }, rowCount: 0 })
   await expect(page.getByText('日志还是空的')).toBeVisible()
 
   await page.goto('/admin/logs?operation=member.create')

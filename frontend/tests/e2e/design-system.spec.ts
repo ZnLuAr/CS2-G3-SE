@@ -516,7 +516,7 @@ test('日志页布局 1440 / 390 宽：无横向滚动、一个 h1、行高与�
   const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
   const CAPTURED = '2026-12-06T02:00:00Z'
   const SNAPSHOT = {
-    snapshotId: 'a'.repeat(32), capturedAt: CAPTURED, totalCount: 2, skippedLines: 3,
+    snapshotId: 'a'.repeat(32), capturedAt: CAPTURED, totalCount: 3, skippedLines: 3,
     operations: ['attendance.check_in', 'member.create'],
   }
   const ROWS = [
@@ -531,13 +531,18 @@ test('日志页布局 1440 / 390 宽：无横向滚动、一个 h1、行高与�
       actorId: '1', requestId: null, resultId: null, errorType: null, errorMessage: null,
       attendanceChange: null, frames: [], truncated: false,
     },
+    {
+      timestamp: '2026-12-06T00:30:00Z', level: 'WARNING', operation: 'attendance.check_in', outcome: 'rejected',
+      actorId: '9', requestId: null, resultId: null, errorType: 'ScheduleConflict', errorMessage: '该时段已被预约',
+      attendanceChange: null, frames: [], truncated: false,
+    },
   ]
   await signIn(page, ADMIN)
   await page.route(/\/api\/log-snapshots$/, route => route.fulfill({ json: SNAPSHOT }))
   await page.route(/\/api\/log-snapshots\/[0-9a-f]{32}\/entries/, route =>
-    route.fulfill({ json: { items: ROWS, total: 2, page: 1, pageSize: 20 } }))
+    route.fulfill({ json: { items: ROWS, total: 3, page: 1, pageSize: 20 } }))
   await page.goto('/admin/logs')
-  await expect(page.locator('tbody tr:not(.log-detail)')).toHaveCount(2)
+  await expect(page.locator('tbody tr:not(.log-detail)')).toHaveCount(3)
 
   const checkLayout = async (width: number) => {
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
@@ -547,7 +552,7 @@ test('日志页布局 1440 / 390 宽：无横向滚动、一个 h1、行高与�
     // 日志页没有主按钮：唯一性约束按「数量为 0」核对。
     await expect(page.locator('.btn-primary')).toHaveCount(0)
     if (width >= 720) {
-      expect(await heights(page, 'tbody tr:not(.log-detail)')).toEqual([48, 48])
+      expect(await heights(page, 'tbody tr:not(.log-detail)')).toEqual([48, 48, 48])
     } else {
       for (const value of await heights(page, 'tbody tr:not(.log-detail)')) expect(value).toBeGreaterThanOrEqual(48)
       await expect(page.locator('thead')).toBeHidden()
@@ -556,10 +561,10 @@ test('日志页布局 1440 / 390 宽：无横向滚动、一个 h1、行高与�
     for (const selector of ['.btn:not(.btn-quiet)', '.input', '.select', '.pages button']) {
       for (const value of await heights(page, selector)) expect(value, selector).toBeGreaterThanOrEqual(44)
     }
-    // 跳过行数提示条与快照信息卡都在，详情展开后各行可读。
+    // 跳过行数提示条与快照信息卡都在，详情展开后各行可读；checkLayout 会跑两次，已展开时不再点击（再点同一位是收起）。
     await expect(page.locator('.log-snapshot')).toBeVisible()
     await expect(page.locator('.notice--info')).toContainText('有 3 行日志无法解析')
-    await page.locator('tbody tr').first().click()
+    if (await page.locator('.log-detail').count() === 0) await page.locator('tbody tr').first().click()
     await expect(page.locator('.log-detail')).toBeVisible()
   }
 
