@@ -531,3 +531,50 @@ test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加
   await expect(page.locator('.board__big')).toHaveCSS('font-family', /Barlow Condensed/)
   await expect(page.locator('.plate').first()).toHaveCSS('font-family', /Barlow Condensed/)
 })
+
+test('体测录入页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主按钮、展开与对比控件 ≥ 44px、对比板窄屏折成单列', async ({ page }) => {
+  // 教练完整页面态：表单卡（唯一主按钮）+ 记分牌 + 表格 + 对比板。
+  const COACH = { accountId: '3', role: 'coach', memberId: null, coachId: '13' }
+  const RECORDED = '2026-10-19T02:00:00Z'
+  const view = (id: string, measuredAt: string) => ({
+    id, memberId: '12', coachId: '13', measuredAt, createdAt: '2026-10-19T03:00:00Z',
+    heightCm: '172.00', weightKg: '65.50', bodyFatPct: '21.30',
+  })
+  const pageData = { items: [view('7', RECORDED), view('9', '2026-08-19T02:00:00Z')], total: 2, page: 1, pageSize: 20 }
+  const comparison = {
+    before: view('9', '2026-08-19T02:00:00Z'), after: view('7', RECORDED),
+    heightDeltaCm: '-1.00', weightDeltaKg: '-1.40', bodyFatDeltaPct: '0.00',
+  }
+  await signIn(page, COACH)
+  await page.route(/\/api\/measurements(\?|$)/, route => route.fulfill({ json: pageData }))
+  await page.route(/\/api\/measurements\/compare/, route => route.fulfill({ json: comparison }))
+  await page.goto('/coach/members/12/measurements')
+
+  const checkLayout = async (width: number) => {
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 表单主按钮是页面唯一主按钮。
+    await expect(page.locator('.btn-primary')).toHaveCount(1)
+    await expect(page.locator('.btn-primary')).toHaveText('保存体测记录')
+    for (const value of await heights(page, '.form .btn')) expect(value, '.form .btn').toBeGreaterThanOrEqual(44)
+    // 列表展开按钮与对比下拉都是触控目标。
+    for (const value of await heights(page, '.btn-expand')) expect(value, '.btn-expand').toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.compare-selects .select')) expect(value, '.compare .select').toBeGreaterThanOrEqual(44)
+    if (width < 720) {
+      // 窄屏对比板三格折成单列。
+      const columns = await page.locator('.compare-board').evaluate(element => getComputedStyle(element).gridTemplateColumns)
+      expect(columns.split(' ')).toHaveLength(1)
+    } else {
+      const columns = await page.locator('.compare-board').evaluate(element => getComputedStyle(element).gridTemplateColumns)
+      expect(columns.split(' ')).toHaveLength(3)
+    }
+  }
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(page.locator('.compare-board .board__cell')).toHaveCount(3)
+    await checkLayout(width)
+  }
+})
