@@ -1,0 +1,365 @@
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { reactive, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import EquipmentDetailPage from '../../src/features/equipment/pages/EquipmentDetailPage.vue'
+import { appContextKey } from '../../src/app/context'
+import { equipmentApiKey, type EquipmentApi, type EquipmentView, type MaintenanceView } from '../../src/features/equipment/api'
+import { ApiError } from '../../src/shared/api/errors'
+import { formatDateTime } from '../../src/shared/format'
+import type { Actor } from '../../src/shared/api/types'
+
+// jsdom 没有实现 <dialog> 的 showModal / close：打桩让 showModal 加 open 属性、close 去掉并派发 close 事件，和浏览器一致。
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
+})
+
+const CREATED = '2026-11-30T12:00:00Z'
+const UPDATED = '2026-12-01T08:00:00Z'
+const REPORTED = '2026-12-02T02:30:00Z'
+const RESOLVED = '2026-12-03T09:00:00Z'
+const ADMIN: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const RECEPTIONIST: Actor = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
+
+const TREADMILL: EquipmentView = { id: '9007199254740993', assetCode: 'TM-01', name: '跑步机 01', location: '一楼有氧区', status: 'available', createdAt: CREATED, updatedAt: UPDATED }
+const IN_REPAIR: EquipmentView = { ...TREADMILL, id: '6', assetCode: 'DB-02', name: '可调哑铃架', location: '二楼力量区', status: 'maintenance' }
+const RETIRED: EquipmentView = { ...TREADMILL, status: 'retired', updatedAt: UPDATED }
+const OPEN_RECORD: MaintenanceView = { id: '35', equipmentId: '9007199254740993', description: '跑带打滑，速度调不上去。', reportedAt: REPORTED, resolvedAt: null, operatorId: '7', resolvedBy: null }
+const DONE_RECORD: MaintenanceView = { id: '34', equipmentId: '9007199254740993', description: '显示屏不亮。', reportedAt: REPORTED, resolvedAt: RESOLVED, operatorId: '3', resolvedBy: '4' }
+
+function maintenance(items: MaintenanceView[], total = items.length, page = 1, pageSize = 20) {
+  return { items, total, page, pageSize }
+}
+
+function failure(status: number | null, message: string, errorType = 'NetworkError', action: 'continue' | 'login' | 'exit' | 'verify' = 'continue') {
+  return new ApiError({ message, action, errorType, requestId: null, recordId: null }, status)
+}
+
+interface Harness {
+  wrapper: VueWrapper
+  router: ReturnType<typeof createRouter>
+  queryClient: QueryClient
+  getEquipment: ReturnType<typeof vi.fn>
+  listMaintenance: ReturnType<typeof vi.fn>
+  retireEquipment: ReturnType<typeof vi.fn>
+}
+
+interface ApiMocks {
+  getEquipment?: ReturnType<typeof vi.fn>
+  listMaintenance?: ReturnType<typeof vi.fn>
+  retireEquipment?: ReturnType<typeof vi.fn>
+}
+
+async function mountDetail(url: string, actor: Actor, mocks: ApiMocks = {}): Promise<Harness> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/equipment/:equipmentId', component: EquipmentDetailPage },
+      { path: '/equipment/:equipmentId/fault-report', component: { template: '<div>报修 {{ $route.params.equipmentId }}</div>' } },
+      { path: '/equipment/:equipmentId/edit', component: { template: '<div>编辑 {{ $route.params.equipmentId }}</div>' } },
+      { path: '/equipment', component: { template: '<div>器械列表</div>' } },
+      { path: '/admin/equipment', component: { template: '<div>器械管理</div>' } },
+    ],
+  })
+  router.push(url)
+  await router.isReady()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const getEquipment = mocks.getEquipment ?? vi.fn().mockResolvedValue(TREADMILL)
+  const listMaintenance = mocks.listMaintenance ?? vi.fn().mockResolvedValue(maintenance([OPEN_RECORD, DONE_RECORD]))
+  const retireEquipment = mocks.retireEquipment ?? vi.fn()
+  const wrapper = mount(EquipmentDetailPage, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [equipmentApiKey as symbol]: {
+          getEquipment, listMaintenance, retireEquipment, reportFault: vi.fn(), finishMaintenance: vi.fn(),
+        } as unknown as EquipmentApi,
+        // 详情页从应用上下文取账号放进查询键、取角色决定显示哪些入口。
+        [appContextKey as symbol]: { auth: reactive({ actor }), fatalMessage: ref<string | null>(null) },
+      },
+    },
+  })
+  await flushPromises()
+  return { wrapper, router, queryClient, getEquipment, listMaintenance, retireEquipment }
+}
+
+/** 收集一个容器里所有按钮的「文本 → 是否禁用」；get()/findComponent() 返回的包装类型都能传进来。 */
+interface ButtonArea {
+  findAll: (selector: string) => Array<{ text: () => string; attributes: (name: string) => string | undefined }>
+}
+
+function buttons(container: ButtonArea): Record<string, string> {
+  const found: Record<string, string> = {}
+  for (const button of container.findAll('button')) found[button.text()] = (button.attributes('disabled') !== undefined ? 'disabled' : 'enabled')
+  return found
+}
+
+describe('器械详情页（模拟响应）', () => {
+  it('管理员首次加载渲染资产卡、键值与维修记录；「修改资料」是本页唯一的主按钮', async () => {
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN)
+    const card = wrapper.get('.asset-card')
+    expect(card.get('.asset-card__num').text()).toBe('9007199254740993')
+    expect(card.get('.asset-card__name').text()).toBe('跑步机 01')
+    expect(card.get('.asset-card__meta').text()).toBe('资产编号 TM-01位置 一楼有氧区')
+    expect(card.get('.badge').text()).toBe('可用')
+
+    expect(wrapper.findAll('dl.kv dt').map(dt => dt.text())).toEqual(['资产编号', '名称', '位置', '状态', '录入时间', '更新时间'])
+    expect(wrapper.findAll('dl.kv dd').map(dd => dd.text()))
+      .toEqual(['TM-01', '跑步机 01', '一楼有氧区', '可用', formatDateTime(CREATED), formatDateTime(UPDATED)])
+    expect(wrapper.text()).toContain('时间按浏览器时区显示。')
+
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['修改资料'])
+    expect(wrapper.get('.btn-primary').attributes('href')).toBe('/admin/equipment/9007199254740993/edit')
+    expect(wrapper.get('.back').text()).toBe('返回器械管理')
+    expect(wrapper.get('.back').attributes('href')).toBe('/admin/equipment')
+
+    const rows = wrapper.findAll('.related-block tbody tr').map(row => row.text())
+    expect(rows[0]).toMatch(/^35跑带打滑，速度调不上去。/)
+    expect(rows[0]).toContain('未完成')
+    expect(rows[0]).toContain(`报修人账号 7`)
+    expect(rows[1]).toContain('已完成')
+    expect(rows[1]).toContain(formatDateTime(RESOLVED))
+    expect(rows[1]).toContain('处理人账号 4')
+  })
+
+  it('器械状态决定动作可用性：维修中与已报废的禁用原因写在按钮下方', async () => {
+    const repairing = await mountDetail('/equipment/6', ADMIN, { getEquipment: vi.fn().mockResolvedValue(IN_REPAIR) })
+    const state = buttons(repairing.wrapper.get('.detail-actions'))
+    expect(state['修改资料']).toBeUndefined() // 修改资料是链接不是按钮
+    expect(state['报修']).toBe('disabled')
+    expect(repairing.wrapper.get('#equipment-report-note').text()).toBe('维修中：这件器械已有未完成的维修，完成后再报修。')
+    expect(state['报废']).toBe('disabled')
+    expect(repairing.wrapper.get('#equipment-retire-note').text()).toBe('器械有未完成的维修，先完成维修再报废。')
+
+    const retired = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment: vi.fn().mockResolvedValue(RETIRED) })
+    const retiredState = buttons(retired.wrapper.get('.detail-actions'))
+    expect(retiredState['报修']).toBe('disabled')
+    expect(retired.wrapper.get('#equipment-report-note').text()).toBe('已报废的器械不能报修。')
+    expect(retiredState['报废']).toBe('disabled')
+    expect(retired.wrapper.get('#equipment-retire-note').text()).toBe('这件器械已经报废。')
+  })
+
+  it('非管理员：只有「报修」一个动作且是主按钮，不请求维修记录，也不渲染维修记录节；报修进入报修路径', async () => {
+    const { wrapper, router, listMaintenance } = await mountDetail('/equipment/9007199254740993', RECEPTIONIST)
+    expect(listMaintenance).not.toHaveBeenCalled()
+    expect(wrapper.find('.related-block').exists()).toBe(false)
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['报修'])
+    expect(wrapper.get('.back').text()).toBe('返回器械列表')
+    expect(wrapper.get('.back').attributes('href')).toBe('/equipment')
+
+    await wrapper.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/equipment/9007199254740993/fault-report')
+  })
+
+  it('维修中的器械点报修不动：按钮禁用时不进报修路径', async () => {
+    const { wrapper, router } = await mountDetail('/equipment/6', RECEPTIONIST, { getEquipment: vi.fn().mockResolvedValue(IN_REPAIR) })
+    await wrapper.get('.detail-actions button').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/equipment/6')
+  })
+
+  it('404 显示「没有找到这件器械」，不带重试，前台和管理员各回自己的器械列表', async () => {
+    const notFound = () => vi.fn().mockRejectedValue(failure(404, '器械不存在', 'NotFoundError'))
+    const front = await mountDetail('/equipment/999', RECEPTIONIST, { getEquipment: notFound() })
+    const alert = front.wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('没有找到这件器械')
+    expect(alert.text()).toContain('这件器械的档案不存在，请从器械列表重新进入。')
+    expect(alert.find('button').exists()).toBe(false)
+    expect(alert.get('a').text()).toBe('返回器械列表')
+    expect(front.wrapper.find('.back').exists()).toBe(false)
+
+    const admin = await mountDetail('/equipment/999', ADMIN, { getEquipment: notFound() })
+    expect(admin.wrapper.get('[role="alert"] a').attributes('href')).toBe('/admin/equipment')
+    expect(admin.wrapper.get('[role="alert"] a').text()).toBe('返回器械管理')
+  })
+
+  it('地址栏编号不是规范十进制数字时不发请求，也不请求维修记录', async () => {
+    for (const id of ['abc', '012', '1.5', '9223372036854775808']) {
+      const { wrapper, getEquipment, listMaintenance } = await mountDetail(`/equipment/${id}`, ADMIN)
+      expect(getEquipment, id).not.toHaveBeenCalled()
+      expect(listMaintenance, id).not.toHaveBeenCalled()
+      const alert = wrapper.get('[role="alert"]')
+      expect(alert.text()).toContain('没有找到这件器械')
+      expect(alert.text()).toContain('器械编号应是不以 0 开头的正整数')
+    }
+  })
+
+  it('详情首次加载失败按恢复动作给出原因，重试重新请求直到成功', async () => {
+    const getEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValueOnce(TREADMILL)
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', RECEPTIONIST, { getEquipment })
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('器械详情加载失败')
+    expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
+    expect(alert.get('button').text()).toBe('重试')
+
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('.asset-card__name').text()).toBe('跑步机 01')
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+  })
+
+  it('首次加载成功后后台刷新失败：保留资产卡与维修记录，上方显示刷新失败与重试，重试成功后撤掉', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValueOnce(TREADMILL)
+    const { wrapper, queryClient } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment })
+    expect(wrapper.get('.asset-card__name').text()).toBe('跑步机 01')
+
+    await queryClient.refetchQueries({ queryKey: ['equipment', '4', 'detail'] })
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('器械详情刷新失败')
+    expect(wrapper.get('.asset-card__name').text()).toBe('跑步机 01')
+    expect(wrapper.findAll('.related-block tbody tr')).toHaveLength(2)
+
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(getEquipment).toHaveBeenCalledTimes(3)
+  })
+
+  it('维修记录的空态、加载失败与分页', async () => {
+    const empty = await mountDetail('/equipment/9007199254740993', ADMIN, { listMaintenance: vi.fn().mockResolvedValue(maintenance([], 0)) })
+    expect(empty.wrapper.text()).toContain('还没有维修记录')
+    expect(empty.wrapper.text()).toContain('这件器械还没有报修记录，报修后会显示在这里。')
+    expect(empty.wrapper.find('.related-block tbody').exists()).toBe(false)
+
+    const broken = await mountDetail('/equipment/9007199254740993', ADMIN, {
+      listMaintenance: vi.fn()
+        .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+        .mockResolvedValueOnce(maintenance([OPEN_RECORD])),
+    })
+    const alert = broken.wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('维修记录加载失败')
+    expect(broken.wrapper.find('.related-block tbody').exists()).toBe(false)
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(broken.wrapper.findAll('.related-block tbody tr')).toHaveLength(1)
+
+    const paged = await mountDetail('/equipment/9007199254740993', ADMIN, {
+      listMaintenance: vi.fn()
+        .mockResolvedValueOnce(maintenance([OPEN_RECORD], 25))
+        .mockResolvedValueOnce(maintenance([DONE_RECORD], 25, 2)),
+    })
+    expect(paged.listMaintenance).toHaveBeenLastCalledWith('9007199254740993', { page: 1, pageSize: 20 }, expect.any(AbortSignal))
+    await paged.wrapper.findAll('.pages button').find(button => button.text() === '下一页')!.trigger('click')
+    await flushPromises()
+    expect(paged.listMaintenance).toHaveBeenLastCalledWith('9007199254740993', { page: 2, pageSize: 20 }, expect.any(AbortSignal))
+    expect(paged.wrapper.findAll('.related-block tbody tr')).toHaveLength(1)
+  })
+
+  it('报废先弹确认对话框，确认后提交并显示结果提示，详情与列表缓存失效', async () => {
+    const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValue(RETIRED)
+    const retireEquipment = vi.fn().mockResolvedValue(RETIRED)
+    const { wrapper, queryClient, retireEquipment: called } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, retireEquipment })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await wrapper.findAll('.detail-actions button').find(button => button.text() === '报废')!.trigger('click')
+    const dialog = wrapper.get('dialog')
+    expect(dialog.attributes('open')).toBeDefined()
+    expect(dialog.get('.dialog__title').text()).toBe('报废这件器械？')
+    expect(dialog.get('.dialog__message').text()).toBe('将报废「跑步机 01」（资产编号 TM-01）。报废后不能再报修、完成维修或恢复为可用，维修记录仍然保留。')
+    await dialog.findAll('button').find(button => button.text() === '确认报废')!.trigger('click')
+    await flushPromises()
+
+    expect(called).toHaveBeenCalledWith('9007199254740993')
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(wrapper.get('.notice--info').text()).toContain('器械已报废')
+    expect(wrapper.get('.notice--info').text()).toContain('「跑步机 01」已报废。维修记录仍然可以查看。')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+    // 缓存里写入的 retired 视图让页面直接显示报废状态。
+    expect(wrapper.get('.detail-block .badge').text()).toBe('已报废')
+
+    await wrapper.findAll('button').find(button => button.text() === '知道了')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.notice').exists()).toBe(false)
+  })
+
+  it('报废结果未知：自动核对未生效停在待核实面板，动作禁用；「刷新核对」查到已生效后按报废完成展示', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValue(RETIRED)
+    const retireEquipment = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, retireEquipment })
+
+    await wrapper.findAll('.detail-actions button').find(button => button.text() === '报废')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认报废')!.trigger('click')
+    await flushPromises()
+
+    // 结果未知后自动核对一次：详情仍是可用，停面板并说明。
+    expect(retireEquipment).toHaveBeenCalledTimes(1)
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+    const warn = wrapper.get('.notice--warn')
+    expect(warn.text()).toContain('结果待核实')
+    expect(warn.text()).toContain('刚刚核对过，这次操作还没有生效。')
+    const state = buttons(wrapper.get('.detail-actions'))
+    expect(state['报修']).toBe('disabled')
+    expect(state['报废']).toBe('disabled')
+    // 待核实期间「修改资料」降为次按钮，主按钮是提示条里的「刷新核对」。
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+
+    await wrapper.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--info').text()).toContain('器械已报废')
+    expect(wrapper.get('.detail-block .badge').text()).toBe('已报废')
+  })
+
+  it('待核实面板里「重新提交」遇 409「器械已报废」：按详情核对为已生效，说明无需重复操作，不声称这次成功', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValue(RETIRED)
+    const retireEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+      .mockRejectedValueOnce(failure(409, '器械已报废'))
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, retireEquipment })
+
+    await wrapper.findAll('.detail-actions button').find(button => button.text() === '报废')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认报废')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+
+    await wrapper.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(retireEquipment).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.notice--info').text()).toContain('器械已报废')
+    expect(wrapper.get('.notice--info').text()).toContain('这件器械已经报废，无需重复操作。')
+    expect(wrapper.get('.detail-block .badge').text()).toBe('已报废')
+  })
+
+  it('报废在途时切到另一件器械：迟到的成功不写新页面，只让器械查询缓存失效', async () => {
+    let resolve!: (value: EquipmentView) => void
+    const pending = new Promise<EquipmentView>(done => { resolve = done })
+    const retireEquipment = vi.fn().mockReturnValue(pending)
+    const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValue(IN_REPAIR)
+    const { wrapper, router, queryClient } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, retireEquipment })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await wrapper.findAll('.detail-actions button').find(button => button.text() === '报废')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认报废')!.trigger('click')
+    await flushPromises()
+    expect(retireEquipment).toHaveBeenCalledTimes(1)
+
+    // 提交在途时直接切到另一件器械（新器械有自己的待核实面板状态：无）。
+    await router.push('/equipment/6')
+    await flushPromises()
+    resolve(RETIRED)
+    await flushPromises()
+
+    expect(wrapper.get('.asset-card__name').text()).toBe('可调哑铃架')
+    expect(wrapper.find('.notice').exists()).toBe(false)
+    expect(retireEquipment).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+  })
+})

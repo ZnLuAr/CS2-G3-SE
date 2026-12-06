@@ -436,3 +436,63 @@ svg { display: block; }
   .login-intro h1 { font-size: 32px; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
+
+/* ---------- 器械与维修 ---------- */
+/* 「维修中」徽标：琥珀色文字 + 空心圆环；「可用」沿用 .badge-ok 的实心圆点，「已报废」沿用 .badge-muted 的描边 */
+.badge-warn { color: var(--warn); }
+.badge-warn::before { content: ""; box-sizing: border-box; width: 8px; height: 8px; border: 2px solid currentColor; border-radius: 50%; }
+.on-dark .badge-warn { color: var(--text-rail-strong); border: 1px solid var(--rail-line-45); padding: 0 7px; }
+.on-dark .badge-warn::before { border-color: var(--signal); }
+
+/* 器械列表与维修记录表的列宽 */
+.data .c-code { width: 180px; }
+.data .c-updated, .data .c-reported, .data .c-resolved { width: 200px; }
+.data .c-action { width: 120px; }
+.data .c-desc { min-width: 240px; }
+/* 单行省略：单元格内容包一层 .cell-clip，超宽时显示省略号，完整值放在 title 里（不写在 td 上，表格自动布局不认单元格的 max-width） */
+.cell-clip { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.data .c-code .cell-clip { max-width: 180px; }
+/* 多行文本：维修记录的故障描述允许折行，最宽 480px */
+.cell-wrap { display: block; max-width: 480px; white-space: normal; overflow-wrap: anywhere; }
+/* 单元格里的小字说明（报修人账号、处理人账号） */
+.cell-note { display: block; font-size: 13px; color: var(--text-2); }
+/* 只读表格（维修记录）：行不可点，也没有悬停高亮；深色主题的悬停色由既有的 [data-theme="dark"] 规则给出，这里一并覆盖 */
+.data--plain tbody tr { cursor: default; }
+.data--plain tbody tr:hover, [data-theme="dark"] .data--plain tbody tr:hover { background: transparent; }
+
+/* 器械详情右侧的动作栏：按钮纵排，禁用原因写在各自按钮下方；≤1023px 时整行 */
+.detail-actions { display: grid; gap: var(--s-2); align-content: start; width: 160px; }
+.detail-actions .action { display: grid; gap: var(--s-1); }
+.action-note { font-size: 13px; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
+
+/* 资产卡：与会员卡同一套尺寸（320 × ≥200、左缘 16px 青柠跑道斜线），右下不放条码 */
+.asset-card { position: relative; display: grid; gap: var(--s-1); align-content: start; width: 320px; min-height: 200px; padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4); overflow: hidden; background: var(--bg-rail); color: var(--text-rail-strong); border: 1px solid var(--bg-rail); border-radius: var(--r-m); }
+.asset-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 16px; background: repeating-linear-gradient(45deg, var(--signal) 0 3px, transparent 3px 9px); }
+.asset-card__top { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.asset-card__label { font-size: 12px; color: var(--text-rail-heading); }
+.asset-card__num { margin-top: var(--s-1); font-size: 48px; line-height: .9; font-weight: 700; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.asset-card__name { font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+.asset-card__meta { display: grid; margin-top: var(--s-1); font-size: 13px; color: var(--text-rail-heading); overflow-wrap: anywhere; }
+[data-theme="dark"] .asset-card { border-color: var(--line); }
+
+/* 表单里的只读值行（修改资料页的资产编号）：外形与 .input[readonly] 一致，值不能被选中编辑 */
+.field__value { display: flex; align-items: center; height: var(--ctl-h); padding: 0 var(--s-2); font-size: 16px; color: var(--text-2); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-m); overflow-wrap: anywhere; }
+
+/* 多行输入：沿用 .input 的外观与各状态，只放开高度 */
+.input--area { height: auto; min-height: 132px; padding: var(--s-2); line-height: 1.5; resize: vertical; }
+.input--area[aria-invalid="true"] { padding: calc(var(--s-2) - 1px); }
+
+@media (max-width: 1023px) {
+  .asset-card { width: 100%; }
+  .detail-actions { width: 100%; }
+}
+@media (max-width: 719px) {
+  /* 卡片式：器械编号、名称、状态留在首行（既有规则），其余列各占整行 */
+  .data td.c-code, .data td.c-location, .data td.c-updated, .data td.c-reported, .data td.c-resolved, .data td.c-action { grid-column: 1 / -1; grid-row: auto; }
+  .data td.c-code, .data td.c-location, .data td.c-updated, .data td.c-reported, .data td.c-resolved { font-size: 13px; color: var(--text-2); }
+  /* 维修记录表：编号、故障描述、状态在首行 */
+  .data td.c-desc { grid-row: 1; }
+  .data .c-code, .data .c-updated, .data .c-reported, .data .c-resolved, .data .c-action { width: auto; }
+  .data .c-desc { min-width: 0; }
+  .cell-clip, .data .c-code .cell-clip { max-width: none; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+}

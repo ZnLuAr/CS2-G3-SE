@@ -1,0 +1,289 @@
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { reactive, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import EquipmentEditPage from '../../src/features/equipment/pages/EquipmentEditPage.vue'
+import { appContextKey } from '../../src/app/context'
+import { equipmentApiKey, type EquipmentApi, type EquipmentUpdateInput, type EquipmentView } from '../../src/features/equipment/api'
+import { ApiError } from '../../src/shared/api/errors'
+import type { Actor } from '../../src/shared/api/types'
+
+// jsdom 没有实现 <dialog> 的 showModal / close：打桩让 showModal 加 open 属性、close 去掉并派发 close 事件，和浏览器一致。
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
+})
+
+const CREATED = '2026-11-30T12:00:00Z'
+const UPDATED = '2026-12-01T08:00:00Z'
+const ADMIN: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const TREADMILL: EquipmentView = { id: '9007199254740993', assetCode: 'TM-01', name: '跑步机 01', location: '一楼有氧区', status: 'available', createdAt: CREATED, updatedAt: UPDATED }
+const RENAMED: EquipmentView = { ...TREADMILL, name: '跑步机 02', location: '二楼力量区' }
+
+function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[]) {
+  return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId: null, fields }, status)
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+interface Harness {
+  root: VueWrapper
+  page: VueWrapper
+  router: ReturnType<typeof createRouter>
+  queryClient: QueryClient
+  getEquipment: ReturnType<typeof vi.fn>
+  updateEquipment: ReturnType<typeof vi.fn>
+}
+
+interface MountOptions {
+  getEquipment?: ReturnType<typeof vi.fn>
+  updateEquipment?: ReturnType<typeof vi.fn>
+}
+
+async function mountEdit(url = '/admin/equipment/9007199254740993/edit', options: MountOptions = {}): Promise<Harness> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/admin/equipment/:equipmentId/edit', component: EquipmentEditPage },
+      { path: '/equipment/:equipmentId', component: { template: '<div>详情 {{ $route.params.equipmentId }}</div>' } },
+      { path: '/admin/equipment', component: { template: '<div>器械管理</div>' } },
+    ],
+  })
+  router.push(url)
+  await router.isReady()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const getEquipment = options.getEquipment ?? vi.fn().mockResolvedValue(TREADMILL)
+  const updateEquipment = options.updateEquipment ?? vi.fn()
+  const wrapper = mount({ template: '<RouterView />' }, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [equipmentApiKey as symbol]: { getEquipment, updateEquipment } as unknown as EquipmentApi,
+        [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
+      },
+    },
+  })
+  await flushPromises()
+  return { root: wrapper, page: wrapper.findComponent(EquipmentEditPage), router, queryClient, getEquipment, updateEquipment }
+}
+
+async function save(page: VueWrapper): Promise<void> {
+  await page.get('form').trigger('submit')
+  await flushPromises()
+}
+
+describe('修改器械资料页（模拟响应）', () => {
+  it('加载后回填名称与位置，资产编号只读展示；「保存」是本页唯一的主按钮', async () => {
+    const { page } = await mountEdit()
+    expect(page.get('form').attributes('aria-label')).toBe('修改器械资料')
+    expect(page.get('.field__value').text()).toBe('TM-01')
+    expect(page.text()).toContain('资产编号建档后不能修改。')
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('跑步机 01')
+    expect((page.get('#equipment-location').element as HTMLInputElement).value).toBe('一楼有氧区')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['保存'])
+    expect(page.get('a.btn-secondary').text()).toBe('取消')
+    expect(page.get('a.btn-secondary').attributes('href')).toBe('/equipment/9007199254740993')
+    expect(page.get('.back').text()).toBe('返回器械详情')
+  })
+
+  it('回填后未改动：离开不弹确认对话框；有改动时弹出，放弃后才离开', async () => {
+    const untouched = await mountEdit()
+    await untouched.router.push('/admin/equipment')
+    expect(untouched.router.currentRoute.value.path).toBe('/admin/equipment')
+    expect(untouched.page.find('dialog').exists()).toBe(false)
+
+    const { page, router } = await mountEdit()
+    await page.get('#equipment-name').setValue('跑步机 02')
+    const staying = router.push('/admin/equipment')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/equipment/9007199254740993/edit')
+    const dialog = page.get('dialog')
+    expect(dialog.get('.dialog__title').text()).toBe('放弃已填写的内容？')
+    expect(dialog.get('.dialog__message').text()).toBe('名称和位置还没有保存，返回后需要重新填写。')
+    await dialog.findAll('button').find(button => button.text() === '继续填写')!.trigger('click')
+    await staying
+    expect(router.currentRoute.value.path).toBe('/admin/equipment/9007199254740993/edit')
+
+    const leaving = router.push('/admin/equipment')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
+    expect(router.currentRoute.value.path).toBe('/admin/equipment')
+  })
+
+  it('前端校验：清空名称提示必填，不发请求；改动后错误消失', async () => {
+    const { page, updateEquipment } = await mountEdit()
+    await page.get('#equipment-name').setValue('  ')
+    await save(page)
+    expect(page.get('#equipment-name-error').text()).toBe('请填写名称。')
+    expect(updateEquipment).not.toHaveBeenCalled()
+    await page.get('#equipment-name').setValue('跑步机 02')
+    expect(page.find('#equipment-name-error').exists()).toBe(false)
+  })
+
+  it('保存中：按钮禁用并显示「正在保存…」，输入只读；成功后进入结果态并让器械缓存失效', async () => {
+    const pending = deferred<EquipmentView>()
+    const updateEquipment = vi.fn().mockReturnValue(pending.promise)
+    // 挂载回填用旧资料；保存成功让缓存失效后详情查询重取，拿到的是新资料。
+    const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValue(RENAMED)
+    const { page, queryClient } = await mountEdit(undefined, { updateEquipment, getEquipment })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await page.get('#equipment-name').setValue(' 跑步机 02 ')
+    await page.get('#equipment-location').setValue(' 二楼力量区 ')
+    page.get('form').trigger('submit')
+    await flushPromises()
+    expect(updateEquipment).toHaveBeenCalledWith('9007199254740993', { name: '跑步机 02', location: '二楼力量区' } satisfies EquipmentUpdateInput)
+    expect(page.get('button[type="submit"]').text()).toBe('正在保存…')
+    expect(page.get('#equipment-name').attributes('readonly')).toBeDefined()
+
+    pending.resolve(RENAMED)
+    await flushPromises()
+    expect(page.find('form').exists()).toBe(false)
+    const result = page.get('.result-block')
+    expect(result.attributes('aria-label')).toBe('保存结果')
+    expect(result.get('.notice--ok').text()).toContain('资料已保存')
+    expect(result.text()).toContain('名称与位置已更新。')
+    expect(result.findAll('dl.kv dd').map(dd => dd.text())).toEqual(['跑步机 02', '二楼力量区'])
+    expect(result.findAll('.btn-primary').map(button => button.text())).toEqual(['返回器械详情'])
+    expect(result.get('a.btn-primary').attributes('href')).toBe('/equipment/9007199254740993')
+    expect(result.get('a.btn-secondary').text()).toBe('返回器械管理')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+    expect(queryClient.getQueryData(['equipment', '4', 'detail', '9007199254740993'])).toEqual(RENAMED)
+  })
+
+  it('422 字段错误按 fields 显示在对应字段下并保留输入；对不上时表单级提示', async () => {
+    const updateEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(422, '请求字段格式不正确', 'continue', ['location']))
+      .mockRejectedValueOnce(failure(422, '名称包含不允许的字符'))
+    const { page } = await mountEdit(undefined, { updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    expect(page.get('#equipment-location-error').text()).toBe('请求字段格式不正确')
+    expect(page.find('.notice').exists()).toBe(false)
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('跑步机 02')
+
+    await save(page)
+    expect(page.get('.notice--err').text()).toBe('名称包含不允许的字符')
+    expect(page.get('#equipment-name').attributes('readonly')).toBeUndefined()
+  })
+
+  it('保存结果未知：自动按详情比对，名称与位置都已生效时进入结果态，不再发第二次 PUT', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValue(RENAMED)
+    const updateEquipment = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const { page } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await page.get('#equipment-location').setValue('二楼力量区')
+    await save(page)
+    expect(updateEquipment).toHaveBeenCalledTimes(1)
+    // 详情的三次调用：挂载回填、结果未知后的自动核对、确认生效后失效缓存触发的重取。
+    expect(getEquipment).toHaveBeenCalledTimes(3)
+    expect(page.find('form').exists()).toBe(false)
+    expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+    expect(page.findAll('dl.kv dd').map(dd => dd.text())).toEqual(['跑步机 02', '二楼力量区'])
+  })
+
+  it('结果未知且核对未生效：停在待核实面板并说明；「重新保存」用同一份输入再发一次', async () => {
+    const getEquipment = vi.fn().mockResolvedValue(TREADMILL)
+    const updateEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValueOnce(RENAMED)
+    const { page } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('保存结果待核实')
+    expect(warn.text()).toContain('刚刚核对过，这次保存还没有生效。')
+    expect(page.get('#equipment-name').attributes('readonly')).toBeDefined()
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('跑步机 02')
+    expect(page.get('#equipment-name-hint').text()).toBe('核实期间这两项不能修改。')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+    expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新保存'])
+
+    await page.findAll('button').find(button => button.text() === '重新保存')!.trigger('click')
+    await flushPromises()
+    expect(updateEquipment).toHaveBeenCalledTimes(2)
+    expect(updateEquipment.mock.calls[1]![1]).toEqual({ name: '跑步机 02', location: '一楼有氧区' } satisfies EquipmentUpdateInput)
+    expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+  })
+
+  it('待核实面板点「刷新核对」：详情已生效时进入结果态；查询失败时说明暂时无法查询', async () => {
+    // 只改了名称：核对到的详情必须是「名称已改、位置未动」的视图，两项都等于提交值才算生效。
+    const renamedOnly: EquipmentView = { ...TREADMILL, name: '跑步机 02' }
+    const first = await mountEdit(undefined, {
+      getEquipment: vi.fn()
+        .mockResolvedValueOnce(TREADMILL)
+        .mockResolvedValueOnce(TREADMILL)
+        .mockResolvedValue(renamedOnly),
+      updateEquipment: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')),
+    })
+    await first.page.get('#equipment-name').setValue('跑步机 02')
+    await save(first.page)
+    expect(first.page.get('.notice--warn').text()).toContain('刚刚核对过')
+    await first.page.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await flushPromises()
+    expect(first.page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+
+    const second = await mountEdit(undefined, {
+      getEquipment: vi.fn()
+        .mockResolvedValueOnce(TREADMILL)
+        .mockRejectedValue(new TypeError('adapter crashed')),
+      updateEquipment: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')),
+    })
+    await second.page.get('#equipment-name').setValue('跑步机 02')
+    await save(second.page)
+    expect(second.page.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再试。')
+    expect(second.page.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+  })
+
+  it('详情 404 与保存时 404 都显示「没有找到这件器械」，返回器械管理；非法编号不发请求', async () => {
+    const notFound = await mountEdit(undefined, {
+      getEquipment: vi.fn().mockRejectedValue(failure(404, '器械不存在', 'continue')),
+    })
+    const alert = notFound.page.get('[role="alert"]')
+    expect(alert.text()).toContain('没有找到这件器械')
+    expect(alert.get('a').text()).toBe('返回器械管理')
+    expect(alert.get('a').attributes('href')).toBe('/admin/equipment')
+
+    const deleted = await mountEdit(undefined, {
+      updateEquipment: vi.fn().mockRejectedValue(failure(404, '器械不存在', 'continue')),
+    })
+    await deleted.page.get('#equipment-name').setValue('跑步机 02')
+    await save(deleted.page)
+    expect(deleted.page.get('[role="alert"]').text()).toContain('没有找到这件器械')
+    expect(deleted.page.find('form').exists()).toBe(false)
+
+    const invalid = await mountEdit('/admin/equipment/abc/edit')
+    expect(invalid.getEquipment).not.toHaveBeenCalled()
+    expect(invalid.page.get('[role="alert"]').text()).toContain('器械编号应是不以 0 开头的正整数')
+  })
+
+  it('保存在途时离开页面，请求在卸载后才成功：不再写页面，器械缓存照样失效', async () => {
+    const pending = deferred<EquipmentView>()
+    const updateEquipment = vi.fn().mockReturnValue(pending.promise)
+    const { root, page, router, queryClient } = await mountEdit(undefined, { updateEquipment })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await page.get('#equipment-name').setValue('跑步机 02')
+    page.get('form').trigger('submit')
+    await flushPromises()
+    expect(updateEquipment).toHaveBeenCalledTimes(1)
+
+    // 保存中直接离开（不弹离开确认），页面卸载。
+    await router.push('/admin/equipment')
+    expect((page.vm as unknown as { $: { isUnmounted: boolean } }).$.isUnmounted).toBe(true)
+
+    pending.resolve(RENAMED)
+    await flushPromises()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+    expect(root.findComponent(EquipmentEditPage).exists()).toBe(false)
+  })
+})
