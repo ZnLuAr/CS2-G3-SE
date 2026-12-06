@@ -7,6 +7,15 @@
 
 ## 测试思路与策略
 
+### [2026-12-06] 会员归档恢复与 CLI 会员菜单验证（MEM-01～04、MEM-06）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/member-archive`，基于 `87e63ef`）；解释器为项目虚拟环境；单元与 CLI 用例本机运行，MySQL 集成用例在专用测试环境（labs）运行，本轮专用测试环境不可达（SSH 连接超时），MySQL 用例未运行。
+- **单元**：`python -m unittest tests.unit.db.test_member_repo tests.unit.test_member_service tests.unit.test_member_logic`，106 项通过（新增 service `SetMemberStatusTest` 8 项、repo `SetStatusTest` 4 项并删除占位用例、logic `SetMemberStatusTest` 6 项）。覆盖：管理员归档与恢复的参数与返回、前台教练会员（含档案关联的会员本人）被拒、编号与状态值在触库前校验、同状态幂等返回、UPDATE 三列绑定与按主键回读、恢复绑定空归档时刻、行消失抛 `StorageError`、事务带 record_id、方向日志、业务异常不记日志。
+- **CLI 交互**：新建 `tests/unit/test_member_cli.py` 17 项通过（Mock 用例入口 + 模拟输入）。覆盖：建档打印请求编号（标准小写 UUID）与会员编号、空姓名重输、确认不通过不调 Logic、详情与查询入口提示行、列表筛选跨页保持、会员角色免问编号、修改先展示当前值、归档与恢复两条流、菜单按角色可见项与连续编号。
+- **菜单与合同核对**：`tests/unit/test_menu_operations.py` 17 项、`tests/contracts` 12 项、`pytest tests/api/test_members.py` 30 项通过——会员 Web API 回归不受影响（本单元不改 `src/web`）。
+- **MySQL 集成**：`tests/integration/test_member_profile.py` 新增 5 项（文件共 9 项）：归档写入满足 `ck_members_archive_state` 且恢复清空、非管理员与非法输入在真实库上被拒且不落库、归档前后预约卡课包收款逐行一致、两线程并发归档与改资料无死锁无丢失更新、重复归档归档时刻不刷新。**本轮未运行**：专用测试环境不可达，待环境恢复后按 `-k member_profile` 子集运行，结果记回本条。
+- **发现与修正**：仓储替身的行工厂补了状态与归档时刻参数（归档用例要预置 archived 行）；logic 替身补 `set_member_status` 记录调用；测试里生成归档时刻的断言改用「提交前后区间」而不是替身时钟（服务层 datetime 为方法内局部导入，patch 模块属性打不中）。
+
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-create`，基于 `feat/frontend-member-detail` 的 `8a71adc` 开发，负责人复审后 rebase 到 `39ad15d`，合并前再 rebase 到 `d6e4c1b`（详情页分支挪到 dev 之后），PR #26 合并后再 rebase 到 dev 的 `53e9781`，计数为最后一次 rebase 后的实测）。前端 Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；跑浏览器测试前用 `netstat -ano | grep :5173` 确认端口空闲，不复用别的工作树起的服务。
