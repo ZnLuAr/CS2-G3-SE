@@ -7,12 +7,19 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 评价域浏览器用例实测与成功态列表保留修正
+
+- **环境**：同上一条（工作树 `feat/web-reviews`，Vitest 4.1.12 jsdom）；Playwright 全量由负责人统一执行，本条记录其两遍实测结果。
+- **浏览器用例实测**：第一遍 48 / 5，三个根因——① 成功面板外层 section 与结果面板内层都带 `.result-block` 类，`page.locator('.result-block')` 命中两个元素（strict mode violation），页面改为外层不带该类、只留内层；② `design-system.spec.ts` 的拦截对 POST 也返回 Page 形状，页面 `isReviewView` 守卫按结果未知进了待核实面板，拦截改按方法区分（GET 返回 Page、POST 返回一条 `ReviewView`）；③ 首个用例填完字段没点第二次「提交评价」就等 `waitForRequest`。第二遍 51 / 2，暴露真缺陷——成功态 `<template v-if="phase !== 'success'">` 把「我的评价」列表段整个卸载，成功面板「查看我的评价」的 `scrollIntoView` 锚点为 null，点击无效；按设计定稿去掉该 `v-if`（成功面板替换表单位置、列表段保留，与待核实等其他状态列表可见一致）。
+- **单元补测**：`reviews-page` 补 1 项「提交成功后列表段保留：「查看我的评价」滚动到列表锚点，成功面板不退出」——jsdom 没实现 `scrollIntoView`，记原值后用 `Element.prototype.scrollIntoView` 替身替换、用完恢复（TS2790：`delete` 操作数必须是可选属性，不能直接 `delete`）；去掉 `v-if` 时这条用例失败，锁住行为。重跑 Vitest 22 个文件 190 项、`npm run build` 通过。
+- **对比度口径**：选中星填充 `--signal`（青柠）对浅色卡片底约 1.32，物理达不到 3:1；星形可见边界由 1px 文字描边提供，核对按描边色（`textShadow`，即 `--text`）对卡片底测量，阈值不变；对比度断言挪到表单态——成功面板替换表单后评分控件与留言计数消失。
+
 ### [2026-12-06] 评价域验证（FE-REVIEW-01～04）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-reviews`，基于 dev 的 `87e63ef`）；pytest 用主检出 `.venv` 的 Python 3.13，前端 Node 25.2.1、Vitest 4.1.12（jsdom）。pytest、`npm ci`、`npx vitest run`、`npm run build` 经派工说明的重型命令闸串行执行（退出码 75 为等槽超时，重跑即可）。
 - **准备**：路由测试用 `FakeReviewLogic`（记录调用参数、可注入异常）加 `FakeRuntime`（`SimpleNamespace(reviews=…)`），断言「查询串 camelCase → `ReviewQuery` 映射、不触发逻辑的请求返回 422 且 `calls == []`」；页面单元测试用 `createMemoryHistory` 加 `RouterView` 挂载会员页，`provide` `reviewApiKey`（`createReview` / `getReview` / `listReviews` 的 `vi.fn()`）与应用上下文替身，`findComponent(MemberReviewsPage)` 取页面实例断言内部状态，DOM 断言用宿主 wrapper——组件卸载后 `findComponent` 查不到元素，`get` 会抛错，卸载后的提示条改在宿主上找。
 - **后端路由**：`pytest tests/api`，36 项新用例全部通过（连同既有路由测试共 88 项）。覆盖列表参数映射（`page` / `pageSize` / `memberId` / `coachId`）、默认值、422 参数化（类型错、缺字段、多余字段时 `logic().calls == []`）、三种 401、前台列表 403、教练创建 403、前台详情 403、404、503 `exit`、创建体原样透传（留言带首尾空格不截断，`rating=4.5` / `"4"` / `true` / `0` / `6` 均 422）、`OutcomeUnknownError` 503 带 `recordId`、路径编号非法 422（`fields=["review_id"]`）、2^63-1 边界编号、naive 时间补 `Z`。
-- **前端单元**：`npx vitest run`，22 个文件 189 项通过（新增 `reviews-api` 3、`reviews-page` 12、`reviews-list-page` 6，`navigation` 既有用例补入两个新实现入口，用例数不变）。覆盖：接口形状守卫 `isReviewView`（编号、评分整数 1～5、时间字符串）；页面状态机空闲 → 前端校验（编号去前导 0、未选评分、留言超 1000 字）→ 提交成功（体不带 `requestId`、留言不 strip）→ 422 行内与顶部 / 404 / 403 / 409 两种文案 / 503 `verify` 自动按 `recordId` 核实 → 核实 404 停待核实面板 → 重试 409 视为已评价并刷新 / 网络错误无 `recordId` 只重试 / 2xx 响应体不是评价对象按未知处理 / 提交在途离开（迟到成功只失效缓存、迟到失败不报错，断言卸载后 DOM）/ 失败回表单保留输入；列表面板按 `variant`（教练无筛选条与会员列、管理员非法编号不发请求、合法筛选写地址栏回第 1 页、清除筛选、空库与筛选无结果文案、越界回第 1 页且 `listReviews` 共调 2 次、后台刷新失败保留表格）。
+- **前端单元**：`npx vitest run`，22 个文件 190 项通过（新增 `reviews-api` 3、`reviews-page` 13、`reviews-list-page` 6，`navigation` 既有用例补入两个新实现入口，用例数不变）。覆盖：接口形状守卫 `isReviewView`（编号、评分整数 1～5、时间字符串）；页面状态机空闲 → 前端校验（编号去前导 0、未选评分、留言超 1000 字）→ 提交成功（体不带 `requestId`、留言不 strip）→ 422 行内与顶部 / 404 / 403 / 409 两种文案 / 503 `verify` 自动按 `recordId` 核实 → 核实 404 停待核实面板 → 重试 409 视为已评价并刷新 / 网络错误无 `recordId` 只重试 / 2xx 响应体不是评价对象按未知处理 / 提交在途离开（迟到成功只失效缓存、迟到失败不报错，断言卸载后 DOM）/ 失败回表单保留输入；列表面板按 `variant`（教练无筛选条与会员列、管理员非法编号不发请求、合法筛选写地址栏回第 1 页、清除筛选、空库与筛选无结果文案、越界回第 1 页且 `listReviews` 共调 2 次、后台刷新失败保留表格）。
 - **前端构建**：`npm run build`（`vue-tsc` 加 `vite build`）通过。
 - **未运行**：Playwright e2e 9 项（`reviews.spec.ts`）与 `design-system.spec.ts` 评价页布局 1 项只写未跑（按任务范围不起浏览器）；真实 API 联调 0 项。
 - **发现与修正**：

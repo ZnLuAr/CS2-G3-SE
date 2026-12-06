@@ -17,11 +17,18 @@
 
 ## 日志
 
+### [2026-12-07] 评价域浏览器测试与成功面板布局修正
+
+- **变更内容**：成功面板按设计定稿改为「替换表单位置、下方本人评价列表保留」——原实现在成功态把列表段整个卸载，「查看我的评价」的滚动锚点为空、点击无效，且与待核实等其他状态列表可见不一致；`MemberReviewsPage.vue` 去掉列表段的 `v-if`，成功面板失效列表缓存后刚提交的这条出现在面板下方。Vitest 补 1 项锁定（成功后列表段保留、「查看我的评价」对列表锚点滚动、成功面板不退出；jsdom 用 `Element.prototype.scrollIntoView` 替身收集调用）。
+- **浏览器用例实测**：e2e 第一遍 48 / 5（根因：成功面板外层与结果面板内层都带 `.result-block` 类致定位器命中两个元素、design-system 拦截对 POST 也返回 Page 形状被 `isReviewView` 守卫按结果未知处理、首用例填完字段没点第二次提交）、第二遍 51 / 2（暴露本条的成功态卸载缺陷），修正后由负责人统一重跑确认。
+- **对比度核对口径**：选中星的青柠填充对浅色卡片底约 1.32，物理达不到 3:1；星形可见边界由 1px 描边提供，核对按描边色对卡片底测量，阈值不变；对比度断言挪到表单态（成功面板替换表单后评分控件与计数消失）。
+- **遗留问题**：e2e 全量通过结果待负责人重跑确认；真实联调待执行。
+
 ### [2026-12-06] 评价域纵向切片（FE-REVIEW-01～04）
 
 - **变更内容**：后端新增 `src/web/routers/reviews.py`（`POST /api/reviews` 创建、`GET /api/reviews` 列表、`GET /api/reviews/{review_id}` 详情，权限与业务校验在 `ReviewService`，路由只透传），`schemas.py` 加 `ReviewCreateRequest`（`rating` 用 `Field(strict=True)` 拒绝小数与字符串）与 `ReviewResponse` / `ReviewPageResponse`，`main.py` 挂载路由；前端新增 `features/reviews/`：`api.ts`（三条接口适配与 `isReviewView`）、`listQuery.ts`（分页与筛选的地址栏解析）、`RatingPicker.vue`（原生 radio 组加 CSS 星形，触控目标 44px）、`ReviewCreateForm.vue`（预约编号、评分、留言三字段与前端校验）、`ReviewListPanel.vue`（按 `variant` 区分会员 / 教练 / 管理员三种形态）、`ReviewTable.vue`、`ReviewResultPanel.vue`、`MemberReviewsPage.vue`（单页上下两段）、`CoachReviewsPage.vue` 与 `AdminReviewsPage.vue`（薄页面壳），`routes.ts` 三条路由原地挂页，`createApplication.ts` 提供 `reviewApiKey`，`styles.css` 加评分星、留言框与计数样式。
 - **结果未知处理**：评价不是请求编号操作，请求体不带 `requestId`，也不登记待核实记录与横幅；提交结果未知（网络、超时、5xx、`action=verify`）时进「评价结果待核实」面板，响应体带 `recordId` 时自动按主键查详情核实（200 进成功面板，404 停留并提供「再查一次」与「按原内容重试」），没有 `recordId` 只提供重试；重试复用原输入，重试收到 409「已评价」按提交成功处理并刷新列表，数据库 `UNIQUE(booking_id)` 保证不会重复写库；提交在途离开页面时，迟到的成功只失效列表缓存，迟到的失败不提示。
-- **测试**：pytest `tests/api/test_reviews.py` 新增 36 项（参数映射、422 参数化、三种 401/403/404/409/503、透传与时间格式）；Vitest 新增 `reviews-api` 3 项、`reviews-page` 12 项、`reviews-list-page` 6 项，`navigation` 既有用例补入两个新实现入口（用例数不变）；Playwright 新增 `reviews.spec.ts` 9 项与 `design-system.spec.ts` 评价页布局 1 项。
+- **测试**：pytest `tests/api/test_reviews.py` 新增 36 项（参数映射、422 参数化、三种 401/403/404/409/503、透传与时间格式）；Vitest 新增 `reviews-api` 3 项、`reviews-page` 13 项、`reviews-list-page` 6 项，`navigation` 既有用例补入两个新实现入口（用例数不变）；Playwright 新增 `reviews.spec.ts` 9 项与 `design-system.spec.ts` 评价页布局 1 项。
 - **文档**：前端架构分册第 7 节补评价域行为段、第 8 节补测试计数；后端分册第 17 章补路由实现状态；功能清单 FE-REVIEW-01～04 改「开发中」；`frontend/tests/README.md` 补覆盖清单；本文件与设计决策、测试笔记各加一条。
 - **遗留问题**：只用模拟响应验证，真实联调待执行；预约选择（从本人预约列表选课次）待 FE-10 接入后再补，课次与教练本期只显示编号；e2e 用例只写未跑。
 
