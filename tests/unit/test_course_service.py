@@ -404,6 +404,11 @@ class CourseServiceTest(unittest.TestCase):
             with self.subTest(query=query):
                 with self.assertRaises(InvalidInputError):
                     self.service.list_sessions(Mock(), ADMIN, query)
+        # 类型筛选的提示只针对类型，不复用状态的消息。
+        with self.assertRaisesRegex(InvalidInputError, "类型筛选不合法"):
+            self.service.list_sessions(Mock(), ADMIN, SessionQuery(kind="group"))
+        with self.assertRaisesRegex(InvalidInputError, "状态筛选不合法"):
+            self.service.list_sessions(Mock(), ADMIN, SessionQuery(status="done"))
         self.assertEqual(_FakeSessionRepo.calls, [])
 
     def test_list_sessions_valid_window_passes_through(self):

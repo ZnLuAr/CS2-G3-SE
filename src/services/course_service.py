@@ -246,7 +246,7 @@ def _validate_session_query(query: SessionQuery) -> PageRequest:
     if query.status is not None and query.status not in _SESSION_STATUSES:
         raise InvalidInputError("状态筛选不合法")
     if query.kind is not None and query.kind != "private":
-        raise InvalidInputError("状态筛选不合法")
+        raise InvalidInputError("类型筛选不合法")
 
     paging = query.paging
     if not isinstance(paging, PageRequest):
