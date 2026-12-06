@@ -11,6 +11,7 @@ import { createPendingCommandsStore } from '../shared/pendingCommands'
 import { createAuthApi } from '../features/auth/api'
 import { createAuthStore, type AuthStore } from '../features/auth/store'
 import { createMemberApi, memberApiKey } from '../features/members/api'
+import { createMeasurementApi, measurementApiKey } from '../features/measurements/api'
 
 /** 每个应用实例拥有独立身份、HTTP 请求生命周期与查询缓存。 */
 export function createApplication(options: { history?: RouterHistory; storage?: Storage; baseURL?: string } = {}) {
@@ -52,5 +53,6 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.use(router)
   app.provide(appContextKey, { auth, fatalMessage, pendingCommands, pendingSpecs })
   app.provide(memberApiKey, createMemberApi(client))
+  app.provide(measurementApiKey, createMeasurementApi(client))
   return { app, auth, router, queryClient, client, fatalMessage, pendingCommands }
 }

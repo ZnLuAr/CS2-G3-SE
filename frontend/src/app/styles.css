@@ -436,3 +436,17 @@ svg { display: block; }
   .login-intro h1 { font-size: 32px; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
+
+/* ---------- 体测（FE-4）：列表行内展开详情与对比区 ---------- */
+.expanded-row td { height: auto; padding: 0; }
+.expanded-row .expanded-sheet { border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; padding: var(--s-3) var(--s-4); }
+.expanded-sheet .kv { font-size: 14px; }
+.compare { display: grid; gap: var(--s-3); padding: var(--s-4); }
+.compare-selects { display: flex; gap: var(--s-3); flex-wrap: wrap; }
+.compare-selects .field { flex: 1 1 240px; }
+.compare-board { grid-template-columns: 1fr 1fr 1fr; }
+.compare-detail { display: block; font-size: 13px; color: var(--text-2); }
+@media (max-width: 719px) {
+  .compare-board { grid-template-columns: minmax(0, 1fr); }
+  .compare-board .board__cell { border-left: 0; }
+}

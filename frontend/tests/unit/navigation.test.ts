@@ -8,7 +8,8 @@ describe('侧栏导航分组', () => {
     ['receptionist', [1, 3, 4, 1]],
     ['admin', [8, 8, 2, 3, 1]],
     ['member', [4, 4, 3, 1]],
-    ['coach', [4, 1]],
+    // 教练的「会员体测」是 FE-10 教练课表上线前的过渡入口。
+    ['coach', [5, 1]],
   ] as const)('%s 的分组与条目数为 %j，每条都能解析成该角色可进入的路由', (role, counts) => {
     const groups = navigationFor(role, featureRoutes)
     expect(groups.map(group => group.entries.length)).toEqual(counts)
@@ -27,10 +28,13 @@ describe('侧栏导航分组', () => {
     expect(admin.filter(entry => entry.implemented).map(entry => entry.path).sort())
       .toEqual(['/admin/members', '/front/members'])
     expect(admin.find(entry => entry.path === '/admin/accounts')).toMatchObject({ implemented: false })
-    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现。
+    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；「我的体测」随 FE-4 上线。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
-    expect(member.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/profile'])
+    expect(member.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/profile', '/measurements'])
     expect(member.find(entry => entry.path === '/orders')).toMatchObject({ implemented: false })
+    // 教练侧的过渡入口已实现；业务页本身 navigation: false 不进侧栏。
+    const coach = navigationFor('coach', featureRoutes).flatMap(group => group.entries)
+    expect(coach.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/coach/measurements'])
   })
 
   it('子页面也高亮所属入口，相似前缀不算', () => {
