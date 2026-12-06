@@ -183,27 +183,7 @@ def _run_concurrent(fns):
 
     def run(fn):
         try:
-            barrier.wait()
-            outcomes.append((fn(), None))
-        except Exception as exc:  # noqa: BLE001 - 并发用例收集任一业务异常
-            outcomes.append((None, exc))
-
-    threads = [Thread(target=run, args=(fn,)) for fn in fns]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=60)
-    return outcomes
-
-
-def _run_concurrent(fns):
-    """并发执行一批无参函数，收集 (结果, 异常)；屏障保证同时起跑，join 上限 60 秒。"""
-    barrier = Barrier(len(fns))
-    outcomes: list[tuple[object, Exception | None]] = []
-
-    def run(fn):
-        try:
-            barrier.wait()
+            barrier.wait(60)
             outcomes.append((fn(), None))
         except Exception as exc:  # noqa: BLE001 - 并发用例收集任一业务异常
             outcomes.append((None, exc))
@@ -349,9 +329,10 @@ def test_cancel_session_concurrent_same_request_replays(
     """空课次的并发同编号取消：后到者在课次锁内复核请求记录，回放胜者结果。
 
     会合点固定竞态窗口：先手线程取得课次行锁后在屏障等待，后手线程读完候选
-    快照后在同一屏障会合。会合时先手线程的写事务仍持有账号行锁，后手线程的
-    写事务在账号锁上串行到胜者提交之后——课次锁内的锁定读复核命中请求记录，
-    返回当前 View 而不是误判「课次已取消」（空课次不走候选漂移重开）。
+    快照后在同一屏障会合。这条编排的身份复核在编排末尾，串行两个写事务的是
+    课次行锁：后到的事务在课次行锁上等到胜者提交，靠课次锁内的锁定读复核命中
+    请求记录，返回当前 View 而不是误判「课次已取消」（空课次不走候选漂移重开）。
+    同一管理员在这条用例里是合理的场景前提。
     """
     engine = initialized_mysql_database
     _seed(engine)
@@ -363,13 +344,17 @@ def test_cancel_session_concurrent_same_request_replays(
 
     def lock_then_wait(self, session_id):
         target = original_lock(self, session_id)
-        if getattr(marks, "name", None) == "first":
+        # 编排与 CourseService.cancel_session 各调一次 lock；只在首次调用处等待，
+        # 事务重开（死锁重试）再进 lock 时不再等，避免后手等满屏障超时。
+        if getattr(marks, "name", None) == "first" and not getattr(marks, "done", False):
+            marks.done = True
             both_holding.wait(60)
         return target
 
     def read_then_wait(self, session_id, request_id):
         result = original_read(self, session_id, request_id)
-        if getattr(marks, "name", None) == "second":
+        if getattr(marks, "name", None) == "second" and not getattr(marks, "done", False):
+            marks.done = True
             both_holding.wait(60)
         return result
 
@@ -478,14 +463,14 @@ def test_cancel_session_vs_book_concurrent(initialized_mysql_database):
 
         def do_cancel():
             try:
-                barrier.wait()
+                barrier.wait(60)
                 results.append(("cancel", logic.cancel_session(ADMIN, 6, RID_CONCURRENT_CANCEL), None))
             except Exception as exc:  # noqa: BLE001 - 并发用例收集任一业务异常
                 results.append(("cancel", None, exc))
 
         def do_book():
             try:
-                barrier.wait()
+                barrier.wait(60)
                 results.append(("book", logic.book(
                     RECEPTIONIST,
                     BookingInput(member_id=12, session_id=6, lesson_package_id=3),

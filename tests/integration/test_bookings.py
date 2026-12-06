@@ -25,6 +25,7 @@ from src.errors import (
 from src.logic.reservation_logic import ReservationLogic
 from src.models.contracts import Actor, BookingInput, BookingQuery, PageRequest
 from src.db.booking_repo import BookingRepository
+from src.db.operation_repo import OperationRepository
 from src.services.auth_service import AuthService
 from src.services.booking_service import BookingService
 from src.services.course_service import CourseService
@@ -160,7 +161,7 @@ def _concurrent_book(engine, requests):
 
     def run(request):
         try:
-            barrier.wait()
+            barrier.wait(60)
             view = _book(engine, *request)
             outcomes.append((view, None))
         except Exception as exc:  # noqa: BLE001 - 并发用例收集任一业务异常
@@ -210,25 +211,27 @@ def test_book_row_and_operation_record(initialized_mysql_database):
 def test_book_last_seat_concurrent_one_wins(initialized_mysql_database, monkeypatch):
     """同一课次最后一席的两路并发预约只成功一个。
 
-    被测的保护是「等锁后 count_occupied 用锁定当前读」：两个事务都持有该课次
-    预约扫描的锁之后才继续（第二个 Barrier 固定竞态窗口），胜者提交后败者重试
-    时重新计数读到占满抛 CapacityExceeded，不沿用旧快照放行第二人。两个线程用
-    不同会员账号（账号行、会员行、课包行互不相同），只在被测的课次锁上排队。
+    被测的保护是「count_occupied 用锁定当前读」。第二个 Barrier 放在幂等预查
+    get_by_request 之后：两个事务都已建立读取快照（计数 0）、尚未取任何业务锁。
+    放行后胜者先取课次行锁完成预约提交；败者在课次行锁上等到胜者提交，随后
+    count_occupied 以锁定当前读重新计数读到占满抛 CapacityExceeded，不沿用旧
+    快照放行第二人。两个线程用不同会员账号（账号行、会员行、课包行互不相同），
+    只在被测的课次锁上排队。
     """
     engine = initialized_mysql_database
     _seed(engine)
-    holding_lock = Barrier(2)
+    holding_snapshot = Barrier(2)
     waited = local()
-    original_count = BookingRepository.count_occupied
+    original_get_request = OperationRepository.get_by_request
 
-    def count_then_wait(self, session_id):
-        count = original_count(self, session_id)
+    def get_request_then_wait(self, request_id):
+        result = original_get_request(self, request_id)
         if not getattr(waited, "done", False):
             waited.done = True
-            holding_lock.wait(60)
-        return count
+            holding_snapshot.wait(60)
+        return result
 
-    monkeypatch.setattr(BookingRepository, "count_occupied", count_then_wait)
+    monkeypatch.setattr(OperationRepository, "get_by_request", get_request_then_wait)
     outcomes = _concurrent_book(engine, [
         (MEMBER10, 10, 1, 1, REQUEST_A),
         (MEMBER11, 11, 1, 2, REQUEST_B),
@@ -446,8 +449,8 @@ def test_cancel_twice_no_double_release(initialized_mysql_database):
     assert len(cancels) == 1
 
 
-def test_cancel_vs_entry_concurrent_one_wins(initialized_mysql_database):
-    """本分支交付取消侧：已有入场记录的预约拒绝取消（BE-6c 侧由其单元覆盖）。"""
+def test_cancel_rejected_after_entry(initialized_mysql_database):
+    """已有入场记录的预约拒绝取消（入场侧由入场单元覆盖，本分支交付取消侧）。"""
     engine = initialized_mysql_database
     _seed(engine)
     view = _book(engine, RECEPTIONIST, 10, 1, 1, REQUEST_A)
