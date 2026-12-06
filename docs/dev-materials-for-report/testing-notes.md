@@ -7,6 +7,13 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 赠送停用无引用复核的交错回归与已知死锁代价
+
+- **背景**：审计发现赠送停用的无引用路径不锁规则表，「普通查询返回空之后、写入之前有并发事务启用引用规则」的交错会让产品停赠且规则仍启用。修正后无引用路径在锁根表前先做 `lock_active_for_reward` 锁定读复核。
+- **确定性交错用例**：`test_gift_disable_without_reference_rejects_reference_added_before_lock`——用 `monkeypatch` 包装模块级 `_find_active_reference_triggers`：原函数返回空之后，起另一个线程用另一个管理员账号把规则启用并提交，然后把空列表交回停用事务。断言停用抛 `InvalidState`、产品仍可赠送、规则为启用。修正前这条必然失败（停用成功），是回归价值所在；两个账号是为了避开身份复核锁串行化。
+- **并发用例**：`test_gift_disable_vs_activate_from_disabled_concurrent`——规则初始停用，Barrier 同步并发停赠与启用。允许结局：一方成功另一方 `InvalidState`；或一方死锁失败（`StorageError`，`__cause__` 是 `OperationalError` 且 `orig.args[0] == 1213`）另一方成功。不变量：不允许「产品停赠且规则启用」。无引用路径的锁定读在空结果集上留间隙锁，与先持根表锁的事务有死锁面，1213 按全局决定不重试、转 `StorageError`——这是接受已知代价换取不变量无窗口，不是用例不稳定；若 labs 上出现允许集合之外的结局，停下来报告，不靠调等待时间硬过。
+- **其余补充**：启停与替换的锁内行判断各补替身用例（`get` 与 `lock_versions_for_trigger` 返回不同 `is_active`，断言以锁内行为准）；在生成列唯一用例里补「非最新版本替换被拒」与「重复停用幂等且 `updated_at` 不变」两段断言。
+
 ### [2026-12-07] 赠卡规则 MySQL 集成用例（GIFT-01/02/03、CARD-07 衔接）
 
 - **环境**：labs（Debian VM 上的真实 MySQL 8.4）推送测试通道，`bash /tmp/gym-audit-run.sh <SHA> <label> mysql '-k gift_rules'`，串行运行；本机无 MySQL，集成用例只经 labs 执行。

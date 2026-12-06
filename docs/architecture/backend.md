@@ -1961,7 +1961,7 @@ class GymCardProductService:
 
 上述六个方法都先复核身份。创建和修改返回写入后的固定 `GymCardProductView`；详情不存在抛 `NotFoundError`；列表按 `name ASC, id ASC` 返回 `Page[GymCardProductView]`；布尔参数或产品条款非法抛 `InvalidInputError`。创建、修改和销售启停各自使用一个事务并锁定目标产品。赠送停用先以普通查询解析引用规则及其触发课包产品，再在写事务中按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁和复核，避免逆序补锁。查询不修改数据。
 
-实现状态：六个方法均已按本节合同实现。`set_gym_card_product_gift_enabled(False)` 在存在引用该产品的启用赠卡规则时抛 `InvalidState` 且不修改产品；无引用或并发窗口内引用消失时按单表路径停用，重复停用幂等返回当前 View。启用赠送资格（`True`）不做引用检查。与销售侧的联调随私教课包销售功能验收。
+实现状态：六个方法均已按本节合同实现。`set_gym_card_product_gift_enabled(False)` 在普通查询或写入前的锁定复核发现引用该产品的启用赠卡规则时抛 `InvalidState` 且不修改产品；无引用时也先以 `lock_active_for_reward` 锁定读复核，再按单表路径停用；加锁复核时引用已消失则继续停用；重复停用幂等返回当前 View。启用赠送资格（`True`）不做引用检查。锁定复核非空与有引用路径的拒绝消息相同；空结果上的锁定读会挡住并发事务启引用规则直到本事务提交，与先持根表锁的事务存在死锁面，死锁按全局决定不重试、转 `StorageError`，重试即可。与销售侧的联调随私教课包销售功能验收。
 
 #### 12.3.3 LessonPackageProductService 与赠卡规则
 
