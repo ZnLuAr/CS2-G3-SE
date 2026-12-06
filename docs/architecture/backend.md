@@ -5461,6 +5461,16 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 日期窗口查询参数 `start`、`end` 收 `YYYY-MM-DD` 日期，路由层用应用配置的门店时区换算为当天零点的带时区 `DateWindow`（前含后不含）；`start` 不早于 `end` 返回 422。`/reports/sessions` 与 `/export/sessions` 的日期窗口是可选参数，但必须成对出现。分页与筛选参数（`status`、`coachId`、`roomId`）只作用于课次统计与课次导出；`/export/payments` 另接受可选的 `memberId`、`method` 筛选（映射 `PaymentQuery`，当前页面不提供控件，接口预留）。导出接口不带分页，超过 10,000 行时返回 422。
 
+五条导出路由逐条合同（路径均带 `/api` 前缀）：
+
+| 路由 | 查询参数 | 用例层入参 | 响应 | 角色 | 返回 422 的条件 |
+|---|---|---|---|---|---|
+| `GET /export/payments` | 可选 `start`、`end`（须成对）、`memberId`、`method`（`cash` / `card` / `transfer`） | `PaymentQuery`（不带分页） | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；`start`、`end` 只提供一者；`start` 不早于 `end`；`method` 超出枚举；结果超过 10,000 行 |
+| `GET /export/revenue` | 必填 `start`、`end` | `DateWindow` | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；缺 `start` 或 `end`；`start` 不早于 `end`；结果超过 10,000 行 |
+| `GET /export/memberships` | 无 | 无（当前快照） | `CsvExport` 的 CSV 下载 | 管理员 | 结果超过 10,000 行 |
+| `GET /export/sessions` | 可选 `kind`（仅 `private`）、`coachId`、`roomId`、`status`（`scheduled` / `completed` / `cancelled`）、`start`、`end`（须成对） | `SessionQuery`（不带分页） | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；`start`、`end` 只提供一者；`start` 不早于 `end`；`kind`、`status` 超出枚举；`coachId`、`roomId` 不是合法编号；结果超过 10,000 行 |
+| `GET /export/coaches` | 必填 `start`、`end` | `DateWindow` | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；缺 `start` 或 `end`；`start` 不早于 `end`；结果超过 10,000 行 |
+
 ### 17.5 请求恢复与错误响应
 
 `requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
