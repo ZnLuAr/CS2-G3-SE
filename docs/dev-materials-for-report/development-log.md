@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-07] 教练、课程模板与场地管理及课次只读查询（BE-1）
+
+- **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。
+- **原因**：交付功能清单 COACH-01/03/04/05、COURSE-01/04/05/06/07/08/09/11 与 COURSE-10 的查询部分；为排课单元（BE-2）提供锁序与课次查询合同。
+- **遗留问题**：排课、取消与结束课次仍为占位（BE-2/BE-3）；账号与教练档案的关联由 AUTH-05 的 `AuthService.link_coach` 承接。
+
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。
