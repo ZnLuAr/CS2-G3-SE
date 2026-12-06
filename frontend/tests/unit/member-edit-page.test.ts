@@ -1632,6 +1632,35 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(takeMemberSaved('1043')).toBe(true)
     })
 
+    // 写入标记的时间只记到毫秒，同一毫秒里的两次写入靠写入次数分开。冻结 Date.now 制造与快照同一毫秒的写入：
+    // 时间相同而次数变大，同样算「请求在途期间缓存被写过」。
+    it('PUT 在途时详情缓存在与快照相同的毫秒里被后台刷新写过：PUT 成功后不把手里的值盖上去，只让缓存失效，照常回详情并留下标记', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        const pending = deferred<MemberView>()
+        const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValue(OTHER)
+        const h = await mountEdit({ getMember, updateMember: vi.fn().mockReturnValue(pending.promise) })
+        const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+        await h.page.get('#member-name').setValue('林晓棠（已更新）')
+        await save(h.page)
+        expect(h.updateMember).toHaveBeenCalledTimes(1)
+        await pause()
+        await h.queryClient.refetchQueries({ queryKey: ['member', '3', '1043'] })
+        expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
+        invalidate.mockClear()
+
+        pending.resolve(RENAMED)
+        await settle()
+        expect(h.router.currentRoute.value.path).toBe(DETAIL)
+        expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '3', '1043'] })
+        expect(takeMemberSaved('1043')).toBe(true)
+        expect(h.updateMember).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     // 核实期间详情缓存被别的查询写过时不拿缓存里的值下结论：写入时间只说明响应何时到达，那次读取与核实读数在服务器上的先后
     // 无法由客户端确定。两份值不一致就自动再读一次（它在两份读取都返回之后才发出），以它的读数为准。
     /** 核实 GET 扣住期间，让页面自己的详情查询后台刷新并把 refreshed 写进缓存。 */
@@ -1639,6 +1668,16 @@ describe('会员资料修改页（模拟响应）', () => {
       await pause()
       await h.queryClient.refetchQueries({ queryKey: ['member', '3', '1043'] })
       expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(refreshed)
+    }
+
+    /** 冻结 Date.now 造出与快照同一毫秒的缓存写入：时间相同而写入次数变大的标记同样算「请求在途期间被写过」。 */
+    const withFrozenDate = async (run: () => Promise<void>): Promise<void> => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        await run()
+      } finally {
+        vi.useRealTimers()
+      }
     }
     /** 对会员 1043 的读取次数：首次载入 1 次，核实读 1 次，后台刷新与自动再读各再加 1 次。 */
     const detailReads = (h: Harness) => h.getMember.mock.calls.filter(([id]) => id === '1043').length
@@ -1735,6 +1774,29 @@ describe('会员资料修改页（模拟响应）', () => {
       await flushPromises()
       expect(input(h.page, '#member-name')).toBe('顾清清')
       expect(input(h.page, '#member-phone')).toBe('13800000000')
+    })
+
+    // 与快照同一毫秒写进缓存、值又对不上：时间相同而写入次数变大，同样算「请求在途期间被写过」——自动再读一次。
+    it('核实期间后台刷新在与快照相同的毫秒里写入了第三方值，核实读到的是提交前的值：不直接采信缓存，自动再读一次取回第三方值后提示冲突，核实读数不写进缓存', async () => {
+      await withFrozenDate(async () => {
+        const checking = deferred<MemberView>()
+        const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockReturnValueOnce(checking.promise).mockResolvedValue(OTHER)
+        const h = await mountEdit({ getMember, updateMember: vi.fn().mockRejectedValue(networkFailure()) })
+        await h.page.get('#member-name').setValue('林晓棠（B）')
+        await save(h.page)
+        await refreshDuringVerify(h, OTHER)
+
+        checking.resolve(ALICE)
+        await settle()
+        expect(verifyReads(h)).toBe(2)
+        expect(detailReads(h)).toBe(4)
+        expect(h.router.currentRoute.value.path).toBe(EDIT)
+        expect(noticeBody(h.page)).toBe(CONFLICT_MESSAGE)
+        expect(h.page.get('.notice__actions button').text()).toBe('载入最新值')
+        expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
+        expect(takeMemberSaved('1043')).toBe(false)
+        expect(h.updateMember).toHaveBeenCalledTimes(1)
+      })
     })
 
     it('核实中确认离开（页面卸载）后核实读数才返回，期间缓存已被别的查询写过：页面已不拥有，不再读第二次，只让原会员的详情失效', async () => {
@@ -1862,6 +1924,8 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(verifyReads(h)).toBe(2)
       await refreshDuringVerify(h, OTHER)
       invalidate.mockClear()
+      // 第二次读数视为已保存时缓存里是之后写入的第三方值：只失效不写入。盯住写入调用，防止「先写入再失效」的实现蒙混过关。
+      const setQueryData = vi.spyOn(h.queryClient, 'setQueryData')
 
       second.resolve(SAVED_B)
       await settle()
@@ -1869,6 +1933,7 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(h.router.currentRoute.value.path).toBe(DETAIL)
       expect(takeMemberSaved('1043')).toBe(true)
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '3', '1043'] })
+      expect(setQueryData).not.toHaveBeenCalledWith(['member', '3', '1043'], expect.anything())
       expect(h.updateMember).toHaveBeenCalledTimes(1)
     })
 

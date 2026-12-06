@@ -157,10 +157,16 @@ interface Attempt {
   sent: MemberInput
   before: MemberInput
   /**
-   * 最近一次请求（PUT 或核实 GET）发出前，详情缓存最近一次写入的时间：请求返回后它变大了，
+   * 最近一次请求（PUT 或核实 GET）发出前，详情缓存的写入标记：请求返回后标记变大了，
    * 说明期间别的查询（例如窗口重新聚焦触发的后台刷新）写过缓存，手里的这份值不再覆盖它。
    */
-  snapshotAt: number
+  snapshot: CacheWrite
+}
+
+/** 详情缓存的写入标记：最近一次写入的时间与到那时为止的写入次数（查询还不存在时都是 0）。 */
+interface CacheWrite {
+  at: number
+  count: number
 }
 
 const api = useMemberApi()
@@ -275,9 +281,19 @@ function clearErrors(): void {
   delete errors.phone
 }
 
-/** 详情缓存最近一次写入的时间（查询还不存在时按 0）：请求发出前记一次，返回后比较。 */
-function cacheWrittenAt(key: readonly unknown[]): number {
-  return queryClient.getQueryState(key)?.dataUpdatedAt ?? 0
+/** 详情缓存最近一次写入的标记（查询还不存在时按 0）：请求发出前记一次，返回后比较。 */
+function cacheWriteMark(key: readonly unknown[]): CacheWrite {
+  const state = queryClient.getQueryState(key)
+  return { at: state?.dataUpdatedAt ?? 0, count: state?.dataUpdateCount ?? 0 }
+}
+
+/**
+ * 缓存在请求发出后有没有被写过：写入时间变大了就是。时间相同（同一毫秒里有两次写入）时比较写入次数，
+ * 次数变大了也算——次数在每次成功写入缓存时都加一，能把同一毫秒里的两次写入分开；
+ * 没被写过时标记与发出前记下的完全相同。
+ */
+function writtenSince(mark: CacheWrite, snapshot: CacheWrite): boolean {
+  return mark.at > snapshot.at || (mark.at === snapshot.at && mark.count > snapshot.count)
 }
 
 /**
@@ -312,12 +328,12 @@ function expireIfUnresolved(): void {
 }
 
 /**
- * 取消在途的详情查询，返回此刻缓存的写入时间：PUT 之前发出的 GET 可能在写缓存之后才返回旧值，把刚保存的档案盖掉，
+ * 取消在途的详情查询，返回此刻缓存的写入标记：PUT 之前发出的 GET 可能在写缓存之后才返回旧值，把刚保存的档案盖掉，
  * 所以写缓存之前先取消它；取消之后才写进缓存的值，都来自比这次取消更晚发出的读取。
  */
-async function settleCache(current: Attempt): Promise<number> {
+async function settleCache(current: Attempt): Promise<CacheWrite> {
   await queryClient.cancelQueries({ queryKey: current.key })
-  return cacheWrittenAt(current.key)
+  return cacheWriteMark(current.key)
 }
 
 /**
@@ -327,20 +343,20 @@ async function settleCache(current: Attempt): Promise<number> {
  * （迟到的值会盖掉更新的保存，或在清理之后重建上一会话的条目），只让原会员的详情失效。
  * 请求在途期间详情缓存被别的查询写过（例如窗口重新聚焦触发的后台刷新已经读到保存后的值）时，
  * 手里的这份不覆盖它，同样只失效；列表缓存无论如何都失效（列表里显示姓名与联系方式）。
- * writtenAt 是请求返回后取消在途查询时记下的缓存写入时间，与请求发出前记下的 snapshotAt 比较。
+ * mark 是请求返回后取消在途查询时记下的缓存写入标记，与请求发出前记下的 snapshot 比较（见 writtenSince）。
  */
-function syncCache(view: MemberView, current: Attempt, writtenAt: number): void {
-  if (owns(current) && writtenAt <= current.snapshotAt) queryClient.setQueryData(current.key, view)
+function syncCache(view: MemberView, current: Attempt, mark: CacheWrite): void {
+  if (owns(current) && !writtenSince(mark, current.snapshot)) queryClient.setQueryData(current.key, view)
   else void queryClient.invalidateQueries({ queryKey: current.key })
   void queryClient.invalidateQueries({ queryKey: ['members', owner] })
 }
 
 /**
  * 核实读数返回后，详情缓存里是否有一份与它对不上的档案：请求在途期间缓存被别的查询写过，且写进去的姓名或联系方式与读数不同。
- * 写入时间只说明响应何时到达，那一次读取与核实读数在服务器上的先后客户端确定不了，两份对不上时不能拿其中任何一份下结论。
+ * 写入标记只说明响应何时到达，那一次读取与核实读数在服务器上的先后客户端确定不了，两份对不上时不能拿其中任何一份下结论。
  */
-function competesWith(current: Attempt, writtenAt: number, view: MemberView): boolean {
-  if (writtenAt <= current.snapshotAt) return false
+function competesWith(current: Attempt, mark: CacheWrite, view: MemberView): boolean {
+  if (!writtenSince(mark, current.snapshot)) return false
   const cached = queryClient.getQueryData(current.key)
   return isMemberView(cached) && !sameMemberInput(canonicalMemberInput(cached), canonicalMemberInput(view))
 }
@@ -389,14 +405,14 @@ async function submit(): Promise<void> {
   const id = memberId.value
   const before = original.value
   if (!id || !before) return
-  // 编号、查询键、原值与提交值在发出 PUT 时一起记下，之后只用这份记录；详情缓存的写入时间也在请求发出前记下。
+  // 编号、查询键、原值与提交值在发出 PUT 时一起记下，之后只用这份记录；详情缓存的写入标记也在请求发出前记下。
   const current: Attempt = {
     id,
     key: detailQueryKey.value,
     detailPath: memberDetailPath(id),
     sent: normalized.input,
     before,
-    snapshotAt: cacheWrittenAt(detailQueryKey.value),
+    snapshot: cacheWriteMark(detailQueryKey.value),
   }
   attempt = current
   phase.value = 'saving'
@@ -431,8 +447,8 @@ async function submit(): Promise<void> {
     await verify()
     return
   }
-  const writtenAt = await settleCache(current)
-  syncCache(view, current, writtenAt)
+  const mark = await settleCache(current)
+  syncCache(view, current, mark)
   if (!owns(current)) return
   await leaveAsSaved(current, view)
 }
@@ -459,7 +475,7 @@ function rejected(error: ApiError): void {
  * 等于提交值视为已保存；等于原值按“没有保存”处理（保留输入、允许再保存）——这个读数不是保存没生效的证明，
  * PUT 可能仍在服务器上提交中；两者都不等说明被其他人改了。核实请求本身失败、
  * 或返回的响应体不是合同形状的会员对象时进入「未得出结论」：这次 PUT 可能已经生效，确认前不能再保存。
- * 比较只用核实读数。请求在途期间详情缓存被别的查询写过（写入时间晚于发出请求前记下的时间）、
+ * 比较只用核实读数。请求在途期间详情缓存被别的查询写过（写入标记晚于发出请求前记下的标记）、
  * 且写进去的档案与读数对不上时，两份值在服务器上的先后无法由客户端确定（写入时间只说明响应何时到达，
  * 保存之前发出的后台刷新可能读得更早、回来得更晚）：自动再读一次，以第二次的读数为准——它在前一份读取和核实读数都返回之后才发出。
  * 第二次读数等于提交值时视为已保存（PUT 之后读到了提交值）；不是提交值、又与之后写进缓存的档案对不上时不再继续读，
@@ -470,8 +486,8 @@ async function verify(): Promise<void> {
   if (!current || phase.value === 'verifying') return
   phase.value = 'verifying'
   for (let round = 0; round < 2; round += 1) {
-    // 核实请求发出前详情缓存的写入时间：返回后变大了说明期间被别的查询写过，核实取回的值不覆盖它。
-    current.snapshotAt = cacheWrittenAt(current.key)
+    // 核实请求发出前详情缓存的写入标记：返回后变大了说明期间被别的查询写过，核实取回的值不覆盖它。
+    current.snapshot = cacheWriteMark(current.key)
     let view: unknown
     try {
       view = await api.getMember(current.id)
@@ -504,23 +520,23 @@ async function verify(): Promise<void> {
       verifyFailed()
       return
     }
-    const writtenAt = await settleCache(current)
+    const mark = await settleCache(current)
     // 页面已卸载、换到另一名会员或登录账号已变（用户在核实期间确认离开）：不再读第二次，只让原会员的缓存失效，到此为止。
     if (!owns(current)) {
-      syncCache(view, current, writtenAt)
+      syncCache(view, current, mark)
       return
     }
     // 读数与请求在途期间写进缓存的档案对不上，先后无法确定：再读一次（round 为 0 时）；第二次仍对不上且读数不是提交值时进「未得出结论」。
-    const contested = competesWith(current, writtenAt, view)
+    const contested = competesWith(current, mark, view)
     if (contested && round === 0) continue
     const latest = canonicalMemberInput(view)
     if (sameMemberInput(latest, current.sent)) {
-      syncCache(view, current, writtenAt)
+      syncCache(view, current, mark)
       await leaveAsSaved(current, view)
       return
     }
     // 服务器上现在就是这份值（等于原值，或被别人改了）：同样先取消在途查询再写进详情缓存（缓存已被写过时只失效不覆盖）。
-    syncCache(view, current, writtenAt)
+    syncCache(view, current, mark)
     if (contested) {
       verifyFailed()
       return
