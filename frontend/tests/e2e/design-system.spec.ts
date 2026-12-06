@@ -267,10 +267,10 @@ test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主�
   // 有效会员：动作容器里「归档档案」是危险色按钮。
   await expect(page.locator('.detail-actions .btn-danger')).toHaveText('归档档案')
   await checkLayout()
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia；
+  // 对比度量测全程在减弱动效下进行：.btn 的颜色与描边有 .12s 过渡，切换主题后立刻量会量到
+  // 过渡中途的色值，样式表在减弱动效下关闭全部过渡，量到的才是稳定值。
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  expect(await page.locator('.detail-actions .btn').first().evaluate(element =>
-    getComputedStyle(element).transitionDuration)).toBe('0s')
-  await page.emulateMedia({ reducedMotion: 'no-preference' })
   // 危险按钮的文字画在按钮自带的红底上（styles.css 的 .btn-danger 自带 background），前后景取按钮自身；
   // 没有自带底色的文字（徽标、说明文字）才对所在面板量。
   await checkContrast([['.detail-actions .btn-danger', '.detail-actions .btn-danger']], '浅色')
@@ -294,6 +294,9 @@ test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主�
   await setTheme('dark')
   await checkContrast(archivedPairs, '深色')
   await setTheme('light')
+  // 减弱动效关闭过渡的检查放在全部对比度量测之后，避免中途把媒体设置切回 no-preference 让量测踩进过渡中途。
+  expect(await page.locator('.detail-actions .btn').first().evaluate(element =>
+    getComputedStyle(element).transitionDuration)).toBe('0s')
 })
 
 test('详情页待核实态 390 宽：提示条不竖排、标题至多两行、两个动作按钮可见且 ≥ 44px、无横向滚动', async ({ page }) => {
@@ -391,6 +394,10 @@ test('建档页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主�
     await page.setViewportSize({ width, height: 900 })
     await checkLayout(width)
   }
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia；
+  // 与详情页管理员态同一做法：减弱动效下样式表关闭全部过渡，本用例后面两组对比度量测（错误行与
+  // 待核实提示条）都在稳定色值下进行。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   const errorPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.field__error', '.sheet.form']]
   await checkContrast(errorPairs, '浅色')
   await setTheme('dark')
