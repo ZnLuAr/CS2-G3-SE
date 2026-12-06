@@ -1,0 +1,462 @@
+"""在 MySQL 上验证排课、按请求编号核实与结束课次。
+
+覆盖 INSERT 落行与操作记录、真实 SQL 的撞期与相邻窗口、模板时长复核、
+同一请求编号与重叠排课的并发推演、排课与停用教练的串行化、停用资源拒绝、
+快照独立性、结束课次的结算前置与幂等并发、核实可见性、取消课次不再挡期
+与课表占用口径（BE-1 口径回归）。
+"""
+
+from __future__ import annotations
+
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
+
+from src.config import LogConfig
+from src.errors import InvalidInputError, InvalidState, NotFoundError, ScheduleConflict
+from src.logic.course_logic import CourseLogic
+from src.models.contracts import (
+    Actor, CoachInput, CoachView, CourseInput, RoomInput, SessionInput, SessionView,
+)
+from src.services.auth_service import AuthService
+from src.services.coach_service import CoachService
+from src.services.course_service import CourseService
+from src.services.room_service import RoomService
+
+ADMIN = Actor(account_id=5, role="admin", member_id=None, coach_id=None)
+ADMIN2 = Actor(account_id=7, role="admin", member_id=None, coach_id=None)
+MEMBER = Actor(account_id=1, role="member", member_id=10, coach_id=None)
+COACH = Actor(account_id=3, role="coach", member_id=None, coach_id=20)
+RECEPTIONIST = Actor(account_id=6, role="receptionist", member_id=None, coach_id=None)
+
+COACH_DATA = CoachInput(name="张教练", phone="13800000000")
+COURSE_DATA = CourseInput(name="私教体验课", description=None, kind="private", duration_minutes=60)
+ROOM_DATA = RoomInput(name="一号房", location="二楼")
+
+# 排课窗口固定取未来日期（与 course_catalog 的种子日期同一周），与 _seed_session 默认值对齐。
+DAY = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def course_logic(initialized_mysql_database):
+    """初始化种子数据并返回 CourseLogic。
+
+    种子建账号（含第二个管理员）、会员、教练 20/21 与关联；模板、场地与课次
+    由用例创建，教练用种子编号 20 供本课教练角色（账号 3）判定权限。
+    """
+    engine = initialized_mysql_database
+    statements = [
+        """INSERT INTO accounts (id, username, password_hash, role) VALUES
+           (1, 'session_member1', 'unused', 'member'), (2, 'session_member2', 'unused', 'member'),
+           (3, 'session_coach1', 'unused', 'coach'), (4, 'session_coach2', 'unused', 'coach'),
+           (5, 'session_admin', 'unused', 'admin'), (6, 'session_reception', 'unused', 'receptionist'),
+           (7, 'session_admin2', 'unused', 'admin')""",
+        "INSERT INTO members (id, name) VALUES (10, 'Member 1'), (11, 'Member 2'), (12, 'Member 3')",
+        "INSERT INTO coaches (id, name) VALUES (20, 'Coach 1'), (21, 'Coach 2')",
+        "INSERT INTO member_account_links (account_id, member_id, linked_at, linked_by) VALUES (1, 10, :t, 5), (2, 11, :t, 5)",
+        "INSERT INTO coach_account_links (account_id, coach_id, linked_at, linked_by) VALUES (3, 20, :t, 5), (4, 21, :t, 5)",
+    ]
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement), {"t": "2026-12-01 10:00:00"})
+    return _logic(engine)
+
+
+def _logic(engine) -> CourseLogic:
+    return CourseLogic(
+        sessionmaker(bind=engine),
+        CoachService(AuthService(log_config=LogConfig())),
+        CourseService(AuthService(log_config=LogConfig())),
+        RoomService(AuthService(log_config=LogConfig())),
+    )
+
+
+def _catalog(logic):
+    """创建模板与场地，返回 (course, coach_id=20, room)。教练用种子的 20 号。"""
+    course = logic.create_course(ADMIN, COURSE_DATA)
+    room = logic.create_room(ADMIN, ROOM_DATA)
+    return course, 20, room
+
+
+def _session_data(course_id, coach_id, room_id, *, start_hour=10, start_minute=0, minutes=60):
+    starts_at = DAY.replace(hour=start_hour, minute=start_minute)
+    return SessionInput(course_id=course_id, coach_id=coach_id, room_id=room_id,
+                        starts_at=starts_at, ends_at=starts_at + timedelta(minutes=minutes))
+
+
+def _row(engine, statement, params=None):
+    with engine.connect() as connection:
+        return connection.execute(text(statement), params or {}).mappings().one()
+
+
+def _scalar(engine, statement, params=None):
+    with engine.connect() as connection:
+        return connection.execute(text(statement), params or {}).scalar_one()
+
+
+def _seed_session(engine, *, session_id, course_id, coach_id=20, room_id, status="scheduled",
+                  starts_at="2026-12-20 10:00:00", ends_at="2026-12-20 11:00:00", capacity=1):
+    """直插一节已排课次；结束课次用例传过去时刻，冲突用例传取消状态。"""
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO course_sessions (id, course_id, coach_id, room_id, course_name, kind, "
+            "starts_at, ends_at, capacity, status) "
+            "VALUES (:id, :course, :coach, :room, '私教体验课', 'private', :starts, :ends, :capacity, :status)"
+        ), {"id": session_id, "course": course_id, "coach": coach_id, "room": room_id,
+            "starts": starts_at, "ends": ends_at, "capacity": capacity, "status": status})
+
+
+def _past_window() -> tuple[str, str]:
+    """返回一段已结束的 UTC 时刻串（25～26 小时前），结束课次用例取该窗口。"""
+    end = datetime.now(timezone.utc) - timedelta(hours=25)
+    start = end - timedelta(hours=1)
+    return start.strftime("%Y-%m-%d %H:%M:%S"), end.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _seed_booking(engine, *, booking_id, session_id, member_id=10, status="reserved",
+                  lesson_package_id=1):
+    """直插一条预约；按表 CHECK 补齐签到与结束时刻（no_show/cancelled 有 closed 无签到）。"""
+    closed = "2026-12-01 11:02:00" if status in {"completed", "cancelled", "no_show"} else None
+    checked_in = None if status in {"reserved", "cancelled", "no_show"} else "2026-12-01 09:30:00"
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO bookings (id, member_id, session_id, lesson_package_id, status, booked_at, "
+            "checked_in_at, closed_at) "
+            "VALUES (:id, :member, :session, :package, :status, :booked, :checked_in, :closed)"
+        ), {"id": booking_id, "member": member_id, "session": session_id,
+            "package": lesson_package_id, "status": status, "booked": "2026-12-01 09:00:00",
+            "checked_in": checked_in, "closed": closed})
+
+
+def _seed_package(engine):
+    """建一个课包产品，并为会员 10、11、12 各建一条销售链与课包（1/2/3）。"""
+    statements = [
+        "INSERT INTO lesson_package_products (id, name, price, lesson_credits) VALUES (1, '体验课包', 100.00, 10)",
+    ]
+    for member, order, item, package in ((10, 1, 1, 1), (11, 2, 2, 2), (12, 3, 3, 3)):
+        statements.extend([
+            f"INSERT INTO sale_orders (id, member_id, kind, total_amount, sold_at, operator_id) VALUES ({order}, {member}, 'lesson_package', 100.00, :t, 5)",
+            f"INSERT INTO sale_items (id, sale_order_id, member_id, kind, product_name, quantity, unit_price, line_amount) VALUES ({item}, {order}, {member}, 'lesson_package', '体验课包', 1, 100.00, 100.00)",
+            f"INSERT INTO lesson_package_sale_items (sale_item_id, member_id, lesson_package_product_id) VALUES ({item}, {member}, 1)",
+            f"INSERT INTO lesson_packages (id, member_id, product_id, purchase_sale_item_id, name, total_lessons, remaining_lessons, reserved_lessons, valid_from) VALUES ({package}, {member}, 1, {item}, '体验课包', 10, 10, 0, '2026-12-01')",
+        ])
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement), {"t": "2026-12-01 10:00:00"})
+
+
+def _run_concurrent(work_a, work_b):
+    """双线程同时开工；屏障与结果收集都带 60 秒超时，异常按 (状态, 值) 收集。"""
+    barrier = threading.Barrier(2)
+
+    def _run(work):
+        barrier.wait(timeout=60)
+        try:
+            return ("ok", work())
+        except Exception as exc:  # 用例内收集任意业务或数据库异常再分类断言
+            return ("error", exc)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(_run, work_a), pool.submit(_run, work_b)]
+        return [future.result(timeout=60) for future in futures]
+
+
+# ===== 排课：落行与约束 =====
+def test_create_session_writes_row_and_operation_record(course_logic, initialized_mysql_database):
+    logic = course_logic
+    engine = initialized_mysql_database
+    course, coach_id, room = _catalog(logic)
+    data = _session_data(course.id, coach_id, room.id)
+    request_id = str(uuid.uuid4())
+
+    view = logic.create_session(ADMIN, data, request_id)
+
+    # SessionView 由三表联查与占用子查询组装。
+    assert (view.course_name, view.kind, view.capacity) == ("私教体验课", "private", 1)
+    assert (view.occupied_count, view.available_count, view.status) == (0, 1, "scheduled")
+    assert view.coach.id == coach_id and view.room.id == room.id
+    assert view.starts_at.tzinfo is timezone.utc
+
+    row = _row(engine, "SELECT course_name, kind, capacity, status, starts_at, ends_at "
+                       "FROM course_sessions WHERE id = :id", {"id": view.id})
+    assert (row.course_name, row.kind, row.capacity, row.status) == ("私教体验课", "private", 1, "scheduled")
+    # DATETIME(6) 存无时区 UTC 值，写入前由服务换算。
+    assert row.starts_at == data.starts_at.astimezone(timezone.utc).replace(tzinfo=None)
+    assert row.ends_at == data.ends_at.astimezone(timezone.utc).replace(tzinfo=None)
+    op = _row(engine, "SELECT actor_id, operation, payload_hash, result_id "
+                      "FROM operation_records WHERE request_id = :rid", {"rid": request_id})
+    assert (op.actor_id, op.operation, op.result_id) == (ADMIN.account_id, "create_session", view.id)
+    assert op.payload_hash == op.payload_hash.lower() and len(op.payload_hash) == 64
+
+
+def test_create_session_conflict_and_adjacent_windows(course_logic, initialized_mysql_database):
+    logic = course_logic
+    engine = initialized_mysql_database
+    course, coach_id, room = _catalog(logic)
+    other_coach = logic.create_coach(ADMIN, CoachInput(name="李教练", phone=None))
+    other_room = logic.create_room(ADMIN, RoomInput(name="二号房", location=None))
+
+    first = logic.create_session(ADMIN, _session_data(course.id, coach_id, room.id), str(uuid.uuid4()))
+    # 相邻窗口可排：11:00–12:00 与 10:00–11:00 共享端点但不重叠。
+    adjacent = logic.create_session(
+        ADMIN, _session_data(course.id, coach_id, room.id, start_hour=11), str(uuid.uuid4()))
+    assert first.id != adjacent.id
+    # 半开区间 [starts, ends)：10:30–11:30 与第一节重叠。
+    with pytest.raises(ScheduleConflict, match="教练或场地在该时段已有课次"):
+        logic.create_session(
+            ADMIN, _session_data(course.id, coach_id, room.id, start_minute=30), str(uuid.uuid4()))
+    # 同场地不同教练：撞的是场地。
+    with pytest.raises(ScheduleConflict):
+        logic.create_session(
+            ADMIN, _session_data(course.id, other_coach.id, room.id), str(uuid.uuid4()))
+    # 同教练不同场地：撞的是教练。
+    with pytest.raises(ScheduleConflict):
+        logic.create_session(
+            ADMIN, _session_data(course.id, coach_id, other_room.id), str(uuid.uuid4()))
+    assert _scalar(engine, "SELECT COUNT(*) FROM course_sessions") == 2
+
+
+def test_create_session_rejects_when_time_gap_differs_from_course(course_logic, initialized_mysql_database):
+    logic = course_logic
+    engine = initialized_mysql_database
+    course, coach_id, room = _catalog(logic)
+    starts_at = DAY.replace(hour=13)
+    data = SessionInput(course_id=course.id, coach_id=coach_id, room_id=room.id,
+                        starts_at=starts_at, ends_at=starts_at + timedelta(minutes=60, seconds=1))
+    with pytest.raises(InvalidInputError, match="起止时间差必须等于模板时长"):
+        logic.create_session(ADMIN, data, str(uuid.uuid4()))
+    assert _scalar(engine, "SELECT COUNT(*) FROM course_sessions") == 0
+
+
+def test_create_session_inactive_resources_rejected(course_logic, initialized_mysql_database):
+    logic = course_logic
+    engine = initialized_mysql_database
+    course, coach_id, room = _catalog(logic)
+    cases = [
+        ("课程模板已停用，不能排课",
+         lambda: logic.set_course_active(ADMIN, course.id, False),
+         lambda: logic.set_course_active(ADMIN, course.id, True)),
+        ("教练已停用，不能排课",
+         lambda: logic.set_coach_active(ADMIN, coach_id, False),
+         lambda: logic.set_coach_active(ADMIN, coach_id, True)),
+        ("场地已停用，不能排课",
+         lambda: logic.set_room_active(ADMIN, room.id, False),
+         lambda: logic.set_room_active(ADMIN, room.id, True)),
+    ]
+    for message, disable, enable in cases:
+        disable()
+        data = _session_data(course.id, coach_id, room.id)
+        with pytest.raises(InvalidState, match=message):
+            logic.create_session(ADMIN, data, str(uuid.uuid4()))
+        enable()
+        assert _scalar(engine, "SELECT COUNT(*) FROM course_sessions") == 0
+
+
+def test_course_rename_keeps_session_snapshot(course_logic, initialized_mysql_database):
+    logic = course_logic
+    engine = initialized_mysql_database
+    course, coach_id, room = _catalog(logic)
+    view = logic.create_session(ADMIN, _session_data(course.id, coach_id, room.id), str(uuid.uuid4()))
+
+    logic.update_course(
+        ADMIN, course.id, CourseInput(name="改名课", description=None, kind="private", duration_minutes=90))
+
+    detail = logic.get_session(ADMIN, view.id)
+    # 快照列与派生时长不变；联查出的模板资料是当前值。
+    assert (detail.course_name, detail.kind, detail.duration_minutes) == ("私教体验课", "private", 60)
+    assert detail.course.id == course.id and detail.course.name == "改名课"
+    row = _row(engine, "SELECT course_name, kind FROM course_sessions WHERE id = :id", {"id": view.id})
+    assert (row.course_name, row.kind) == ("私教体验课", "private")
+
+
+def test_has_conflict_ignores_cancelled_sessions(course_logic, initialized_mysql_database):
+    logic = course_logic
+    course, coach_id, room = _catalog(logic)
+    _seed_session(initialized_mysql_database, session_id=220, course_id=course.id,
+                  coach_id=coach_id, room_id=room.id, status="cancelled")
+    # 同教练同场地的同窗口：取消的课次不挡期，可再排。
+    view = logic.create_session(ADMIN, _session_data(course.id, coach_id, room.id), str(uuid.uuid4()))
+    assert view.status == "scheduled"
+
+
+# ===== 排课：并发 =====
+def test_create_session_same_request_id_concurrent_plays_back_winner(course_logic, initialized_mysql_database):
+    logic_source = course_logic
+    engine = initialized_mysql_database
+    course, coach_id, room = _catalog(logic_source)
+    data = _session_data(course.id, coach_id, room.id)
+    request_id = str(uuid.uuid4())
+
+    def attempt():
+        return _logic(engine).create_session(ADMIN, data, request_id)
+
+    outcomes = _run_concurrent(attempt, attempt)
+    ids = []
+    for status, value in outcomes:
+        assert status == "ok", value  # 败者以 1062 回放胜者结果，不外溢异常
+        ids.append(value.id)
+    assert ids[0] == ids[1]
+    assert _scalar(engine, "SELECT COUNT(*) FROM course_sessions WHERE coach_id = :c",
+                   {"c": coach_id}) == 1
+    assert _scalar(engine, "SELECT COUNT(*) FROM operation_records WHERE request_id = :rid",
+                   {"rid": request_id}) == 1
+
+
+def test_concurrent_overlapping_create_session_one_wins(course_logic, initialized_mysql_database):
+    engine = initialized_mysql_database
+    course, coach_id, room = _catalog(course_logic)
+    data = _session_data(course.id, coach_id, room.id)
+
+    def attempt():
+        # 不同请求编号的相同重叠内容：恰好一节成功，另一节 ScheduleConflict。
+        return _logic(engine).create_session(ADMIN, data, str(uuid.uuid4()))
+
+    outcomes = _run_concurrent(attempt, attempt)
+    ok = [value for status, value in outcomes if status == "ok"]
+    errors = [value for status, value in outcomes if status == "error"]
+    assert len(ok) == 1 and len(errors) == 1
+    assert isinstance(errors[0], ScheduleConflict)
+    assert _scalar(engine, "SELECT COUNT(*) FROM course_sessions WHERE coach_id = :c "
+                           "AND starts_at < :e AND ends_at > :s",
+                   {"c": coach_id, "s": "2026-12-20 10:00:00", "e": "2026-12-20 11:00:00"}) == 1
+
+
+def test_create_session_vs_coach_deactivation_deadlock_serializes(course_logic, initialized_mysql_database):
+    """排课（courses→coaches→rooms）与停用教练（coaches + 锁定读查 scheduled）并发串行化。
+
+    谁先提交谁生效：排课先提交则停用被拒（锁定读见新课次）；停用先提交则
+    排课在锁内重查启用状态被拒。不出现「停用成功又有新排课」的中间态。
+    """
+    engine = initialized_mysql_database
+    course, coach_id, room = _catalog(course_logic)
+    data = _session_data(course.id, coach_id, room.id)
+
+    def schedule():
+        return _logic(engine).create_session(ADMIN, data, str(uuid.uuid4()))
+
+    def deactivate():
+        return _logic(engine).set_coach_active(ADMIN, coach_id, False)
+
+    outcomes = _run_concurrent(schedule, deactivate)
+    created = [value for status, value in outcomes if status == "ok" and isinstance(value, SessionView)]
+    deactivated = [value for status, value in outcomes if status == "ok" and isinstance(value, CoachView)]
+    errors = [value for status, value in outcomes if status == "error"]
+    # 恰好一个操作生效；失败的以 InvalidState 拒绝（1213 重试发生在 Logic 内部）。
+    assert len(created) + len(deactivated) == 1
+    assert all(isinstance(exc, InvalidState) for exc in errors)
+
+    final_active = _scalar(engine, "SELECT is_active FROM coaches WHERE id = :c", {"c": coach_id})
+    scheduled = _scalar(engine, "SELECT COUNT(*) FROM course_sessions "
+                                "WHERE coach_id = :c AND status = 'scheduled'", {"c": coach_id})
+    assert (scheduled == 1) == (final_active == 1)
+
+
+# ===== 结束课次 =====
+def test_complete_session_after_settlement(course_logic, initialized_mysql_database):
+    logic = course_logic
+    engine = initialized_mysql_database
+    _seed_package(engine)
+    course, coach_id, room = _catalog(logic)
+    starts, ends = _past_window()
+    _seed_session(engine, session_id=200, course_id=course.id, coach_id=coach_id, room_id=room.id,
+                  starts_at=starts, ends_at=ends)
+    # 无开放预约：completed / no_show / cancelled 各一条，分属三个会员。
+    _seed_booking(engine, booking_id=70, session_id=200, member_id=10, status="completed", lesson_package_id=1)
+    _seed_booking(engine, booking_id=71, session_id=200, member_id=11, status="no_show", lesson_package_id=2)
+    _seed_booking(engine, booking_id=72, session_id=200, member_id=12, status="cancelled", lesson_package_id=3)
+    before = _row(engine, "SELECT created_at, updated_at FROM course_sessions WHERE id = 200")
+
+    result = logic.complete_session(ADMIN, 200)
+
+    assert (result.status, result.available_count) == ("completed", 0)
+    after = _row(engine, "SELECT status, created_at, updated_at FROM course_sessions WHERE id = 200")
+    assert after.status == "completed"
+    assert after.updated_at > before.updated_at  # ON UPDATE 刷新
+
+    # 仍有 reserved：拒绝且课次状态不变（事务回滚验证）。
+    _seed_session(engine, session_id=201, course_id=course.id, coach_id=coach_id, room_id=room.id,
+                  starts_at=starts, ends_at=ends)
+    _seed_booking(engine, booking_id=73, session_id=201, member_id=10, status="reserved", lesson_package_id=1)
+    with pytest.raises(InvalidState, match="仍有已预约或已签到的学员"):
+        logic.complete_session(ADMIN, 201)
+    assert _scalar(engine, "SELECT status FROM course_sessions WHERE id = 201") == "scheduled"
+
+    # 本课教练可结束自己的课次；其他教练越权统一 NotFoundError。
+    _seed_session(engine, session_id=202, course_id=course.id, coach_id=coach_id, room_id=room.id,
+                  starts_at=starts, ends_at=ends)
+    assert logic.complete_session(COACH, 202).status == "completed"
+    with pytest.raises(NotFoundError, match="课次不存在"):
+        logic.complete_session(
+            Actor(account_id=4, role="coach", member_id=None, coach_id=21), 202)
+
+
+def test_complete_session_idempotent_concurrent(course_logic, initialized_mysql_database):
+    engine = initialized_mysql_database
+    course, coach_id, room = _catalog(course_logic)
+    starts, ends = _past_window()
+    _seed_session(engine, session_id=210, course_id=course.id, coach_id=coach_id, room_id=room.id,
+                  starts_at=starts, ends_at=ends)
+
+    def finish():
+        return _logic(engine).complete_session(ADMIN, 210)
+
+    outcomes = _run_concurrent(finish, finish)
+    # 一次 UPDATE 与一次状态复核直接返回并发完成，双方都拿到 completed。
+    for status, value in outcomes:
+        assert status == "ok", value
+        assert value.status == "completed"
+    assert _scalar(engine, "SELECT status FROM course_sessions WHERE id = 210") == "completed"
+
+
+# ===== 按请求编号核实 =====
+def test_get_session_by_request_visibility(course_logic, initialized_mysql_database):
+    logic = course_logic
+    engine = initialized_mysql_database
+    course, coach_id, room = _catalog(logic)
+    request_id = str(uuid.uuid4())
+    view = logic.create_session(ADMIN, _session_data(course.id, coach_id, room.id), request_id)
+
+    # 原操作者与非关联管理员各自核实成功；其余角色与不存在统一 NotFoundError。
+    assert logic.get_session_by_request(ADMIN, request_id).id == view.id
+    assert logic.get_session_by_request(ADMIN2, request_id).id == view.id
+    for actor in (MEMBER, RECEPTIONIST):
+        with pytest.raises(NotFoundError, match="该请求编号没有对应的课次结果"):
+            logic.get_session_by_request(actor, request_id)
+    with pytest.raises(InvalidInputError):
+        logic.get_session_by_request(ADMIN, "not-a-uuid")
+
+    # 取消课次的记录（cancel_session）也被核实入口接受。
+    cancel_request_id = str(uuid.uuid4())
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO operation_records (request_id, actor_id, operation, payload_hash, result_id) "
+            "VALUES (:rid, :actor, 'cancel_session', :hash, :result)"
+        ), {"rid": cancel_request_id, "actor": ADMIN.account_id, "hash": "a" * 64, "result": view.id})
+    assert logic.get_session_by_request(ADMIN, cancel_request_id).id == view.id
+    with pytest.raises(NotFoundError):
+        logic.get_session_by_request(MEMBER, cancel_request_id)
+
+
+# ===== 课表占用口径（BE-1 回归） =====
+def test_booking_check_constraints_guard(course_logic, initialized_mysql_database):
+    logic = course_logic
+    engine = initialized_mysql_database
+    _seed_package(engine)
+    course, coach_id, room = _catalog(logic)
+    _seed_session(engine, session_id=230, course_id=course.id, coach_id=coach_id, room_id=room.id)
+    _seed_booking(engine, booking_id=80, session_id=230, member_id=10, status="reserved", lesson_package_id=1)
+    _seed_booking(engine, booking_id=81, session_id=230, member_id=11, status="checked_in", lesson_package_id=2)
+    _seed_booking(engine, booking_id=82, session_id=230, member_id=12, status="cancelled", lesson_package_id=3)
+
+    view = logic.get_session(ADMIN, 230)
+    # 开放预约（reserved/checked_in）计占用，取消不计；容量 1 时余位不为负。
+    assert (view.occupied_count, view.available_count) == (2, 0)
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])
