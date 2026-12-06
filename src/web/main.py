@@ -11,7 +11,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from src.app import App
 from src.config import AppSettings, load_config
 from src.web.errors import register_error_handlers
+from src.web.log_snapshots import LogSnapshotStore
 from src.web.routers.auth import router as auth_router
+from src.web.routers.logs import router as logs_router
 from src.web.routers.members import router as members_router
 from src.web.security import TokenManager
 
@@ -24,6 +26,7 @@ def create_app(settings: AppSettings) -> FastAPI:
         runtime = App(settings)
         application.state.application = runtime
         application.state.token_manager = TokenManager.from_environment(settings.web)
+        application.state.log_snapshot_store = LogSnapshotStore()
         try:
             runtime.start(with_worker=True)
         except BaseException:
@@ -52,6 +55,7 @@ def create_app(settings: AppSettings) -> FastAPI:
         )
     application.include_router(auth_router)
     application.include_router(members_router)
+    application.include_router(logs_router)
     register_error_handlers(application)
     return application
 
