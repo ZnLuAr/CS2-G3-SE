@@ -598,7 +598,10 @@ test('报表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1�
       expect(await heights(page, tableIn('report-coaches-title') + ' thead th')).toEqual(Array.from({ length: 4 }, () => 40))
     } else {
       for (const row of await heights(page, '.data--stats tbody tr')) expect(row).toBeGreaterThanOrEqual(48)
-      await expect(page.locator('.data--stats thead')).toBeHidden()
+      // `.data--stats` 是报表页三张表的共用类：表头在窄屏只做视觉隐藏，按分区各断言一次，避免一个 locator 解析出多个表头。
+      for (const sectionId of ['report-revenue-title', 'report-sessions-title', 'report-coaches-title']) {
+        await expect(page.locator(`section[aria-labelledby="${sectionId}"] .data--stats thead`)).toBeHidden()
+      }
       // 表头视觉隐藏但可访问：按角色能找到列标题。
       await expect(page.getByRole('columnheader', { name: '到课率' })).toHaveCount(1)
       await expect(page.getByRole('columnheader', { name: '金额（元）' })).toHaveCount(1)
