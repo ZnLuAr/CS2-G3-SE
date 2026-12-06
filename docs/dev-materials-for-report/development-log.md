@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-07] 课程标签的 Web 路由接入（TAG-01～03）
+
+- **变更内容**：新增 `src/web/routers/course_tags.py`，把 `RecommendationLogic` 的三个标签入口接进 HTTP 适配层：`GET /api/courses/{course_id}/tags`（按课程分页查标签）、`POST /api/courses/{course_id}/tags`（添加，仅管理员）、`POST /api/courses/{course_id}/tags/remove`（移除，仅管理员，重复移除返回 `removed=false`）；`src/web/schemas.py` 追加 `CourseTagResponse`、`CourseTagRemovalResponse` 与两个请求模型（camelCase 别名、禁止额外字段、编号输出字符串、时间输出 UTC）；`src/web/main.py` 在会员路由之后注册。权限、标签格式与重复校验全部留在服务层，路由只做类型转换和调用。
+- **原因**：课程标签的查询、添加与移除此前只有命令行入口；按后端合同 17.4 的路由表补 Web 适配，供前端课程标签页（FE-TAG-01～03）接入真实 API。
+- **测试**：`tests/api/test_course_tags.py` 新增 29 项（成功路径与序列化、传给用例层的参数、401/403/404/409 映射、路径与查询与请求体的 422 校验），`pytest tests/api` 81 项通过；契约测试 unittest 9 项、pytest 12 项通过；全量单元 968 项通过。
+- **遗留问题**：推荐查询 `GET /recommendations` 的 Web 路由未接入，随推荐查询的接入单元交付；本单元无数据库改动。
+
 ### [2026-12-06] 会员归档与恢复三层及 CLI 会员菜单（MEM-01～04、MEM-06）
 
 - **变更内容**：实现 `MemberRepository.set_status`（行锁内写 status、archived_at、updated_at 三列并按主键回读）、`MemberService.set_member_status`（仅管理员；锁定后复核状态，已是目标状态幂等返回当前视图，非法状态值与编号在触库前拒绝）、`MemberLogic.set_member_status`（单事务提交，提交未知带会员编号核实，成功后归档记 member.deactivate、恢复记 member.activate）；`Operation` 枚举会员分节追加 `MEMBER_QUERY` 与 `MEMBER_SET_STATUS`；`MemberHandler` 实现建档、详情、列表、修改、归档恢复五个处理器并新增按请求编号核实入口，`member_menu` 按角色登记六个菜单项（会员可见详情与列表，前台与管理员可建档修改，仅管理员可归档恢复）。
