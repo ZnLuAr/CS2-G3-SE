@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-07] 会员归档与恢复的 Web 入口（FE-MEM-06）
+
+- **变更内容**：`src/web` 新增 `POST /api/members/{member_id}/status` 路由（路径参数 `BusinessId`，请求体 `MemberStatusRequest` 只含 `status` 且 `extra="forbid"`；权限仅管理员由 Service 校验，固定路由 `/by-request/{request_id}` 保持在 `/{member_id}` 之前）；`tests/api/test_members.py` 追加替身路由用例（请求体映射与 camelCase 输出、422 `fields`、401、403 / 404 / 409、503 `verify` 带 `recordId`、`/by-request` 不被新路由吞）；`frontend/src/features/members/api.ts` 加 `setMemberStatus`（命令不接取消信号）；`MemberDetailPage.vue` 加仅管理员的归档 / 恢复操作（确认对话框写明目标会员与后果，成功后写详情缓存并按账号失效列表缓存，403 / 409 / 422 显示后端说明、404 重新拉详情，结果未知按 `recordId` 核实、重新提交固定重发原目标，路由参数原地切换与页面卸载后的迟到结果只写缓存）；`styles.css` 加 `.detail-actions` 动作容器。
+- **原因**：MEM-06 三层与 CLI 入口已在 dev 上，浏览器端没有归档 / 恢复入口，管理员无法在 Web 完成「展示当前状态，确认后更新」的验收。
+- **测试**：`pytest tests/api` 在 52 项基线上新增 16 项共 68 项通过；Vitest 新增 `member-archive.test.ts` 13 项共 181 项通过（20 个文件）；`npm run build` 通过；Playwright 新增 `member-archive.spec.ts` 6 项与 `design-system.spec.ts` 详情页管理员态核对项 1 项（未运行，e2e 由负责人在放行时隙统一执行）。
+- **遗留问题**：全部用模拟响应验证，真实联调待执行；归档后拒绝新销售、新预约与卡来源入场随对应领域落地后验收。
+
 ### [2026-12-06] 会员归档与恢复三层及 CLI 会员菜单（MEM-01～04、MEM-06）
 
 - **变更内容**：实现 `MemberRepository.set_status`（行锁内写 status、archived_at、updated_at 三列并按主键回读）、`MemberService.set_member_status`（仅管理员；锁定后复核状态，已是目标状态幂等返回当前视图，非法状态值与编号在触库前拒绝）、`MemberLogic.set_member_status`（单事务提交，提交未知带会员编号核实，成功后归档记 member.deactivate、恢复记 member.activate）；`Operation` 枚举会员分节追加 `MEMBER_QUERY` 与 `MEMBER_SET_STATUS`；`MemberHandler` 实现建档、详情、列表、修改、归档恢复五个处理器并新增按请求编号核实入口，`member_menu` 按角色登记六个菜单项（会员可见详情与列表，前台与管理员可建档修改，仅管理员可归档恢复）。

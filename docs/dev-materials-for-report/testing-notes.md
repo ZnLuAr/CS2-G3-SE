@@ -7,6 +7,15 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 会员归档与恢复 Web 入口验证（FE-MEM-06）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-member-archive`，基于 `e1e38a0`）；解释器与 Python 依赖来自主检出的虚拟环境，前端依赖在 `frontend/` 安装；全部用替身 Logic 与模拟响应，不连数据库。
+- **路由替身**：`pytest tests/api` 68 项通过（基线 52 + 新增 16）。新增覆盖：`POST /{id}/status` 的请求体映射与 camelCase 输出（`active` / `archived` 参数化、BIGINT 编号）、422 的 `fields`（缺字段 / 非法字面量 / 类型不符 / 多余字段，进 Logic 前拒绝、`calls` 为空）、非法路径编号 422、401、403 message 透传、404、409 `InvalidState` 映射、503 `verify` 带 `recordId` 且 `requestId` 为 null（状态动作不带请求编号）、`/by-request/{request_id}` 不被 `/{id}/status` 吞。
+- **单元**：Vitest 181 项通过（20 个文件，新增 `member-archive.test.ts` 13 项）。覆盖：管理员与前台 / 会员的入口可见性、详情面板内唯一主按钮、确认对话框两种文案与取消不提交、成功后详情缓存写入与列表按账号失效（提示、徽标、归档时间随之更新）、待核实（仍是原状态）后重新提交固定原目标、403 显示后端说明数据不变、404 重新拉详情按「没有找到」处理、503 `verify` 自动核实且命令只调用一次、核实等于原状态给两动作且「刷新核对」转成功、无 `recordId` 按本页编号核实、页面卸载后的迟到成功只写缓存 / 迟到失败不提示不动缓存、路由参数原地切换清空命令状态、在途命令返回后只写旧会员的缓存。
+- **构建**：`npm run build` 通过（含 `vue-tsc --noEmit` 类型检查）。
+- **浏览器用例（只写未跑）**：新增 `member-archive.spec.ts` 6 项（归档确认与更新、已归档恢复、前台与会员无入口、结果未知自动核实、核实原状态两动作与重新提交、403 提示）与 `design-system.spec.ts` 详情页管理员态核对项 1 项（三种宽度布局、可见主按钮恰一个、按钮尺寸与互不重叠、对比度、reduced-motion）；Playwright 由负责人在放行时隙统一执行。
+- **发现**：`ConfirmDialog` 常驻 DOM，未打开时取消按钮（主按钮样式）在 jsdom 里仍能被找到——详情页既有用例的主按钮计数因此多出 1；把对话框改为只随管理员视角渲染（前台与会员本就没有该操作）后计数恢复，Playwright 侧主按钮计数统一改用 `.btn-primary:visible`。
+
 ### [2026-12-06] 会员归档恢复与 CLI 会员菜单验证（MEM-01～04、MEM-06）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/member-archive`，基于 `87e63ef`）；解释器为项目虚拟环境；单元与 CLI 用例本机运行，MySQL 集成用例在专用测试环境（labs）的 MySQL 上运行。
