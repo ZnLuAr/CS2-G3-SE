@@ -157,12 +157,6 @@ def logic() -> FakeAuthLogic:
     return FakeRuntime.last.logic_bundle.auth
 
 
-def make_client() -> TestClient:
-    """另建一个应用实例，用于验证保存处的应用间隔离。"""
-    with TestClient(create_app(settings())) as client:
-        yield client
-
-
 def expected_entry(entry: LogEntry) -> dict:
     timestamp = "2026-12-06T01:30:00Z"
     return {
