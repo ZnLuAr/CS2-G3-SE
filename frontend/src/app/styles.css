@@ -438,5 +438,8 @@ svg { display: block; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
 
-/* ---------- 详情页动作容器：修改资料与归档 / 恢复纵向排在键值面板右侧，窄屏折到键值下方左对齐 ---------- */
+/* ---------- 详情页动作容器与归档 / 恢复待核实提示条：按钮文案在 4 字（归档档案）与 5 字（正在归档…）之间切换 ---------- */
 .detail-actions { display: grid; gap: var(--s-2); justify-items: start; }
+/* 按钮给足最宽状态（5 字文案）的最小宽度，空闲 / 提交中 / 核实中三态切换不改动作列与提示条按钮组的宽度 */
+.detail-actions .btn { min-width: 120px; }
+.member-status-pending .notice__actions .btn { min-width: 120px; }

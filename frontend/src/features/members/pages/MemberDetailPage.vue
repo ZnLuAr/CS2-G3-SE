@@ -31,8 +31,8 @@
       <!-- 归档 / 恢复命令的一次性提示：明确失败显示后端说明，成功提示新状态 -->
       <NoticeBar v-if="commandError" variant="err">{{ commandError }}</NoticeBar>
       <NoticeBar v-if="commandNotice" variant="ok">{{ commandNotice }}</NoticeBar>
-      <!-- 结果未知：不重发归档或恢复请求，按后端回填的会员编号核实 -->
-      <NoticeBar v-if="pending.active" variant="warn" title="结果待核实">
+      <!-- 结果未知：不重发归档或恢复请求，按后端回填的会员编号核实；member-status-pending 用来限定本提示条按钮的最小宽度 -->
+      <NoticeBar v-if="pending.active" variant="warn" title="结果待核实" class="member-status-pending">
         <p v-if="pending.phase === 'verifying'">正在查询操作结果…</p>
         <p v-else>暂时无法确认这次{{ pending.target === 'archived' ? '归档' : '恢复' }}是否成功，请刷新后核对。</p>
         <template #actions>
