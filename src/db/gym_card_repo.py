@@ -282,8 +282,11 @@ class GymCardRepository:
 
         返回：list[DurationGymCard]；无卡返回 []。
         """
+        # member_id 与 kind 在两张表都存在，选择列必须带表别名前缀，否则数据库报列名歧义。
         rows = self._fetch_all(
-            f"SELECT {_DURATION_COLUMNS} FROM duration_gym_cards d "
+            "SELECT d.gym_card_id, d.member_id, d.kind, d.valid_days, d.start_policy, "
+            "d.valid_from, d.valid_until "
+            "FROM duration_gym_cards d "
             "JOIN gym_cards gc ON gc.id = d.gym_card_id AND gc.member_id = d.member_id "
             "WHERE d.member_id = :member_id AND gc.status = 'active' "
             "ORDER BY d.gym_card_id ASC "
