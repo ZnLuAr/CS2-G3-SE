@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from sqlalchemy import column, select, table, text
@@ -477,7 +477,7 @@ class SessionRepository:
 
 def _utc_now() -> datetime:
     """生成写入 DATETIME(6) 列的当前 UTC 时刻（去时区）。"""
-    return datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _escape_like(value: str) -> str:
