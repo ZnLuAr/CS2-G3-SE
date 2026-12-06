@@ -15,6 +15,7 @@ from unittest.mock import patch
 from sqlalchemy.exc import SQLAlchemyError
 
 import src.logic.product_logic as product_logic_module
+import src.logging.events as logging_events
 from src.errors import StorageError
 from src.errors.business import InvalidInputError
 from src.logging import Operation, Outcome
@@ -213,12 +214,14 @@ class ProductLogicTestBase(unittest.TestCase):
             return True
 
         self.report = None
-        report_patch = patch.object(product_logic_module, "report_log_failure")
+        # 用例层经共享 log_success 记日志：log_event 与 report_log_failure 替身
+        # 打在 src.logging.events 上，真实 log_success 的成功与失败路径都被覆盖。
+        report_patch = patch.object(logging_events, "report_log_failure")
         self.report = report_patch.start()
         self.addCleanup(report_patch.stop)
         self._patches = [
             patch.object(product_logic_module, "transaction", transaction_factory),
-            patch.object(product_logic_module, "log_event", log_event),
+            patch.object(logging_events, "log_event", log_event),
         ]
         for p in self._patches:
             p.start()

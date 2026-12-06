@@ -7,15 +7,14 @@ Logic 负责创建与关闭 Session、决定事务边界，并在写事务提交
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Callable
 
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.db.connection import transaction
 from src.errors import StorageError
-from src.logging import Operation, Outcome, log_event
-from src.logging.events import report_log_failure
+from src.logging import Operation
+from src.logging.events import log_success
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -57,7 +56,7 @@ class ProductLogic:
                 result = self._gym_card_product_service.create_gym_card_product(session, actor, terms)
         except SQLAlchemyError as exc:
             raise StorageError("保存健身房卡产品失败") from exc
-        _log_operation(Operation.PRODUCT_CREATE, actor, result.id)
+        log_success(Operation.PRODUCT_CREATE.value, actor_id=actor.account_id, result_id=result.id)
         return result
 
     def update_gym_card_product(self, actor: Actor, product_id: int, terms: GymCardProductTerms) -> GymCardProductView:
@@ -70,7 +69,7 @@ class ProductLogic:
                 result = self._gym_card_product_service.update_gym_card_product(session, actor, product_id, terms)
         except SQLAlchemyError as exc:
             raise StorageError("保存健身房卡产品失败") from exc
-        _log_operation(Operation.PRODUCT_UPDATE, actor, result.id)
+        log_success(Operation.PRODUCT_UPDATE.value, actor_id=actor.account_id, result_id=result.id)
         return result
 
     def get_gym_card_product(self, actor: Actor, product_id: int) -> GymCardProductView:
@@ -99,7 +98,7 @@ class ProductLogic:
                 result = self._gym_card_product_service.set_gym_card_product_sale_enabled(session, actor, product_id, enabled)
         except SQLAlchemyError as exc:
             raise StorageError("保存健身房卡产品失败") from exc
-        _log_operation(_sale_operation(enabled), actor, result.id)
+        log_success(_sale_operation(enabled).value, actor_id=actor.account_id, result_id=result.id)
         return result
 
     def set_gym_card_product_gift_enabled(self, actor: Actor, product_id: int, enabled: bool) -> GymCardProductView:
@@ -112,7 +111,7 @@ class ProductLogic:
                 result = self._gym_card_product_service.set_gym_card_product_gift_enabled(session, actor, product_id, enabled)
         except SQLAlchemyError as exc:
             raise StorageError("保存健身房卡产品失败") from exc
-        _log_operation(_gift_operation(enabled), actor, result.id)
+        log_success(_gift_operation(enabled).value, actor_id=actor.account_id, result_id=result.id)
         return result
 
     def create_lesson_package_product(self, actor: Actor, terms: LessonPackageProductTerms) -> LessonPackageProductView:
@@ -125,7 +124,7 @@ class ProductLogic:
                 result = self._lesson_package_product_service.create_lesson_package_product(session, actor, terms)
         except SQLAlchemyError as exc:
             raise StorageError("保存私教课包产品失败") from exc
-        _log_operation(Operation.PRODUCT_CREATE, actor, result.id)
+        log_success(Operation.PRODUCT_CREATE.value, actor_id=actor.account_id, result_id=result.id)
         return result
 
     def update_lesson_package_product(self, actor: Actor, product_id: int, terms: LessonPackageProductTerms) -> LessonPackageProductView:
@@ -138,7 +137,7 @@ class ProductLogic:
                 result = self._lesson_package_product_service.update_lesson_package_product(session, actor, product_id, terms)
         except SQLAlchemyError as exc:
             raise StorageError("保存私教课包产品失败") from exc
-        _log_operation(Operation.PRODUCT_UPDATE, actor, result.id)
+        log_success(Operation.PRODUCT_UPDATE.value, actor_id=actor.account_id, result_id=result.id)
         return result
 
     def get_lesson_package_product(self, actor: Actor, product_id: int) -> LessonPackageProductView:
@@ -167,7 +166,7 @@ class ProductLogic:
                 result = self._lesson_package_product_service.set_lesson_package_product_sale_enabled(session, actor, product_id, enabled)
         except SQLAlchemyError as exc:
             raise StorageError("保存私教课包产品失败") from exc
-        _log_operation(_sale_operation(enabled), actor, result.id)
+        log_success(_sale_operation(enabled).value, actor_id=actor.account_id, result_id=result.id)
         return result
 
     def get_gift_rule(self, actor: Actor, rule_id: int) -> LessonPackageGiftRuleView:
@@ -194,21 +193,3 @@ def _sale_operation(enabled: bool) -> Operation:
 def _gift_operation(enabled: bool) -> Operation:
     """赠送启停的成功日志按方向选操作名（启用记 activate，停用记 deactivate）。"""
     return Operation.PRODUCT_GIFT_ACTIVATE if enabled else Operation.PRODUCT_GIFT_DEACTIVATE
-
-
-def _log_operation(operation: Operation, actor: Actor, result_id: int) -> None:
-    """提交成功后写操作日志（合同 11.1：日志失败不改变业务结果）。
-
-    log_event 运行期失败会自行向标准错误输出固定提示；这里只兜住日志调用抛出的
-    异常并走同一提示，与会员、评价的用例层一致。
-    """
-    try:
-        log_event(
-            logging.INFO,
-            operation=operation.value,
-            outcome=Outcome.SUCCESS.value,
-            actor_id=actor.account_id,
-            result_id=result_id,
-        )
-    except Exception as exc:
-        report_log_failure(operation.value, exc)
