@@ -9,7 +9,16 @@ from typing import Annotated, Generic, Literal, TypeVar
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 from src.errors.base import ErrorAction
-from src.models.contracts import Actor, MemberStatus, MemberView, Page, Role
+from src.models.contracts import (
+    Actor,
+    EquipmentStatus,
+    EquipmentView,
+    MaintenanceView,
+    MemberStatus,
+    MemberView,
+    Page,
+    Role,
+)
 
 
 def _validate_business_id(value: str) -> str:
@@ -164,3 +173,96 @@ class ApiErrorResponse(ApiModel):
     error_type: str
     request_id: str | None = None
     record_id: BusinessId | None = None
+
+
+class EquipmentCreateRequest(ApiModel):
+    """器械建档请求；去空白后的 1～N 字规则由 Service 判断，这里只拦长度。"""
+
+    asset_code: str = Field(min_length=1, max_length=50)
+    name: str = Field(min_length=1, max_length=100)
+    location: str = Field(min_length=1, max_length=100)
+
+
+class EquipmentUpdateRequest(ApiModel):
+    """器械资料修改请求；完整提交名称与位置，资产编号不可改。"""
+
+    name: str = Field(min_length=1, max_length=100)
+    location: str = Field(min_length=1, max_length=100)
+
+
+class EquipmentFaultRequest(ApiModel):
+    """器械报修请求。"""
+
+    description: str = Field(min_length=1, max_length=1000)
+
+
+class EquipmentResponse(ApiModel):
+    """`EquipmentView` 的公共字段。"""
+
+    id: BusinessId
+    asset_code: str
+    name: str
+    location: str
+    status: EquipmentStatus
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: EquipmentView) -> EquipmentResponse:
+        return cls(
+            id=str(view.id),
+            asset_code=view.asset_code,
+            name=view.name,
+            location=view.location,
+            status=view.status,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[EquipmentView]) -> EquipmentPageResponse:
+        return EquipmentPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+EquipmentPageResponse = PageResponse[EquipmentResponse]
+
+
+class MaintenanceResponse(ApiModel):
+    """`MaintenanceView` 的公共字段。"""
+
+    id: BusinessId
+    equipment_id: BusinessId
+    description: str
+    reported_at: datetime
+    resolved_at: datetime | None
+    operator_id: BusinessId
+    resolved_by: BusinessId | None
+
+    @classmethod
+    def from_view(cls, view: MaintenanceView) -> MaintenanceResponse:
+        return cls(
+            id=str(view.id),
+            equipment_id=str(view.equipment_id),
+            description=view.description,
+            reported_at=to_utc(view.reported_at),
+            resolved_at=None if view.resolved_at is None else to_utc(view.resolved_at),
+            operator_id=str(view.operator_id),
+            resolved_by=None if view.resolved_by is None else str(view.resolved_by),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[MaintenanceView]) -> MaintenancePageResponse:
+        return MaintenancePageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+MaintenancePageResponse = PageResponse[MaintenanceResponse]
