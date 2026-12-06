@@ -23,7 +23,7 @@
 - **合同对齐**：按 12.5.5、12.5.8 与 12.5.12——创建语句把 `kind` 与来源互斥的另一列写成 SQL 字面量（购买卡 `gift_grant_id` 为 `NULL`、赠送卡 `purchase_sale_item_id` 为 `NULL`），写入后按详情装配路径回读；详情与列表同一条六表 `LEFT JOIN`（根表、两个类型子表、购买销售项目、赠送记录及其触发销售项目，全走主键）一次装载聚合；锁定读只出现在名字带 `lock` 的方法与 `latest_term_end_locked`，根表先于子表；`decrement_visit_entry` 以 `remaining_entries > 0` 为条件更新，未命中映射 `GymCardNotEligible`（合同 12.5.5 唯一的仓储层业务异常映射）；`reserve_one` 以 `reserved_lessons + 1 <= remaining_lessons` 为条件更新，条件不满足不改行并返回当前记录，由服务对照锁定余额复核（合同 12.4.3）。
 - **测试**：单元 42 项（健身卡仓储 30、课包仓储 12，健身卡用替身断言 SQL 文本与绑定参数、课包断言真 SQLAlchemy 编译语句）；契约 9 项；`tests/api` 52 项；全量 `src.cmd.test unit` 1107 项通过。MySQL 集成用例 21 条（健身卡 13、课包 8）经 labs 真实 MySQL 验证，细节见测试笔记同日条目。
 - **修复**：`lock_member_duration_cards_affecting_start` 的选择列在 JOIN 下未带表别名前缀（`member_id`、`kind` 两表同名，数据库报 1052 列名歧义），照设计 SQL 原文补 `d.` 前缀；这是 labs 第一轮暴露的唯一仓储缺陷，其余失败均为集成用例的种子映射错误（见测试笔记）。
-- **遗留问题**：仓储层完成；销售与权益的服务层、Logic 与 CLI/Web 入口随后续子单元接入，届时聚合的 `origin` 才有业务调用方。
+- **遗留问题**：仓储层完成；销售与权益的服务层、Logic 与 CLI/Web 入口随后续的销售与权益功能接入，届时聚合的 `origin` 才有业务调用方。
 
 ### [2026-12-07] 赠卡规则实现与赠送停用引用校验（GIFT-01 / 02 / 03、CARD-07 衔接）
 
