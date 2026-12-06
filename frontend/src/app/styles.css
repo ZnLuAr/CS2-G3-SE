@@ -438,6 +438,8 @@ svg { display: block; }
 }
 
 /* ===== 账号管理（FE-1） ===== */
+/* 账号表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
+.data tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
 /* 账号详情面板：键值与动作纵向排布；复用 .sheet、.kv、.form__actions，只补面板自身的网格与间距 */
 /* 点行打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
 .account-panel, .account-create { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }

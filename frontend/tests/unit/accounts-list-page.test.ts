@@ -94,6 +94,10 @@ describe('账号列表页（模拟响应）', () => {
     expect(rows[0]).toContain('会员 12')
     expect(rows[1]).toContain('bob_coach')
     expect(rows[1]).toContain('教练 13')
+    // 无关联档案的账号显示「—」（与会员页空值一致），窄屏折卡片时同一格同样有占位。
+    const carolCell = wrapper.findAll('tbody tr')[2]!.get('td.c-link')
+    expect(carolCell.text()).toBe('—')
+    expect(carolCell.classes()).toContain('empty-cell')
     expect(wrapper.text()).toContain('共 3 个账号')
     // 本页没有时间字段，不需要时区脚注。
     expect(wrapper.text()).not.toContain('时间按浏览器时区显示')

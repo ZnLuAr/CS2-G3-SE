@@ -16,7 +16,7 @@
         <td class="c-name">{{ account.username }}</td>
         <td class="c-role">{{ roleLabel(account.role) }}</td>
         <td class="c-status"><AccountStatusBadge :active="account.isActive" /></td>
-        <td class="c-link" :class="linkText(account) ? 'num' : 'empty-cell'">{{ linkText(account) }}</td>
+        <td class="c-link" :class="linkText(account) ? 'num' : 'empty-cell'">{{ linkText(account) || '—' }}</td>
       </tr>
     </tbody>
   </table>
