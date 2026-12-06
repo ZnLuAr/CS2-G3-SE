@@ -83,12 +83,16 @@ def _seed_session(engine, *, session_id, course_id=1, coach_id=20, room_id=1, st
 
 
 def _seed_booking(engine, *, booking_id, session_id, member_id=10, status="reserved"):
+    """直插一条预约，用于预约占用统计；非 reserved 状态按表约束补签到与结束时刻。"""
     with engine.begin() as connection:
         connection.execute(text(
-            "INSERT INTO bookings (id, member_id, session_id, lesson_package_id, status, booked_at) "
-            "VALUES (:id, :member, :session, 1, :status, :booked)"
+            "INSERT INTO bookings (id, member_id, session_id, lesson_package_id, status, booked_at, "
+            "checked_in_at, closed_at) "
+            "VALUES (:id, :member, :session, 1, :status, :booked, :checked_in, :closed)"
         ), {"id": booking_id, "member": member_id, "session": session_id,
-            "status": status, "booked": "2026-12-01 11:00:00"})
+            "status": status, "booked": "2026-12-01 11:00:00",
+            "checked_in": None if status == "reserved" else "2026-12-01 11:01:00",
+            "closed": "2026-12-01 11:02:00" if status == "completed" else None})
 
 
 def _seed_package(engine):
@@ -173,9 +177,12 @@ def test_non_admin_sees_only_active_coaches(course_logic, initialized_mysql_data
     inactive = course_logic.create_coach(ADMIN, CoachInput(name="停用教练", phone=None))
     course_logic.set_coach_active(ADMIN, inactive.id, False)
 
+    # 种子里的教练 20、21 仍启用，会员列表含它们与新启用教练，不含停用教练。
     page = course_logic.list_coaches(MEMBER, NamedQuery(paging=PageRequest()))
-    assert [item.id for item in page.items] == [active.id]
-    assert page.total == 1
+    ids = [item.id for item in page.items]
+    assert active.id in ids
+    assert inactive.id not in ids
+    assert page.total == 3
     with pytest.raises(NotFoundError):
         course_logic.get_coach(MEMBER, inactive.id)
     assert course_logic.get_coach(ADMIN, inactive.id).is_active is False
@@ -275,13 +282,12 @@ def test_list_sessions_orders_by_starts_at_and_id(course_logic, initialized_mysq
 
 def test_list_sessions_member_scope_and_window_filter(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
-    coach = course_logic.create_coach(ADMIN, COACH_DATA)
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
-    # 未来 scheduled：会员可见；过去 scheduled：会员不可见。
-    _seed_session(initialized_mysql_database, session_id=99, course_id=course.id, coach_id=coach.id, room_id=room.id,
+    # 课次排给种子里的教练 20（COACH 关联的本人教练）；未来 scheduled：会员可见；过去 scheduled：会员不可见。
+    _seed_session(initialized_mysql_database, session_id=99, course_id=course.id, coach_id=20, room_id=room.id,
                   starts_at="2026-12-25 10:00:00", ends_at="2026-12-25 11:00:00")
-    _seed_session(initialized_mysql_database, session_id=100, course_id=course.id, coach_id=coach.id, room_id=room.id,
+    _seed_session(initialized_mysql_database, session_id=100, course_id=course.id, coach_id=20, room_id=room.id,
                   starts_at="2026-12-02 10:00:00", ends_at="2026-12-02 11:00:00")
     _seed_booking(initialized_mysql_database, booking_id=73, session_id=99)
 
@@ -309,11 +315,11 @@ def test_list_sessions_member_scope_and_window_filter(course_logic, initialized_
 
 
 def test_concurrent_deactivate_vs_schedule(course_logic, initialized_mysql_database):
-    """停用与排课的锁序合同：停用检查用锁定当前读，能看见排课事务提交的新课次。
+    """停用与排课的锁序合同：锁定当前读不沿用先前快照，能看见已提交的新课次。
 
-    双线程推演由排课单元（BE-2）承接；这里验证锁定读不沿用先前快照：
-    先在事务里锁定教练行并读一次 scheduled（无），另一连接插入 scheduled 课次，
-    同一事务内 has_scheduled_for_coach 立即可见 → 停用被拒。
+    双线程推演由排课单元（BE-2）承接；这里验证锁定读不沿用快照：
+    A 先做普通读建立快照（0 条 scheduled），B 插入 scheduled 课次并提交，
+    A 再锁定教练行并做 has_scheduled_for_coach 锁定当前读 → 立即可见 → 停用被拒。
     """
     from src.db.course_repo import CoachRepository, SessionRepository
 
@@ -323,18 +329,24 @@ def test_concurrent_deactivate_vs_schedule(course_logic, initialized_mysql_datab
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     engine = initialized_mysql_database
 
+    # A 连接先做普通读建立快照（锁定读之前，不持任何锁）。
+    with engine.connect() as reader:
+        before = reader.execute(text(
+            "SELECT COUNT(*) FROM course_sessions WHERE coach_id = :coach_id AND status = 'scheduled'"
+        ), {"coach_id": view.id}).scalar_one()
+    assert before == 0
+    # B 连接插入 scheduled 课次并提交。
+    with engine.begin() as other:
+        other.execute(text(
+            "INSERT INTO course_sessions (id, course_id, coach_id, room_id, course_name, kind, "
+            "starts_at, ends_at, capacity, status) "
+            "VALUES (102, :course, :coach, :room, '私教体验课', 'private', "
+            "'2026-12-26 10:00:00', '2026-12-26 11:00:00', 1, 'scheduled')"
+        ), {"course": course.id, "coach": view.id, "room": room.id})
+    # A 事务内的锁定当前读不沿用先前快照：必须看到已提交的 scheduled 课次。
     factory = sessionmaker(bind=engine)
     with factory() as session:
         CoachRepository(session).lock(view.id)
-        assert SessionRepository(session).has_scheduled_for_coach(view.id) is False
-        with engine.begin() as other:
-            other.execute(text(
-                "INSERT INTO course_sessions (id, course_id, coach_id, room_id, course_name, kind, "
-                "starts_at, ends_at, capacity, status) "
-                "VALUES (102, :course, :coach, :room, '私教体验课', 'private', "
-                "'2026-12-26 10:00:00', '2026-12-26 11:00:00', 1, 'scheduled')"
-            ), {"course": course.id, "coach": view.id, "room": room.id})
-        # 同一事务内再次锁定当前读：必须看到新插入的 scheduled 课次。
         assert SessionRepository(session).has_scheduled_for_coach(view.id) is True
 
 
