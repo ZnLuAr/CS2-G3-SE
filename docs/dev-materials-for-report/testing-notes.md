@@ -7,12 +7,12 @@
 
 ## 测试思路与策略
 
-### [2026-12-07] 教练、课程模板与场地管理及课次查询验证（BE-1）
+### [2026-12-07] 教练、课程模板与场地管理及课次查询验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/coach-course-catalog`，基于 dev `87e63ef`）；解释器用主检出虚拟环境。MySQL 用例在 labs 推送测试通道执行。
 - **准备**：Service / Logic 单测用类级替身替换仓储（`patch.object` 按模块替换构造符号），服务替身按预设脚本逐次返回或抛异常，用于断言锁序调用次序（`["lock", "update"]`、非法参数不触达仓储）；Logic 测试仿 `test_member_logic.py` 捕获事务参数（`record_id` 只在修改与启停传入）与日志字段。CLI 测试仿 `test_measurement_cli.py`，`monkeypatch` 掉 `builtins.input`，重点覆盖取消路径不调用 Logic、确认拒绝不写数据、翻页沿用同一筛选、场地详情的本地日期换算（Asia/Shanghai 12-02 → UTC 12-01 16:00 到 12-02 16:00 窗口）。
-- **单元**：`python -m unittest tests.unit.test_coach_service tests.unit.test_room_service tests.unit.test_course_service tests.unit.test_course_logic` 83 项通过；`pytest tests/unit/test_course_catalog_cli.py -q` 25 项；`test_menu_operations.py` 17 项（枚举引用与两层核对）；`tests/contracts` 12 项；`tests/api` 52 项；收尾 `src.cmd.test unit` 全量通过：1013 项通过、111 项按入口 deselect（MySQL 用例只在 mysql 入口跑）。
-- **MySQL（labs）**：`tests/integration/test_course_catalog.py` 16 条，覆盖持久化回读、校验失败保留原值、停用检查拒绝与通过两态、归档模板课次仍可查询、`occupied_count` 统计 `reserved`/`checked_in`、会员过去课 `NotFoundError`、教练范围覆盖查询参数、`starts_at ASC, id ASC` 稳定分页、停用只改 `is_active` 不删历史、锁定读不沿用先前快照（先普通读得 0，另一连接提交新课次后，锁定当前读立即可见）。结果： labs 第 5 轮（提交 `6b1367b`）16 条全部通过（1 分 25 秒）。此前四轮记录：第 1 轮种子漏 INSERT coaches 全部外键失败；第 2 轮 `_utc_now` 的 `datetime.timezone` 引用错误使写路径全部崩溃（单元替身不触达该函数，真实数据库才暴露）；第 3 轮 12 通过 4 失败（种子默认启用资源使列表断言过严、预约缺签到与结束时刻违反表约束、课次排给他人教练、并发用例在持锁期间让另一连接插入被间隙锁阻塞）；第 4 轮 14 通过 2 失败（三条预约同一会员违反唯一键、教练范围期望漏掉本人历史课次）。第 5 轮同时修正教练查询的教练编号覆盖语义（透传与合同矛盾）。
+- **单元**：`python -m unittest tests.unit.test_coach_service tests.unit.test_room_service tests.unit.test_course_service tests.unit.test_course_logic` 83 项通过；`pytest tests/unit/test_course_catalog_cli.py -q` 25 项；`test_menu_operations.py` 17 项（枚举引用与两层核对）；`pytest tests/contracts` 12 项（后端合同 9 项，另含外键、索引两条 SQL 合同文件）；`tests/api` 52 项；收尾 `src.cmd.test unit` 全量通过：1013 项通过、115 项按入口 deselect（MySQL 用例只在 mysql 入口跑）
+- **MySQL（labs）**：`tests/integration/test_course_catalog.py` 20 条，覆盖持久化回读、校验失败保留原值、停用检查拒绝与通过两态、归档模板课次仍可查询、修改模板不改课次快照列与起止、修改场地不改课次关联与起止、`occupied_count` 统计 `reserved`/`checked_in`、会员过去课 `NotFoundError`、教练范围覆盖查询参数、`starts_at ASC, id ASC` 稳定分页、停用只改 `is_active` 不删历史、目录关键词按字面匹配 `%` 与 `_`、三张基础表的 CHECK 约束拒绝非法行、锁定读不沿用先前快照。结果：20 条全部通过（1 分 26 秒）。此前五轮记录：第 1 轮种子漏 INSERT coaches 全部外键失败；第 2 轮 `_utc_now` 的 `datetime.timezone` 引用错误使写路径全部崩溃（单元替身不触达该函数，真实数据库才暴露）；第 3 轮 12 通过 4 失败（种子默认启用资源使列表断言过严、预约缺签到与结束时刻违反表约束、课次排给他人教练、并发用例在持锁期间让另一连接插入被间隙锁阻塞）；第 4 轮 14 通过 2 失败（三条预约同一会员违反唯一键、教练范围期望漏掉本人历史课次）；第 5 轮 16 条全部通过并修正教练查询的教练编号覆盖语义（透传与合同矛盾）。并发用例其后按审计意见重写为同一事务先普通读建快照再锁定读，并补快照不变、LIKE 转义与 CHECK 用例各两条后重跑；变异自检：临时去掉停用检查的 `FOR UPDATE` 后并发用例失败（未抛 InvalidState），恢复后通过，证明用例能区分锁定读与快照读。
 - **发现与修正**：
   1. Logic 测试初版在子测试间复用同一 `logged` 列表导致累积断言失败：断言前清空；同类问题也出现在按方向记日志的两步用例。
   2. CLI 测试初版用 admin 角色跑「空列表占位符」用例，多问了一次筛选确认导致输入序列错位：改用 member 角色（非管理员不问筛选）。

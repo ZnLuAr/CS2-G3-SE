@@ -17,11 +17,11 @@
 
 ## 日志
 
-### [2026-12-07] 教练、课程模板与场地管理及课次只读查询（BE-1）
+### [2026-12-07] 教练、课程模板与场地管理及课次只读查询
 
 - **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。
-- **原因**：交付功能清单 COACH-01/03/04/05、COURSE-01/04/05/06/07/08/09/11 与 COURSE-10 的查询部分；为排课单元（BE-2）提供锁序与课次查询合同。
-- **遗留问题**：排课、取消与结束课次仍为占位（BE-2/BE-3）；账号与教练档案的关联由 AUTH-05 的 `AuthService.link_coach` 承接。
+- **原因**：交付功能清单 COACH-01/03/04/05、COURSE-01/04/05/06/07/08/09/11 与 COURSE-10 的查询部分；为排课功能提供锁序与课次查询合同。
+- **遗留问题**：创建、取消与结束课次（COURSE-02、COURSE-03、COURSE-10）仍为占位，随后续排课与预约的功能交付；账号与教练档案的关联由 AUTH-05 的 `AuthService.link_coach` 承接。
 
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 

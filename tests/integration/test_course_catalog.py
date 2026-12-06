@@ -1,4 +1,4 @@
-"""BE-1：在 MySQL v4 结构验证教练、课程模板与场地管理及课次只读查询。
+"""在 MySQL 上验证教练、课程模板与场地管理及课次只读查询。
 
 覆盖持久化回读、校验失败保留原值、停用前 scheduled 检查、可见范围、
 名额口径、稳定分页与停用不删历史；并发停用对排课的互斥不做双线程推演，
@@ -375,7 +375,7 @@ def test_list_sessions_member_scope_and_window_filter(course_logic, initialized_
 def test_concurrent_deactivate_vs_schedule(course_logic, initialized_mysql_database):
     """停用与排课的锁序合同：锁定当前读不沿用先前快照，能看见已提交的新课次。
 
-    双线程推演由排课单元（排课功能）承接；这里验证锁定读不沿用快照：
+    双线程推演由排课功能承接；这里验证锁定读不沿用快照：
     同一事务先做普通读建立快照（0 条 scheduled），另一连接插入 scheduled
     课次并提交，同一事务再走停用流程（锁定教练行 + 锁定当前读检查），
     锁定读必须看见新提交的课次 → 停用抛 InvalidState。
