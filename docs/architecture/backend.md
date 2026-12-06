@@ -5459,7 +5459,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 报表与导出共九条 `GET` 路由，只允许管理员访问（Service 层 `_authorize` 校验）。四张报表返回 `RevenueResponse`、`MembershipStatsResponse`、`Page[SessionStatsResponse]`、`Page[CoachStatsResponse]`，字段形状按 §13.8.1：金额是两位小数字符串，到课率 `attendanceRate` 是 4 位小数字符串，课次尚不能计算到课率时为 `null`。五条 `/export/...` 路由返回下载字节，`Content-Type: text/csv; charset=utf-8`，`Content-Disposition` 提供下载文件名，文件名不含引号、分号、换行等不安全字符（白名单校验，不合形状回落 `export.csv`）。
 
-日期窗口查询参数 `start`、`end` 收 `YYYY-MM-DD` 日期，路由层用应用配置的门店时区换算为当天零点的带时区 `DateWindow`（前含后不含）；`start` 不早于 `end` 返回 422。`/reports/sessions` 与 `/export/sessions` 的日期窗口是可选参数，但必须成对出现。分页与筛选参数（`status`、`coachId`、`roomId`）只作用于课次统计与课次导出；导出接口不带分页，超过 10,000 行时返回 422。
+日期窗口查询参数 `start`、`end` 收 `YYYY-MM-DD` 日期，路由层用应用配置的门店时区换算为当天零点的带时区 `DateWindow`（前含后不含）；`start` 不早于 `end` 返回 422。`/reports/sessions` 与 `/export/sessions` 的日期窗口是可选参数，但必须成对出现。分页与筛选参数（`status`、`coachId`、`roomId`）只作用于课次统计与课次导出；`/export/payments` 另接受可选的 `memberId`、`method` 筛选（映射 `PaymentQuery`，当前页面不提供控件，接口预留）。导出接口不带分页，超过 10,000 行时返回 422。
 
 ### 17.5 请求恢复与错误响应
 

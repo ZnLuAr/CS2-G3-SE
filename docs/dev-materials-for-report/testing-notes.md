@@ -14,7 +14,7 @@
 - **前端单元**：`npx vitest run`，23 个文件 233 项通过（基线 168 / 19 文件；新增 `download` 27、`reports-query` 12、`reports-format` 8、`reports-page` 18，`navigation` 基线补已实现的 `/admin/reports`）。下载测试的要点：axios 只对 `AxiosError` 之外的对象自动包错误，模拟失败响应要显式 `Promise.reject(new axios.AxiosError(...))` 且错误体传字符串（对象会被 Blob 变成 `[object Object]`）；`saveBlob` 的延迟释放用假时钟 `advanceTimersByTime(1100)` 验证；涉及「今天」的期望值一律从 `defaultRange(new Date())` 派生，不写死日期，避免时钟跨日让测试失效。
 - **两个真 bug 被单测抓到**：`client.ts` 的 `toDownloadError` 用了未 import 的 `ApiError`（jsdom 下 `ReferenceError` 被 Promise 吞掉，错误悄悄变成 resolved）；jsdom 的 Blob 没有 `text()` 方法，读 blob 响应体改用 `FileReader`（浏览器与 jsdom 都支持）。
 - **前端构建**：`npm run build`（vue-tsc 加 vite build）通过；期间修了四处类型错误：mock 适配器签名收窄为 `AxiosPromise`、`ApiStub` 的 `satisfies` 目标、Blob 错误体重建的 `AxiosResponse` 缺 `status`、`ExportParams` 改交叉类型以匹配查询参数的索引签名。
-- **前端浏览器（模拟响应，只写未跑）**：新增 `reports.spec.ts` 10 项（四张报表渲染与默认范围、空数据口径、到课率破折号、筛选翻页回地址栏、导出成功与文件名、超限 422、`route.abort()` 网络失败提示检查网络后重试、403 不影响已加载报表、分区错误态与重试）与 `design-system.spec.ts` 报表页布局 1 项（三宽度、无主按钮、窄屏折卡片、隐藏表头可访问、深浅色三组对比度、reduced-motion）；由负责人在放行时隙执行。
+- **前端浏览器（模拟响应，只写未跑）**：新增 `reports.spec.ts` 9 项（四张报表渲染与默认范围、空数据口径、到课率破折号、筛选翻页回地址栏、导出成功与文件名、超限 422、`route.abort()` 网络失败提示检查网络后重试、403 不影响已加载报表、分区错误态与重试）与 `design-system.spec.ts` 报表页布局 1 项（三宽度、无主按钮、窄屏折卡片、隐藏表头可访问、深浅色三组对比度、reduced-motion）；由负责人在放行时隙执行。
 
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 

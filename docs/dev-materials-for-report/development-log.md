@@ -21,7 +21,7 @@
 
 - **变更内容**：后端新增 `src/web/routers/reports.py`（九条 `GET` 路由：四张报表与五条 `/export/...` CSV 下载），`schemas.py` 增加报表序列化类型（金额两位小数字符串、到课率 4 位小数字符串或 `null`），`main.py` 注册路由并在 CORS 增加 `expose_headers=["Content-Disposition"]`；`tests/api/test_reports.py` 以替身 Logic 覆盖 28 项。前端新增 `features/reports/` 功能域（`api.ts`、`query.ts`、`format.ts`、`download.ts`、9 个组件与页面），路由替身换成真实页面挂到 `/admin/reports`；公共客户端 `client.ts` 增加 `download()`（`responseType: 'blob'`、60 秒超时、Blob 错误体先解析成 JSON 再走统一错误映射、文件名白名单校验与回落），jsdom 的 Blob 没有 `text()` 方法，读响应体走 `FileReader`。
 - **关键口径**：日期窗口在路由层换算——HTTP 收 `YYYY-MM-DD`，按应用配置的门店时区取当天零点组成前含后不含区间；页面「今天」按浏览器本地日期取（默认最近 7 天），页脚注明「统计日期按门店营业时区计算」。导出一次一个：导出中五个按钮全部禁用，反馈条在下一次点击时清空；422 用警告提示条显示后端说明，超时、网络失败、服务不可用各用固定文案。
-- **测试**：Vitest 新增 `download` 27 项、`reports-query` 12 项、`reports-format` 8 项、`reports-page` 18 项（合计 65 项，全量 233 项通过）；Playwright 新增 `reports.spec.ts` 10 项与 `design-system.spec.ts` 报表页布局 1 项（只写未跑，由负责人在放行时隙执行）。功能清单 FE-REPORT 五行改「开发中」并备注待真实联调。
+- **测试**：Vitest 新增 `download` 27 项、`reports-query` 12 项、`reports-format` 8 项、`reports-page` 18 项（合计 65 项，全量 233 项通过）；Playwright 新增 `reports.spec.ts` 9 项与 `design-system.spec.ts` 报表页布局 1 项（只写未跑，由负责人在放行时隙执行）。功能清单 FE-REPORT 五行改「开发中」并备注待真实联调。
 
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
