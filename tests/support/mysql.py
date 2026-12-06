@@ -39,9 +39,25 @@ def test_settings():
 
 @pytest.fixture(scope="session")
 def mysql_engine(test_settings):
-    """创建测试引擎；测试结束时释放连接池。"""
+    """创建测试引擎；连接归还时恢复会话级设置，测试结束时释放连接池。"""
+    from sqlalchemy import event
+
     from src.db.connection import close_engine, create_engine
     engine = create_engine(test_settings.app)
+
+    @event.listens_for(engine, "checkin")
+    def _restore_session_settings(dbapi_connection, _connection_record) -> None:
+        # 并发用例会在取出的连接上把锁等待超时调短。会话级设置随连接留在池里，
+        # 下一个取到这条连接的用例会继承它，所以每次归还都恢复成服务器默认值。
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("SET SESSION innodb_lock_wait_timeout = DEFAULT")
+        except Exception:
+            # 连接已经断开时无从恢复；池在下次取出时发现它不可用并重建。
+            pass
+        finally:
+            cursor.close()
+
     try:
         yield engine
     finally:

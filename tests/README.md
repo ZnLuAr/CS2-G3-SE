@@ -51,7 +51,7 @@ python -m src.cmd.test all --config config.test.json
 
 `Read-Host -MaskInput` 需要 PowerShell 7.1 以上；其他终端可通过本地测试配置填写密码。测试会清理专用库的结构或业务数据，应选择仅用于测试的数据库。
 
-统一入口先持有数据库命名锁，再启动 pytest；fixture 复核测试库名、连接和锁归属。CLI 子进程停止后才清理数据库，测试结束释放连接。配置缺失、库名不符或锁被占用时命令返回失败；先检查配置和占用测试进程，再重新执行。直接 pytest 时 MySQL 用例显示显式跳过提示。
+统一入口先持有数据库命名锁，再启动 pytest；fixture 复核测试库名、连接和锁归属。CLI 子进程停止后才清理数据库，测试结束释放连接。用例在连接上改过的会话级设置（例如把锁等待超时调到 1 秒）在连接归还连接池时恢复为服务器默认值，由 `integration/test_session_settings.py` 守护。配置缺失、库名不符或锁被占用时命令返回失败；先检查配置和占用测试进程，再重新执行。直接 pytest 时 MySQL 用例显示显式跳过提示。
 
 ## 推送前的数据库测试
 
@@ -78,7 +78,7 @@ git push test HEAD
 
 ## 补充业务用例
 
-Logic 和 Service 的正常、边界、权限拒绝测试放在 `unit/`，按领域命名文件，例如 `test_member_logic.py`；一次操作检查返回的 View、事务结果和失败后资源释放。仓储 SQL、原子写入与并发用例放在 `integration/`，该目录自动标记 `mysql`，使用 `initialized_mysql_database` fixture 准备结构。
+Logic 和 Service 的正常、边界、权限拒绝测试放在 `unit/`，按领域命名文件，例如 `test_member_logic.py`；一次操作检查返回的 View、事务结果和失败后资源释放。仓储 SQL、原子写入与并发用例放在 `integration/`，该目录自动标记 `mysql`，使用 `initialized_mysql_database` fixture 准备结构。需要观察锁等待超时的并发用例直接在取出的连接上执行 `SET SESSION innodb_lock_wait_timeout = 1`，用例里不必恢复。
 
 课程评价单元测试覆盖服务校验、用例重试和 CLI 交互。评价集成测试使用预置预约，在 MySQL 中验证持久化、授权分页、账号停用、行锁、写入回滚和并发防重。
 
