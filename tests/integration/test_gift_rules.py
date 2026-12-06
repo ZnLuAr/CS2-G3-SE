@@ -73,7 +73,7 @@ def _rule_input(trigger_product_id=3, reward_gym_card_product_id=7,
     )
 
 
-def test_unique_active_trigger_generated_column(product_logic):
+def test_unique_active_trigger_generated_column(product_logic, initialized_mysql_database):
     created = product_logic.create_gift_rule(ADMIN, _rule_input())
 
     assert created.is_active is True
@@ -108,7 +108,7 @@ def test_unique_active_trigger_generated_column(product_logic):
     assert replaced.is_active is True
 
 
-def test_trigger_version_unique(product_logic):
+def test_trigger_version_unique(product_logic, initialized_mysql_database):
     created = product_logic.create_gift_rule(ADMIN, _rule_input())
     engine = initialized_mysql_database
     with pytest.raises(IntegrityError):
@@ -121,7 +121,7 @@ def test_trigger_version_unique(product_logic):
             ))
 
 
-def test_reward_fk_rejects_visit_product(product_logic):
+def test_reward_fk_rejects_visit_product(product_logic, initialized_mysql_database):
     # Service 校验先拦：次卡不能作为赠品。
     with pytest.raises(InvalidState, match="奖励产品必须是期限卡产品"):
         product_logic.create_gift_rule(ADMIN, _rule_input(reward_gym_card_product_id=9))
@@ -138,7 +138,7 @@ def test_reward_fk_rejects_visit_product(product_logic):
             ))
 
 
-def test_immediate_quantity_check(product_logic):
+def test_immediate_quantity_check(product_logic, initialized_mysql_database):
     # Service 先拦 immediate + 2。
     with pytest.raises(InvalidInputError, match="immediate"):
         product_logic.create_gift_rule(
@@ -156,7 +156,7 @@ def test_immediate_quantity_check(product_logic):
             ))
 
 
-def test_create_gift_rule_end_to_end(product_logic):
+def test_create_gift_rule_end_to_end(product_logic, initialized_mysql_database):
     view = product_logic.create_gift_rule(
         ADMIN, _rule_input(activation_policy="append", reward_quantity=3)
     )
@@ -179,7 +179,7 @@ def test_create_gift_rule_end_to_end(product_logic):
     assert row["updated_at"] is not None
 
 
-def test_replace_preserves_history(product_logic):
+def test_replace_preserves_history(product_logic, initialized_mysql_database):
     original = product_logic.create_gift_rule(ADMIN, _rule_input())
     replaced = product_logic.replace_gift_rule(
         ADMIN, original.id, GiftRuleRevisionInput(
@@ -240,7 +240,7 @@ def test_list_filters_and_pagination(product_logic):
     assert empty.items == []
 
 
-def test_concurrent_create_version1_single_winner(product_logic):
+def test_concurrent_create_version1_single_winner(product_logic, initialized_mysql_database):
     start = Barrier(2)
 
     def submit(actor):
@@ -267,7 +267,7 @@ def test_concurrent_create_version1_single_winner(product_logic):
     assert bool(rows[0]["is_active"]) is True
 
 
-def test_replace_and_toggle_concurrency_max_one_active(product_logic):
+def test_replace_and_toggle_concurrency_max_one_active(product_logic, initialized_mysql_database):
     original = product_logic.create_gift_rule(ADMIN, _rule_input())
     product_logic.set_gift_rule_active(ADMIN, original.id, False)
 
@@ -311,7 +311,7 @@ def test_replace_and_toggle_concurrency_max_one_active(product_logic):
     assert any(view is not None for view in results)
 
 
-def test_gift_disable_vs_activate_concurrency(product_logic):
+def test_gift_disable_vs_activate_concurrency(product_logic, initialized_mysql_database):
     # 建立启用规则（奖励产品 7）后先停用，再并发执行「停用产品赠送资格」与「启用规则」。
     rule = product_logic.create_gift_rule(ADMIN, _rule_input())
     product_logic.set_gift_rule_active(ADMIN, rule.id, False)
