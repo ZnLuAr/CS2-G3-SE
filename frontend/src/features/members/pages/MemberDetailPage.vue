@@ -180,9 +180,9 @@ const busy = ref(false)
 const commandError = ref<string | null>(null)
 const commandNotice = ref<string | null>(null)
 // 结果待核实：phase verifying 正在按编号查询；target 本次提交的目标状态；subject 命令作用的会员编号；
-// note unconfirmed 查到但仍是原状态 / failed 查询失败或 404 / noRecord 没有编号；recordId 后端回填的编号。
-const pending = reactive<{ active: boolean; phase: 'idle' | 'verifying'; target: MemberStatus; note: 'unchecked' | 'unconfirmed' | 'failed' | 'noRecord'; recordId: EntityId | null; subject: EntityId | null }>(
-  { active: false, phase: 'idle', target: 'active', note: 'unchecked', recordId: null, subject: null })
+// recordId 后端回填的编号，没有时刷新核对退化为按本页会员编号查询。
+const pending = reactive<{ active: boolean; phase: 'idle' | 'verifying'; target: MemberStatus; recordId: EntityId | null; subject: EntityId | null }>(
+  { active: false, phase: 'idle', target: 'active', recordId: null, subject: null })
 // 页面卸载或路由参数切到另一名会员后，迟到的命令结果只写缓存，不再写页面状态。
 let alive = true
 onUnmounted(() => { alive = false })
@@ -248,7 +248,6 @@ function enterPending(target: MemberStatus, recordId: EntityId | null, subject: 
   pending.phase = 'idle'
   pending.target = target
   pending.recordId = recordId
-  pending.note = recordId === null ? 'noRecord' : 'unchecked'
   pending.subject = subject
 }
 
@@ -269,7 +268,6 @@ async function verifyOutcome(): Promise<void> {
     })
     if (!isMemberView(view)) {
       pending.phase = 'idle'
-      pending.note = 'failed'
       return
     }
     if (view.status === pending.target) {
@@ -277,10 +275,8 @@ async function verifyOutcome(): Promise<void> {
       return
     }
     pending.phase = 'idle'
-    pending.note = 'unconfirmed'
   } catch {
     pending.phase = 'idle'
-    pending.note = 'failed'
   }
 }
 
@@ -304,7 +300,6 @@ function resubmit(): void {
   const target = pending.target
   pending.active = false
   pending.phase = 'idle'
-  pending.note = 'unchecked'
   pending.recordId = null
   pending.subject = null
   void submitStatus(target)
@@ -318,7 +313,6 @@ watch(memberId, () => {
   commandNotice.value = null
   pending.active = false
   pending.phase = 'idle'
-  pending.note = 'unchecked'
   pending.recordId = null
   pending.subject = null
 })
