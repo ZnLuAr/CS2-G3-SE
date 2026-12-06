@@ -96,18 +96,20 @@ test('mock：前台与会员看不到归档入口', async ({ page }) => {
 })
 
 test('mock：结果未知后自动核实', async ({ page }) => {
-  await openDetail(page, ACTIVE)
+  await signIn(page, ADMIN)
   let statusRequests = 0
+  // 详情接口单个拦截按调用序应答：第 1 次是初始加载（有效档案），第 2 次是命令结果未知后的自动核实（已归档）。
   let detailRequests = 0
+  await page.route(DETAIL_URL, route => {
+    detailRequests += 1
+    return route.fulfill({ json: detailRequests === 1 ? ACTIVE : ARCHIVED })
+  })
   await page.route(STATUS_URL, route => {
     statusRequests += 1
     return route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError', '1043') })
   })
-  // 后注册的拦截先匹配：初始加载已用 openDetail 的拦截完成，这里的拦截只接到核实那一次 GET。
-  await page.route(DETAIL_URL, route => {
-    detailRequests += 1
-    return route.fulfill({ json: ARCHIVED })
-  })
+  await page.goto('/front/members/1043')
+  await expect(page.locator('dl.kv')).toBeVisible()
   await page.getByRole('button', { name: '归档档案', exact: true }).click()
   await page.locator('dialog').getByRole('button', { name: '归档档案', exact: true }).click()
   // 503 verify 带 recordId：自动按编号核实一次，查到目标状态按成功处理，不自动重发命令。
@@ -115,7 +117,8 @@ test('mock：结果未知后自动核实', async ({ page }) => {
   await expect(page.locator('.member-card .badge')).toHaveText('已归档')
   await expect(page.locator('.notice--warn')).toHaveCount(0)
   expect(statusRequests).toBe(1)
-  expect(detailRequests).toBe(1)
+  // 命令之后恰好多出一次详情 GET：初始加载 1 次 + 自动核实 1 次。
+  expect(detailRequests).toBe(2)
 })
 
 test('mock：核实仍是原状态时给出两个动作，重新提交安全', async ({ page }) => {

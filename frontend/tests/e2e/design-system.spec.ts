@@ -212,7 +212,12 @@ const ARCHIVED_MEMBER = { ...DETAIL_MEMBER, status: 'archived', archivedAt: '202
 
 test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主按钮恰一个、归档与恢复按钮 ≥ 44px 互不重叠不出键值面板、对比度达标、reduced-motion 关闭过渡', async ({ page }) => {
   await signIn(page, ADMIN_ACTOR)
-  await page.route(DETAIL_URL, route => route.fulfill({ json: DETAIL_MEMBER }))
+  // 详情接口单个拦截按调用序应答：第 1 次是初始加载（有效档案），之后整页重载再发的请求拿到已归档档案。
+  let detailLoads = 0
+  await page.route(DETAIL_URL, route => {
+    detailLoads += 1
+    return route.fulfill({ json: detailLoads === 1 ? DETAIL_MEMBER : ARCHIVED_MEMBER })
+  })
   await page.goto('/front/members/1043')
   await expect(page.locator('dl.kv')).toBeVisible()
 
@@ -269,8 +274,7 @@ test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主�
   await checkContrast([['.detail-actions .btn-danger', '.sheet.detail']], '深色')
   await setTheme('light')
 
-  // 已归档会员：动作容器里「恢复档案」是次按钮，徽标是「已归档」，布局核对同样成立。
-  await page.route(DETAIL_URL, route => route.fulfill({ json: ARCHIVED_MEMBER }))
+  // 已归档会员：整页重载后详情请求才再发，这次拿到已归档档案；动作容器里「恢复档案」是次按钮，徽标是「已归档」，布局核对同样成立。
   await page.reload()
   await expect(page.locator('.detail-actions .btn-secondary')).toHaveText('恢复档案')
   await expect(page.locator('.member-card .badge')).toHaveText('已归档')
