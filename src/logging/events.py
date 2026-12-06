@@ -52,6 +52,7 @@ class Operation(str, Enum):
     GIFT_RULE_QUERY = "gift_rule.query"
     GIFT_RULE_CREATE = "gift_rule.create"
     GIFT_RULE_REPLACE = "gift_rule.replace"
+    GIFT_RULE_SET_ACTIVE = "gift_rule.set_active"
     GIFT_RULE_ACTIVATE = "gift_rule.activate"
     GIFT_RULE_DEACTIVATE = "gift_rule.deactivate"
 

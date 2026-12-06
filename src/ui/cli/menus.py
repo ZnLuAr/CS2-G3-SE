@@ -118,7 +118,7 @@ def product_menu(handler: ProductHandler) -> list[MenuItem]:
             action=handler.replace_gift_rule,
         ),
         MenuItem(
-            key="9", label="赠卡规则启停", operation=Operation.GIFT_RULE_ACTIVATE.value,
+            key="9", label="赠卡规则启停", operation=Operation.GIFT_RULE_SET_ACTIVE.value,
             action=handler.set_gift_rule_active,
         ),
     ]
