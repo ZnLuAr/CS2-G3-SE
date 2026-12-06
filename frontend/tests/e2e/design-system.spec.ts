@@ -587,10 +587,15 @@ test('报表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1�
       for (const value of await heights(page, selector)) expect(value, selector).toBeGreaterThanOrEqual(44)
     }
     for (const value of await heights(page, '.seg button')) expect(value).toBeGreaterThanOrEqual(42)
-    // 统计表行高 48、表头 40（≥720px 宽时）。
+    // 统计表行高 48、表头 40（≥720px 宽时）。`.data--stats` 是报表页三张表的共用类（实收汇总的分类表也是），按分区分别断言。
     if (width >= 720) {
-      expect(await heights(page, '.data--stats tbody tr')).toEqual([48, 48])
-      expect(await heights(page, '.data--stats thead th')).toEqual(Array.from({ length: 8 }, () => 40))
+      const tableIn = (sectionId: string) => `section[aria-labelledby="${sectionId}"] .data--stats`
+      expect(await heights(page, tableIn('report-revenue-title') + ' tbody tr')).toEqual([48, 48])
+      expect(await heights(page, tableIn('report-revenue-title') + ' thead th')).toEqual(Array.from({ length: 3 }, () => 40))
+      expect(await heights(page, tableIn('report-sessions-title') + ' tbody tr')).toEqual([48])
+      expect(await heights(page, tableIn('report-sessions-title') + ' thead th')).toEqual(Array.from({ length: 8 }, () => 40))
+      expect(await heights(page, tableIn('report-coaches-title') + ' tbody tr')).toEqual([48])
+      expect(await heights(page, tableIn('report-coaches-title') + ' thead th')).toEqual(Array.from({ length: 4 }, () => 40))
     } else {
       for (const row of await heights(page, '.data--stats tbody tr')) expect(row).toBeGreaterThanOrEqual(48)
       await expect(page.locator('.data--stats thead')).toBeHidden()

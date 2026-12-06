@@ -63,24 +63,33 @@ function errorPayload(message: string, action: string, errorType: string) {
   return { message, action, errorType, requestId: null, recordId: null }
 }
 
-/** 拦下四个报表读取接口返回合同形状数据；返回记录到的 revenue 请求查询串。 */
-async function mockReportsApi(page: Page, revenue = REVENUE): Promise<{ revenueQueries: string[] }> {
+/**
+ * 拦下四个报表读取接口返回合同形状数据；返回记录到的 revenue 与 sessions 请求查询串。
+ * 查询记录都在这里做：同一个 URL 注册第二条 route 时后注册者先匹配，先注册的记录路由会被遮蔽、收不到请求。
+ */
+async function mockReportsApi(
+  page: Page, revenue = REVENUE, sessions = SESSION_PAGE,
+): Promise<{ revenueQueries: string[]; sessionQueries: string[] }> {
   const revenueQueries: string[] = []
+  const sessionQueries: string[] = []
   await page.route(REVENUE_URL, route => {
     revenueQueries.push(route.request().url().split('?')[1] ?? '')
     route.fulfill({ json: revenue }).catch(() => {})
   })
   await page.route(ENTITLEMENTS_URL, route => route.fulfill({ json: STATS }).catch(() => {}))
-  await page.route(SESSIONS_URL, route => route.fulfill({ json: SESSION_PAGE }).catch(() => {}))
+  await page.route(SESSIONS_URL, route => {
+    sessionQueries.push(route.request().url().split('?')[1] ?? '')
+    route.fulfill({ json: sessions }).catch(() => {})
+  })
   await page.route(COACHES_URL, route => route.fulfill({ json: COACH_PAGE }).catch(() => {}))
-  return { revenueQueries }
+  return { revenueQueries, sessionQueries }
 }
 
-async function openReports(page: Page): Promise<void> {
+/** 打开经营统计页并等四个分区就绪（记分牌金额出现即实收汇总已渲染）；bigTotal 是期望的记分牌大数字。 */
+async function openReports(page: Page, bigTotal = '12,345.00'): Promise<void> {
   await page.goto('/admin/reports')
   await expect(page.getByRole('heading', { level: 1, name: '经营统计' })).toBeVisible()
-  // 四个分区都拿到数据后再继续：记分牌金额出现即实收汇总已就绪。
-  await expect(page.locator('.board__big')).toHaveText('12,345.00')
+  await expect(page.locator('.board__big')).toHaveText(bigTotal)
 }
 
 test('mock：报表页默认范围发出四个读取请求，四张报表与统计时刻都渲染', async ({ page }) => {
@@ -119,7 +128,7 @@ test('mock：报表页默认范围发出四个读取请求，四张报表与统�
 test('mock：实收汇总空数据保持固定口径：0.00 元、0 笔、分类两行全零，不出空状态块', async ({ page }) => {
   await signIn(page, ADMIN)
   await mockReportsApi(page, EMPTY_REVENUE)
-  await openReports(page)
+  await openReports(page, '0.00')
 
   await expect(page.locator('.board__big')).toHaveText('0.00')
   await expect(page.locator('.board__mid')).toHaveText('0')
@@ -148,12 +157,7 @@ test('mock：课次统计到课率已结算显示百分数、未结算显示破�
 
 test('mock：课次统计筛选与翻页写回地址栏，后续请求带上筛选参数', async ({ page }) => {
   await signIn(page, ADMIN)
-  const sessionQueries: string[] = []
-  await page.route(SESSIONS_URL, route => {
-    sessionQueries.push(route.request().url().split('?')[1] ?? '')
-    route.fulfill({ json: SESSION_PAGE }).catch(() => {})
-  })
-  await mockReportsApi(page)
+  const { sessionQueries } = await mockReportsApi(page)
   await openReports(page)
 
   const sessionSection = page.locator('section[aria-labelledby="report-sessions-title"]')
@@ -236,12 +240,13 @@ test('mock：导出无权访问只影响提示条，已加载的四张报表保�
 
 test('mock：首次加载失败显示替换式错误态并可重试，其他分区不受影响', async ({ page }) => {
   await signIn(page, ADMIN)
+  await mockReportsApi(page)
+  // 同一 URL 后注册的 route 先匹配：这条失败/成功分支的路由必须注册在 mockReportsApi 之后，否则被它的固定成功路由遮蔽。
   let failSessions = true
   await page.route(SESSIONS_URL, route => {
     if (failSessions) return route.abort('connectionfailed')
     return route.fulfill({ json: SESSION_PAGE }).catch(() => {})
   })
-  await mockReportsApi(page)
   await page.goto('/admin/reports')
   await expect(page.getByRole('heading', { level: 1, name: '经营统计' })).toBeVisible()
 
