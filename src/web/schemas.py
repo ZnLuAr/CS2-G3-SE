@@ -4,12 +4,26 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 from src.errors.base import ErrorAction
-from src.models.contracts import Actor, MemberStatus, MemberView, Page, Role
+from src.models.contracts import (
+    Actor,
+    MeasurementComparison,
+    MeasurementView,
+    MemberStatus,
+    MemberView,
+    Page,
+    Role,
+)
+
+
+def _format_decimal(value: Decimal) -> str:
+    """业务 Decimal 统一输出两位小数字符串（合同 17.3）。"""
+    return format(value.quantize(Decimal("0.01")), "f")
 
 
 def _validate_business_id(value: str) -> str:
@@ -107,6 +121,83 @@ class MemberResponse(ApiModel):
 
 
 MemberPageResponse = PageResponse[MemberResponse]
+
+
+MeasurementDecimal = Annotated[str, StringConstraints(strict=True, pattern=r"^(0|[1-9]\d{0,4})\.\d{2}$")]
+
+
+class MeasurementRecordRequest(ApiModel):
+    """录入体测请求；数值为两位小数字符串，体脂未测发 null。
+
+    时刻必须带时区：无时区时在路由函数里显式抛 InvalidInputError，
+    范围校验（身高 100.00～250.00 等）由 Service 完成，路由只做类型与格式。
+    """
+
+    member_id: BusinessId
+    measured_at: datetime
+    height_cm: MeasurementDecimal
+    weight_kg: MeasurementDecimal
+    body_fat_pct: MeasurementDecimal | None
+
+
+class MeasurementResponse(ApiModel):
+    """`MeasurementView` 的 HTTP 表示；数值为两位小数字符串，隐私值不进错误与日志。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    coach_id: BusinessId
+    measured_at: datetime
+    created_at: datetime
+    height_cm: str
+    weight_kg: str
+    body_fat_pct: str | None
+
+    @classmethod
+    def from_view(cls, view: MeasurementView) -> MeasurementResponse:
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            coach_id=str(view.coach_id),
+            measured_at=to_utc(view.measured_at),
+            created_at=to_utc(view.created_at),
+            height_cm=_format_decimal(view.height_cm),
+            weight_kg=_format_decimal(view.weight_kg),
+            body_fat_pct=None if view.body_fat_pct is None else _format_decimal(view.body_fat_pct),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[MeasurementView]) -> MeasurementPageResponse:
+        return MeasurementPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+MeasurementPageResponse = PageResponse[MeasurementResponse]
+
+
+class MeasurementComparisonResponse(ApiModel):
+    """`MeasurementComparison` 的 HTTP 表示；差值可负，体脂任一未测为 null。"""
+
+    before: MeasurementResponse
+    after: MeasurementResponse
+    height_delta_cm: str
+    weight_delta_kg: str
+    body_fat_delta_pct: str | None
+
+    @classmethod
+    def from_comparison(cls, comparison: MeasurementComparison) -> MeasurementComparisonResponse:
+        return cls(
+            before=MeasurementResponse.from_view(comparison.before),
+            after=MeasurementResponse.from_view(comparison.after),
+            height_delta_cm=_format_decimal(comparison.height_delta_cm),
+            weight_delta_kg=_format_decimal(comparison.weight_delta_kg),
+            body_fat_delta_pct=(
+                None if comparison.body_fat_delta_pct is None else _format_decimal(comparison.body_fat_delta_pct)
+            ),
+        )
 
 
 class LoginRequest(ApiModel):
