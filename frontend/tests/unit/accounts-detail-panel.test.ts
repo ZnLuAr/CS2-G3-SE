@@ -213,6 +213,61 @@ describe('账号详情面板（模拟响应）', () => {
     expect(getAccount).toHaveBeenCalledTimes(3)
   })
 
+  it('停用结果未知、核实查回仍是启用：停在待核实，显示仍是启用状态的说明，没有成功提示，不重发请求', async () => {
+    const setAccountActive = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+    // 首次加载与按编号核实都返回仍启用的账号：停用没有落地。
+    const getAccount = vi.fn().mockResolvedValue(ALICE)
+    const { wrapper } = await mountPanel({ setAccountActive, getAccount })
+    await wrapper.get('.account-panel__actions button.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('结果待核实')
+    expect(wrapper.text()).toContain('刚刚查询过，账号仍是启用状态。要停用就点「重新提交」。')
+    expect(wrapper.text()).not.toContain('已停用账号')
+    expect(wrapper.text()).not.toContain('已恢复账号')
+    expect(setAccountActive).toHaveBeenCalledTimes(1)
+  })
+
+  it('点重新提交：用停用目标再发一次，成功后提示已停用并退出待核实', async () => {
+    const setAccountActive = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+      .mockResolvedValueOnce(ALICE_OFF)
+    // 首次加载与核实都返回启用的账号；重新提交成功后失效重查返回停用后的账号。
+    const getAccount = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValueOnce(ALICE).mockResolvedValue(ALICE_OFF)
+    const { wrapper } = await mountPanel({ setAccountActive, getAccount })
+    await wrapper.get('.account-panel__actions button.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('结果待核实')
+    expect(setAccountActive).toHaveBeenCalledTimes(1)
+    // 动作区里「移交档案」也是次按钮，按文案找「重新提交」。
+    const resubmit = wrapper.findAll('.account-panel__actions button').find((b) => b.text() === '重新提交')
+    expect(resubmit).toBeDefined()
+    await resubmit!.trigger('click')
+    await flushPromises()
+    expect(setAccountActive).toHaveBeenCalledTimes(2)
+    expect(setAccountActive).toHaveBeenLastCalledWith('12', false)
+    expect(wrapper.text()).toContain('已停用账号 alice。')
+    expect(wrapper.text()).not.toContain('结果待核实')
+  })
+
+  it('恢复结果未知、核实查回仍是停用：停在待核实并显示恢复方向的说明', async () => {
+    // 面板账号当前停用，操作目标是恢复（启用）；核实查回的仍是停用账号。
+    const setAccountActive = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+    const getAccount = vi.fn().mockResolvedValue(ALICE_OFF)
+    const { wrapper } = await mountPanel({ account: ALICE_OFF, setAccountActive, getAccount })
+    await wrapper.get('.account-panel__actions button.btn-primary').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('结果待核实')
+    expect(wrapper.text()).toContain('刚刚查询过，账号仍是停用状态。要恢复就点「重新提交」。')
+    expect(wrapper.text()).not.toContain('已恢复账号')
+    expect(setAccountActive).toHaveBeenCalledTimes(1)
+  })
+
   it('前台与管理员账号不显示关联入口，会员账号按钮文案按有无关联切换', async () => {
     const { wrapper } = await mountPanel({ account: ALICE })
     expect(wrapper.get('.account-panel__actions').text()).toContain('移交档案')

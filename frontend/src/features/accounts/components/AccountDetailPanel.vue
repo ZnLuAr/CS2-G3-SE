@@ -35,6 +35,9 @@
         <p v-if="pending.phase === 'verifying'">正在查询操作结果…</p>
         <p v-else-if="pending.note === 'notFound'">暂时查不到这次操作的结果，可以稍后再查。</p>
         <p v-else-if="pending.note === 'failed'">暂时无法查询，请稍后再试。</p>
+        <p v-else-if="pending.note === 'mismatch'">
+          {{ pending.target ? '刚刚查询过，账号仍是停用状态。要恢复就点「重新提交」。' : '刚刚查询过，账号仍是启用状态。要停用就点「重新提交」。' }}
+        </p>
         <p v-else>这次提交没有拿到账号编号，请稍后刷新账号列表核对结果。</p>
         <template #actions>
           <button v-if="pending.note !== 'noRecord'" type="button" class="btn btn-secondary" :disabled="pending.phase === 'verifying'" @click="verifyPending">
@@ -67,6 +70,8 @@
       <AccountLinkPanel v-if="linkOpen" :account="data" @close="linkOpen = false" />
 
       <div class="account-panel__actions">
+        <!-- 核实到的状态与这次操作的目标不一致时提供重新提交：停用与恢复是幂等的，同一个目标再发一次是安全的，程序不自动重发。 -->
+        <button v-if="pending.active && pending.note === 'mismatch'" type="button" class="btn btn-secondary" :disabled="busy" @click="setActive(pending.target)">重新提交</button>
         <button
           type="button"
           class="btn"
@@ -89,7 +94,7 @@
         :message="confirmMessage"
         :confirm-label="data.isActive ? '停用账号' : '恢复账号'"
         :danger="data.isActive"
-        @confirm="changeActive"
+        @confirm="toggleActive"
       />
     </template>
   </section>
@@ -164,9 +169,9 @@ const confirming = ref(false)
 const busy = ref(false)
 const commandError = ref<string | null>(null)
 const commandNotice = ref<string | null>(null)
-/** 结果未知状态：phase verifying 正在按编号查询；note notFound 查到「账号不存在」，failed 查询失败，noRecord 没有编号可查。 */
-const pending = reactive<{ active: boolean; phase: 'idle' | 'verifying'; note: 'unchecked' | 'notFound' | 'failed' | 'noRecord'; recordId: EntityId | null }>({
-  active: false, phase: 'idle', note: 'unchecked', recordId: null,
+/** 结果未知状态：phase verifying 正在按编号查询；note notFound 查到「账号不存在」，failed 查询失败，noRecord 没有编号可查，mismatch 查到的状态与这次操作的目标不一致；target 是这次操作要达到的启用状态。 */
+const pending = reactive<{ active: boolean; phase: 'idle' | 'verifying'; note: 'unchecked' | 'notFound' | 'failed' | 'noRecord' | 'mismatch'; recordId: EntityId | null; target: boolean }>({
+  active: false, phase: 'idle', note: 'unchecked', recordId: null, target: true,
 })
 
 const confirmMessage = computed(() => {
@@ -179,30 +184,35 @@ const confirmMessage = computed(() => {
   return message
 })
 
-async function changeActive(): Promise<void> {
+async function toggleActive(): Promise<void> {
   if (!data.value || busy.value) return
   confirming.value = false
+  await setActive(!data.value.isActive)
+}
+
+/** 发送停用或恢复请求并处理结果；确认对话框的首次提交与待核实后的「重新提交」都走这里。 */
+async function setActive(target: boolean): Promise<void> {
   busy.value = true
   commandError.value = null
   commandNotice.value = null
   pending.active = false
-  const nextActive = !data.value.isActive
+  pending.target = target
   try {
-    const updated = await api.setAccountActive(props.accountId, nextActive)
+    const updated = await api.setAccountActive(props.accountId, target)
     // 2xx 但响应体不是账号对象：结果按未知处理，没有编号可查。
     if (!isAccountView(updated)) {
-      enterPending(null)
+      enterPending(null, target)
       return
     }
     await applyActiveResult(updated)
   } catch (caught) {
     if (!(caught instanceof ApiError)) {
-      enterPending(null)
+      enterPending(null, target)
       return
     }
     if (isUnknownOutcome(caught)) {
-      // 结果未知：不重发停用或恢复请求，按后端回填的账号编号核实。exit 由全局处理跳服务不可用页。
-      enterPending(caught.payload.recordId)
+      // 结果未知：不自动重发停用或恢复请求，按后端回填的账号编号核实。exit 由全局处理跳服务不可用页。
+      enterPending(caught.payload.recordId, target)
       if (caught.payload.action !== 'exit') await verifyPending()
       return
     }
@@ -224,8 +234,9 @@ async function changeActive(): Promise<void> {
   }
 }
 
-function enterPending(recordId: EntityId | null): void {
+function enterPending(recordId: EntityId | null, target: boolean): void {
   pending.active = true
+  pending.target = target
   pending.recordId = recordId
   pending.note = recordId === null ? 'noRecord' : 'unchecked'
   pending.phase = 'idle'
@@ -246,6 +257,12 @@ async function verifyPending(): Promise<void> {
     if (!isAccountView(view)) {
       pending.phase = 'idle'
       pending.note = 'failed'
+      return
+    }
+    // 查到的状态要与这次操作的目标一致才算成功：不一致说明停用或恢复没有落地，停在待核实并提供「重新提交」。
+    if (view.isActive !== pending.target) {
+      pending.phase = 'idle'
+      pending.note = 'mismatch'
       return
     }
     await applyActiveResult(view)
