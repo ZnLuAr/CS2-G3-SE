@@ -196,7 +196,8 @@ svg { display: block; }
 .notice--warn { background: var(--warn-bg); border-left-color: var(--warn-bar); color: var(--warn); }
 .notice--err { background: var(--err-bg); border-left-color: var(--err-bar); color: var(--err); }
 .notice--info { background: var(--info-bg); border-left-color: var(--info-bar); color: var(--info); }
-.notice__text { display: flex; flex: 1 1 0; align-items: flex-start; gap: var(--s-3); min-width: 0; }
+/* 文字列保底 18em：动作按钮组放不下时整组折到下一行，不把文字挤成竖排 */
+.notice__text { display: flex; flex: 1 1 0; align-items: flex-start; gap: var(--s-3); min-width: min(100%, 18em); }
 /* 图标对齐第一行文字（14px × 1.5 的行高里 16px 的图标下沉约 3px） */
 .notice__icon { margin-top: 3px; }
 .notice__body { display: grid; gap: var(--s-1); min-width: 0; overflow-wrap: anywhere; }
