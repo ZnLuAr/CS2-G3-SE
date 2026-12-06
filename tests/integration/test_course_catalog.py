@@ -1,0 +1,358 @@
+"""BE-1：在 MySQL v4 结构验证教练、课程模板与场地管理及课次只读查询。
+
+覆盖持久化回读、校验失败保留原值、停用前 scheduled 检查、可见范围、
+名额口径、稳定分页与停用不删历史；并发停用对排课的互斥不做双线程推演，
+由停用检查的锁定当前读与排课事务的锁序合同（backend.md 12.4）保证。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
+
+from src.config import LogConfig
+from src.errors import AuthenticationError, InvalidInputError, InvalidState, NotFoundError, PermissionDenied
+from src.logic.course_logic import CourseLogic
+from src.models.contracts import (
+    Actor, CoachInput, CourseInput, DateWindow, NamedQuery, PageRequest, RoomInput, SessionQuery,
+)
+from src.services.auth_service import AuthService
+from src.services.coach_service import CoachService
+from src.services.course_service import CourseService
+from src.services.room_service import RoomService
+
+
+ADMIN = Actor(account_id=5, role="admin", member_id=None, coach_id=None)
+MEMBER = Actor(account_id=1, role="member", member_id=10, coach_id=None)
+COACH = Actor(account_id=3, role="coach", member_id=None, coach_id=20)
+OTHER_COACH = Actor(account_id=4, role="coach", member_id=None, coach_id=21)
+RECEPTIONIST = Actor(account_id=6, role="receptionist", member_id=None, coach_id=None)
+
+COACH_DATA = CoachInput(name="张教练", phone="13800000000")
+COURSE_DATA = CourseInput(name="私教体验课", description="一节体验课", kind="private", duration_minutes=60)
+ROOM_DATA = RoomInput(name="一号房", location="二楼")
+
+
+@pytest.fixture
+def course_logic(initialized_mysql_database):
+    """初始化种子数据并返回 CourseLogic。
+
+    种子只建账号和关联：业务资源（教练/模板/场地/课次）由用例自己创建，
+    保证编号由自增分配、用例之间无隐藏依赖。
+    """
+    engine = initialized_mysql_database
+    statements = [
+        """INSERT INTO accounts (id, username, password_hash, role) VALUES
+           (1, 'catalog_member1', 'unused', 'member'), (2, 'catalog_member2', 'unused', 'member'),
+           (3, 'catalog_coach1', 'unused', 'coach'), (4, 'catalog_coach2', 'unused', 'coach'),
+           (5, 'catalog_admin', 'unused', 'admin'), (6, 'catalog_reception', 'unused', 'receptionist')""",
+        "INSERT INTO members (id, name) VALUES (10, 'Member 1'), (11, 'Member 2')",
+        "INSERT INTO member_account_links (account_id, member_id, linked_at, linked_by) VALUES (1, 10, :t, 5), (2, 11, :t, 5)",
+        "INSERT INTO coach_account_links (account_id, coach_id, linked_at, linked_by) VALUES (3, 20, :t, 5), (4, 21, :t, 5)",
+    ]
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement), {"t": "2026-12-01 10:00:00"})
+    return CourseLogic(
+        sessionmaker(bind=engine),
+        CoachService(AuthService(log_config=LogConfig())),
+        CourseService(AuthService(log_config=LogConfig())),
+        RoomService(AuthService(log_config=LogConfig())),
+    )
+
+
+def _utc(value: datetime) -> str:
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+def _seed_session(engine, *, session_id, coach_id=20, room_id=1, status="scheduled",
+                  starts_at="2026-12-20 10:00:00", ends_at="2026-12-20 11:00:00",
+                  capacity=1):
+    """直插一节已排课次，用于停用检查与课次查询；快照列取自已建的模板。"""
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO course_sessions (id, course_id, coach_id, room_id, course_name, kind, "
+            "starts_at, ends_at, capacity, status) "
+            "VALUES (:id, 1, :coach, :room, '私教体验课', 'private', :starts, :ends, :capacity, :status)"
+        ), {"id": session_id, "coach": coach_id, "room": room_id,
+            "starts": starts_at, "ends": ends_at, "capacity": capacity, "status": status})
+
+
+def _seed_booking(engine, *, booking_id, session_id, member_id=10, status="reserved"):
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO bookings (id, member_id, session_id, lesson_package_id, status, booked_at) "
+            "VALUES (:id, :member, :session, 1, :status, :booked)"
+        ), {"id": booking_id, "member": member_id, "session": session_id,
+            "status": status, "booked": "2026-12-01 11:00:00"})
+
+
+def _seed_package(engine):
+    """建一个课包产品、销售单与课包，供预约占用统计的外键使用。"""
+    statements = [
+        "INSERT INTO lesson_package_products (id, name, price, lesson_credits) VALUES (1, '体验课包', 100.00, 10)",
+        "INSERT INTO sale_orders (id, member_id, kind, total_amount, sold_at, operator_id) VALUES (1, 10, 'lesson_package', 100.00, :t, 5)",
+        "INSERT INTO sale_items (id, sale_order_id, member_id, kind, product_name, quantity, unit_price, line_amount) VALUES (1, 1, 10, 'lesson_package', '体验课包', 1, 100.00, 100.00)",
+        "INSERT INTO lesson_package_sale_items (sale_item_id, member_id, lesson_package_product_id) VALUES (1, 10, 1)",
+        "INSERT INTO lesson_packages (id, member_id, product_id, purchase_sale_item_id, name, total_lessons, remaining_lessons, reserved_lessons, valid_from) VALUES (1, 10, 1, 1, '体验课包', 10, 10, 0, '2026-12-01')",
+    ]
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement), {"t": "2026-12-01 10:00:00"})
+
+
+# ===== 教练 =====
+def test_create_coach_persists_and_reads_back(course_logic):
+    view = course_logic.create_coach(ADMIN, COACH_DATA)
+    assert view.name == "张教练"
+    assert view.phone == "13800000000"
+    assert view.is_active is True
+    assert view.created_at.tzinfo is timezone.utc
+    assert course_logic.get_coach(ADMIN, view.id) == view
+
+
+def test_update_coach_overwrites_and_invalid_input_leaves_row_unchanged(course_logic, initialized_mysql_database):
+    view = course_logic.create_coach(ADMIN, COACH_DATA)
+    updated = course_logic.update_coach(ADMIN, view.id, CoachInput(name="李教练", phone=None))
+    assert (updated.name, updated.phone) == ("李教练", None)
+    assert course_logic.get_coach(ADMIN, view.id) == updated
+
+    with pytest.raises(InvalidInputError):
+        course_logic.update_coach(ADMIN, view.id, CoachInput(name="   ", phone=None))
+    assert course_logic.get_coach(ADMIN, view.id) == updated
+
+
+def test_list_coaches_stable_order_and_pagination(course_logic):
+    ids = [course_logic.create_coach(ADMIN, CoachInput(name=f"教练{n}", phone=None)).id for n in range(25)]
+    page1 = course_logic.list_coaches(ADMIN, NamedQuery(keyword="教练", paging=PageRequest(page=1, page_size=20)))
+    page2 = course_logic.list_coaches(ADMIN, NamedQuery(keyword="教练", paging=PageRequest(page=2, page_size=20)))
+    assert (page1.total, page1.page_size) == (25, 20)
+    assert [item.id for item in page1.items + page2.items] == sorted(ids)
+    assert all(item.name.startswith("教练") for item in page1.items + page2.items)
+
+
+def test_deactivate_coach_rejected_with_scheduled_session(course_logic, initialized_mysql_database):
+    _seed_package(initialized_mysql_database)
+    view = course_logic.create_coach(ADMIN, COACH_DATA)
+    course = course_logic.create_course(ADMIN, COURSE_DATA)
+    room = course_logic.create_room(ADMIN, ROOM_DATA)
+    _seed_session(initialized_mysql_database, session_id=90, coach_id=view.id, room_id=room.id)
+    with pytest.raises(InvalidState, match="该教练仍有未结束课次，不能停用"):
+        course_logic.set_coach_active(ADMIN, view.id, False)
+    assert course_logic.get_coach(ADMIN, view.id).is_active is True
+    # 结束该课次后可停用。
+    with initialized_mysql_database.begin() as connection:
+        connection.execute(text("UPDATE course_sessions SET status = 'completed' WHERE id = 90"))
+    after = course_logic.set_coach_active(ADMIN, view.id, False)
+    assert after.is_active is False
+
+
+def test_deactivate_coach_keeps_history(course_logic, initialized_mysql_database):
+    _seed_package(initialized_mysql_database)
+    view = course_logic.create_coach(ADMIN, COACH_DATA)
+    course_logic.create_course(ADMIN, COURSE_DATA)
+    course_logic.create_room(ADMIN, ROOM_DATA)
+    _seed_session(initialized_mysql_database, session_id=91, coach_id=view.id, status="completed")
+    course_logic.set_coach_active(ADMIN, view.id, False)
+    with initialized_mysql_database.connect() as connection:
+        row = connection.execute(
+            text("SELECT is_active FROM coaches WHERE id = :id"), {"id": view.id},
+        ).scalar()
+    assert row == 0
+    # 完成的历史课次仍可查询。
+    detail = course_logic.get_session(ADMIN, 91)
+    assert detail.coach.id == view.id
+
+
+def test_non_admin_sees_only_active_coaches(course_logic, initialized_mysql_database):
+    active = course_logic.create_coach(ADMIN, COACH_DATA)
+    inactive = course_logic.create_coach(ADMIN, CoachInput(name="停用教练", phone=None))
+    course_logic.set_coach_active(ADMIN, inactive.id, False)
+
+    page = course_logic.list_coaches(MEMBER, NamedQuery(paging=PageRequest()))
+    assert [item.id for item in page.items] == [active.id]
+    assert page.total == 1
+    with pytest.raises(NotFoundError):
+        course_logic.get_coach(MEMBER, inactive.id)
+    assert course_logic.get_coach(ADMIN, inactive.id).is_active is False
+    with pytest.raises(PermissionDenied):
+        course_logic.create_coach(MEMBER, COACH_DATA)
+
+
+# ===== 课程模板 =====
+def test_create_course_persists_and_validates_duration(course_logic):
+    view = course_logic.create_course(ADMIN, COURSE_DATA)
+    assert (view.name, view.kind, view.duration_minutes) == ("私教体验课", "private", 60)
+    assert course_logic.get_course(ADMIN, view.id) == view
+    for bad in (0, 151):
+        with pytest.raises(InvalidInputError):
+            course_logic.create_course(
+                ADMIN, CourseInput(name="越界课", description=None, kind="private", duration_minutes=bad),
+            )
+
+
+def test_list_sessions_ignores_course_active(course_logic, initialized_mysql_database):
+    _seed_package(initialized_mysql_database)
+    view = course_logic.create_course(ADMIN, COURSE_DATA)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    room = course_logic.create_room(ADMIN, ROOM_DATA)
+    _seed_session(initialized_mysql_database, session_id=92, coach_id=coach.id, room_id=room.id)
+    course_logic.set_course_active(ADMIN, view.id, False)
+    # 归档模板的已有课次仍可处理与查询。
+    assert course_logic.get_session(ADMIN, 92).course.id == view.id
+    page = course_logic.list_sessions(ADMIN, SessionQuery(paging=PageRequest()))
+    assert 92 in [item.id for item in page.items]
+
+
+# ===== 场地 =====
+def test_create_room_persists_and_reads_back(course_logic):
+    view = course_logic.create_room(ADMIN, ROOM_DATA)
+    assert (view.name, view.location) == ("一号房", "二楼")
+    assert course_logic.get_room(ADMIN, view.id) == view
+    assert course_logic.list_rooms(ADMIN, NamedQuery(paging=PageRequest())).total == 1
+
+
+def test_deactivate_room_rejected_with_scheduled_session(course_logic, initialized_mysql_database):
+    _seed_package(initialized_mysql_database)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    course_logic.create_course(ADMIN, COURSE_DATA)
+    room = course_logic.create_room(ADMIN, ROOM_DATA)
+    _seed_session(initialized_mysql_database, session_id=93, coach_id=coach.id, room_id=room.id)
+    with pytest.raises(InvalidState, match="该场地仍有未结束课次，不能停用"):
+        course_logic.set_room_active(ADMIN, room.id, False)
+    assert course_logic.get_room(ADMIN, room.id).is_active is True
+
+
+def test_deactivate_room_keeps_history(course_logic, initialized_mysql_database):
+    _seed_package(initialized_mysql_database)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    course_logic.create_course(ADMIN, COURSE_DATA)
+    room = course_logic.create_room(ADMIN, ROOM_DATA)
+    _seed_session(initialized_mysql_database, session_id=94, coach_id=coach.id, room_id=room.id, status="completed")
+    after = course_logic.set_room_active(ADMIN, room.id, False)
+    assert after.is_active is False
+    assert course_logic.get_session(ADMIN, 94).room.id == room.id
+
+
+# ===== 课次查询 =====
+def test_list_sessions_counts_occupied_correctly(course_logic, initialized_mysql_database):
+    _seed_package(initialized_mysql_database)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    course_logic.create_course(ADMIN, COURSE_DATA)
+    room = course_logic.create_room(ADMIN, ROOM_DATA)
+    _seed_session(initialized_mysql_database, session_id=95, coach_id=coach.id, room_id=room.id)
+    _seed_booking(initialized_mysql_database, booking_id=70, session_id=95, status="reserved")
+    _seed_booking(initialized_mysql_database, booking_id=71, session_id=95, status="checked_in")
+    _seed_booking(initialized_mysql_database, booking_id=72, session_id=95, status="completed")
+
+    view = course_logic.get_session(ADMIN, 95)
+    assert (view.capacity, view.occupied_count, view.available_count) == (1, 2, 0)
+    detail = course_logic.get_session(MEMBER, 95)
+    assert detail.starts_at.tzinfo is timezone.utc
+    # 会员视图不含学员资料：SessionView 无 member 字段。
+    assert not any("member" in field for field in vars(detail))
+
+
+def test_list_sessions_orders_by_starts_at_and_id(course_logic, initialized_mysql_database):
+    _seed_package(initialized_mysql_database)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    course_logic.create_course(ADMIN, COURSE_DATA)
+    room = course_logic.create_room(ADMIN, ROOM_DATA)
+    # 93 在 92 之后开始但先插入；同开始的 91/92 按编号稳定排序。
+    _seed_session(initialized_mysql_database, session_id=96, coach_id=coach.id, room_id=room.id,
+                  starts_at="2026-12-22 10:00:00", ends_at="2026-12-22 11:00:00")
+    _seed_session(initialized_mysql_database, session_id=97, coach_id=coach.id, room_id=room.id,
+                  starts_at="2026-12-21 10:00:00", ends_at="2026-12-21 11:00:00")
+    _seed_session(initialized_mysql_database, session_id=98, coach_id=coach.id, room_id=room.id,
+                  starts_at="2026-12-21 10:00:00", ends_at="2026-12-21 11:00:00")
+    page = course_logic.list_sessions(ADMIN, SessionQuery(paging=PageRequest()))
+    assert [item.id for item in page.items] == [97, 98, 96]
+
+
+def test_list_sessions_member_scope_and_window_filter(course_logic, initialized_mysql_database):
+    _seed_package(initialized_mysql_database)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    course_logic.create_course(ADMIN, COURSE_DATA)
+    room = course_logic.create_room(ADMIN, ROOM_DATA)
+    # 未来 scheduled：会员可见；过去 scheduled：会员不可见。
+    _seed_session(initialized_mysql_database, session_id=99, coach_id=coach.id, room_id=room.id,
+                  starts_at="2026-12-25 10:00:00", ends_at="2026-12-25 11:00:00")
+    _seed_session(initialized_mysql_database, session_id=100, coach_id=coach.id, room_id=room.id,
+                  starts_at="2026-12-02 10:00:00", ends_at="2026-12-02 11:00:00")
+    _seed_booking(initialized_mysql_database, booking_id=73, session_id=99)
+
+    page = course_logic.list_sessions(MEMBER, SessionQuery(paging=PageRequest()))
+    assert [item.id for item in page.items] == [99]
+    window = DateWindow(
+        start=datetime(2026, 12, 25, 0, 0, tzinfo=timezone.utc),
+        end=datetime(2026, 12, 26, 0, 0, tzinfo=timezone.utc),
+    )
+    staff_page = course_logic.list_sessions(ADMIN, SessionQuery(window=window, paging=PageRequest()))
+    assert [item.id for item in staff_page.items] == [99]
+    # 会员查过去的课次详情：NotFoundError 隐藏存在性。
+    with pytest.raises(NotFoundError):
+        course_logic.get_session(MEMBER, 100)
+    # 教练只见本人课次。
+    assert [item.id for item in course_logic.list_sessions(COACH, SessionQuery(paging=PageRequest())).items] == [99]
+    _seed_session(initialized_mysql_database, session_id=101, coach_id=21, room_id=room.id,
+                  starts_at="2026-12-25 12:00:00", ends_at="2026-12-25 13:00:00")
+    assert [item.id for item in course_logic.list_sessions(COACH, SessionQuery(paging=PageRequest())).items] == [99]
+    other = course_logic.list_sessions(OTHER_COACH, SessionQuery(paging=PageRequest()))
+    assert sorted(item.id for item in other.items) == [99, 101]
+    # 教练传他人 coach_id 参数被覆盖回本人范围：不泄露他人课次。
+    scoped = course_logic.list_sessions(OTHER_COACH, SessionQuery(coach_id=20, paging=PageRequest()))
+    assert [item.id for item in scoped.items] == [101]
+
+
+def test_concurrent_deactivate_vs_schedule(course_logic, initialized_mysql_database):
+    """停用与排课的锁序合同：停用检查用锁定当前读，能看见排课事务提交的新课次。
+
+    双线程推演由排课单元（BE-2）承接；这里验证锁定读不沿用先前快照：
+    先在事务里锁定教练行并读一次 scheduled（无），另一连接插入 scheduled 课次，
+    同一事务内 has_scheduled_for_coach 立即可见 → 停用被拒。
+    """
+    from src.db.course_repo import CoachRepository, SessionRepository
+
+    _seed_package(initialized_mysql_database)
+    view = course_logic.create_coach(ADMIN, COACH_DATA)
+    course_logic.create_course(ADMIN, COURSE_DATA)
+    room = course_logic.create_room(ADMIN, ROOM_DATA)
+    engine = initialized_mysql_database
+
+    factory = sessionmaker(bind=engine)
+    with factory() as session:
+        CoachRepository(session).lock(view.id)
+        assert SessionRepository(session).has_scheduled_for_coach(view.id) is False
+        with engine.begin() as other:
+            other.execute(text(
+                "INSERT INTO course_sessions (id, course_id, coach_id, room_id, course_name, kind, "
+                "starts_at, ends_at, capacity, status) "
+                "VALUES (102, 1, :coach, :room, '私教体验课', 'private', "
+                "'2026-12-26 10:00:00', '2026-12-26 11:00:00', 1, 'scheduled')"
+            ), {"coach": view.id, "room": room.id})
+        # 同一事务内再次锁定当前读：必须看到新插入的 scheduled 课次。
+        assert SessionRepository(session).has_scheduled_for_coach(view.id) is True
+
+
+def test_disabled_account_cannot_query_catalog(course_logic, initialized_mysql_database):
+    """停用账号的 Actor 被身份复核拦截，仓储不触达。"""
+    course_logic.create_coach(ADMIN, COACH_DATA)
+    engine = initialized_mysql_database
+    with engine.begin() as connection:
+        connection.execute(text(
+            "UPDATE accounts SET is_active = FALSE WHERE id = 5"
+        ))
+    logic = CourseLogic(
+        sessionmaker(bind=engine),
+        CoachService(AuthService(log_config=LogConfig())),
+        CourseService(AuthService(log_config=LogConfig())),
+        RoomService(AuthService(log_config=LogConfig())),
+    )
+    stale = Actor(account_id=5, role="admin", member_id=None, coach_id=None)
+    with pytest.raises(AuthenticationError):
+        logic.list_coaches(stale, NamedQuery(paging=PageRequest()))
+    with pytest.raises(AuthenticationError):
+        logic.list_sessions(stale, SessionQuery(paging=PageRequest()))
