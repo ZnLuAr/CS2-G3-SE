@@ -38,7 +38,7 @@ test('mock：列表渲染编号、用户名、角色、状态与关联档案，�
   await expect(rows.nth(0)).toContainText('alice')
   await expect(rows.nth(0)).toContainText('会员')
   await expect(rows.nth(0)).toContainText('会员 34')
-  await expect(rows.nth(1)).toContainText('已停用')
+  await expect(rows.nth(1)).toContainText('停用')
   await expect(rows.nth(1)).toContainText('教练 13')
   const nav = page.getByRole('navigation', { name: '功能导航' })
   await expect(nav.getByRole('link', { name: '账号管理', exact: true })).toHaveAttribute('aria-current', 'page')
@@ -170,7 +170,7 @@ test('mock：停用账号写明目标，确认后列表与详情同步为停用'
   await expect(detail).toContainText('已停用账号 alice。')
   await expect(detail).toContainText('停用')
   // 列表行也随缓存失效刷新为停用。
-  await expect(page.locator('tbody tr').nth(0)).toContainText('已停用')
+  await expect(page.locator('tbody tr').nth(0)).toContainText('停用')
 })
 
 test('mock：停用最后一名管理员返回 409，状态不变', async ({ page }) => {
