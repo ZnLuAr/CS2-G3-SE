@@ -329,37 +329,38 @@ def test_list_sessions_member_scope_and_window_filter(course_logic, initialized_
 def test_concurrent_deactivate_vs_schedule(course_logic, initialized_mysql_database):
     """停用与排课的锁序合同：锁定当前读不沿用先前快照，能看见已提交的新课次。
 
-    双线程推演由排课单元（BE-2）承接；这里验证锁定读不沿用快照：
-    A 先做普通读建立快照（0 条 scheduled），B 插入 scheduled 课次并提交，
-    A 再锁定教练行并做 has_scheduled_for_coach 锁定当前读 → 立即可见 → 停用被拒。
+    双线程推演由排课单元（排课功能）承接；这里验证锁定读不沿用快照：
+    同一事务先做普通读建立快照（0 条 scheduled），另一连接插入 scheduled
+    课次并提交，同一事务再走停用流程（锁定教练行 + 锁定当前读检查），
+    锁定读必须看见新提交的课次 → 停用抛 InvalidState。
+    若检查退化为普通一致性读，本事务的快照仍认为 0 条，停用会通过，
+    用例即失败——以此区分锁定读与快照读。
     """
-    from src.db.course_repo import CoachRepository, SessionRepository
-
     _seed_package(initialized_mysql_database)
     view = course_logic.create_coach(ADMIN, COACH_DATA)
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     engine = initialized_mysql_database
 
-    # A 连接先做普通读建立快照（锁定读之前，不持任何锁）。
-    with engine.connect() as reader:
-        before = reader.execute(text(
-            "SELECT COUNT(*) FROM course_sessions WHERE coach_id = :coach_id AND status = 'scheduled'"
-        ), {"coach_id": view.id}).scalar_one()
-    assert before == 0
-    # B 连接插入 scheduled 课次并提交。
-    with engine.begin() as other:
-        other.execute(text(
-            "INSERT INTO course_sessions (id, course_id, coach_id, room_id, course_name, kind, "
-            "starts_at, ends_at, capacity, status) "
-            "VALUES (102, :course, :coach, :room, '私教体验课', 'private', "
-            "'2026-12-26 10:00:00', '2026-12-26 11:00:00', 1, 'scheduled')"
-        ), {"course": course.id, "coach": view.id, "room": room.id})
-    # A 事务内的锁定当前读不沿用先前快照：必须看到已提交的 scheduled 课次。
+    coach_service = CoachService(AuthService(log_config=LogConfig()))
     factory = sessionmaker(bind=engine)
     with factory() as session:
-        CoachRepository(session).lock(view.id)
-        assert SessionRepository(session).has_scheduled_for_coach(view.id) is True
+        # 同一事务内先做普通读建立快照：此刻该教练没有 scheduled 课次。
+        before = session.execute(text(
+            "SELECT COUNT(*) FROM course_sessions WHERE coach_id = :coach_id AND status = 'scheduled'"
+        ), {"coach_id": view.id}).scalar_one()
+        assert before == 0
+        # 另一连接插入 scheduled 课次并提交。
+        with engine.begin() as other:
+            other.execute(text(
+                "INSERT INTO course_sessions (id, course_id, coach_id, room_id, course_name, kind, "
+                "starts_at, ends_at, capacity, status) "
+                "VALUES (102, :course, :coach, :room, '私教体验课', 'private', "
+                "'2026-12-26 10:00:00', '2026-12-26 11:00:00', 1, 'scheduled')"
+            ), {"course": course.id, "coach": view.id, "room": room.id})
+        # 同一事务内走停用流程：锁定当前读不沿用先前快照，必须拒绝停用。
+        with pytest.raises(InvalidState, match="该教练仍有未结束课次，不能停用"):
+            coach_service.set_coach_active(session, ADMIN, view.id, False)
 
 
 def test_disabled_account_cannot_query_catalog(course_logic, initialized_mysql_database):
