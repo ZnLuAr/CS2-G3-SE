@@ -373,12 +373,12 @@ def test_latest_term_end_locked_returns_max_and_ignores_void(initialized_mysql_d
                               start_policy="append",
                               valid_from=date(2026, 1, 1),
                               valid_until=date(2026, 1, 31)))
-    future = _create(engine, _dur_data(purchase_sale_item_id=503, product_id=8,
+    future = _create(engine, _dur_data(purchase_sale_item_id=504, product_id=8,
                                        name="Season card", valid_days=183,
                                        start_policy="append",
                                        valid_from=date(2026, 7, 1),
                                        valid_until=date(2026, 12, 31)))
-    voided = _create(engine, _dur_data(purchase_sale_item_id=504, product_id=8,
+    voided = _create(engine, _dur_data(purchase_sale_item_id=508, product_id=8,
                                        name="Season card", valid_days=273,
                                        start_policy="append",
                                        valid_from=date(2026, 6, 1),
@@ -518,11 +518,11 @@ def test_list_eligible_ids_matches_membership_rules(initialized_mysql_database):
                               valid_from=date(2025, 1, 1), valid_until=date(2026, 1, 1)))
     # D：恰好覆盖 2026-06-01 ~ 2026-06-16 的卡（末日排他）。
     covering = _create(engine, _dur_data(
-        purchase_sale_item_id=503, product_id=8, name="Season card",
+        purchase_sale_item_id=503, product_id=7, name="Season card",
         valid_days=15, start_policy="append",
         valid_from=date(2026, 6, 1), valid_until=date(2026, 6, 16)))
     # C：尚未生效的卡（2026-07-01 起），任何业务日期都不命中。
-    _create(engine, _dur_data(purchase_sale_item_id=507, product_id=8, name="Season card",
+    _create(engine, _dur_data(purchase_sale_item_id=507, product_id=7, name="Season card",
                               valid_days=31, start_policy="append",
                               valid_from=date(2026, 7, 1), valid_until=date(2026, 8, 1)))
     # E：覆盖 2026-06-15 但已作废的卡。

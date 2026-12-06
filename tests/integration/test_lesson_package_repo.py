@@ -133,13 +133,15 @@ def test_list_filters_valid_on_available_and_pagination(initialized_mysql_databa
     engine = initialized_mysql_database
     _seed_packages(engine)
 
-    # P1：有期限、可用 6；P2：无期限、可用 10；P3：作废、可用 1；P4：有期限、可用 3。
+    # P1：有期限（至 2026-06-30）、可用 6；P2：无期限、可用 10；
+    # P3：作废（至 2026-03-01）、可用 1；P4：有期限（至 2026-02-01）、可用 3。
     _create(engine, _pack_data(purchase_sale_item_id=600, remaining_lessons=8,
                                reserved_lessons=2))
     _create(engine, _pack_data(purchase_sale_item_id=601, valid_until=None))
     p3 = _create(engine, _pack_data(purchase_sale_item_id=602, total_lessons=5,
-                                    remaining_lessons=1))
-    _create(engine, _pack_data(purchase_sale_item_id=603, remaining_lessons=3))
+                                    remaining_lessons=1, valid_until=date(2026, 3, 1)))
+    _create(engine, _pack_data(purchase_sale_item_id=603, remaining_lessons=3,
+                               valid_until=date(2026, 2, 1)))
     with Session(engine) as session, session.begin():
         LessonPackageRepository(session).set_status(p3.id, "void")
 
