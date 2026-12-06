@@ -1,9 +1,12 @@
 <template>
   <li class="notice-item" :class="{ 'notice-item--read': notification.readAt !== null }">
+    <!-- 头部固定 8px 圆点列：已读行渲染视觉隐藏的占位圆点，标题左缘与未读行对齐，读屏软件不受影响（圆点 aria-hidden） -->
     <div class="notice-item__head">
-      <span v-if="notification.readAt === null" class="notice-item__dot" aria-hidden="true"></span>
-      <span class="notice-item__title">{{ notification.title }}</span>
-      <span v-if="badge" class="badge" :class="badge.class">{{ badge.label }}</span>
+      <span class="notice-item__dot" :class="{ 'notice-item__dot--placeholder': notification.readAt !== null }" aria-hidden="true"></span>
+      <div class="notice-item__headtext">
+        <span class="notice-item__title">{{ notification.title }}</span>
+        <span v-if="badge" class="badge" :class="badge.class">{{ badge.label }}</span>
+      </div>
     </div>
     <p class="notice-item__body">{{ notification.body }}</p>
     <div class="notice-item__meta">

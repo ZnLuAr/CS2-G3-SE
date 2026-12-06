@@ -107,7 +107,8 @@ test('mock：单条标记已读后列表刷新、该行变已读、顶栏未读�
   await page.goto('/notifications')
   await expect(page.locator('.notice-item').nth(0).locator('.notice-item__dot')).toBeVisible()
   await page.locator('.notice-item').nth(0).getByRole('button', { name: '标为已读' }).click()
-  await expect(page.locator('.notice-item').nth(0).locator('.notice-item__dot')).toHaveCount(0)
+  // 已读行渲染视觉隐藏的占位圆点（标题对齐用）：元素常驻但不可见，按可见性断言。
+  await expect(page.locator('.notice-item').nth(0).locator('.notice-item__dot')).toBeHidden()
   await expect(page.locator('.notice-item')).toHaveCount(2)
   await expect(page.getByRole('banner').locator('.topbar-notify .plate')).toBeHidden()
 })

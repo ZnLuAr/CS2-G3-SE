@@ -108,15 +108,16 @@ describe('通知页（模拟响应）', () => {
     const unread = items[0]!
     expect(unread.classes()).not.toContain('notice-item--read')
     expect(unread.find('.notice-item__dot').exists()).toBe(true)
+    expect(unread.find('.notice-item__dot--placeholder').exists()).toBe(false)
     expect(unread.get('.notice-item__title').text()).toBe('候补递补')
     expect(unread.get('.badge-ok').text()).toBe('候补递补')
     expect(unread.get('.notice-item__meta .num').text()).toBe('2026-10-19 10:00')
     expect(unread.get('button').text()).toBe('标为已读')
     expect(unread.get('.notice-item__link').attributes('href')).toBe('/bookings')
-    // 已读条目：无圆点、无按钮，关闭徽标、课次缺失说明。
+    // 已读条目：圆点是视觉隐藏的占位（标题与未读行左缘对齐）、无按钮，关闭徽标、课次缺失说明。
     const read = items[1]!
     expect(read.classes()).toContain('notice-item--read')
-    expect(read.find('.notice-item__dot').exists()).toBe(false)
+    expect(read.find('.notice-item__dot--placeholder').exists()).toBe(true)
     expect(read.get('.badge-muted').text()).toBe('候补关闭')
     expect(read.text()).toContain('关联课次已不存在。')
     expect(read.find('button').exists()).toBe(false)

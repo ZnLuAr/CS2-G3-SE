@@ -549,6 +549,9 @@ test('通知页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1 
     for (const value of await heights(page, '.notice-item')) expect(value).toBeGreaterThanOrEqual(48)
     for (const value of await heights(page, '.filters .btn')) expect(value).toBeGreaterThanOrEqual(44)
     for (const value of await heights(page, '.seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    // 已读行渲染视觉隐藏的占位圆点，标题与未读行共用同一 8px 圆点列：所有标题左缘一致。
+    const titleLefts = await edges(page, '.notice-item__title', 'left')
+    expect(new Set(titleLefts).size, `${width} 宽标题左缘对齐`).toBe(1)
     // 顶栏通知入口在 ≥720px 显示、窄屏隐藏。
     if (width >= 720) await expect(page.locator('.topbar-notify')).toBeVisible()
     else {
