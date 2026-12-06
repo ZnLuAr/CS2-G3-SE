@@ -78,7 +78,7 @@ test('mock：未读分页签请求 unreadOnly=true，无未读时显示空态', 
   // 未读数降为 0 后重载未读页签：应用全局 staleTime 内切页签只读缓存不发请求，整页重载让查询重新发起。
   unreadTotal = 0
   await page.reload()
-  await expect(page.getByText('没有未读通知')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '没有未读通知' })).toBeVisible()
   await expect(page.getByText('还没有未读通知。')).toBeVisible()
 })
 

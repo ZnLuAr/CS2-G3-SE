@@ -569,6 +569,9 @@ test('通知页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1 
 })
 
 test('通知页对比度：标题、正文、元信息与顶栏入口在浅色与深色下都达到 4.5:1，数字牌用 Barlow Condensed', async ({ page }) => {
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
+  // .btn 的颜色有 .12 秒过渡，切主题后立刻量会量到过渡中途的值（实测约 60ms 时对比度只有 3.97，稳定后是 8.86），对比度核对项量的是稳定后的色值。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await openNotifications(page)
   const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
     if (value === 'dark') document.documentElement.dataset.theme = 'dark'
