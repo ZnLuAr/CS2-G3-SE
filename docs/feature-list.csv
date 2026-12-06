@@ -196,9 +196,9 @@ FE-EQ-07,Web 器械,器械报废,确认器械报废并保留维修历史入口,P
 FE-TAG-01,Web 课程标签,课程标签查询,在课程管理中展示课程模板现有标签,P1,Lvzhen ZHOU,待开发,在课程管理中显示已有标签,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,TAG-01,FE-SYS-01;FE-SYS-02;API-03;TAG-01
 FE-TAG-02,Web 课程标签,添加课程标签,管理员填写合法标签并处理重复标签冲突,P1,Lvzhen ZHOU,待开发,管理员提交合法标签；成功刷新；重复标签显示 ConflictError 提示且保留现有标签,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,TAG-02,FE-SYS-01;FE-SYS-02;API-03;TAG-02
 FE-TAG-03,Web 课程标签,删除课程标签,管理员确认移除课程已有标签,P1,Lvzhen ZHOU,待开发,管理员移除标签，成功刷新，失败保留现状,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,TAG-03,FE-SYS-01;FE-SYS-02;API-03;TAG-03
-FE-NOTIFY-01,Web 站内通知,本人通知与未读提示,会员分页浏览本人通知并定期刷新未读提示,P1,Lvzhen ZHOU,开发中,通知页分页浏览与顶栏未读数轮询已实现（30 秒读 Page.total），模拟响应验证，待真实联调,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,NOTIFY-01,FE-SYS-01;FE-SYS-02;API-03;NOTIFY-01
-FE-NOTIFY-02,Web 站内通知,单条已读,会员阅读通知后标记单条已读,P1,Lvzhen ZHOU,开发中,单条标为已读（缓存失效重取、不做乐观更新、结果未知提示）已实现，模拟响应验证，待真实联调,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,NOTIFY-02,FE-SYS-01;FE-SYS-02;API-03;NOTIFY-02
-FE-NOTIFY-03,Web 站内通知,全部已读,会员确认将当前范围通知全部标记已读,P1,Lvzhen ZHOU,开发中,全部已读（确认对话框、按实际更新数提示、0 条提示）已实现，模拟响应验证，待真实联调,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,NOTIFY-03,FE-SYS-01;FE-SYS-02;API-03;NOTIFY-03
+FE-NOTIFY-01,Web 站内通知,本人通知与未读提示,会员分页浏览本人通知并定期刷新未读提示,P1,Lvzhen ZHOU,开发中,列表稳定分页；unreadOnly=true 使用 Page.total 显示未读数；通知关联入口可用；轮询仅在当前会员身份下执行,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果；通知页分页浏览与顶栏未读数轮询已实现（30 秒读 Page.total），模拟响应验证，待真实联调,前端,NOTIFY-01,FE-SYS-01;FE-SYS-02;API-03;NOTIFY-01
+FE-NOTIFY-02,Web 站内通知,单条已读,会员阅读通知后标记单条已读,P1,Lvzhen ZHOU,开发中,操作后更新该通知及未读数，失败恢复显示,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果；单条标为已读（缓存失效重取、不做乐观更新、结果未知提示）已实现，模拟响应验证，待真实联调,前端,NOTIFY-02,FE-SYS-01;FE-SYS-02;API-03;NOTIFY-02
+FE-NOTIFY-03,Web 站内通知,全部已读,会员确认将当前范围通知全部标记已读,P1,Lvzhen ZHOU,开发中,成功刷新列表和未读数，处理并发新通知的实际结果,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果；全部已读（确认对话框、按实际更新数提示、0 条提示）已实现，模拟响应验证，待真实联调,前端,NOTIFY-03,FE-SYS-01;FE-SYS-02;API-03;NOTIFY-03
 FE-REC-01,Web 课程推荐,课程推荐查询,会员查看本人推荐，前台或管理员选择会员查看推荐理由并进入对应可约课次,P1,Lvzhen ZHOU,待开发,会员本人或员工选择的目标会员与后端授权范围一致；展示理由及课程入口，下钻可预约课次，冷启动与空结果有明确显示,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,REC-01,FE-SYS-01;FE-SYS-02;API-03;REC-01
 FE-REPORT-01,Web 报表,实收汇总,管理员选择日期范围查看实收分类与汇总,P0,Lvzhen ZHOU,待开发,按日期显示总额、笔数与销售类别，空数据保持固定口径,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,REPORT-01,FE-SYS-01;FE-SYS-02;API-03;REPORT-01
 FE-REPORT-02,Web 报表,会员与权益统计,管理员查看同一快照中的会员及各类权益统计,P1,Lvzhen ZHOU,待开发,显示统计时刻与日期，期限卡、次卡、课包各指标清楚,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,REPORT-02,FE-SYS-01;FE-SYS-02;API-03;REPORT-02

@@ -20,7 +20,7 @@
 ### [2026-12-06] 我的通知页、顶栏未读入口与通知路由族（FE-NOTIFY-01～03）
 
 - **变更内容**：后端新增 `src/web/routers/notifications.py`（`GET /api/notifications` 带 `unreadOnly` / `page` / `pageSize`，`POST /api/notifications/{id}/read` 与 `/read-all`；允许角色仅 member，由通知服务判定），`schemas.py` 加 `NotificationResponse`、`NotificationPageResponse` 与 `NotificationReadResultResponse`，`main.py` 接入路由。前端新增 `features/notifications/`（api、listQuery、useUnread、routes、pages/NotificationsPage.vue、components/NotificationItem.vue），`TopBar.vue` 加会员的「通知」入口与未读数字牌，`createApplication.ts` 装配通知 API。
-- **测试**：替身路由测试 22 项、Vitest 新增 notifications-api 7 项、notifications-page 15 项、notifications-unread 8 项（`navigation.test.ts` 的会员已实现入口断言随通知页挂页更新为含 `/notifications`）；Playwright 新增 `notifications.spec.ts` 9 项与 `design-system.spec.ts` 通知页布局与对比度 2 项（只写未跑）。
+- **测试**：替身路由测试 22 项、Vitest 新增 notifications-api 6 项、notifications-page 15 项、notifications-unread 7 项（`navigation.test.ts` 的会员已实现入口断言随通知页挂页更新为含 `/notifications`）；Playwright 新增 `notifications.spec.ts` 9 项与 `design-system.spec.ts` 通知页布局与对比度 2 项（只写未跑）。
 - **文档**：`docs/architecture/backend.md` 第 17 章通知路由行注明已接入、§17.2 补实现状态；`docs/architecture/frontend.md` §1 状态句、§7 通知页段、§8 追加本单元测试计数；`docs/feature-list.csv` FE-NOTIFY-01～03 状态改「开发中」。
 - **遗留问题**：只用模拟响应验证，真实联调（真实后端加数据库）待执行；Playwright 用例待后续统一执行。
 

@@ -10,9 +10,9 @@
 ### [2026-12-06] 通知路由与通知页验证（FE-NOTIFY-01～03）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-notifications`，基于 `dev` 的 `87e63ef`）。后端 pytest（替身路由测试，不连数据库）；前端 Node、Vitest 4（jsdom）与 `npm run build`。
-- **准备**：后端替身测试沿用 `tests/api` 模式：`FakeNotificationLogic` 记录调用断言参数传递（`unread_only`、分页、通知编号），`FakeRuntime` 替换 `App`，monkeypatch 环境变量后用 `TokenManager` 造 Bearer；编号边界（2^53+1 大数、`abc` / `01` / `0` / 负数 / 超上界等非法路径编号 → 422 `fields=["notification_id"]`）、401 / 403 / 404 / 503（`verify` 带原 `recordId`）与 naive datetime 按 UTC 输出都在断言里。前端 jsdom 没实现 `<dialog>`，`showModal` / `close` 打桩后测确认对话框；轮询用 `vi.useFakeTimers` 推进 30 秒断言第二次请求；「通知 API 未装配」场景不 provide `notificationApiKey`，顶栏不报错、计数为未知。
-- **前端单元发现与修正**：`useUnreadCount` 初版把「查询库是否装配」放进 `enabled`，但 `useQuery` 内部无条件调 `useQueryClient()`，装配缺失时 enabled 挡不住仍抛错；改为整体条件调用——装配齐全走 `useQuery`，否则返回一个恒为 undefined 的数据壳，`unreadCount` 统一从 `data?.total` 读。替身的 `auth.actor` 用普通对象而不是 `ref`（组合式函数直接读 `auth.actor`）。
-- **结果**：`pytest tests/api` 74 项通过（基线 52 + 新增 22）；Vitest 197 项通过（基线 168 + 新增 29：notifications-api 7、notifications-page 15、notifications-unread 8；`navigation.test.ts` 的会员已实现入口断言随通知页挂页更新）；`npm run build` 通过。Playwright 用例（`notifications.spec.ts` 9 项、`design-system.spec.ts` 通知页布局与对比度 2 项）只写未跑，真实执行待后续统一安排。
+- **准备**：后端替身测试沿用 `tests/api` 模式：`FakeNotificationLogic` 记录调用断言参数传递（`unread_only`、分页、通知编号），`FakeRuntime` 替换 `App`，monkeypatch 环境变量后用 `TokenManager` 造 Bearer；编号边界（2^53+1 大数、`abc` / `01` / `0` / 负数 / 超上界等非法路径编号 → 422 `fields=["notification_id"]`）、401 / 403 / 404 / 503（`verify` 带原 `recordId`）与 naive datetime 按 UTC 输出都在断言里。前端 jsdom 没实现 `<dialog>`，`showModal` / `close` 打桩后测确认对话框；轮询用 `vi.useFakeTimers` 推进 30 秒断言第二次请求。
+- **前端单元发现与修正**：`useUnreadCount` 首轮实现用了条件调用——把「查询库是否装配」放进 `enabled` 并在装配缺失时返回数据壳，但 `useQuery` 内部无条件调 `useQueryClient()`，enabled 挡不住装配缺失仍抛错；审计后改为生产代码无条件调用 `useQuery`（API 经 `useNotificationApi` 取用），装配缺失的场景不再存在于生产装配路径，外壳用例挂载 `App` 时补上 VueQueryPlugin 与不会被调用的通知 API 替身。替身的 `auth.actor` 用普通对象而不是 `ref`（组合式函数直接读 `auth.actor`）。
+- **结果**：`pytest tests/api` 74 项通过（基线 52 + 新增 22）；Vitest 196 项通过（基线 168 + 新增 28：notifications-api 6、notifications-page 15、notifications-unread 7；`navigation.test.ts` 的会员已实现入口断言随通知页挂页更新）；`npm run build` 通过。Playwright 用例（`notifications.spec.ts` 9 项、`design-system.spec.ts` 通知页布局与对比度 2 项）只写未跑，真实执行待后续统一安排。
 - **遗留问题**：模拟响应验证，真实联调待执行；Playwright 数字以实际运行为准。
 
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
