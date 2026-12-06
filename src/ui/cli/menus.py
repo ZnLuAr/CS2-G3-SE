@@ -176,8 +176,39 @@ def course_menu(handler: CourseHandler) -> list[MenuItem]:
 def booking_menu(handler: BookingHandler) -> list[MenuItem]:
     """构造本模块的已实现菜单入口。
 
-    只返回界面菜单项；业务列表仍使用 Page。当前不注册可执行操作。"""
-    return []
+    创建与取消预约面向会员、前台和管理员（教练不可代约代取消）；预约详情、
+    按请求编号核实与预约列表对全部角色开放（范围由服务按身份收口）；
+    取消课次仅管理员可见。只返回界面菜单项；业务列表仍使用 Page。"""
+    items = [
+        MenuItem(
+            key="1", label="创建预约", operation=Operation.BOOKING_CREATE.value,
+            action=handler.book,
+        ),
+        MenuItem(
+            key="2", label="取消预约", operation=Operation.BOOKING_CANCEL.value,
+            action=handler.cancel,
+        ),
+        MenuItem(
+            key="3", label="预约详情", operation=Operation.BOOKING_QUERY.value,
+            action=handler.get_booking,
+        ),
+        MenuItem(
+            key="4", label="按请求编号核实预约", operation=Operation.BOOKING_QUERY.value,
+            action=handler.get_booking_by_request,
+        ),
+        MenuItem(
+            key="5", label="预约列表", operation=Operation.BOOKING_QUERY.value,
+            action=handler.list_bookings,
+        ),
+    ]
+    if handler.current_role not in {"member", "receptionist", "admin"}:
+        return items[2:]
+    if handler.current_role == "admin":
+        items.append(MenuItem(
+            key="6", label="取消课次", operation=Operation.SESSION_CANCEL.value,
+            action=handler.cancel_session,
+        ))
+    return items
 
 
 def attendance_menu(handler: AttendanceHandler) -> list[MenuItem]:
