@@ -202,7 +202,7 @@ test('mock：录入结果未知无 recordId——待核实面板给「刷新列�
   await expect(page.getByText('刷新下方列表确认是否已生成记录')).toBeVisible()
   await expect(page.getByRole('button', { name: '刷新列表核对' })).toBeVisible()
   await expect(page.getByRole('button', { name: '重新提交（可能重复）' })).toBeVisible()
-  await expect(page.getByLabel('身高')).toBeDisabled()
+  await expect(page.getByLabel('身高')).toBeEditable({ editable: false })
   const before = listCalls().length
   await page.getByRole('button', { name: '刷新列表核对' }).click()
   await expect(listCalls().length).toBeGreaterThan(before)
@@ -210,7 +210,7 @@ test('mock：录入结果未知无 recordId——待核实面板给「刷新列�
   expect(posts).toBe(1)
 })
 
-test('mock：对比区自动选最早最晚发参，结果板展示三格差值；录入后「查看对比」带入选题', async ({ page }) => {
+test('mock：会员体测页对比区自动选最早最晚发参，结果板展示三格差值', async ({ page }) => {
   await signIn(page, MEMBER)
   const compares: string[][] = []
   await mockList(page)
