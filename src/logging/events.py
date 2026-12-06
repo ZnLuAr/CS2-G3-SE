@@ -42,11 +42,21 @@ class Operation(str, Enum):
     # 会员
     MEMBER_CREATE = "member.create"
     MEMBER_UPDATE = "member.update"
+    MEMBER_QUERY = "member.query"
+    MEMBER_SET_STATUS = "member.set_status"
     MEMBER_ACTIVATE = "member.activate"
     MEMBER_DEACTIVATE = "member.deactivate"
 
     # 产品销售
     PRODUCT_SELL = "product.sell"
+
+    # 产品管理（健身房卡产品与私教课包产品的写入口；启停按方向记）
+    PRODUCT_CREATE = "product.create"
+    PRODUCT_UPDATE = "product.update"
+    PRODUCT_SALE_ACTIVATE = "product.sale_activate"
+    PRODUCT_SALE_DEACTIVATE = "product.sale_deactivate"
+    PRODUCT_GIFT_ACTIVATE = "product.gift_activate"
+    PRODUCT_GIFT_DEACTIVATE = "product.gift_deactivate"
 
     # 赠卡规则
     GIFT_RULE_QUERY = "gift_rule.query"

@@ -118,6 +118,7 @@ class _FakeRepo:
         return self.product
 
     def lock(self, product_id):
+        self.calls.append("lock")
         return self.product
 
     def list(self, query):
@@ -176,16 +177,19 @@ class CreateTest(ServiceTestBase):
         for role in ("receptionist", "member", "coach"):
             with self.subTest(role=role), self.assertRaises(PermissionDenied):
                 self.service.create_lesson_package_product(None, _actor(role), _terms())
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_bad_name(self):
         for bad in ("", "   ", "x" * 101, 123):
             with self.subTest(name=bad), self.assertRaises(InvalidInputError):
                 self.service.create_lesson_package_product(None, _actor(), _terms(name=bad))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_bad_price(self):
         for bad in (Decimal("0.00"), Decimal("100000000.00"), Decimal("1.001"), 4000):
             with self.subTest(price=bad), self.assertRaises(InvalidInputError):
                 self.service.create_lesson_package_product(None, _actor(), _terms(price=bad))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_bad_lesson_credits(self):
         for bad in (0, -1, "20", True):
@@ -193,6 +197,7 @@ class CreateTest(ServiceTestBase):
                 self.service.create_lesson_package_product(
                     None, _actor(), _terms(lesson_credits=bad)
                 )
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_bad_valid_days(self):
         for bad in (0, -1, "180", True):
@@ -200,10 +205,12 @@ class CreateTest(ServiceTestBase):
                 self.service.create_lesson_package_product(
                     None, _actor(), _terms(valid_days=bad)
                 )
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_unknown_terms_type(self):
         with self.assertRaises(InvalidInputError):
             self.service.create_lesson_package_product(None, _actor(), object())
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class UpdateTest(ServiceTestBase):
@@ -214,23 +221,27 @@ class UpdateTest(ServiceTestBase):
 
         self.assertEqual(view.terms.name, "私教 30 节")
         self.assertEqual(view.terms.lesson_credits, 30)
-        self.assertEqual(self.repo.calls, ["update_terms"])
+        # 写入在产品锁内完成：先 lock 再 update。
+        self.assertEqual(self.repo.calls, ["lock", "update_terms"])
 
     def test_rejects_missing_product(self):
         self.repo.product = None
         with self.assertRaises(NotFoundError):
             self.service.update_lesson_package_product(None, _actor(), 7, _terms())
+        self.assertSequenceEqual(self.repo.calls, ["lock"])
 
     def test_rejects_invalid_product_id(self):
         for bad in (0, -1, "7", True):
             with self.subTest(product_id=bad), self.assertRaises(InvalidInputError):
                 self.service.update_lesson_package_product(None, _actor(), bad, _terms())
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_non_admin(self):
         with self.assertRaises(PermissionDenied):
             self.service.update_lesson_package_product(
                 None, _actor("receptionist"), 7, _terms()
             )
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class GetTest(ServiceTestBase):
@@ -248,11 +259,13 @@ class GetTest(ServiceTestBase):
         for role in ("member", "coach"):
             with self.subTest(role=role), self.assertRaises(PermissionDenied):
                 self.service.get_lesson_package_product(None, _actor(role), 7)
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_missing_raises_not_found(self):
         self.repo.product = None
         with self.assertRaises(NotFoundError):
             self.service.get_lesson_package_product(None, _actor(), 7)
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class ListTest(ServiceTestBase):
@@ -284,6 +297,7 @@ class ListTest(ServiceTestBase):
         """paging 被显式置 None 时应抛 InvalidInputError，而不是 AttributeError。"""
         with self.assertRaises(InvalidInputError):
             self.service.list_lesson_package_products(None, _actor(), NamedQuery(paging=None))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_invalid_paging(self):
         for paging in (
@@ -293,40 +307,47 @@ class ListTest(ServiceTestBase):
         ):
             with self.subTest(paging=paging), self.assertRaises(InvalidInputError):
                 self.service.list_lesson_package_products(None, _actor(), NamedQuery(paging=paging))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_overlong_keyword(self):
         with self.assertRaises(InvalidInputError):
             self.service.list_lesson_package_products(
                 None, _actor(), NamedQuery(keyword="x" * 101)
             )
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_member_and_coach(self):
         for role in ("member", "coach"):
             with self.subTest(role=role), self.assertRaises(PermissionDenied):
                 self.service.list_lesson_package_products(None, _actor(role), NamedQuery())
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class ToggleTest(ServiceTestBase):
     def test_toggle_sale_enabled(self):
         view = self.service.set_lesson_package_product_sale_enabled(None, _actor(), 7, False)
         self.assertFalse(view.is_sale_enabled)
-        self.assertEqual(self.repo.calls, ["set_sale_enabled"])
+        # 写入在产品锁内完成：先 lock 再 update。
+        self.assertEqual(self.repo.calls, ["lock", "set_sale_enabled"])
 
     def test_requires_bool(self):
         for bad in (0, 1, "true", None):
             with self.subTest(value=bad), self.assertRaises(InvalidInputError):
                 self.service.set_lesson_package_product_sale_enabled(None, _actor(), 7, bad)
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_missing_raises_not_found(self):
         self.repo.product = None
         with self.assertRaises(NotFoundError):
             self.service.set_lesson_package_product_sale_enabled(None, _actor(), 7, False)
+        self.assertSequenceEqual(self.repo.calls, ["lock"])
 
     def test_requires_admin(self):
         with self.assertRaises(PermissionDenied):
             self.service.set_lesson_package_product_sale_enabled(
                 None, _actor("receptionist"), 7, True
             )
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 NOW_RULE = datetime(2026, 12, 1, 6, 0, 0, tzinfo=timezone.utc)

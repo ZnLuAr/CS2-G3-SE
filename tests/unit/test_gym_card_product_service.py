@@ -169,6 +169,7 @@ class _FakeRepo:
         return self.root
 
     def lock(self, product_id):
+        self.calls.append("lock")
         return self.root
 
     def get_duration(self, product_id):
@@ -290,33 +291,40 @@ class CreateProductTest(ServiceTestBase):
         for role in ("receptionist", "member", "coach"):
             with self.subTest(role=role), self.assertRaises(PermissionDenied):
                 self.service.create_gym_card_product(None, _actor(role), _duration_terms())
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_blank_and_overlong_name(self):
         for bad in ("", "   ", "x" * 101):
             with self.subTest(name=bad), self.assertRaises(InvalidInputError):
                 self.service.create_gym_card_product(None, _actor(), _duration_terms(name=bad))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_price_out_of_range_or_precision(self):
         for bad in (Decimal("0.00"), Decimal("100000000.00"), Decimal("1.001"), 1999):
             with self.subTest(price=bad), self.assertRaises(InvalidInputError):
                 self.service.create_gym_card_product(None, _actor(), _duration_terms(price=bad))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_non_positive_valid_days(self):
         for bad in (0, -1, "365", True):
             with self.subTest(valid_days=bad), self.assertRaises(InvalidInputError):
                 self.service.create_gym_card_product(None, _actor(), _duration_terms(valid_days=bad))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_unknown_start_policy(self):
         with self.assertRaises(InvalidInputError):
             self.service.create_gym_card_product(None, _actor(), _duration_terms(start_policy="later"))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_non_positive_total_entries(self):
         with self.assertRaises(InvalidInputError):
             self.service.create_gym_card_product(None, _actor(), _visit_terms(total_entries=0))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_unknown_terms_type(self):
         with self.assertRaises(InvalidInputError):
             self.service.create_gym_card_product(None, _actor(), object())
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class UpdateProductTest(ServiceTestBase):
@@ -327,7 +335,8 @@ class UpdateProductTest(ServiceTestBase):
 
         self.assertEqual(view.terms.name, "年卡 2027")
         self.assertEqual(view.terms.valid_days, 400)
-        self.assertEqual(self.repo.calls, ["update_duration_terms"])
+        # 写入在产品锁内完成：先 lock 再 update。
+        self.assertEqual(self.repo.calls, ["lock", "update_duration_terms"])
 
     def test_updates_visit_terms(self):
         self.repo.root = _root(kind="visit")
@@ -335,28 +344,33 @@ class UpdateProductTest(ServiceTestBase):
         view = self.service.update_gym_card_product(None, _actor(), 7, _visit_terms(total_entries=20))
 
         self.assertEqual(view.terms.total_entries, 20)
-        self.assertEqual(self.repo.calls, ["update_visit_terms"])
+        self.assertEqual(self.repo.calls, ["lock", "update_visit_terms"])
 
     def test_rejects_kind_change(self):
         self.repo.root = _root(kind="duration")
         with self.assertRaises(InvalidInputError):
             self.service.update_gym_card_product(None, _actor(), 7, _visit_terms())
+        # 锁定已发生但没有任何写入。
+        self.assertSequenceEqual(self.repo.calls, ["lock"])
 
     def test_rejects_missing_product(self):
         self.repo.root = None
         with self.assertRaises(NotFoundError):
             self.service.update_gym_card_product(None, _actor(), 7, _duration_terms())
+        self.assertSequenceEqual(self.repo.calls, ["lock"])
 
     def test_rejects_invalid_product_id(self):
         for bad in (0, -1, "7", True):
             with self.subTest(product_id=bad), self.assertRaises(InvalidInputError):
                 self.service.update_gym_card_product(None, _actor(), bad, _duration_terms())
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_non_admin(self):
         with self.assertRaises(PermissionDenied):
             self.service.update_gym_card_product(
                 None, _actor("receptionist"), 7, _duration_terms()
             )
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class GetProductTest(ServiceTestBase):
@@ -374,11 +388,13 @@ class GetProductTest(ServiceTestBase):
         for role in ("member", "coach"):
             with self.subTest(role=role), self.assertRaises(PermissionDenied):
                 self.service.get_gym_card_product(None, _actor(role), 7)
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_missing_product_raises_not_found(self):
         self.repo.root = None
         with self.assertRaises(NotFoundError):
             self.service.get_gym_card_product(None, _actor(), 7)
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class ListProductTest(ServiceTestBase):
@@ -408,54 +424,68 @@ class ListProductTest(ServiceTestBase):
         """paging 被显式置 None 时应抛 InvalidInputError，而不是 AttributeError。"""
         with self.assertRaises(InvalidInputError):
             self.service.list_gym_card_products(None, _actor(), NamedQuery(paging=None))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_invalid_paging(self):
         for paging in (PageRequest(page=0), PageRequest(page=1, page_size=0), PageRequest(page=1, page_size=101)):
             with self.subTest(paging=paging), self.assertRaises(InvalidInputError):
                 self.service.list_gym_card_products(None, _actor(), NamedQuery(paging=paging))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_overlong_keyword(self):
         with self.assertRaises(InvalidInputError):
             self.service.list_gym_card_products(
                 None, _actor(), NamedQuery(keyword="x" * 101)
             )
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_member_and_coach(self):
         for role in ("member", "coach"):
             with self.subTest(role=role), self.assertRaises(PermissionDenied):
                 self.service.list_gym_card_products(None, _actor(role), NamedQuery())
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class ToggleTest(ServiceTestBase):
     def test_toggle_sale_enabled(self):
         view = self.service.set_gym_card_product_sale_enabled(None, _actor(), 7, False)
         self.assertFalse(view.is_sale_enabled)
-        self.assertEqual(self.repo.calls, ["set_sale_enabled"])
+        # 写入在产品锁内完成：先 lock 再 update。
+        self.assertEqual(self.repo.calls, ["lock", "set_sale_enabled"])
 
     def test_toggle_sale_enabled_requires_bool(self):
         for bad in (0, 1, "true", None):
             with self.subTest(value=bad), self.assertRaises(InvalidInputError):
                 self.service.set_gym_card_product_sale_enabled(None, _actor(), 7, bad)
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_toggle_sale_enabled_missing_product(self):
         self.repo.root = None
         with self.assertRaises(NotFoundError):
             self.service.set_gym_card_product_sale_enabled(None, _actor(), 7, False)
+        self.assertSequenceEqual(self.repo.calls, ["lock"])
+
+    def test_toggle_sale_enabled_requires_admin(self):
+        with self.assertRaises(PermissionDenied):
+            self.service.set_gym_card_product_sale_enabled(None, _actor("receptionist"), 7, True)
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_toggle_gift_enabled_on_duration(self):
         view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
         self.assertFalse(view.is_gift_enabled)
-        self.assertEqual(self.repo.calls, ["set_duration_gift_enabled"])
+        self.assertEqual(self.repo.calls, ["lock", "set_duration_gift_enabled"])
 
     def test_toggle_gift_enabled_rejects_visit_product(self):
         self.repo.root = _root(kind="visit")
         self.repo.child = _visit_child()
         with self.assertRaises(InvalidInputError):
             self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, True)
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_toggle_requires_admin(self):
         with self.assertRaises(PermissionDenied):
             self.service.set_gym_card_product_gift_enabled(None, _actor("receptionist"), 7, True)
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 def _rule(**overrides):
@@ -498,7 +528,7 @@ class GiftDisableTest(ServiceTestBase):
         view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
 
         self.assertFalse(view.is_gift_enabled)
-        self.assertEqual(self.repo.calls, ["set_duration_gift_enabled"])
+        self.assertEqual(self.repo.calls, ["lock", "set_duration_gift_enabled"])
         self.assertEqual(self.gift_rules.locked_for_reward, [7])
 
     def test_no_reference_path_checks_locked_references_before_root_lock(self):

@@ -4,7 +4,7 @@
 
 开发一个业务功能时，先在本分册找到对应的 Input、View 或 Page、权限和事务边界，再沿“交互入口 → Logic → Service → DB”实现。数据库操作使用调用方传入的 Session；Logic 统一管理一次用例的会话与提交。列表返回 `Page[T]`，详情返回固定 View，失败抛项目异常。
 
-本分册定义后端合同。当前已实现体测、收款查询、经营统计与 CSV 导出的 CLI、Logic、Service 和仓储，以及这些入口使用的身份复核、会员锁定和授课关系检查。登录、销售编排及其余领域按各文件与功能清单标记实现状态。数据库脚本、初始化和结构检查使用 v4，建表与结构检查已随 CI（持续集成）在 MySQL 8.4 上运行；业务联调待验证。浏览器业务路由与 TUI 的当前状态见总架构与功能清单。
+本分册定义后端合同。当前已实现体测、收款查询、经营统计与 CSV 导出的 CLI、Logic、Service 和仓储，以及这些入口使用的身份复核、会员锁定和授课关系检查；健身房卡产品与私教课包产品的仓储、服务与用例入口已实现（写事务提交成功后记操作日志，产品的 CLI 与 Web 入口未接入），赠卡规则的仓储、服务、用例入口与命令行管理菜单已实现。登录、销售编排及其余领域按各文件与功能清单标记实现状态。数据库脚本、初始化和结构检查使用 v4，建表与结构检查已随 CI（持续集成）在 MySQL 8.4 上运行；业务联调待验证。浏览器业务路由与 TUI 的当前状态见总架构与功能清单。
 
 ## 后端目录
 
@@ -1915,6 +1915,7 @@ class MemberService:
 - 数据变更：修改 status 和 archived_at，不删除任何记录，不撤销既有卡或课包。
 - 事务：锁定档案并复核当前状态。
 - 归档不删除已有预约；已有预约仍可由会员本人、本课教练、前台或管理员按原权限签到，并可由教练或管理员结算、标记缺席或取消。
+- 实现状态：`set_member_status` 三层与 CLI 会员菜单（建档、详情、列表、修改、归档恢复、按请求编号核实）已按本节实现；会员档案已是目标状态时重复设置返回当前视图，不重复写入（对齐 13.2.1「同目标状态重复启停返回当前 View」的口径）；状态值非法按 12.8.1 的输入校验抛 `InvalidInputError`。归档后拒绝新销售、新预约与卡来源入场的校验由对应领域实现（12.8.2、13.5.1、15.2.5）。
 
 #### 12.3.2 GymCardProductService
 
@@ -1961,7 +1962,7 @@ class GymCardProductService:
 
 上述六个方法都先复核身份。创建和修改返回写入后的固定 `GymCardProductView`；详情不存在抛 `NotFoundError`；列表按 `name ASC, id ASC` 返回 `Page[GymCardProductView]`；布尔参数或产品条款非法抛 `InvalidInputError`。创建、修改和销售启停各自使用一个事务并锁定目标产品。赠送停用先以普通查询解析引用规则及其触发课包产品，再在写事务中按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁和复核，避免逆序补锁。查询不修改数据。
 
-实现状态：六个方法均已按本节合同实现。`set_gym_card_product_gift_enabled(False)` 在普通查询或写入前的锁定复核发现引用该产品的启用赠卡规则时抛 `InvalidState` 且不修改产品；无引用时也先以 `lock_active_for_reward` 锁定读复核，再按单表路径停用；加锁复核时引用已消失则继续停用；重复停用幂等返回当前 View。启用赠送资格（`True`）不做引用检查。锁定复核非空与有引用路径的拒绝消息相同；空结果上的锁定读会挡住并发事务启引用规则直到本事务提交，与先持根表锁的事务存在死锁面，死锁按全局决定不重试、转 `StorageError`，重试即可。与销售侧的联调随私教课包销售功能验收。
+实现状态：六个方法均已按本节合同实现，权限、条款校验与先锁后写顺序由单元测试覆盖，创建回读、同事务回滚、列表关键词字面量与行锁阻塞由 MySQL 集成用例覆盖。`set_gym_card_product_gift_enabled(False)` 在普通查询或写入前的锁定复核发现引用该产品的启用赠卡规则时抛 `InvalidState` 且不修改产品；无引用时也先以 `lock_active_for_reward` 锁定读复核，再按单表路径停用；加锁复核时引用已消失则继续停用；重复停用幂等返回当前 View。启用赠送资格（`True`）不做引用检查。锁定复核非空与有引用路径的拒绝消息相同；空结果上的锁定读会挡住并发事务启引用规则直到本事务提交，与先持根表锁的事务存在死锁面，死锁按全局决定不重试、转 `StorageError`，重试即可。产品的用例入口在产品用例层（`ProductLogic`）：创建、修改、销售启停与赠送启停的写事务提交成功后按 11.1 记操作日志（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`），详情与列表不记日志。产品的 CLI 与 Web 入口未接入，与销售侧的联调随私教课包销售功能验收。
 
 #### 12.3.3 LessonPackageProductService 与赠卡规则
 
@@ -2030,7 +2031,7 @@ class LessonPackageProductService:
 
 课包产品的创建、修改、详情、列表和销售启停与健身房卡产品保持相同返回类型、分页和异常合同。规则详情输入正整数编号；规则列表按 `trigger_product_id ASC, version DESC, id DESC` 稳定分页。`replace_gift_rule` 返回新版本 View，`set_gift_rule_active` 返回目标版本的最新 View。规则写操作在一个事务内按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁，创建新版本、停用旧版本和写审计日志一起提交；任何校验失败均无数据变更。
 
-实现状态：赠卡的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）已按本节合同实现。查询方法仅管理员可用；写方法由 `ProductLogic` 同名入口在一个事务内调用，`IntegrityError` 的唯一键冲突（1062）映射为 `ConflictError`，其余数据库异常映射为 `StorageError`。`replace_gift_rule` 的新版本继承原版本的启用状态，并要求原规则是最新版本（否则抛 `ConflictError`）；`set_gift_rule_active` 对重复停用和重复启用都幂等返回当前 View。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`；与销售侧的联调随私教课包销售功能验收。
+实现状态：产品的五个方法（创建、修改、详情、列表与销售启停）已按本节实现，写事务提交成功后由产品用例层（`ProductLogic`）按 11.1 记操作日志，操作名与 12.3.2 相同。赠卡的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）已按本节合同实现，查询方法仅管理员可用；写方法由 `ProductLogic` 同名入口在一个事务内调用，`IntegrityError` 的唯一键冲突（1062）映射为 `ConflictError`，其余数据库异常映射为 `StorageError`。`replace_gift_rule` 的新版本继承原版本的启用状态，并要求原规则是最新版本（否则抛 `ConflictError`）；`set_gift_rule_active` 对重复停用和重复启用都幂等返回当前 View。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`；赠卡规则的命令行管理菜单已接入，产品的 CLI 与 Web 入口未接入；与销售侧的联调随私教课包销售功能验收。
 
 #### 12.3.4 EntitlementQueryService
 
@@ -2709,6 +2710,8 @@ class GymCardProductRepository(Protocol):
 Repository 在一次调用中装载根表和与 `kind` 匹配的子表；缺少子表或同时存在两个子表视为持久化完整性错误。修改产品不得改变 `kind`；需要更换种类时创建新产品并停用旧产品。
 
 详情与列表的只读路径使用不加锁的 `get_duration` / `get_visit` 与 `durations` / `visits`：前者按编号读取单条子表，后者批量读取当页产品的子表，避免在只读事务里加行锁或产生逐行查询。
+
+实现状态：本节方法已全部实现。`get` 与 `lock` 在读到根记录后按合同校验子表：缺少匹配子表抛 `StorageError`，另一张子表也有行同样抛 `StorageError`。子表外键 `(product_id, kind)` 引用根表 `(id, kind)`，种类不匹配的并存行在正常路径上插不进去，对另一张子表的反向存在性检查是按合同保留的持久化完整性防御。
 
 #### 12.5.5 GymCardRepository
 

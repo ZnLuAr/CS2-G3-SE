@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.db.support import from_db_utc
 from src.errors.storage import StorageError
 from src.models.contracts import (
     DurationGymCardProductTerms,
@@ -283,14 +284,23 @@ class GymCardProductRepository:
         return None if row is None else _to_product(row)
 
     def _require_child(self, root: GymCardProduct) -> None:
-        """根记录存在时必须能读到同种类子表，否则视为持久化完整性错误。"""
-        child = (
-            self._read_duration(root.id)
-            if root.kind == "duration"
-            else self._read_visit(root.id)
-        )
+        """按合同 12.5.4 校验子表与根记录一致：缺少匹配子表，或相反种类的子表也有行，
+        都视为持久化完整性错误。
+
+        子表外键 ``(product_id, kind)`` 引用根表 ``(id, kind)``，种类不匹配的并存行
+        在正常路径上插不进去；对另一张子表的反向存在性检查是按合同保留的持久化
+        完整性防御，不依赖外键是否生效。
+        """
+        if root.kind == "duration":
+            child = self._read_duration(root.id)
+            opposite = self._read_visit(root.id)
+        else:
+            child = self._read_visit(root.id)
+            opposite = self._read_duration(root.id)
         if child is None:
             raise StorageError("健身房卡产品条款缺失")
+        if opposite is not None:
+            raise StorageError("健身房卡产品同时存在两种条款")
 
     def _read_durations(self, product_ids: list[int]) -> list[DurationGymCardProduct]:
         if not product_ids:
@@ -348,7 +358,7 @@ def _product_filters(query: NamedQuery) -> tuple[str, dict]:
 
     keyword = (query.keyword or "").strip()
     if keyword:
-        conditions.append("name LIKE :keyword")
+        conditions.append("name LIKE :keyword ESCAPE '\\\\'")
         params["keyword"] = f"%{_escape_like(keyword)}%"
 
     if query.is_active is not None:
@@ -365,8 +375,12 @@ def _escape_like(value: str) -> str:
 
 
 def _to_product(row: dict) -> GymCardProduct:
-    """根记录：时间补时区，is_sale_enabled 由 TINYINT 归一为 bool。"""
-    values = _timestamps(row)
+    """根记录：时间列按 UTC 补回时区，is_sale_enabled 由 TINYINT 归一为 bool。"""
+    values = dict(row)
+    for key in ("created_at", "updated_at"):
+        value = values.get(key)
+        if value is not None:
+            values[key] = from_db_utc(value)
     values["is_sale_enabled"] = bool(values.get("is_sale_enabled"))
     return GymCardProduct(**values)
 
@@ -380,16 +394,4 @@ def _to_duration(row: dict) -> DurationGymCardProduct:
 
 def _to_visit(row: dict) -> VisitGymCardProduct:
     return VisitGymCardProduct(**row)
-
-
-def _timestamps(row: dict) -> dict:
-    """把无时区的数据库时间按 UTC 补回时区。"""
-    from datetime import timezone
-
-    values = dict(row)
-    for key in ("created_at", "updated_at"):
-        value = values.get(key)
-        if value is not None and value.tzinfo is None:
-            values[key] = value.replace(tzinfo=timezone.utc)
-    return values
 
