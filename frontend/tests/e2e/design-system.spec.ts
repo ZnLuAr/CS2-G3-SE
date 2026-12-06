@@ -512,6 +512,80 @@ test('窄屏抽屉打开后放大到桌面布局：抽屉收起，主区恢复�
   await expect(page.locator('input[aria-label="姓名"]')).toBeFocused()
 })
 
+// 通知页：卡片式条目列表（会员域之外的第二个列表形态），形状按合同 NotificationView。
+const NOTIFICATIONS = Array.from({ length: 20 }, (_, index) => ({
+  id: String(50 + index), memberId: '7', sessionId: index % 2 === 0 ? '31' : null,
+  kind: index % 2 === 0 ? 'waitlist_promoted' : 'waitlist_closed',
+  title: `候补通知${index}`, body: `这是第 ${index} 条候补结果通知。`,
+  createdAt: CREATED, readAt: index % 3 === 0 ? CREATED : null,
+}))
+const NOTIFY_PAGE = { items: NOTIFICATIONS, total: 20, page: 1, pageSize: 20 }
+const NOTIFY_URL = /\/api\/notifications(\?|$)/
+
+async function openNotifications(page: Page): Promise<void> {
+  const member = { accountId: '2', role: 'member', memberId: '7', coachId: null }
+  await signIn(page, member)
+  await page.route(NOTIFY_URL, async route => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('pageSize') === '1') return route.fulfill({ json: { items: [], total: 3, page: 1, pageSize: 1 } })
+    return route.fulfill({ json: NOTIFY_PAGE })
+  })
+  await page.goto('/notifications')
+  await expect(page.locator('.notice-item')).toHaveCount(20)
+}
+
+test('通知页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1 与主按钮、条目与触控尺寸达标、窄屏顶栏入口隐藏而侧栏可达', async ({ page }) => {
+  await openNotifications(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary')).toHaveCount(1)
+    await expect(page.locator('.filters .btn-primary')).toHaveText('全部标为已读')
+    // 列表是卡片式条目：行高 ≥ 48px、无表头；按钮与分段满足触控目标。
+    for (const value of await heights(page, '.notice-item')) expect(value).toBeGreaterThanOrEqual(48)
+    for (const value of await heights(page, '.filters .btn')) expect(value).toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    // 顶栏通知入口在 ≥720px 显示、窄屏隐藏。
+    if (width >= 720) await expect(page.locator('.topbar-notify')).toBeVisible()
+    else {
+      await expect(page.locator('.topbar-notify')).toBeHidden()
+      // 侧栏抽屉里「我的通知」仍可达。
+      await page.locator('#menu-button').click()
+      await expect(page.locator('#app-sidebar').getByRole('link', { name: '我的通知', exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+    }
+  }
+})
+
+test('通知页对比度：标题、正文、元信息与顶栏入口在浅色与深色下都达到 4.5:1，数字牌用 Barlow Condensed', async ({ page }) => {
+  await openNotifications(page)
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+  const pairs: ReadonlyArray<[string, string]> = [
+    ['.notice-item__title', '.sheet'],
+    ['.notice-item__body', '.sheet'],
+    ['.notice-item__meta', '.sheet'],
+    ['.topbar-notify', '.topbar'],
+    // 号牌自配色对（炭黑底白字，深色下反转），前后景取同一元素。
+    ['.topbar .plate', '.topbar .plate'],
+  ]
+  const check = async (theme: string) => {
+    for (const [foreground, background] of pairs) {
+      expect(await contrast(page, foreground, background), `${theme}：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+  await check('浅色')
+  await setTheme('dark')
+  await check('深色')
+  await setTheme('light')
+  await expect(page.locator('.topbar-notify .plate')).toHaveCSS('font-family', /Barlow Condensed/)
+})
+
 test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加载，数字用它渲染', async ({ page }) => {
   const external: string[] = []
   page.on('request', request => {
