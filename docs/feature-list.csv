@@ -179,10 +179,10 @@ FE-ATT-01,Web 签到与消课,签到、代签到与补签,按角色为本人签�
 FE-ATT-02,Web 签到与消课,消课,本课教练或管理员确认消费一节并展示结算结果,P0,Lvzhen ZHOU,待开发,确认扣 1 节及结算后规则，成功刷新预约状态和课包余额,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,ATT-02,FE-SYS-01;FE-SYS-02;API-03;ATT-02
 FE-ATT-03,Web 签到与消课,缺席处理,本课教练或管理员确认缺席处理并查看占用释放,P1,Lvzhen ZHOU,待开发,确认缺席及占用释放，成功显示结算状态,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,ATT-03,FE-SYS-01;FE-SYS-02;API-03;ATT-03
 FE-ATT-04,Web 签到与消课,更正到场状态,本课教练或管理员在结算前确认更正到场状态,P0,Lvzhen ZHOU,待开发,本课教练或管理员在结算前操作，结算后按状态展示结果,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,ATT-04,FE-SYS-01;FE-SYS-02;API-03;ATT-04
-FE-REVIEW-01,Web 评价,提交课程评价,会员选择本人已完成预约填写评分与留言,P0,Lvzhen ZHOU,开发中,选择本人已完成预约，校验评分与内容，显示提交结果,Web 路由与页面已实现，模拟响应验证，待真实联调；预约选择待 FE-10,前端,REVIEW-01,FE-SYS-01;FE-SYS-02;API-03;REVIEW-01
-FE-REVIEW-02,Web 评价,本人评价查询,会员分页浏览本人评价及其对应课次,P1,Lvzhen ZHOU,开发中,分页展示本人评价及对应课程,Web 路由与页面已实现，模拟响应验证，待真实联调；预约选择待 FE-10,前端,REVIEW-02,FE-SYS-01;FE-SYS-02;API-03;REVIEW-02
-FE-REVIEW-03,Web 评价,教练课次评价查询,教练分页浏览本人课次关联的评分与留言,P1,Lvzhen ZHOU,开发中,仅展示本人课次评价并按稳定顺序分页,Web 路由与页面已实现，模拟响应验证，待真实联调；预约选择待 FE-10,前端,REVIEW-02,FE-SYS-01;FE-SYS-02;API-03;REVIEW-02
-FE-REVIEW-04,Web 评价,管理员评价查询,管理员分页浏览全部课程评价,P1,Lvzhen ZHOU,开发中,管理员按条件筛选并分页查看全部评价,Web 路由与页面已实现，模拟响应验证，待真实联调；预约选择待 FE-10,前端,REVIEW-02,FE-SYS-01;FE-SYS-02;API-03;REVIEW-02
+FE-REVIEW-01,Web 评价,提交课程评价,会员选择本人已完成预约填写评分与留言,P0,Lvzhen ZHOU,开发中,选择本人已完成预约，校验评分与内容，显示提交结果,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果；提交评价已实现（我的评价页的提交表单：预约编号填写、评分控件、留言计数，结果未知按 recordId 核实），预约选择器待预约接口（FE-10）接入，已用模拟响应验证，待真实联调,前端,REVIEW-01,FE-SYS-01;FE-SYS-02;API-03;REVIEW-01
+FE-REVIEW-02,Web 评价,本人评价查询,会员分页浏览本人评价及其对应课次,P1,Lvzhen ZHOU,开发中,分页展示本人评价及对应课程,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果；本人评价列表已实现（我的评价页的列表段，分页与空态），已用模拟响应验证，待真实联调,前端,REVIEW-02,FE-SYS-01;FE-SYS-02;API-03;REVIEW-02
+FE-REVIEW-03,Web 评价,教练课次评价查询,教练分页浏览本人课次关联的评分与留言,P1,Lvzhen ZHOU,开发中,仅展示本人课次评价并按稳定顺序分页,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果；教练课次评价列表已实现（/coach/reviews，无筛选、多会员列），已用模拟响应验证，待真实联调,前端,REVIEW-02,FE-SYS-01;FE-SYS-02;API-03;REVIEW-02
+FE-REVIEW-04,Web 评价,管理员评价查询,管理员分页浏览全部课程评价,P1,Lvzhen ZHOU,开发中,管理员按条件筛选并分页查看全部评价,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果；管理员评价查询已实现（/admin/reviews，会员编号与教练编号两个筛选、分页），已用模拟响应验证，待真实联调,前端,REVIEW-02,FE-SYS-01;FE-SYS-02;API-03;REVIEW-02
 FE-MEASURE-01,Web 体测,录入体测,授权教练填写会员身高体重可选体脂与测量时间,P1,Lvzhen ZHOU,待开发,授权教练录入合法范围，体脂留空可提交，保存为新记录,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,MEASURE-01,FE-SYS-01;FE-SYS-02;API-03;MEASURE-01
 FE-MEASURE-02,Web 体测,体测历史与详情,会员或授权教练浏览可见体测历史与详情,P1,Lvzhen ZHOU,待开发,会员看本人，教练按历史可见范围查询，列表与详情一致,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,MEASURE-02,FE-SYS-01;FE-SYS-02;API-03;MEASURE-02
 FE-MEASURE-03,Web 体测,两次体测对比,选择同会员两条可见体测记录显示数值变化,P1,Lvzhen ZHOU,待开发,选择同会员两条可见记录，展示差值并处理空体脂和记录不足,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,MEASURE-03,FE-SYS-01;FE-SYS-02;API-03;MEASURE-03
