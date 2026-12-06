@@ -1,0 +1,163 @@
+import { expect, test, type Page } from '@playwright/test'
+import { signIn } from './support'
+
+// 日志浏览页的端到端核对：全部用 mock 接口驱动，只核对前端行为，不依赖真实后端。
+// 快照是进程内状态，POST /api/log-snapshots 每次返回新标识；条目查询挂在快照标识下。
+const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const SNAPSHOT_A = {
+  snapshotId: 'a'.repeat(32),
+  capturedAt: '2026-12-06T02:00:00Z',
+  totalCount: 3,
+  skippedLines: 0,
+  operations: ['attendance.check_in', 'member.create'],
+}
+const SNAPSHOT_B = { ...SNAPSHOT_A, snapshotId: 'b'.repeat(32), totalCount: 2, operations: ['member.create'] }
+const ERROR_ENTRY = {
+  timestamp: '2026-12-06T01:30:00Z',
+  level: 'ERROR',
+  operation: 'attendance.check_in',
+  outcome: 'failed',
+  actorId: '7',
+  requestId: '550e8400-e29b-41d4-a716-446655440000',
+  resultId: null,
+  errorType: 'ScheduleConflict',
+  errorMessage: '该时段已被预约',
+  attendanceChange: null,
+  frames: [{ filename: 'src/web/routers/logs.py', lineNumber: 42, functionName: 'list_entries' }],
+  truncated: true,
+}
+const INFO_ENTRY = {
+  timestamp: '2026-12-06T01:00:00Z',
+  level: 'INFO',
+  operation: 'member.create',
+  outcome: 'success',
+  actorId: '1',
+  requestId: null,
+  resultId: null,
+  errorType: null,
+  errorMessage: null,
+  attendanceChange: null,
+  frames: [],
+  truncated: false,
+}
+const PAGE = { items: [ERROR_ENTRY, INFO_ENTRY], total: 3, page: 1, pageSize: 20 }
+const SNAPSHOT_URL = /\/api\/log-snapshots$/
+const ENTRIES_URL = /\/api\/log-snapshots\/[0-9a-f]{32}\/entries/
+
+function errorPayload(message: string, action: string, errorType: string) {
+  return { message, action, errorType, requestId: null, recordId: null }
+}
+
+async function openLogs(page: Page, options: { snapshot?: object; entries?: object; url?: string } = {}): Promise<void> {
+  await signIn(page, ADMIN)
+  await page.route(SNAPSHOT_URL, route => route.fulfill({ json: options.snapshot ?? SNAPSHOT_A }))
+  await page.route(ENTRIES_URL, route => route.fulfill({ json: options.entries ?? PAGE }))
+  await page.goto(options.url ?? '/admin/logs')
+  await expect(page.locator('tbody tr:not(.log-detail)')).toHaveCount(2)
+}
+
+test('mock：管理员进入日志页自动创建快照，渲染快照信息、条目表格与展开详情', async ({ page }) => {
+  await openLogs(page)
+  await expect(page).toHaveURL(/\/admin\/logs$/)
+  await expect(page.getByRole('heading', { level: 1, name: '运行日志' })).toBeVisible()
+  await expect(page.getByText('2026-12-06 10:00')).toBeVisible()
+  await expect(page.getByText('快照内条目3')).toBeVisible()
+  await expect(page.getByText('共 3 条日志')).toBeVisible()
+  const rows = page.locator('tbody tr:not(.log-detail)')
+  await expect(rows.nth(0)).toContainText('ERROR')
+  await expect(rows.nth(0)).toContainText('失败')
+  await expect(page.getByText('时间按浏览器时区显示。')).toBeVisible()
+
+  await rows.nth(0).click()
+  const detail = page.locator('.log-detail')
+  await expect(detail).toContainText('ScheduleConflict')
+  await expect(detail).toContainText('该时段已被预约')
+  await expect(detail).toContainText('src/web/routers/logs.py:42 list_entries')
+  await expect(detail).toContainText('该条日志超过大小上限被截断，内容可能不完整。')
+})
+
+test('mock：级别与操作下拉立即生效并写地址栏，文本筛选提交后刷新还原', async ({ page }) => {
+  await openLogs(page)
+  await page.getByLabel('日志级别').selectOption('ERROR')
+  await expect(page).toHaveURL(/\/admin\/logs\?level=ERROR$/)
+  await page.getByLabel('操作名称').selectOption('member.create')
+  await expect(page).toHaveURL(/level=ERROR&operation=member\.create$/)
+
+  await page.getByLabel('操作者编号').fill('7')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(page).toHaveURL(/actorId=7$/)
+  await expect(page.getByRole('button', { name: '清除筛选' })).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByLabel('日志级别')).toHaveValue('ERROR')
+  await expect(page.getByLabel('操作名称')).toHaveValue('member.create')
+  await expect(page.getByLabel('操作者编号')).toHaveValue('7')
+})
+
+test('mock：条目 409 提示快照失效，重新创建后沿用筛选恢复列表', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let snapshotCount = 0
+  await page.route(SNAPSHOT_URL, route => {
+    snapshotCount += 1
+    return route.fulfill({ json: snapshotCount === 1 ? SNAPSHOT_A : SNAPSHOT_B })
+  })
+  const entries409 = { status: 409, json: errorPayload('日志快照已过期，请重新创建', 'continue', 'ConflictError') }
+  await page.route(ENTRIES_URL, route => {
+    const snapshotId = new URL(route.request().url()).pathname.split('/')[3]
+    if (snapshotId === SNAPSHOT_A.snapshotId) return route.fulfill(entries409)
+    return route.fulfill({ json: { items: [INFO_ENTRY], total: 2, page: 1, pageSize: 20 } })
+  })
+  await page.goto('/admin/logs?level=ERROR')
+  const notice = page.locator('.notice--warn')
+  await expect(notice).toContainText('日志快照已失效')
+  await expect(notice).toContainText('快照创建已超过 10 分钟')
+  await expect(page.locator('form.filters')).toBeVisible()
+  await expect(page.locator('table')).toHaveCount(0)
+
+  await notice.getByRole('button', { name: '重新创建' }).click()
+  await expect(page.locator('.notice--warn')).toHaveCount(0)
+  await expect(page.locator('tbody tr:not(.log-detail)')).toHaveCount(1)
+  await expect(page.getByLabel('日志级别')).toHaveValue('ERROR')
+  expect(snapshotCount).toBe(2)
+})
+
+test('mock：「刷新快照」发第二次 POST 回第 1 页，失效操作在新快照中静默回落', async ({ page }) => {
+  await openLogs(page, { url: '/admin/logs?operation=attendance.check_in&page=1' })
+  await page.route(SNAPSHOT_URL, route => route.fulfill({ json: SNAPSHOT_B }))
+
+  await page.getByRole('button', { name: '刷新快照' }).click()
+  await expect(page).toHaveURL(/\/admin\/logs$/)
+  await expect(page.getByLabel('操作名称')).toHaveValue('')
+  await expect(page.locator('tbody tr:not(.log-detail)')).toHaveCount(2)
+})
+
+test('mock：空快照与筛选无结果文案区分；清除筛选还原地址栏', async ({ page }) => {
+  await openLogs(page, { entries: { items: [], total: 0, page: 1, pageSize: 20 } })
+  await expect(page.getByText('日志还是空的')).toBeVisible()
+
+  await page.goto('/admin/logs?operation=member.create')
+  await expect(page.getByText('没有找到匹配的日志条目')).toBeVisible()
+  await page.getByRole('button', { name: '清除筛选' }).first().click()
+  await expect(page).toHaveURL(/\/admin\/logs$/)
+  await expect(page.getByText('日志还是空的')).toBeVisible()
+})
+
+test('mock：快照创建失败显示原因与重试，重试成功后进入列表', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let attempts = 0
+  await page.route(SNAPSHOT_URL, route => {
+    attempts += 1
+    if (attempts === 1) return route.fulfill({ status: 403, json: errorPayload('只有管理员可以执行该操作', 'continue', 'PermissionDenied') })
+    return route.fulfill({ json: SNAPSHOT_A })
+  })
+  await page.route(ENTRIES_URL, route => route.fulfill({ json: PAGE }))
+  await page.goto('/admin/logs')
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('日志快照创建失败')
+  await expect(alert).toContainText('只有管理员可以执行该操作')
+  await expect(page.locator('form.filters')).toHaveCount(0)
+
+  await alert.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(page.locator('tbody tr:not(.log-detail)')).toHaveCount(2)
+  expect(attempts).toBe(2)
+})
