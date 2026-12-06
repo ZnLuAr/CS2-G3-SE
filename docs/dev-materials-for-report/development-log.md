@@ -17,6 +17,15 @@
 
 ## 日志
 
+### [2026-12-06] 我的通知页、顶栏未读入口与通知路由族（FE-NOTIFY-01～03）
+
+- **变更内容**：后端新增 `src/web/routers/notifications.py`（`GET /api/notifications` 带 `unreadOnly` / `page` / `pageSize`，`POST /api/notifications/{id}/read` 与 `/read-all`；允许角色仅 member，由通知服务判定），`schemas.py` 加 `NotificationResponse`、`NotificationPageResponse` 与 `NotificationReadResultResponse`，`main.py` 接入路由。前端新增 `features/notifications/`（api、listQuery、useUnread、routes、pages/NotificationsPage.vue、components/NotificationItem.vue），`TopBar.vue` 加会员的「通知」入口与未读数字牌，`createApplication.ts` 装配通知 API。
+- **测试**：替身路由测试 22 项、Vitest 新增 notifications-api 7 项、notifications-page 15 项、notifications-unread 8 项（`navigation.test.ts` 的会员已实现入口断言随通知页挂页更新为含 `/notifications`）；Playwright 新增 `notifications.spec.ts` 9 项与 `design-system.spec.ts` 通知页布局与对比度 2 项（只写未跑）。
+- **文档**：`docs/architecture/backend.md` 第 17 章通知路由行注明已接入、§17.2 补实现状态；`docs/architecture/frontend.md` §1 状态句、§7 通知页段、§8 追加本单元测试计数；`docs/feature-list.csv` FE-NOTIFY-01～03 状态改「开发中」。
+- **遗留问题**：只用模拟响应验证，真实联调（真实后端加数据库）待执行；Playwright 用例待后续统一执行。
+
+---
+
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。
