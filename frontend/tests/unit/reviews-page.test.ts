@@ -1,0 +1,296 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { reactive, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import MemberReviewsPage from '../../src/features/reviews/pages/MemberReviewsPage.vue'
+import { appContextKey } from '../../src/app/context'
+import { reviewApiKey, type ReviewApi, type ReviewView } from '../../src/features/reviews/api'
+import { ApiError } from '../../src/shared/api/errors'
+import type { Actor } from '../../src/shared/api/types'
+
+const CREATED = '2026-11-30T12:00:00Z'
+const MEMBER: Actor = { accountId: '2', role: 'member', memberId: '11', coachId: null }
+const REVIEW: ReviewView = {
+  id: '1062', bookingId: '8', memberId: '11', sessionId: '5', coachId: '13',
+  rating: 4, comment: '教练很专业', createdAt: CREATED,
+}
+const EMPTY_PAGE = { items: [] as ReviewView[], total: 0, page: 1, pageSize: 20 }
+
+function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[], errorType = 'HttpError', recordId: string | null = null) {
+  return new ApiError({ message, action, errorType, requestId: null, recordId, fields }, status)
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+interface Harness {
+  root: VueWrapper
+  router: ReturnType<typeof createRouter>
+  page: VueWrapper
+  createReview: ReturnType<typeof vi.fn>
+  getReview: ReturnType<typeof vi.fn>
+  listReviews: ReturnType<typeof vi.fn>
+  queryClient: QueryClient
+}
+
+interface MountOptions {
+  createReview?: ReturnType<typeof vi.fn>
+  getReview?: ReturnType<typeof vi.fn>
+  listReviews?: ReturnType<typeof vi.fn>
+}
+
+/** 会员页经 RouterView 宿主渲染；评价 API 用 vi.fn() 对象经 provide 注入。 */
+async function mountPage(options: MountOptions = {}): Promise<Harness> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/reviews', component: MemberReviewsPage },
+      { path: '/front/bookings', component: { template: '<div>预约</div>' } },
+    ],
+  })
+  router.push('/reviews')
+  await router.isReady()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const createReview = options.createReview ?? vi.fn().mockResolvedValue(REVIEW)
+  const getReview = options.getReview ?? vi.fn().mockResolvedValue(REVIEW)
+  const listReviews = options.listReviews ?? vi.fn().mockResolvedValue(EMPTY_PAGE)
+  const wrapper = mount({ template: '<RouterView />' }, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [reviewApiKey as symbol]: { createReview, getReview, listReviews } as unknown as ReviewApi,
+        [appContextKey as symbol]: {
+          auth: reactive({ actor: MEMBER }), fatalMessage: ref<string | null>(null),
+        },
+      },
+    },
+  })
+  await flushPromises()
+  // page 用 findComponent 取会员页实例：查卸载标志与组件内部状态时才指向页面而不是宿主。
+  return { page: wrapper.findComponent(MemberReviewsPage), root: wrapper, router, createReview, getReview, listReviews, queryClient }
+}
+
+async function submit(page: VueWrapper): Promise<void> {
+  await page.get('form[aria-label="提交评价"]').trigger('submit')
+  await flushPromises()
+}
+
+/** 填预约编号、选第 N 颗星、填留言。 */
+async function fill(page: VueWrapper, bookingId: string, rating: number, comment: string): Promise<void> {
+  await page.get('#review-booking').setValue(bookingId)
+  if (rating > 0) await page.findAll('input[name="rating"]')[rating - 1]!.setValue()
+  await page.get('#review-comment').setValue(comment)
+}
+
+beforeEach(() => sessionStorage.clear())
+
+describe('评价提交表单（模拟响应）', () => {
+  it('空闲态：三字段渲染、评分控件是 5 个 radio 的 radiogroup、留言计数显示、一个提交主按钮', async () => {
+    const { page } = await mountPage()
+    expect(page.get('form').attributes('aria-label')).toBe('提交评价')
+    expect(page.get('[role="radiogroup"]').attributes('aria-label')).toBe('评分')
+    const radios = page.findAll('input[name="rating"]')
+    expect(radios).toHaveLength(5)
+    expect(radios[0]!.attributes('aria-label')).toBe('1 星')
+    expect(radios[4]!.attributes('aria-label')).toBe('5 星')
+    expect(page.get('#review-comment-count').text()).toBe('已输入 0 / 1000 字')
+    expect(page.get('#review-comment-hint').text()).toBe('可留空，最多 1000 字。')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['提交评价'])
+    expect(page.text()).toContain('我的评价')
+    expect(page.text()).toContain('还没有评价记录')
+  })
+
+  it('前端校验：空编号、未选评分、超长留言都在字段下提示且不发请求；修正后错误消失', async () => {
+    const { page, createReview } = await mountPage()
+    await submit(page)
+    expect(page.get('#review-booking-error').text()).toBe('请填写预约编号。')
+    expect(page.get('#review-rating-error').text()).toBe('请选择 1～5 星的评分。')
+
+    await fill(page, '8', 4, 'x'.repeat(1001))
+    expect(page.get('#review-comment-count').text()).toBe('已输入 1001 / 1000 字')
+    await submit(page)
+    expect(page.get('#review-comment-error').text()).toBe('评价留言最多 1000 字。')
+    expect(createReview).not.toHaveBeenCalled()
+
+    await fill(page, '8', 4, '教练很专业')
+    expect(page.find('#review-booking-error').exists()).toBe(false)
+    expect(page.find('#review-comment-error').exists()).toBe(false)
+    await submit(page)
+    expect(createReview).toHaveBeenCalledTimes(1)
+  })
+
+  it('编号输入只保留数字并去前导 0：非数字输入被清空后按空编号提示', async () => {
+    const { page, createReview } = await mountPage()
+    const booking = page.get('#review-booking')
+    await booking.setValue('12ab34')
+    expect((booking.element as HTMLInputElement).value).toBe('1234')
+    await booking.setValue('012')
+    expect((booking.element as HTMLInputElement).value).toBe('12')
+    await page.findAll('input[name="rating"]')[2]!.setValue()
+    await submit(page)
+    expect(createReview.mock.calls[0]![0]).toEqual({ bookingId: '12', rating: 3, comment: '' })
+  })
+
+  it('提交成功：请求体原样（留言不 strip、无 requestId），成功面板显示结果并失效列表缓存，「再评价一条」回到空表单', async () => {
+    const { page, createReview, queryClient } = await mountPage()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await fill(page, '8', 4, ' 教练很专业 ')
+    await submit(page)
+    expect(createReview).toHaveBeenCalledTimes(1)
+    expect(createReview.mock.calls[0]![0]).toEqual({ bookingId: '8', rating: 4, comment: ' 教练很专业 ' })
+    expect(page.get('.result-block').text()).toContain('已提交')
+    expect(page.get('.result-block').text()).toContain('预约 8 的评价已提交，评价编号 1062。')
+    expect(page.get('.kv').text()).toContain('4 星')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['再评价一条'])
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reviews', '2'] })
+
+    await page.findAll('button').find(button => button.text() === '再评价一条')!.trigger('click')
+    await flushPromises()
+    expect(page.get('form').attributes('aria-label')).toBe('提交评价')
+    expect((page.get('#review-booking').element as HTMLInputElement).value).toBe('')
+    expect((page.get('#review-comment-count').element as HTMLElement).textContent).toContain('0 / 1000')
+  })
+
+  it('422 的 fields 对上输入框时行内显示；404 / 403 在表单顶部显示后端说明', async () => {
+    const createReview = vi.fn()
+      .mockRejectedValueOnce(failure(422, '评分必须是 1 至 5 的整数', 'continue', ['rating']))
+      .mockRejectedValueOnce(failure(422, '评价留言最多 1000 字', 'continue', ['comment']))
+      .mockRejectedValueOnce(failure(404, '这条预约编号不存在，或不是你本人的预约。'))
+      .mockRejectedValueOnce(failure(403, '只有会员可以提交本人课程的评价'))
+    const { page } = await mountPage({ createReview })
+    await fill(page, '8', 4, '好')
+    await submit(page)
+    expect(page.get('#review-rating-error').text()).toBe('评分必须是 1 至 5 的整数')
+    expect(page.find('.notice--err').exists()).toBe(false)
+
+    await submit(page)
+    expect(page.get('#review-comment-error').text()).toBe('评价留言最多 1000 字')
+
+    await submit(page)
+    expect(page.get('.notice--err').text()).toBe('这条预约编号不存在，或不是你本人的预约。')
+
+    await submit(page)
+    expect(page.get('.notice--err').text()).toBe('只有会员可以提交本人课程的评价')
+  })
+
+  it('409 InvalidState 提示预约未完成；409 ConflictError 提示已评价并刷新列表', async () => {
+    const createReview = vi.fn()
+      .mockRejectedValueOnce(failure(409, '这条预约还没有完成，完成后才能评价。', 'continue', undefined, 'InvalidState'))
+      .mockRejectedValueOnce(failure(409, '这条预约已经评价过了。', 'continue', undefined, 'ConflictError'))
+    const { page, queryClient } = await mountPage({ createReview })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await fill(page, '8', 4, '')
+    await submit(page)
+    expect(page.get('.notice--err').text()).toBe('这条预约还没有完成，完成后才能评价。')
+
+    await submit(page)
+    expect(page.get('.notice--err').text()).toBe('这条预约已经评价过了。')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reviews', '2'] })
+  })
+
+  it('503 verify 带 recordId：只发一次 POST，自动按编号 GET 核实，查到进成功面板', async () => {
+    const createReview = vi.fn().mockRejectedValue(failure(503, '提交结果未知', 'verify', undefined, 'OutcomeUnknownError', '1062'))
+    const getReview = vi.fn().mockResolvedValue(REVIEW)
+    const { page } = await mountPage({ createReview, getReview })
+    await fill(page, '8', 4, '')
+    await submit(page)
+    expect(createReview).toHaveBeenCalledTimes(1)
+    expect(getReview).toHaveBeenCalledTimes(1)
+    expect(getReview.mock.calls[0]![0]).toBe('1062')
+    expect(page.get('.result-block').text()).toContain('已提交')
+  })
+
+  it('核实 404 停在待核实面板：「再查一次」是主按钮、「按原内容重试」重发同一请求体，重试成功进成功面板', async () => {
+    const createReview = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知', 'verify', undefined, 'OutcomeUnknownError', '1062'))
+      .mockResolvedValueOnce(REVIEW)
+    const getReview = vi.fn().mockRejectedValue(failure(404, '未找到'))
+    const { page } = await mountPage({ createReview, getReview })
+    await fill(page, '8', 4, '教练很专业')
+    await submit(page)
+
+    expect(page.get('.notice--warn').text()).toContain('评价结果待核实')
+    expect(page.get('.notice--warn').text()).toContain('刚刚查询过')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['再查一次'])
+    expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['按原内容重试'])
+
+    await page.findAll('button').find(button => button.text() === '按原内容重试')!.trigger('click')
+    await flushPromises()
+    expect(createReview).toHaveBeenCalledTimes(2)
+    expect(createReview.mock.calls[1]![0]).toEqual(createReview.mock.calls[0]![0])
+    expect(page.get('.result-block').text()).toContain('已提交')
+  })
+
+  it('网络错误（无 recordId）：待核实面板只有「按原内容重试」与说明；重试收到 409 已评价按成功处理', async () => {
+    const createReview = vi.fn()
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockRejectedValueOnce(failure(409, '这条预约已经评价过了。', 'continue', undefined, 'ConflictError'))
+    const { page, getReview } = await mountPage({ createReview })
+    await fill(page, '8', 4, '')
+    await submit(page)
+    expect(getReview).not.toHaveBeenCalled()
+    expect(page.get('.notice--warn').text()).toContain('暂时无法查询这次提交的结果')
+    expect(page.findAll('.btn-primary')).toHaveLength(0)
+    expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['按原内容重试'])
+
+    await page.findAll('button').find(button => button.text() === '按原内容重试')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--err').text()).toBe('这条预约已经评价过了。')
+  })
+
+  it('2xx 但响应体不是评价对象：按结果未知进入待核实面板', async () => {
+    const createReview = vi.fn().mockResolvedValue(null)
+    const getReview = vi.fn().mockRejectedValue(failure(404, '未找到'))
+    const { page } = await mountPage({ createReview, getReview })
+    await fill(page, '8', 4, '')
+    await submit(page)
+    expect(page.find('[aria-label="评价结果"]').exists()).toBe(false)
+    expect(page.get('.notice--warn').text()).toContain('评价结果待核实')
+  })
+
+  it('提交在途离开页面：迟到的成功只失效列表缓存、无结果面板；迟到失败不报错', async () => {
+    const pending = deferred<ReviewView>()
+    const createReview = vi.fn().mockReturnValue(pending.promise)
+    const { page, root, router, queryClient } = await mountPage({ createReview })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await fill(page, '8', 4, '')
+    page.get('form[aria-label="提交评价"]').trigger('submit')
+    await flushPromises()
+
+    await router.push('/front/bookings')
+    expect((page.vm as unknown as { $: { isUnmounted: boolean } }).$.isUnmounted).toBe(true)
+    pending.resolve(REVIEW)
+    await flushPromises()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reviews', '2'] })
+    expect(root.find('[aria-label="评价结果"]').exists()).toBe(false)
+
+    // 迟到的失败同样不提示：页面已卸载，DOM 里不出现错误或待核实面板。
+    const failing = deferred<ReviewView>()
+    const second = await mountPage({ createReview: vi.fn().mockReturnValue(failing.promise) })
+    await fill(second.page, '8', 4, '')
+    second.page.get('form[aria-label="提交评价"]').trigger('submit')
+    await flushPromises()
+    await second.router.push('/front/bookings')
+    failing.reject(new TypeError('adapter crashed'))
+    await flushPromises()
+    expect(second.root.find('.notice--err').exists()).toBe(false)
+    expect(second.root.find('.notice--warn').exists()).toBe(false)
+  })
+
+  it('提交失败回到表单时保留已填内容，输入不再只读', async () => {
+    const createReview = vi.fn().mockRejectedValue(failure(404, '这条预约编号不存在，或不是你本人的预约。'))
+    const { page } = await mountPage({ createReview })
+    await fill(page, '8', 4, '教练很专业')
+    await submit(page)
+    expect(page.get('.notice--err').text()).toBe('这条预约编号不存在，或不是你本人的预约。')
+    expect((page.get('#review-booking').element as HTMLInputElement).value).toBe('8')
+    expect((page.get('#review-comment').element as HTMLTextAreaElement).value).toBe('教练很专业')
+    expect(page.get('#review-booking').attributes('readonly')).toBeUndefined()
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['提交评价'])
+  })
+})

@@ -340,6 +340,23 @@ svg { display: block; }
 .status-page { display: grid; gap: var(--s-3); width: 100%; }
 .status-back { justify-self: center; }
 
+/* ---------- 评价：评分控件（radiogroup 星形）、留言多行框与计数 ---------- */
+/* 五个触控目标各 44px；radio 视觉隐藏但可聚焦，焦点环落在星形上（全局 2px 规则作用于 radio，星形随选中态着色） */
+.rating { display: flex; align-items: center; gap: var(--s-1); }
+.rating__star { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; cursor: pointer; }
+.rating__input { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; }
+.rating__glyph { font-size: 24px; line-height: 1; color: var(--line-control); }
+.star--on .rating__glyph { color: var(--signal); text-shadow: 0 0 1px var(--text); }
+.star--off .rating__glyph { color: var(--line-control); }
+/* radio 的焦点环画在星形上：radio 本身视觉隐藏，用 :focus-visible 让标签内图形出现描边 */
+.rating__star:has(.rating__input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-s); }
+.rating__value { font-size: 14px; color: var(--text-2); margin-left: var(--s-1); }
+/* 表格与结果面板里的评分徽标：星形随文字色，数字用 .num */
+.rating-badge { color: inherit; margin-right: 2px; }
+/* 留言多行框：复用 .input 的边框与底色变量，垂直可拉伸 */
+.textarea { height: auto; min-height: 96px; padding: var(--s-1) var(--s-2); resize: vertical; line-height: 1.5; }
+.comment-count { justify-self: end; margin-top: calc(var(--s-1) * -1); }
+
 /* ---------- 深色主题的组件级覆盖 ----------
    炭黑面在深色画布上失去对比，号牌、分段控件选中项与当前页码反转为「浅底深字」；
    悬停与表头改用略亮的炭黑档，轨道与记分牌补一圈分隔线。 */
