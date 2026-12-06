@@ -158,6 +158,46 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
   })
 }
 
+// 平板宽度（720～1023px）下记分牌折成两行网格：条纹跑道贯穿两行，成员格独占第一行，
+// 「每页」与「筛选」并排在第二行；三格都落在第 2 列起，修复前「每页」曾被自动放置进
+// 16px 的第 1 列逐字换行、整条被撑到 369px 高。高度上限 200px 与格宽下限 320px 的依据
+// 见实现时的实测：两行合计 195px（第一行 103px、第二行 92px），720 档第二行每格 336px。
+test('布局 720～1023 宽：记分牌条两行排布，三格避开条纹列且高度紧凑', async ({ page }) => {
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+  for (const width of [720, 768, 1023] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await openList(page)
+    const boardHeights: Record<'light' | 'dark', number> = { light: 0, dark: 0 }
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(theme)
+      const [scrollWidth, clientWidth] = await page.evaluate(() =>
+        [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+      expect(scrollWidth, `${width} 宽${theme}`).toBe(clientWidth)
+
+      const board = (await page.locator('.board').boundingBox())!
+      boardHeights[theme] = board.height
+      expect(board.height, `${width} 宽${theme} 记分牌高度`).toBeLessThanOrEqual(200)
+      const cells = await page.locator('.board__cell').evaluateAll(elements =>
+        elements.map(element => (element as HTMLElement).getBoundingClientRect()))
+      expect(cells).toHaveLength(3)
+      for (const cell of cells) {
+        expect(cell.x, `${width} 宽${theme} 格左缘避开 16px 条纹列`).toBeGreaterThanOrEqual(board.x + 16)
+        expect(cell.width, `${width} 宽${theme} 格宽`).toBeGreaterThanOrEqual(320)
+      }
+      // 「每页」格与成员格的内容行是单行量级（32px / 48px 字号的 1.5 倍行框上限），不再逐字换行。
+      const pageRow = (await page.locator('.board__cell--page .board__row').boundingBox())!
+      const membersRow = (await page.locator('.board__cell--members .board__row').boundingBox())!
+      expect(pageRow.height, `${width} 宽${theme} 页码行`).toBeLessThanOrEqual(48)
+      expect(membersRow.height, `${width} 宽${theme} 总数行`).toBeLessThanOrEqual(72)
+    }
+    // 深色只给记分牌多一圈 1px 边框（border-box），两主题的几何相同。
+    expect(Math.abs(boardHeights.light - boardHeights.dark), `${width} 宽两主题高度差`).toBeLessThanOrEqual(2)
+  }
+})
+
 test('详情页布局 1440 / 390 宽：无横向滚动、一页一个 h1、按钮 ≥ 44px、会员卡与键值按断点排布', async ({ page }) => {
   await openDetail(page)
   for (const width of [1440, 390]) {
