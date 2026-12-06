@@ -3051,6 +3051,61 @@ class OperationRepository(Protocol):
 
 `get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`get_by_request_for_update` 取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务回放其结果且不再取得其他业务锁。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
 
+#### 12.5.14 BookingRepository
+
+```python
+# src/db/booking_repo.py
+class BookingRepository(Protocol):
+    def __init__(self, session: Session) -> None: ...
+
+    def get(self, booking_id: int) -> BookingView | None: ...
+
+    def find_lock_targets(self, booking_id: int) -> tuple[int, int] | None: ...
+
+    def list(
+        self,
+        query: BookingQuery,
+        *,
+        scope_member_id: int | None,
+        scope_coach_id: int | None,
+    ) -> Page[BookingView]: ...
+
+    def find_for_member_session(self, member_id: int, session_id: int) -> Booking | None: ...
+
+    def has_open_for_member(self, member_id: int) -> bool: ...
+
+    def list_open_for_session(self, session_id: int) -> tuple[Booking, ...]: ...
+
+    def has_open_for_session(self, session_id: int) -> bool: ...
+
+    def create(self, data: BookingInput, booked_at: datetime) -> BookingView: ...
+
+    def set_state(
+        self,
+        booking_id: int,
+        *,
+        status: BookingStatus,
+        checked_in_at: datetime | None,
+        closed_at: datetime | None,
+    ) -> BookingView: ...
+
+    def count_occupied(self, session_id: int) -> int: ...
+
+    def count_open_for_session(self, session_id: int) -> int: ...
+
+    def has_member_conflict(self, member_id: int, window: DateWindow) -> bool: ...
+
+    def has_current_coaching_booking(
+        self, member_id: int, coach_id: int, *, at: datetime,
+    ) -> bool: ...
+
+    def lock(self, booking_id: int) -> Booking | None: ...
+
+    def has_open_for_package(self, lesson_package_id: int, member_id: int) -> bool: ...
+```
+
+`get`、`find_lock_targets` 与 `list` 使用普通一致性读；`list` 的总数与当前页使用同一组过滤条件、按关联课次 `starts_at` 降序与预约主键降序稳定分页。`find_for_member_session`、`has_open_for_member`、`has_open_for_session`、`count_occupied`、`has_member_conflict` 与 `has_open_for_package` 是锁定当前读（`FOR UPDATE`），调用方必须已经按第 12.4.2 节的锁序取得对应资源锁，不得沿用取锁前的一致性读快照；`count_open_for_session` 保持共享锁定读供签到与更正统计。「未取消预约」的口径统一为状态属于 `reserved`、`checked_in`。`create` 以状态 `reserved` 写入单表并回读详情，`booked_at` 由应用按 UTC 生成；`uq_booking_member_session` 与复合外键 `(lesson_package_id, member_id)` 由数据库兜底并发与归属。`set_state` 与 `lock` 只作用于已锁定的行。
+
 ### 12.6 SQL 表、字段、约束和索引
 
 以下为 MySQL 8.4 目标结构。金额统一使用 `DECIMAL(10,2)`，业务时刻使用 UTC `DATETIME(6)`，门店业务日期使用 `DATE`。表和约束按外键依赖顺序建立。

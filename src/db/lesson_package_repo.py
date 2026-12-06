@@ -1,4 +1,4 @@
-"""私教课包数据访问。当前实现签到结算使用的锁定与余额方法，其余方法仅声明签名。"""
+"""私教课包数据访问。当前实现签到结算与预约使用的锁定与余额方法，其余方法仅声明签名。"""
 
 from __future__ import annotations
 
@@ -81,8 +81,21 @@ class LessonPackageRepository:
     def reserve_one(self, lesson_package_id: int) -> LessonPackage:
         """预留一节课；不自行提交。
 
-        返回：LessonPackage；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("LessonPackageRepository.reserve_one 尚未实现")
+        条件更新只在占用加一后仍满足 reserved_lessons <= remaining_lessons 时生效
+        （等价可用课节至少为 1，表检查 ck_lesson_packages_balances 的边界）。
+        条件不满足时不改动任何行，两种情况都返回课包的当前记录，是否真的预留由
+        服务对照锁定时的余额复核（合同 12.4.3 并发预约最后一节）。
+        与 release_one、consume_reserved_one 同构；状态校验在服务层的锁定复核里。
+
+        异常：记录不存在抛 StorageError。
+        """
+        self._session.execute(
+            update(_LESSON_PACKAGES).where(
+                _LESSON_PACKAGES.c.id == lesson_package_id,
+                _LESSON_PACKAGES.c.reserved_lessons + 1 <= _LESSON_PACKAGES.c.remaining_lessons,
+            ).values(reserved_lessons=_LESSON_PACKAGES.c.reserved_lessons + 1)
+        )
+        return self._current(lesson_package_id)
 
     def release_one(self, lesson_package_id: int) -> LessonPackage:
         """释放一节预留课：只在占用至少为 1 时把 reserved_lessons 减 1，不提交。
