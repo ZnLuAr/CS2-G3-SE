@@ -454,8 +454,9 @@ def test_catalog_tables_reject_rows_violating_checks(initialized_mysql_database)
         "INSERT INTO coaches (name, phone) VALUES ('', NULL)",
         # 时长 151 违反 ck_courses_duration（1～150）。
         "INSERT INTO courses (name, description, kind, duration_minutes) VALUES ('越界课', NULL, 'private', 151)",
-        # 位置 201 个字符违反 ck_rooms_location（1～200 字）。
-        "INSERT INTO rooms (name, location) VALUES ('越界房', '%s')" % ("长" * 201),
+        # 位置空串违反 ck_rooms_location（1～200 字）；上界与列宽同为 200 字，
+        # 超长输入会先触发列宽错误（1406）而轮不到 CHECK，故用下界验证。
+        "INSERT INTO rooms (name, location) VALUES ('越界房', '')",
     ]
     for statement in violations:
         with pytest.raises((IntegrityError, OperationalError)):
