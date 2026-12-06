@@ -436,3 +436,21 @@ svg { display: block; }
   .login-intro h1 { font-size: 32px; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
+
+/* ---------- 日志页：筛选标签、快照信息条、条目详情展开行与级别徽标语义色 ----------
+   追加自「面板与表格」「状态徽章」分节；只服务 /admin/logs。 */
+.filters .field-id > span { font-size: 13px; color: var(--text-2); }
+.log-snapshot { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); padding: var(--s-3) var(--s-4); align-items: start; }
+.log-snapshot .kv { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s-4); }
+/* 详情展开行：浅底强调块、上下边线由 td 边框承担；点击展开行不再触发行的切换 */
+.log-detail td { height: auto; padding: var(--s-3) var(--s-4); background: var(--bg); cursor: default; white-space: normal; }
+.log-detail dl { display: grid; gap: var(--s-2); margin: 0; }
+.log-detail__row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-2) var(--s-3); align-items: baseline; font-size: 14px; }
+.log-detail__row dt { font-size: 13px; color: var(--text-2); }
+.log-detail__row dd { margin: 0; overflow-wrap: anywhere; }
+.log-detail__frame { display: block; white-space: nowrap; }
+/* 级别与结果徽标的语义色变体：圆点式与 .badge-ok 同构，深色随 --warn / --err 令牌自动适配 */
+.badge-warn { color: var(--warn); }
+.badge-warn::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.badge-err { color: var(--err); }
+.badge-err::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
