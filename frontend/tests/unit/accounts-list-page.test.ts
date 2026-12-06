@@ -286,7 +286,7 @@ describe('账号列表页（模拟响应）', () => {
   it('窄屏下详情面板动作按钮为触控高度、账号表格的用户名格允许折行', () => {
     // jsdom 不计算媒体查询里的布局，按 styles.css 文本断言规则存在（口径同 design-tokens 对窄屏表头的检查）。
     const styles = readFileSync(join(process.cwd(), 'src/app/styles.css'), 'utf8')
-    const accountsSection = styles.split('/* ===== 账号管理（FE-1） ===== */')[1]!
+    const accountsSection = styles.split('/* ===== 账号管理 ===== */')[1]!
     const narrow = accountsSection.split('@media (max-width: 719px)')[1]!
     expect(narrow).toMatch(/\.account-panel__actions \.btn\s*\{[^}]*min-height:\s*var\(--ctl-h\)/)
     // 折行规则限定在账号表格（account-table），不影响会员页的同名列。
