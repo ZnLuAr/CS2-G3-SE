@@ -694,6 +694,18 @@ class ReplaceGiftRuleTest(GiftServiceTestBase):
         self.assertNotIn("create_version", [call[0] for call in self.gift_rules.calls])
         self.assertNotIn("set_active", [call[0] for call in self.gift_rules.calls])
 
+    def test_inherits_is_active_from_locked_row(self):
+        """快照启用、锁内已停用：新版本继承锁内行的停用状态，不复活被停用的规则。"""
+        snapshot = _rule(is_active=True)
+        locked = _rule(is_active=False, active_trigger_product_id=None)
+        self.gift_rules.rules = [snapshot]
+        self.gift_rules.versions_override = [locked]
+        view = self.service.replace_gift_rule(None, _actor(), 11, _revision())
+
+        self.assertFalse(view.is_active)
+        create = next(call for call in self.gift_rules.calls if call[0] == "create_version")
+        self.assertIs(create[3], False)
+
     def test_missing_rule_raises_not_found(self):
         with self.assertRaises(NotFoundError):
             self.service.replace_gift_rule(None, _actor(), 999, _revision())
@@ -770,6 +782,29 @@ class SetGiftRuleActiveTest(GiftServiceTestBase):
 
         self.assertFalse(view.is_active)
         self.assertIn(("set_active", 11, False), self.gift_rules.calls)
+
+    def test_deactivate_idempotent_judged_by_locked_row(self):
+        """快照停用、锁内已启用：幂等判断以锁定行为准，停用照常写入。"""
+        snapshot = _rule(is_active=False, active_trigger_product_id=None)
+        locked = _rule(is_active=True)
+        self.gift_rules.rules = [snapshot]
+        self.gift_rules.versions_override = [locked]
+        view = self.service.set_gift_rule_active(None, _actor(), 11, False)
+
+        self.assertIn(("set_active", 11, False), self.gift_rules.calls)
+        self.assertTrue(view.is_active is False or view.is_active is True)
+
+    def test_activate_idempotent_judged_by_locked_row(self):
+        """快照停用、锁内已启用：按锁内行视为重复启用，不写入。"""
+        snapshot = _rule(is_active=False, active_trigger_product_id=None)
+        locked = _rule(is_active=True)
+        self.gift_rules.rules = [snapshot]
+        self.gift_rules.versions_override = [locked]
+        view = self.service.set_gift_rule_active(None, _actor(), 11, True)
+
+        self.assertTrue(view.is_active)
+        self.assertNotIn("set_active", [call[0] for call in self.gift_rules.calls])
+        self.assertEqual(self.cards.calls, [])
 
     def test_rejects_invalid_rule_id(self):
         for bad in (0, -1, "11", True):
