@@ -1,0 +1,352 @@
+"""GIFT-01/02/03 与 CARD-07 衔接：在 MySQL 上验证赠卡规则约束、SQL、锁序与并发。"""
+
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
+
+from src.config import LogConfig
+from src.errors import ConflictError, InvalidInputError, InvalidState, NotFoundError
+from src.logging.events import Operation
+from src.logic.product_logic import ProductLogic
+from src.models.contracts import (
+    Actor,
+    GiftRuleRevisionInput,
+    LessonPackageGiftRuleInput,
+    LessonPackageGiftRuleQuery,
+    PageRequest,
+)
+from src.services.auth_service import AuthService
+from src.services.gym_card_product_service import GymCardProductService
+from src.services.lesson_package_product_service import LessonPackageProductService
+
+
+ADMIN = Actor(account_id=1, role="admin", member_id=None, coach_id=None)
+OTHER_ADMIN = Actor(account_id=2, role="admin", member_id=None, coach_id=None)
+
+
+@pytest.fixture
+def product_logic(initialized_mysql_database):
+    """插入两个课包产品、期限卡与次卡产品，返回装配好的产品用例层。"""
+    engine = initialized_mysql_database
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO accounts (id, username, password_hash, role) VALUES "
+            "(1, 'gift_admin1', 'unused', 'admin'), (2, 'gift_admin2', 'unused', 'admin')"
+        ))
+        connection.execute(text(
+            "INSERT INTO lesson_package_products (id, name, price, lesson_credits, valid_days) "
+            "VALUES (3, 'Gift lessons', 100.00, 10, 180), (4, 'Gift lessons B', 200.00, 20, 180)"
+        ))
+        connection.execute(text(
+            "INSERT INTO gym_card_products (id, kind, name, price) "
+            "VALUES (7, 'duration', 'Gift year card', 1999.00), "
+            "(8, 'duration', 'Gift year card B', 2999.00), "
+            "(9, 'visit', 'Gift entry card', 500.00)"
+        ))
+        connection.execute(text(
+            "INSERT INTO duration_gym_card_products (product_id, kind, valid_days, start_policy) "
+            "VALUES (7, 'duration', 365, 'immediate'), (8, 'duration', 180, 'immediate')"
+        ))
+        connection.execute(text(
+            "INSERT INTO visit_gym_card_products (product_id, kind, total_entries) "
+            "VALUES (9, 'visit', 10)"
+        ))
+    services = ProductLogic(
+        sessionmaker(bind=engine),
+        GymCardProductService(AuthService(log_config=LogConfig())),
+        LessonPackageProductService(AuthService(log_config=LogConfig())),
+    )
+    return services
+
+
+def _rule_input(trigger_product_id=3, reward_gym_card_product_id=7,
+                reward_quantity=1, activation_policy="immediate"):
+    return LessonPackageGiftRuleInput(
+        trigger_product_id=trigger_product_id,
+        reward_gym_card_product_id=reward_gym_card_product_id,
+        reward_quantity=reward_quantity,
+        activation_policy=activation_policy,
+    )
+
+
+def test_unique_active_trigger_generated_column(product_logic):
+    created = product_logic.create_gift_rule(ADMIN, _rule_input())
+
+    assert created.is_active is True
+    assert created.version == 1
+    with initialized_mysql_database.connect() as connection:
+        active = connection.execute(text(
+            "SELECT active_trigger_product_id FROM lesson_package_gift_rules "
+            "WHERE id = :id"
+        ), {"id": created.id}).scalar_one()
+    assert active == created.trigger_product_id
+
+    # 同触发产品的第二条启用版本被生成列唯一约束拒绝：先 SQL 层验证（合同 12.6.5）。
+    with pytest.raises(IntegrityError):
+        engine = initialized_mysql_database
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO lesson_package_gift_rules "
+                "(trigger_product_id, reward_gym_card_product_id, reward_quantity, "
+                "activation_policy, version, is_active) "
+                "VALUES (3, 8, 1, 'immediate', 2, TRUE)"
+            ))
+
+    # 停用唯一版本后，同触发产品可以创建新的启用版本（replace 路径）。
+    product_logic.set_gift_rule_active(ADMIN, created.id, False)
+    replaced = product_logic.replace_gift_rule(
+        ADMIN, created.id, GiftRuleRevisionInput(
+            reward_gym_card_product_id=8, reward_quantity=1,
+            activation_policy="immediate",
+        )
+    )
+    assert replaced.version == 2
+    assert replaced.is_active is True
+
+
+def test_trigger_version_unique(product_logic):
+    created = product_logic.create_gift_rule(ADMIN, _rule_input())
+    engine = initialized_mysql_database
+    with pytest.raises(IntegrityError):
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO lesson_package_gift_rules "
+                "(trigger_product_id, reward_gym_card_product_id, reward_quantity, "
+                "activation_policy, version, is_active) "
+                "VALUES (3, 7, 1, 'immediate', 1, FALSE)"
+            ))
+
+
+def test_reward_fk_rejects_visit_product(product_logic):
+    # Service 校验先拦：次卡不能作为赠品。
+    with pytest.raises(InvalidState, match="奖励产品必须是期限卡产品"):
+        product_logic.create_gift_rule(ADMIN, _rule_input(reward_gym_card_product_id=9))
+
+    # 直接 SQL 写入被外键 fk_gift_rule_reward_duration_product 拒绝（合同 15.2.7）。
+    engine = initialized_mysql_database
+    with pytest.raises(IntegrityError):
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO lesson_package_gift_rules "
+                "(trigger_product_id, reward_gym_card_product_id, reward_quantity, "
+                "activation_policy, version, is_active) "
+                "VALUES (3, 9, 1, 'immediate', 1, FALSE)"
+            ))
+
+
+def test_immediate_quantity_check(product_logic):
+    # Service 先拦 immediate + 2。
+    with pytest.raises(InvalidInputError, match="immediate"):
+        product_logic.create_gift_rule(
+            ADMIN, _rule_input(activation_policy="immediate", reward_quantity=2)
+        )
+    # SQL 层 ck_gift_rule_immediate_quantity 兜底。
+    engine = initialized_mysql_database
+    with pytest.raises(IntegrityError):
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO lesson_package_gift_rules "
+                "(trigger_product_id, reward_gym_card_product_id, reward_quantity, "
+                "activation_policy, version, is_active) "
+                "VALUES (3, 7, 2, 'immediate', 1, FALSE)"
+            ))
+
+
+def test_create_gift_rule_end_to_end(product_logic):
+    view = product_logic.create_gift_rule(
+        ADMIN, _rule_input(activation_policy="append", reward_quantity=3)
+    )
+
+    with initialized_mysql_database.connect() as connection:
+        row = connection.execute(text(
+            "SELECT trigger_product_id, reward_gym_card_product_id, reward_quantity, "
+            "activation_policy, version, is_active, active_trigger_product_id, "
+            "created_at, updated_at FROM lesson_package_gift_rules WHERE id = :id"
+        ), {"id": view.id}).mappings().first()
+
+    assert row["trigger_product_id"] == 3
+    assert row["reward_gym_card_product_id"] == 7
+    assert row["reward_quantity"] == 3
+    assert row["activation_policy"] == "append"
+    assert row["version"] == 1
+    assert bool(row["is_active"]) is True
+    assert row["active_trigger_product_id"] == 3
+    assert row["created_at"] is not None
+    assert row["updated_at"] is not None
+
+
+def test_replace_preserves_history(product_logic):
+    original = product_logic.create_gift_rule(ADMIN, _rule_input())
+    replaced = product_logic.replace_gift_rule(
+        ADMIN, original.id, GiftRuleRevisionInput(
+            reward_gym_card_product_id=8, reward_quantity=2, activation_policy="append",
+        )
+    )
+
+    assert replaced.version == 2
+    assert replaced.is_active is True
+    with initialized_mysql_database.connect() as connection:
+        original_row = connection.execute(text(
+            "SELECT reward_gym_card_product_id, reward_quantity, activation_policy, "
+            "version, is_active FROM lesson_package_gift_rules WHERE id = :id"
+        ), {"id": original.id}).mappings().first()
+        unrelated_before = connection.execute(text(
+            "SELECT (SELECT COUNT(*) FROM gift_grants) AS grants, "
+            "(SELECT COUNT(*) FROM gym_cards) AS cards"
+        )).mappings().first()
+
+    # 原版本条款字段原样，仅启用状态被停用。
+    assert original_row["reward_gym_card_product_id"] == 7
+    assert original_row["reward_quantity"] == 1
+    assert original_row["activation_policy"] == "immediate"
+    assert original_row["version"] == 1
+    assert bool(original_row["is_active"]) is False
+    # 启停与替换不触碰赠送记录与已发卡。
+    assert unrelated_before["grants"] == 0
+    assert unrelated_before["cards"] == 0
+
+
+def test_list_filters_and_pagination(product_logic):
+    first = product_logic.create_gift_rule(ADMIN, _rule_input())
+    second = product_logic.create_gift_rule(
+        ADMIN, _rule_input(trigger_product_id=4, reward_gym_card_product_id=8)
+    )
+
+    all_page = product_logic.list_gift_rules(ADMIN, LessonPackageGiftRuleQuery())
+    assert all_page.total == 2
+    assert [item.id for item in all_page.items] == sorted([first.id, second.id])
+
+    filtered = product_logic.list_gift_rules(
+        ADMIN, LessonPackageGiftRuleQuery(trigger_product_id=4)
+    )
+    assert filtered.total == 1
+    assert filtered.items[0].id == second.id
+
+    active_only = product_logic.list_gift_rules(
+        ADMIN,
+        LessonPackageGiftRuleQuery(is_active=True, paging=PageRequest(page=1, page_size=1)),
+    )
+    assert active_only.total == 2
+    assert len(active_only.items) == 1
+
+    empty = product_logic.list_gift_rules(
+        ADMIN, LessonPackageGiftRuleQuery(trigger_product_id=999)
+    )
+    assert empty.total == 0
+    assert empty.items == []
+
+
+def test_concurrent_create_version1_single_winner(product_logic):
+    start = Barrier(2)
+
+    def submit(actor):
+        start.wait(timeout=10)
+        try:
+            return product_logic.create_gift_rule(actor, _rule_input())
+        except ConflictError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(submit, ADMIN)
+        second = workers.submit(submit, OTHER_ADMIN)
+        results = [first.result(timeout=30), second.result(timeout=30)]
+
+    winners = [view for view in results if view is not None]
+    assert len(winners) == 1
+    with initialized_mysql_database.connect() as connection:
+        rows = connection.execute(text(
+            "SELECT version, is_active FROM lesson_package_gift_rules "
+            "WHERE trigger_product_id = 3"
+        )).mappings().all()
+    assert len(rows) == 1
+    assert rows[0]["version"] == 1
+    assert bool(rows[0]["is_active"]) is True
+
+
+def test_replace_and_toggle_concurrency_max_one_active(product_logic):
+    original = product_logic.create_gift_rule(ADMIN, _rule_input())
+    product_logic.set_gift_rule_active(ADMIN, original.id, False)
+
+    start = Barrier(2)
+
+    def replace():
+        start.wait(timeout=10)
+        try:
+            return product_logic.replace_gift_rule(
+                ADMIN, original.id, GiftRuleRevisionInput(
+                    reward_gym_card_product_id=8, reward_quantity=1,
+                    activation_policy="immediate",
+                )
+            )
+        except (ConflictError, NotFoundError):
+            return None
+
+    def toggle():
+        start.wait(timeout=10)
+        try:
+            return product_logic.set_gift_rule_active(ADMIN, original.id, True)
+        except (ConflictError, NotFoundError):
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(replace)
+        second = workers.submit(toggle)
+        results = [first.result(timeout=30), second.result(timeout=30)]
+
+    with initialized_mysql_database.connect() as connection:
+        active_rows = connection.execute(text(
+            "SELECT id FROM lesson_package_gift_rules "
+            "WHERE trigger_product_id = 3 AND is_active = TRUE"
+        )).mappings().all()
+        total = connection.execute(text(
+            "SELECT COUNT(*) FROM lesson_package_gift_rules WHERE trigger_product_id = 3"
+        )).scalar_one()
+    # 无论哪一方胜出：并发结束时同触发产品最多一个启用版本，版本可追溯。
+    assert len(active_rows) <= 1
+    assert total >= 2
+    assert any(view is not None for view in results)
+
+
+def test_gift_disable_vs_activate_concurrency(product_logic):
+    # 建立启用规则（奖励产品 7）后先停用，再并发执行「停用产品赠送资格」与「启用规则」。
+    rule = product_logic.create_gift_rule(ADMIN, _rule_input())
+    product_logic.set_gift_rule_active(ADMIN, rule.id, False)
+    engine = initialized_mysql_database
+
+    start = Barrier(2)
+
+    def disable_gift():
+        start.wait(timeout=10)
+        try:
+            return product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
+        except (InvalidState, ConflictError):
+            return None
+
+    def activate_rule():
+        start.wait(timeout=10)
+        try:
+            return product_logic.set_gift_rule_active(ADMIN, rule.id, True)
+        except (ConflictError, NotFoundError):
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(disable_gift)
+        second = workers.submit(activate_rule)
+        first.result(timeout=30)
+        second.result(timeout=30)
+
+    # 事务结束时一致性检查：产品已停赠时，不存在仍启用的引用规则。
+    with engine.connect() as connection:
+        gift_enabled = connection.execute(text(
+            "SELECT is_gift_enabled FROM duration_gym_card_products WHERE product_id = 7"
+        )).scalar_one()
+        active_rule = connection.execute(text(
+            "SELECT COUNT(*) FROM lesson_package_gift_rules "
+            "WHERE reward_gym_card_product_id = 7 AND is_active = TRUE"
+        )).scalar_one()
+    if not bool(gift_enabled):
+        assert active_rule == 0
