@@ -217,7 +217,12 @@ class GymCardProductService:
         停用时按合同 12.3.2 的两段步骤：先以普通查询解析仍启用、以该产品为奖励的
         赠卡规则；发现引用时在当前事务内按 lesson_package_product → gift_rule →
         gym_card_product 加锁复核（先锁触发课包产品避免逆序补锁），引用仍在则抛
-        InvalidState；引用已消失则继续停用。kind 判断在加锁前完成，不需要锁。
+        InvalidState；引用已消失则继续停用。普通查询无引用时，也在锁定健身卡产品
+        之前以 lock_active_for_reward 锁定读复核一次：普通查询是等锁前的快照，复核
+        非空说明并发事务刚启用了引用规则，直接抛 InvalidState（此时已持规则锁，
+        不回头锁课包产品，避免逆序补锁；空结果上的锁定读会挡住并发的启用事务直到
+        本事务提交）。锁定读非空与有引用路径的拒绝消息相同。kind 判断在加锁前完成，
+        不需要锁。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "变更健身房卡产品赠送状态")
@@ -237,6 +242,12 @@ class GymCardProductService:
 
         trigger_ids = _find_active_reference_triggers(session, target_id)
         if not trigger_ids:
+            # 普通查询无引用也要在写入前以锁定读复核：快照之后可能有事务启用了引用规则。
+            referenced = LessonPackageGiftRuleRepository(session).lock_active_for_reward(target_id)
+            if referenced:
+                raise InvalidState(
+                    f"仍有 {len(referenced)} 条启用的赠卡规则以该产品为奖励，请先停用相关规则"
+                )
             return _set_gift(products, root, target_id, False)
 
         return _disable_with_reference_check(session, products, root, target_id, trigger_ids)

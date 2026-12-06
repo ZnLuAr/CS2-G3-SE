@@ -499,7 +499,42 @@ class GiftDisableTest(ServiceTestBase):
 
         self.assertFalse(view.is_gift_enabled)
         self.assertEqual(self.repo.calls, ["set_duration_gift_enabled"])
-        self.assertEqual(self.gift_rules.locked_for_reward, [])
+        self.assertEqual(self.gift_rules.locked_for_reward, [7])
+
+    def test_no_reference_path_checks_locked_references_before_root_lock(self):
+        """无引用停用路径：先以锁定读复核引用，再锁根表写入。"""
+        self.gift_rules.rules = [_rule(is_active=False)]
+
+        lock_order = []
+        original_lock = self.repo.lock
+        self.repo.lock = lambda product_id: (
+            lock_order.append("lock") or original_lock(product_id)
+        )
+        original_locked_for_reward = self.gift_rules.lock_active_for_reward
+
+        def record_locked(reward_product_id):
+            lock_order.append("lock_active_for_reward")
+            return original_locked_for_reward(reward_product_id)
+
+        self.gift_rules.lock_active_for_reward = record_locked
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertFalse(view.is_gift_enabled)
+        self.assertEqual(lock_order, ["lock_active_for_reward", "lock"])
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_no_reference_path_rejects_when_lock_finds_reference(self):
+        """无引用停用路径的锁定复核非空：并发事务刚启用引用规则，拒绝且不写入。"""
+        self.gift_rules.rules = []
+        # 普通查询（list）返回空，模拟快照无引用；锁定读返回一条，模拟复核时引用已出现。
+        self.gift_rules.lock_active_override = [_rule()]
+        with self.assertRaises(InvalidState) as ctx:
+            self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIn("1 条", str(ctx.exception))
+        self.assertNotIn("set_duration_gift_enabled", self.repo.calls)
+        self.assertNotIn("lock", self.repo.calls)
 
     def test_disable_continues_when_references_vanish_before_lock(self):
         """普通查询发现引用，但锁定复核时引用已被另一事务停用：继续停用。"""

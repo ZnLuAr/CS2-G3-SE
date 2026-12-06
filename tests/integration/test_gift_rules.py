@@ -9,7 +9,13 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from src.config import LogConfig
-from src.errors import ConflictError, InvalidInputError, InvalidState, NotFoundError
+from src.errors import (
+    ConflictError,
+    InvalidInputError,
+    InvalidState,
+    NotFoundError,
+    StorageError,
+)
 from src.logging.events import Operation
 from src.logic.product_logic import ProductLogic
 from src.models.contracts import (
@@ -367,5 +373,111 @@ def test_gift_disable_vs_activate_concurrency(product_logic, initialized_mysql_d
             "SELECT COUNT(*) FROM lesson_package_gift_rules "
             "WHERE reward_gym_card_product_id = 7 AND is_active = TRUE"
         )).scalar_one()
+    if not bool(gift_enabled):
+        assert active_rule == 0
+
+
+def test_gift_disable_without_reference_rejects_reference_added_before_lock(
+    product_logic, initialized_mysql_database, monkeypatch
+):
+    """普通查询返回空之后、锁定复核之前有并发事务启用引用规则：停用被拒（5.4 案一回归）。
+
+    修正前无引用路径直接写子表，这条会以「停用成功、产品停赠且规则启用」失败。
+    """
+    import src.services.gym_card_product_service as gym_card_module
+    from threading import Thread
+
+    rule = product_logic.create_gift_rule(ADMIN, _rule_input())
+    product_logic.set_gift_rule_active(ADMIN, rule.id, False)
+
+    original_find = gym_card_module._find_active_reference_triggers
+    activator_error: list[Exception] = []
+
+    def find_and_activate_in_between(session, reward_product_id):
+        found = original_find(session, reward_product_id)
+        if found:
+            return found
+        # 用另一个线程与另一个管理员账号完成启用并提交，避开停用事务的身份锁。
+        def activate():
+            try:
+                product_logic.set_gift_rule_active(OTHER_ADMIN, rule.id, True)
+            except Exception as error:  # noqa: BLE001 - 失败原因要进断言
+                activator_error.append(error)
+
+        worker = Thread(target=activate)
+        worker.start()
+        worker.join(timeout=30)
+        return found
+
+    monkeypatch.setattr(
+        gym_card_module, "_find_active_reference_triggers", find_and_activate_in_between
+    )
+
+    with pytest.raises(InvalidState, match="赠卡规则以该产品为奖励"):
+        product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
+
+    assert activator_error == []
+    with initialized_mysql_database.connect() as connection:
+        gift_enabled = connection.execute(text(
+            "SELECT is_gift_enabled FROM duration_gym_card_products WHERE product_id = 7"
+        )).scalar_one()
+        rule_active = connection.execute(text(
+            "SELECT is_active FROM lesson_package_gift_rules WHERE id = :id"
+        ), {"id": rule.id}).scalar_one()
+    assert bool(gift_enabled) is True
+    assert bool(rule_active) is True
+
+
+def test_gift_disable_vs_activate_from_disabled_concurrent(product_logic, initialized_mysql_database):
+    """规则初始停用时并发「停赠资格」与「启用规则」：不出现产品停赠且规则启用（5.4 案一并发）。
+
+    允许结局：一方成功另一方 InvalidState；或一方死锁失败（StorageError，
+    根因 1213）另一方成功。两个调用不能都成功，且不变量必须成立。
+    """
+    rule = product_logic.create_gift_rule(ADMIN, _rule_input())
+    product_logic.set_gift_rule_active(ADMIN, rule.id, False)
+    engine = initialized_mysql_database
+
+    start = Barrier(2)
+
+    def disable_gift():
+        start.wait(timeout=60)
+        try:
+            return product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
+        except (InvalidState, ConflictError, NotFoundError):
+            return None
+        except StorageError as error:
+            cause = error.__cause__
+            if isinstance(cause, OperationalError) and cause.orig.args[0] == 1213:
+                return None
+            raise
+
+    def activate_rule():
+        start.wait(timeout=60)
+        try:
+            return product_logic.set_gift_rule_active(ADMIN, rule.id, True)
+        except (InvalidState, ConflictError, NotFoundError):
+            return None
+        except StorageError as error:
+            cause = error.__cause__
+            if isinstance(cause, OperationalError) and cause.orig.args[0] == 1213:
+                return None
+            raise
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(disable_gift)
+        second = workers.submit(activate_rule)
+        first.result(timeout=60)
+        second.result(timeout=60)
+
+    with engine.connect() as connection:
+        gift_enabled = connection.execute(text(
+            "SELECT is_gift_enabled FROM duration_gym_card_products WHERE product_id = 7"
+        )).scalar_one()
+        active_rule = connection.execute(text(
+            "SELECT COUNT(*) FROM lesson_package_gift_rules "
+            "WHERE reward_gym_card_product_id = 7 AND is_active = TRUE"
+        )).scalar_one()
+    # 不变量：不允许「产品停赠且仍有启用规则以它为奖励」。
     if not bool(gift_enabled):
         assert active_rule == 0
