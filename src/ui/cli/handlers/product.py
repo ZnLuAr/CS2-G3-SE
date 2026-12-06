@@ -1,11 +1,18 @@
-"""产品、销售与入场相关的 CLI 交互接口；业务操作仍为占位。"""
+"""产品、销售与入场相关的 CLI 交互接口；赠卡规则入口已实现，其余业务操作仍为占位。"""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from src.models.contracts import Actor
+from src.models.contracts import (
+    Actor,
+    GiftRuleRevisionInput,
+    LessonPackageGiftRuleInput,
+    LessonPackageGiftRuleQuery,
+    Role,
+)
+from src.ui.cli import formatters, prompts
 
 if TYPE_CHECKING:
     from src.logic.access_logic import AccessLogic
@@ -18,7 +25,7 @@ class ProductHandler:
     """收集输入、确认操作、调用 Logic 用例并展示结果。
 
     get_actor 每次取得当前身份；不接收数据库会话，不实现业务规则。
-    各操作返回 None 表示交互完成；当前只声明接口，调用即报未实现。
+    各操作返回 None 表示交互完成；赠卡规则入口已实现，销售与入场仍为占位。
     """
 
     def __init__(
@@ -38,6 +45,11 @@ class ProductHandler:
         self._access_logic = access_logic
         self._get_actor = get_actor
         self._timezone_name = timezone_name
+
+    @property
+    def current_role(self) -> Role:
+        """取得当前菜单角色，业务权限由服务复核。"""
+        return self._get_actor().role
 
     def create_product(self) -> None:
         """组织健身房卡/私教课包产品创建的交互步骤。"""
@@ -88,3 +100,107 @@ class ProductHandler:
     def get_entry_by_request(self) -> None:
         """用保留的请求编号核实入场结果，显示记录原日期，不把核实当成新入场。"""
         raise NotImplementedError("ProductHandler.get_entry_by_request 尚未实现")
+
+    # ---------------- 赠卡规则 ----------------
+
+    def list_gift_rules(self) -> None:
+        """按触发课包产品筛选，分页展示赠卡规则的现行与历史版本。"""
+        from src.ui.cli.menus import browse_pages
+
+        actor = self._get_actor()
+        trigger_id = prompts.prompt_int("触发课包产品编号（0 表示全部，q 取消）：", minimum=0)
+        browse_pages(
+            lambda paging: self._product_logic.list_gift_rules(
+                actor,
+                LessonPackageGiftRuleQuery(
+                    trigger_product_id=trigger_id or None, paging=paging
+                ),
+            ),
+            lambda page: formatters.format_gift_rules(
+                page, timezone_name=self._timezone_name
+            ),
+        )
+
+    def create_gift_rule(self) -> None:
+        """收集触发课包、奖励期限卡、数量与激活策略，确认后创建版本 1。"""
+        actor = self._get_actor()
+        trigger_id = prompts.prompt_int("触发课包产品编号（q 取消）：", minimum=1)
+        reward_id = prompts.prompt_int("奖励期限卡产品编号（q 取消）：", minimum=1)
+        policy_choice = prompts.prompt_int(
+            "激活策略（1 立即生效赠一张 / 2 顺序接续可多张，q 取消）：", minimum=1, maximum=2
+        )
+        if policy_choice == 1:
+            activation_policy = "immediate"
+            quantity = 1
+            policy_label = "立即生效"
+        else:
+            activation_policy = "append"
+            quantity = prompts.prompt_int("奖励数量（q 取消）：", minimum=1)
+            policy_label = "顺序接续"
+        print(
+            f"将创建赠卡规则：\n"
+            f"触发课包产品：{trigger_id}；奖励期限卡产品：{reward_id}；"
+            f"数量：{quantity}；激活策略：{policy_label}；版本：1；创建后立即启用。"
+        )
+        if not prompts.prompt_confirm("确认创建？"):
+            return
+        view = self._product_logic.create_gift_rule(
+            actor,
+            LessonPackageGiftRuleInput(
+                trigger_product_id=trigger_id,
+                reward_gym_card_product_id=reward_id,
+                reward_quantity=quantity,
+                activation_policy=activation_policy,
+            ),
+        )
+        print(formatters.format_gift_rule(view, timezone_name=self._timezone_name))
+
+    def replace_gift_rule(self) -> None:
+        """输入原规则编号，展示当前版本，收集新奖励条款后确认替换。"""
+        actor = self._get_actor()
+        rule_id = prompts.prompt_int("原规则编号（q 取消）：", minimum=1)
+        current = self._product_logic.get_gift_rule(actor, rule_id)
+        print(formatters.format_gift_rule(current, timezone_name=self._timezone_name))
+        reward_id = prompts.prompt_int("新版本的奖励期限卡产品编号（q 取消）：", minimum=1)
+        policy_choice = prompts.prompt_int(
+            "激活策略（1 立即生效赠一张 / 2 顺序接续可多张，q 取消）：", minimum=1, maximum=2
+        )
+        if policy_choice == 1:
+            activation_policy = "immediate"
+            quantity = 1
+        else:
+            activation_policy = "append"
+            quantity = prompts.prompt_int("奖励数量（q 取消）：", minimum=1)
+        if not prompts.prompt_confirm(
+            f"原版本 {current.version} 将停用，新版本 {current.version + 1} "
+            f"将按原启用状态创建；确认替换？"
+        ):
+            return
+        view = self._product_logic.replace_gift_rule(
+            actor,
+            rule_id,
+            GiftRuleRevisionInput(
+                reward_gym_card_product_id=reward_id,
+                reward_quantity=quantity,
+                activation_policy=activation_policy,
+            ),
+        )
+        print(formatters.format_gift_rule(view, timezone_name=self._timezone_name))
+
+    def set_gift_rule_active(self) -> None:
+        """展示目标规则，选择启用或停用并确认后提交。"""
+        actor = self._get_actor()
+        rule_id = prompts.prompt_int("规则编号（q 取消）：", minimum=1)
+        current = self._product_logic.get_gift_rule(actor, rule_id)
+        print(formatters.format_gift_rule(current, timezone_name=self._timezone_name))
+        choice = prompts.prompt_int("操作（1 启用 / 2 停用，q 取消）：", minimum=1, maximum=2)
+        if choice == 1:
+            if not prompts.prompt_confirm("确认启用该赠卡规则？"):
+                return
+        else:
+            if not prompts.prompt_confirm(
+                "停用后销售不再按该规则赠卡，历史赠送保持不变；确认停用？"
+            ):
+                return
+        view = self._product_logic.set_gift_rule_active(actor, rule_id, choice == 1)
+        print(formatters.format_gift_rule(view, timezone_name=self._timezone_name))

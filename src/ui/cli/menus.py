@@ -98,10 +98,30 @@ def member_menu(handler: MemberHandler) -> list[MenuItem]:
 
 
 def product_menu(handler: ProductHandler) -> list[MenuItem]:
-    """构造本模块的已实现菜单入口。
+    """管理员维护赠卡规则：列表、创建、替换与启停。
 
-    只返回界面菜单项；业务列表仍使用 Page。当前不注册可执行操作。"""
-    return []
+    赠卡规则管理仅管理员；其他角色没有产品菜单入口。菜单键 6～9 属赠卡规则，
+    其余键由销售与入场单元登记。"""
+    if handler.current_role != "admin":
+        return []
+    return [
+        MenuItem(
+            key="6", label="赠卡规则列表", operation=Operation.GIFT_RULE_QUERY.value,
+            action=handler.list_gift_rules,
+        ),
+        MenuItem(
+            key="7", label="创建赠卡规则", operation=Operation.GIFT_RULE_CREATE.value,
+            action=handler.create_gift_rule,
+        ),
+        MenuItem(
+            key="8", label="替换赠卡规则", operation=Operation.GIFT_RULE_REPLACE.value,
+            action=handler.replace_gift_rule,
+        ),
+        MenuItem(
+            key="9", label="赠卡规则启停", operation=Operation.GIFT_RULE_ACTIVATE.value,
+            action=handler.set_gift_rule_active,
+        ),
+    ]
 
 
 def course_menu(handler: CourseHandler) -> list[MenuItem]:
