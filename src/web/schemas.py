@@ -9,7 +9,15 @@ from typing import Annotated, Generic, Literal, TypeVar
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 from src.errors.base import ErrorAction
-from src.models.contracts import Actor, MemberStatus, MemberView, Page, Role
+from src.models.contracts import (
+    Actor,
+    CourseTagRemovalView,
+    CourseTagView,
+    MemberStatus,
+    MemberView,
+    Page,
+    Role,
+)
 
 
 def _validate_business_id(value: str) -> str:
@@ -107,6 +115,54 @@ class MemberResponse(ApiModel):
 
 
 MemberPageResponse = PageResponse[MemberResponse]
+
+
+class CourseTagAddRequest(ApiModel):
+    """添加标签请求；课程编号来自路径参数，标签格式与重复由 Service 校验。"""
+
+    tag: str
+
+
+class CourseTagRemoveRequest(ApiModel):
+    """移除标签请求；课程编号来自路径参数，重复移除由 Service 返回 removed=False。"""
+
+    tag: str
+
+
+class CourseTagResponse(ApiModel):
+    """`CourseTagView` 的公共字段。"""
+
+    course_id: BusinessId
+    tag: str
+    created_at: datetime
+
+    @classmethod
+    def from_view(cls, view: CourseTagView) -> CourseTagResponse:
+        return cls(course_id=str(view.course_id), tag=view.tag, created_at=to_utc(view.created_at))
+
+    @classmethod
+    def from_page(cls, page: Page[CourseTagView]) -> CourseTagPageResponse:
+        return CourseTagPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+CourseTagPageResponse = PageResponse[CourseTagResponse]
+
+
+class CourseTagRemovalResponse(ApiModel):
+    """`CourseTagRemovalView` 的公共字段。"""
+
+    course_id: BusinessId
+    tag: str
+    removed: bool
+
+    @classmethod
+    def from_view(cls, view: CourseTagRemovalView) -> CourseTagRemovalResponse:
+        return cls(course_id=str(view.course_id), tag=view.tag, removed=view.removed)
 
 
 class LoginRequest(ApiModel):
