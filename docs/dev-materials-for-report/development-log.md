@@ -25,6 +25,7 @@
 
 ---
 
+
 ### [2026-12-06] 我的通知页、顶栏未读入口与通知路由族（FE-NOTIFY-01～03）
 
 - **变更内容**：后端新增 `src/web/routers/notifications.py`（`GET /api/notifications` 带 `unreadOnly` / `page` / `pageSize`，`POST /api/notifications/{id}/read` 与 `/read-all`；允许角色仅 member，由通知服务判定），`schemas.py` 加 `NotificationResponse`、`NotificationPageResponse` 与 `NotificationReadResultResponse`，`main.py` 接入路由。前端新增 `features/notifications/`（api、listQuery、useUnread、routes、pages/NotificationsPage.vue、components/NotificationItem.vue），`TopBar.vue` 加会员的「通知」入口与未读数字牌，`createApplication.ts` 装配通知 API。
@@ -33,6 +34,15 @@
 - **遗留问题**：只用模拟响应验证，真实联调（真实后端加数据库）待执行。
 
 ---
+
+
+### [2026-12-06] 会员归档与恢复三层及 CLI 会员菜单（MEM-01～04、MEM-06）
+
+- **变更内容**：实现 `MemberRepository.set_status`（行锁内写 status、archived_at、updated_at 三列并按主键回读）、`MemberService.set_member_status`（仅管理员；锁定后复核状态，已是目标状态幂等返回当前视图，非法状态值与编号在触库前拒绝）、`MemberLogic.set_member_status`（单事务提交，提交未知带会员编号核实，成功后归档记 member.deactivate、恢复记 member.activate）；`Operation` 枚举会员分节追加 `MEMBER_QUERY` 与 `MEMBER_SET_STATUS`；`MemberHandler` 实现建档、详情、列表、修改、归档恢复五个处理器并新增按请求编号核实入口，`member_menu` 按角色登记六个菜单项（会员可见详情与列表，前台与管理员可建档修改，仅管理员可归档恢复）。
+- **原因**：MEM-06 三层停在占位；MEM-01～04 的服务与用例层已实现但命令行没有入口，命令行用户无法使用会员功能。
+- **测试**：单元新增 service 8 项、repo 4 项、logic 6 项、CLI 17 项；MySQL 集成新增 5 项（归档恢复写入与约束、权限与非法输入拒绝、归档不动预约卡课包收款、并发归档与改资料、重复归档幂等），在专用测试环境按 `-k member_profile` 运行。
+- **遗留问题**：归档后拒绝新销售、新预约与卡来源入场的校验随预约、销售与入场功能落地后验收；MySQL 集成用例的专用测试环境运行结果以测试笔记为准。
+
 
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
