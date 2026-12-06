@@ -17,8 +17,8 @@ from src.services.auth_service import AuthService
 from src.services.equipment_service import EquipmentService
 
 
-MEMBER = Actor(account_id=1, role="member", member_id=None, coach_id=None)
-COACH = Actor(account_id=3, role="coach", member_id=None, coach_id=None)
+MEMBER = Actor(account_id=1, role="member", member_id=10, coach_id=None)
+COACH = Actor(account_id=3, role="coach", member_id=None, coach_id=20)
 RECEPTIONIST = Actor(account_id=6, role="receptionist", member_id=None, coach_id=None)
 ADMIN = Actor(account_id=5, role="admin", member_id=None, coach_id=None)
 
@@ -30,6 +30,12 @@ def equipment_logic(initialized_mysql_database):
         """INSERT INTO accounts (id, username, password_hash, role) VALUES
            (1, 'equip_member', 'unused', 'member'), (3, 'equip_coach', 'unused', 'coach'),
            (5, 'equip_admin', 'unused', 'admin'), (6, 'equip_reception', 'unused', 'receptionist')""",
+        "INSERT INTO members (id, name) VALUES (10, 'Equipment member')",
+        "INSERT INTO coaches (id, name, is_active) VALUES (20, 'Equipment coach', 1)",
+        """INSERT INTO member_account_links (account_id, member_id, linked_at, linked_by)
+           VALUES (1, 10, '2026-12-01 10:00:00', 5)""",
+        """INSERT INTO coach_account_links (account_id, coach_id, linked_at, linked_by)
+           VALUES (3, 20, '2026-12-01 10:00:00', 5)""",
     ]
     with engine.begin() as connection:
         for statement in statements:
