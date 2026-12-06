@@ -542,7 +542,8 @@ test('通知页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1 
       [document.documentElement.scrollWidth, document.documentElement.clientWidth])
     expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
     await expect(page.locator('h1')).toHaveCount(1)
-    await expect(page.locator('.btn-primary')).toHaveCount(1)
+    // 「一页一个主按钮」按可见布局核对：确认对话框未打开时它的取消主按钮被 UA 样式隐藏，不计入。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
     await expect(page.locator('.filters .btn-primary')).toHaveText('全部标为已读')
     // 列表是卡片式条目：行高 ≥ 48px、无表头；按钮与分段满足触控目标。
     for (const value of await heights(page, '.notice-item')) expect(value).toBeGreaterThanOrEqual(48)

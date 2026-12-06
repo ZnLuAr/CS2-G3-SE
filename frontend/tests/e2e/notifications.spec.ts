@@ -57,15 +57,26 @@ test('mock：会员通知页加载并渲染未读与已读条目、徽标与关�
 
 test('mock：未读分页签请求 unreadOnly=true，无未读时显示空态', async ({ page }) => {
   await signIn(page, MEMBER)
-  await mockList(page, [PROMOTED, CLOSED])
+  let unreadTotal = 1
+  // 拦截按请求参数区分：未读页签的列表（unreadOnly=true 且 pageSize=20）与未读数轮询（pageSize=1）分别应答，
+  // 单个拦截内自洽，不依赖路由注册顺序。
+  await page.route(LIST_URL, async route => {
+    const url = new URL(route.request().url())
+    if (isUnreadProbe(url)) return route.fulfill({ json: { items: [], total: unreadTotal, page: 1, pageSize: 1 } })
+    if (url.searchParams.get('unreadOnly') === 'true') {
+      return route.fulfill({ json: { items: unreadTotal > 0 ? [PROMOTED] : [], total: unreadTotal, page: 1, pageSize: 20 } })
+    }
+    return route.fulfill({ json: { items: [PROMOTED, CLOSED], total: 2, page: 1, pageSize: 20 } })
+  })
   await page.goto('/notifications')
+  await expect(page.locator('.notice-item')).toHaveCount(2)
   await page.getByRole('button', { name: '未读', exact: true }).click()
   await expect(page).toHaveURL(/\/notifications\?tab=unread$/)
-  // 未读数还有 1 条（PROMOTED 未读）：切页签后列表请求带 unreadOnly=true，仍显示该条。
+  // 只给 unreadOnly=true 的请求返回这条未读：页签下显示该条即证明请求带了该参数。
   await expect(page.locator('.notice-item')).toHaveCount(1)
 
-  // 未读数降为 0 后：未读页签显示空态。
-  await mockList(page, [])
+  // 未读数降为 0 后重载未读页签：应用全局 staleTime 内切页签只读缓存不发请求，整页重载让查询重新发起。
+  unreadTotal = 0
   await page.reload()
   await expect(page.getByText('没有未读通知')).toBeVisible()
   await expect(page.getByText('全部通知都已读过。')).toBeVisible()
