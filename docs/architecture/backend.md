@@ -5371,6 +5371,7 @@ src/web/
 ├── security.py      # 签发和校验访问令牌
 ├── schemas.py       # HTTP 字段别名、Input/View/Page 类型适配
 ├── errors.py        # 项目异常与请求校验错误的 HTTP 映射
+├── log_snapshots.py # 进程内日志快照保存处与请求依赖
 └── routers/         # 按功能域连接路由与 Logic 方法
 
 src/tasks/worker.py  # 单线程周期调度与关停
@@ -5380,7 +5381,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 部署配置增加 Web 监听地址、允许的跨域来源、令牌签发者、受众、有效时长和签名密钥环境变量名。密钥从环境变量读取；配置文件只保存环境变量名。默认 CLI 使用 `requirements/core.txt`；Web API 的 FastAPI、Pydantic 2、Uvicorn 和 PyJWT 依赖由 `requirements/web.txt` 提供，并与核心依赖一起通过 `requirements/all.txt` 安装。测试工具由 `requirements/dev.txt` 安装。
 
-本地运行 API 时，先在仓库根目录安装 `requirements/all.txt`，或依次安装 `requirements/core.txt` 和 `requirements/web.txt`，准备包含 v4 结构的 MySQL 配置，并设置至少 32 字节的随机签名密钥，再执行 `python -m src.web.main`。启动成功后，Uvicorn 按 `web.host` 和 `web.port` 监听，API 文档位于 `/docs`。依赖缺失时安装 `requirements/all.txt`；签名密钥缺失或过短时设置 `web.jwt_secret_env_var` 指定的环境变量；数据库连接或结构检查失败时，先检查 `config.json` 和 v4 初始化结果。登录和当前身份路由调用 `AuthLogic`，退出路由校验令牌并返回客户端会话结束确认。`AuthLogic.login`、`AuthLogic.get_current_actor`、账号维护和日志查询已实现；Web 路径的结构化错误日志与日志查询路由仍由 Web/API 负责人接入。
+本地运行 API 时，先在仓库根目录安装 `requirements/all.txt`，或依次安装 `requirements/core.txt` 和 `requirements/web.txt`，准备包含 v4 结构的 MySQL 配置，并设置至少 32 字节的随机签名密钥，再执行 `python -m src.web.main`。启动成功后，Uvicorn 按 `web.host` 和 `web.port` 监听，API 文档位于 `/docs`。依赖缺失时安装 `requirements/all.txt`；签名密钥缺失或过短时设置 `web.jwt_secret_env_var` 指定的环境变量；数据库连接或结构检查失败时，先检查 `config.json` 和 v4 初始化结果。登录和当前身份路由调用 `AuthLogic`，退出路由校验令牌并返回客户端会话结束确认。`AuthLogic.login`、`AuthLogic.get_current_actor`、账号维护和日志查询已实现；日志快照路由族（17.6）已实现并用替身路由测试覆盖，应用生命周期在启动时创建日志快照保存处；Web 路径的结构化错误日志仍由 Web/API 负责人接入。
 
 浏览器生产资源由静态服务器托管在站点根路径，`/api/` 请求反向代理到 API 并保留路径前缀；页面地址由静态服务器回退到 `index.html`。跨域直连时，`web.allowed_origins` 填写浏览器的准确来源，跨域配置允许 `Authorization` 和 `Content-Type` 请求头。静态服务、代理前提及待部署验证的 Nginx 示例见[前端参与说明](../../frontend/README.md#生产部署)。
 
@@ -5400,7 +5401,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号维护和日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic。
+当前代码提供这三个认证路由、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号维护通过 CLI 交付；日志查询路由族（`/api/log-snapshots`）已按 17.6 实现并通过替身测试；其余业务路由按本节路由表逐项接入 Logic。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5502,5 +5503,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 ### 17.6 日志快照与通知轮询
 
 日志浏览先取得管理员专属的快照标识，后续分页持相同标识和筛选条件。API 在进程内保存快照所有者、固定条目和创建时刻；快照有效期为 10 分钟，每个账号最多保存一个快照，刷新替换旧快照。失效标识返回 `409` 并提示重新创建，其他账号访问返回 `404`。快照内容沿用现有脱敏和大小上限规则，进程关闭时释放快照。
+
+快照路由族已实现：保存处 `log_snapshots.py` 的 `LogSnapshotStore` 在应用启动时创建，`snapshotId` 为 32 位十六进制句柄；条目查询的时间窗口须成对提供，单边窗口返回 `422`。
 
 通知未读数使用 `GET /api/notifications?unreadOnly=true&page=1&pageSize=1` 的 `total`。成员身份切换时清除原通知查询缓存；定时刷新由前端管理，后端保存通知与已读状态。通知永久保留。

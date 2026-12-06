@@ -7,6 +7,21 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 管理员日志浏览验证（FE-LOG-04）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-logs`，基于 dev 的 `87e63ef`）。后端 Python + pytest（`tests/api` 替身路由测试）；前端 Node 25、Vitest 4（jsdom，`TZ=Asia/Shanghai` 固定）；浏览器用例只编写未执行（需先起开发服务器，按本笔记 2026-11-30 条目的教训不随本轮跑）。
+- **后端（替身路由测试）**：`pytest tests/api` 77 项通过（基线 52，新增 `test_logs.py` 25 项）。替身 `FakeAuthLogic` 替换 `LogicBundle.auth`，按请求方法区分 POST / GET 断言 Logic 收到的参数（分页、窗口、级别、编号）。覆盖：200 响应的 camelCase 字段与 UTC 时间、401 无令牌、403 非管理员（快照创建直接被替身拒绝；条目查询预置本人快照让请求穿过保存处到替身抛 `PermissionDenied`，验证 403 映射而非 404）、404（旧标识被替换、他人快照、不存在的标识）、409（有效期设为 0 的保存处判过期且只删本人条目）、422 字段与单边时间窗口、503 `ResourceError`、两个应用实例的保存处互相隔离。
+- **前端单元**：Vitest 21 个文件 189 项通过（基线 168；新增 `logs-api` 7、`logs-page` 14）。页面用例与建档页同一套挂载写法（memory router + `provide` 假 API + 应用上下文替身），覆盖自动建快照、详情展开、operations 下拉、级别 / 操作立即生效、文本筛选提交、窗口校验不发请求、空快照与筛选无结果区分、页码越界、翻页写地址栏、刷新快照（第二次 POST、失效操作回落）、聚焦 / 重连 / online 不重建而重新挂载重建、409 与 404 失效恢复、其他错误替换式与保留表格、快照创建失败与形状不对。
+- **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过，日志页是独立的懒加载块。
+- **发现与修正**：
+  1. 后端替身快照 `captured_at` 用固定时刻（2026-12-06 02:00 UTC）时，第一轮 7 项失败全部返回 409：保存处按真实时钟判 10 分钟有效期，替身时刻早于真实时钟被判过期。改为 `make_snapshot()` 每次用 `datetime.now(timezone.utc)` 动态生成，`capturedAt` 断言从替身实例现算。
+  2. 后端 403 用例先返回 404：快照 ID 格式不合法会被路由 422 挡住、合法但未保存则落到保存处的 404，到不了替身。预置 `store.save(他人账号)` 让请求路径完整穿过保存处。
+  3. 前端替身快照同样改为动态 `capturedAt`（同一坑）；`outcome` 断言「已拒绝」实际是「失败」（`outcome='failed'` 的标签）；页码默认值 1 不进地址栏（`toLogLocationQuery` 过滤默认值），翻页用例改用 total=128 让第二页存在。
+  4. 「刷新快照」的写回竞态：先 `refetch` 快照再写回第 1 页时，旧条目查询的 data 还是第 2 页，旧页码被写回地址栏。`writeQuery` 改为 `await router.replace(...)` 落地后返回，刷新流程先 `await writeQuery({ page: 1 })` 再 `refetch`。
+  5. `useQuery` 的 error 泛型默认是 `Error`，直接取 `.status` / `.payload` 报类型错误：条目查询显式标注 `useQuery<Page<LogEntryView>, ApiError>` 后收窄。
+  6. `.gitignore` 的 `logs/`（运行时日志目录）误伤 `frontend/src/features/logs/`。直接在 `logs/` 之后写 `!frontend/src/features/logs/` 不生效——git 规则是目录被排除后其下文件无法再重新包含，否定规则必须放在文件末尾才能作用于路径匹配。加规则后用 `git check-ignore -v` 核实。
+- **未运行**：浏览器测试 0 项（`logs.spec.ts` 6 项与 `design-system.spec.ts` 日志页核对项只编写未执行，需先起开发服务器）；真实 API 联调 0 项；MySQL 集成测试未随本单元运行（`tests/api` 为替身测试，不需要数据库）。
+
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-create`，基于 `feat/frontend-member-detail` 的 `8a71adc` 开发，负责人复审后 rebase 到 `39ad15d`，合并前再 rebase 到 `d6e4c1b`（详情页分支挪到 dev 之后），PR #26 合并后再 rebase 到 dev 的 `53e9781`，计数为最后一次 rebase 后的实测）。前端 Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；跑浏览器测试前用 `netstat -ano | grep :5173` 确认端口空闲，不复用别的工作树起的服务。

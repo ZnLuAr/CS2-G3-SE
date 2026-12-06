@@ -17,6 +17,14 @@
 
 ## 日志
 
+### [2026-12-07] 管理员日志浏览纵向切片（FE-LOG-04：`/api/log-snapshots` 路由族 + Web 日志页）
+
+- **变更内容**：后端新增 `src/web/log_snapshots.py`（进程内 `LogSnapshotStore`：每账号一份快照记录，保存为「标识 + 快照」整条替换，读取时按真实时钟判 10 分钟有效期，过期删除本人条目并抛 `ConflictError`，标识不符抛 `NotFoundError`；`get_log_snapshot_store` 依赖与保存处同模块，不动共享 `deps.py`）与 `src/web/routers/logs.py`（`POST /api/log-snapshots` 创建快照、`GET /api/log-snapshots/{snapshotId}/entries` 在快照内筛选分页；`snapshotId` 按 32 位十六进制校验，时间窗口单边提供时抛 `InvalidInputError`）；`schemas.py` 补快照与条目的 HTTP 类型（`operations` 字段是快照内条目操作名的去重升序列表）；`main.py` 在应用生命周期启动时创建保存处。前端新增 `frontend/src/features/logs/` 功能域：`api.ts`（接口适配与响应体形状校验 `isLogSnapshotInfo`）、`snapshotQuery.ts`（地址栏解析与写回：无效值静默回落、单边时间窗口整组丢弃、datetime-local 按浏览器时区转 UTC）、`LogFilters.vue`（七个筛选控件，时间与编号有前端校验）、`LogTable.vue`（六列表格，点击行展开详情）、`LogsPage.vue`（快照查询用 `useQuery` 承载 POST，显式关闭聚焦与重连重取）、`routes.ts`（`/admin/logs`，仅管理员）；`reports/routes.ts` 移除原 `/admin/logs` 占位行，侧栏导航与设计系统样式同步。测试：`tests/api/test_logs.py` 25 项替身路由测试，`logs-api.test.ts` 7 项与 `logs-page.test.ts` 14 项单元测试，`logs.spec.ts` 6 项浏览器用例（mock 接口驱动，只写未执行），`design-system.spec.ts` 补日志页布局与对比度核对项。
+- **原因**：FE-LOG-04 的纵向切片交付；按后端合同 17.6「管理员按固定快照查询日志」实现，快照语义（同一标识翻页、10 分钟过期、刷新替换）由后端进程内保存处与前端「三时刻创建快照」共同保证。
+- **测试**：`pytest tests/api` 77 项通过（基线 52，新增 25）；Vitest 189 项通过（基线 168，新增 21）；`npm run build` 通过。快照创建用例的替身快照 `captured_at` 必须用真实当前时刻动态生成——保存处按真实时钟判有效期，固定时刻的替身快照会被判过期返回 409。
+- **文档**：`docs/architecture/backend.md` 17.1 / 17.2 / 17.4 / 17.6 同步日志路由族的实现状态与合同细节；`docs/architecture/frontend.md` 第 1 / 7 / 8 节补日志页行为合同与测试计数（第 8 节既有总数句保留，另起追加句）；`frontend/tests/README.md` 补覆盖清单；功能清单 FE-LOG-04 置「开发中」并备注模拟响应验证、待真实联调。
+- **遗留问题**：浏览器测试与真实联调未执行（需开发服务器与真实后端）；`.gitignore` 的 `logs/` 会误伤 `frontend/src/features/logs/`，已按 git 规则「目录被排除后其下文件无法再包含」的限制在文件末尾追加否定规则重新包含；`docs/architecture/backend.md` 第 11 章的「日志查询路由待 Web/API 负责人接入」一句不在本单元文档范围内，未改动，待负责人同步。
+
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。
