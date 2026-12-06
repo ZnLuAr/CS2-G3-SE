@@ -25,7 +25,7 @@ function makeApi(total = 3) {
   } as unknown as ReturnType<typeof vi.fn> & NotificationApi
 }
 
-async function mountComposable(api: NotificationApi | undefined, actor: Actor | null, fatalMessage: string | null = null) {
+async function mountComposable(api: NotificationApi, actor: Actor | null, fatalMessage: string | null = null) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   let result: { unreadCount: ReturnType<typeof ref<number | null>> } | undefined
   const Host = {
@@ -43,7 +43,7 @@ async function mountComposable(api: NotificationApi | undefined, actor: Actor | 
       provide: {
         // 身份按 pinia store 的读取习惯给普通对象：auth.actor 直接就是值，不是 ref。
         [appContextKey as symbol]: { auth: { actor }, fatalMessage: ref<string | null>(fatalMessage) },
-        ...(api ? { [notificationApiKey as symbol]: api } : {}),
+        [notificationApiKey as symbol]: api,
       },
     },
   })
@@ -87,11 +87,6 @@ describe('未读数轮询（模拟响应）', () => {
     expect(result.unreadCount.value).toBeNull()
   })
 
-  it('通知 API 未装配（外壳直接挂载顶栏的场景）时不发请求也不报错', async () => {
-    const { result } = await mountComposable(undefined, MEMBER)
-    expect(result.unreadCount.value).toBeNull()
-  })
-
   it('身份为空（退出后）计数未知；查询缓存由既有 clearSession → clearPrivateState 链清理', async () => {
     const api = makeApi(2)
     const { result, queryClient } = await mountComposable(api as unknown as NotificationApi, MEMBER)
@@ -112,9 +107,8 @@ describe('顶栏通知入口', () => {
     }
   }
 
-  async function mountTopBar(api: NotificationApi | undefined, actor: Actor | null) {
+  async function mountTopBar(api: NotificationApi, actor: Actor | null) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const apiProvided = api ?? makeApi() as unknown as NotificationApi
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -130,8 +124,7 @@ describe('顶栏通知入口', () => {
         plugins: [router, [VueQueryPlugin, { queryClient }]],
         provide: {
           ...topBarContext(actor),
-          // 顶栏的未读查询总要有一个通知 API 才会发请求；未装配场景由 mountComposable 覆盖。
-          [notificationApiKey as symbol]: apiProvided,
+          [notificationApiKey as symbol]: api,
         },
       },
     })

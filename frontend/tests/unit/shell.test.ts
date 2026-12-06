@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import App from '../../src/app/App.vue'
@@ -7,6 +8,7 @@ import AppSidebar from '../../src/shared/components/AppSidebar.vue'
 import FeaturePage from '../../src/shared/components/FeaturePage.vue'
 import NotImplementedState from '../../src/shared/components/NotImplementedState.vue'
 import { appContextKey } from '../../src/app/context'
+import { notificationApiKey } from '../../src/features/notifications/api'
 import { pendingSpecs } from '../../src/app/pendingOperations'
 import { featureRoutes } from '../../src/features/routes'
 import type { PendingCommand, PendingCommandsStore } from '../../src/shared/pendingCommands'
@@ -21,6 +23,15 @@ function contextFor(actor: Actor | null, pending: PendingCommand[] = []) {
       auth: { actor } as unknown as AuthStore, fatalMessage: ref<string | null>(null), pendingCommands, pendingSpecs,
     },
   }
+}
+
+// 顶栏的未读数轮询要求查询库与通知 API 已装配；外壳用例的角色不是会员，替身不会被调用。
+function shellQueryClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } })
+}
+
+function notificationApiStub() {
+  return { listNotifications: vi.fn(), markRead: vi.fn(), markAllRead: vi.fn() }
 }
 
 const routes = featureRoutes.map(({ path }) => ({ path, component: { template: '<div />' } }))
@@ -94,7 +105,13 @@ describe('外壳抽屉与桌面断点', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/front/members', component: { template: '<div>会员列表</div>' }, meta: { title: '会员资料', roles: ['receptionist'] } }] })
     router.push('/front/members')
     await router.isReady()
-    const wrapper = mount(App, { attachTo: document.body, global: { plugins: [router], provide: contextFor(actor) } })
+    const wrapper = mount(App, {
+      attachTo: document.body,
+      global: {
+        plugins: [router, [VueQueryPlugin, { queryClient: shellQueryClient() }]],
+        provide: { ...contextFor(actor), [notificationApiKey as symbol]: notificationApiStub() },
+      },
+    })
     await flushPromises()
     const main = wrapper.get('.app__main').element as HTMLElement
     // 浏览器里 Vue 把 inert 设为 DOM 属性，jsdom 没有这个反射，落成 HTML 属性；两种都认。
@@ -140,7 +157,12 @@ describe('外壳的待核实横幅', () => {
     })
     router.push('/front/members/new/')
     await router.isReady()
-    const wrapper = mount(App, { global: { plugins: [router], provide: contextFor(actor, [record]) } })
+    const wrapper = mount(App, {
+      global: {
+        plugins: [router, [VueQueryPlugin, { queryClient: shellQueryClient() }]],
+        provide: { ...contextFor(actor, [record]), [notificationApiKey as symbol]: notificationApiStub() },
+      },
+    })
     await flushPromises()
     // 地址栏多一个尾斜杠，仍然命中建档页这条路由记录；待核实面板由页面自己画，外壳不再叠一层横幅。
     expect(router.currentRoute.value.path).toBe('/front/members/new/')
