@@ -7,6 +7,19 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 排课、按请求编号核实与结束课次验证（COURSE-02、COURSE-10）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/course-sessions`，基于 dev `3402b40`）；解释器用主检出虚拟环境。MySQL 用例在 labs 推送测试通道执行。
+- **准备**：Service 单测用类级替身仓储按模块替换构造符号，替身记录锁调用次序（`events == ["lock", "now"]` 断言全部业务锁取得后才生成当前时刻）；`payload_hash` 用测试内独立复算的规范载荷 SHA-256 与服务输出比对。Logic 单测仿 `test_member_logic.py`：伪装 1062 唯一冲突与 1213 死锁异常验证双事务回放、同编号重试一次与提交未知上报（`OutcomeUnknownError` 带 `request_id` 与 `record_id`）；排课与结束课次的 `log_failure` 保留已提交结果、业务错误不记日志各有用例。CLI 测试 `monkeypatch` 内置 `input`：排课每个输入位各来一次 `q` 断言 Logic 未被调用、排课打印请求编号且是标准 UUID、结束课次确认前先展示当前课次（「可用名额」出现两次）、拒绝确认不调 Logic；菜单可见性按标签集合断言（管理员三项、教练仅结束课次、会员与前台零项），避开管理员与教练菜单键位撞号。集成用例种子含第二管理员账号，教练统一用 20 号使教练身份权限成立；过去时刻用例动态取当前时刻前 25～26 小时防固定日期时间腐化。
+- **单元**：`python -m unittest tests.unit.test_course_session_service tests.unit.test_course_session_logic` 66 项通过；`pytest tests/unit/test_course_session_cli.py tests/unit/test_course_catalog_cli.py tests/unit/test_menu_operations.py` 53 项；`tests/contracts` 12 项；`tests/api` 52 项；收尾全量 unit 1109 项通过、133 项按入口 deselect。
+- **MySQL（labs）**：`tests/integration/test_course_sessions.py` 13 条（设计全清单）：持久化与操作记录、撞期与相邻时段可排、非整分钟与超模板时长拒绝、停用资源拒绝三态、模板改名不改课次快照、冲突检查忽略已取消课次、同一请求编号并发双事务回放胜者、并发撞期恰一胜者、排课对教练停用串行（恰一方成功且错误全为 `InvalidState`）、结算后结束课次（各预约终态、`updated_at` 刷新、`reserved` 拒绝且状态不变、教练仅限本课）、完成态并发幂等双方成功、按请求编号核实四角色可见性与取消记录、预约 CHECK 约束守住名额统计。结果：第 1 轮 12 过 1 败，第 2 轮 **13 条全部通过**（约 80 秒）。
+- **发现与修正**：
+  1. labs 第 1 轮失败定位到测试自身：`test_create_session_rejects_when_time_gap_differs_from_course` 用 60 分 1 秒（非整分钟差）构造输入，被输入预校验「起止时间差必须是整分钟且等于模板时长」拦截，用例却断言锁内复核消息「起止时间差必须等于模板时长」——两条真实校验消息不同、路径不同，单元测试只覆盖了锁内复核路径所以本机全绿。修正为两条断言各测一条路径（非整分钟差 → 输入校验；90 分钟整分钟差 → 锁内复核）。
+  2. 排课幂等回放的 Logic 单测初版用 `instances[0]` 断言目录仓储未被实例化，回放路径确实不实例化任何仓储，改为断言 `instances == []`。
+  3. 管理员菜单键 9 是课程模板详情、教练菜单键 9 是结束课次，键位排他断言在跨角色参数化下不成立，菜单断言改为按标签集合。
+  4. 已知基线 `test_mysql_cli_reaches_login_and_exits`（周期任务回调占位）不在本子集，不受影响。
+
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次查询验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/coach-course-catalog`，基于 dev `87e63ef`）；解释器用主检出虚拟环境。MySQL 用例在 labs 推送测试通道执行。

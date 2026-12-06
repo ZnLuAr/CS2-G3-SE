@@ -4073,6 +4073,8 @@ def create_session(
 - **数据变更**：创建一条 `course_sessions`，保存课程名称、类型、时长和固定容量快照；创建一条 `operation_records`，`result_id=course_sessions.id`。
 - **事务**：验证身份后锁教练、课程模板、场地；同类资源按 ID 升序。全部锁取得后生成一次 UTC 当前时刻，重查启用状态、课程时长和冲突，再创建课次。
 
+实现状态：已按本节实现。起止时间差为整分钟的校验在输入预校验完成（超过 150 分钟、非整分钟差抛 `InvalidInputError`），与模板时长的秒级相等复核以锁内读到的时长为准；请求编号在数据库会话开启前规范化，提交结果未知时带 `request_id` 与 `record_id` 重抛。
+
 #### 13.2.3 课次查询
 
 ```python
@@ -4089,7 +4091,7 @@ def get_session_by_request(
 - `SessionView.occupied_count` 统计 `reserved` 与 `checked_in`；`available_count` 仅对 `scheduled` 课次计算，否则为 0。
 - 列表按 `starts_at ASC, id ASC` 稳定分页。
 
-实现状态：`get_session` 与 `list_sessions` 已按本节实现；会员与教练的范围过滤在服务层应用，仓储列表接收 `scope_coach_id` 与 `bookable_after` 范围参数；教练传入的 `coach_id` 查询条件被覆盖为本人编号，结果恒为本人课表。`get_session_by_request` 仍为占位，随排课单元交付。
+实现状态：`get_session` 与 `list_sessions` 已按本节实现；会员与教练的范围过滤在服务层应用，仓储列表接收 `scope_coach_id` 与 `bookable_after` 范围参数；教练传入的 `coach_id` 查询条件被覆盖为本人编号，结果恒为本人课表。`get_session_by_request` 已实现，核实 `session.create` 与 `session.query` 两类操作记录并回放结果。
 
 #### 13.2.4 `CourseService.complete_session`
 
@@ -4102,6 +4104,8 @@ def complete_session(self, session: Session, actor: Actor, session_id: int) -> S
 - **异常**：课次不存在或教练越权抛 `NotFoundError`；尚未到 `ends_at`、课次已取消或仍有 `reserved/checked_in` 预约抛 `InvalidState`。
 - **数据变更**：仅把 `course_sessions.status` 改为 `completed`。
 - **事务**：锁课次，锁后生成当前时刻，再以锁定当前读检查开放预约。仓储不提交事务。
+
+实现状态：已按本节实现；开放预约检查使用 `BookingRepository.has_open_for_session`（统计 `reserved` 与 `checked_in`），结束课次不带请求编号，靠状态复核幂等。
 
 #### 13.2.5 `ReservationLogic.cancel_session` 与 `CourseService.cancel_session`
 

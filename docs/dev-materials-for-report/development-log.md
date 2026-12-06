@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-07] 排课、按请求编号核实与结束课次（COURSE-02、COURSE-10）
+
+- **变更内容**：`src/db/course_repo.py` 的 `SessionRepository` 补 `create`（保存课程名称、类型、时长与固定容量快照）、`set_status`（行锁内改状态并按主键回读）与 `has_conflict`（教练或场地的半开区间重叠检查，锁定当前读、忽略已取消课次）；`src/db/operation_repo.py` 补 `get_by_request_for_update`（行锁定当前读）；`src/db/booking_repo.py` 补 `has_open_for_session`（统计 `reserved` 与 `checked_in` 预约）。`course_service` 实现 `create_session`（管理员；锁教练、模板、场地后复核启用状态、开始边界与锁内模板时长，撞期抛 `ScheduleConflict`）、`get_session_by_request`（核实 `session.create`/`session.query` 两类记录并回放结果）与 `complete_session`（本课教练或管理员；锁内状态复核幂等，仍有开放预约拒绝结束）；`course_logic` 三个入口装配单事务、1213 死锁重试一次与提交结果未知上报（`create_session` 带请求编号回放，`complete_session` 带 `record_id`）；`Operation` 枚举补 `SESSION_CREATE`/`SESSION_QUERY`/`SESSION_COMPLETE`；CLI 课程菜单管理员新增 21～23 项（排课打印请求编号并提示核实、按编号核实、结束课次先展示再确认），教练角色增加「结束课次」入口（第 9 项）。
+- **原因**：交付 COURSE-02 排课与 COURSE-10 的结束课次部分；排课是预约、签到与消课业务的前置。
+- **遗留问题**：取消课次（COURSE-03）与预约、候补、签到随后续单元交付；`CourseService.cancel_session` 与对应 CLI 入口仍为占位。
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次只读查询
 
 - **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。
