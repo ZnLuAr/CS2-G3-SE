@@ -206,6 +206,84 @@ function errorPayload(message: string, action: string, errorType: string, fields
   return { message, action, errorType, requestId: null, recordId: null, ...(fields ? { fields } : {}) }
 }
 
+// 管理员详情页的样例：有效与已归档两个状态（形状按合同 MemberView）。
+const ADMIN_ACTOR = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const ARCHIVED_MEMBER = { ...DETAIL_MEMBER, status: 'archived', archivedAt: '2026-12-07T02:00:00Z' }
+
+test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主按钮恰一个、归档与恢复按钮 ≥ 44px 互不重叠不出键值面板、对比度达标、reduced-motion 关闭过渡', async ({ page }) => {
+  await signIn(page, ADMIN_ACTOR)
+  await page.route(DETAIL_URL, route => route.fulfill({ json: DETAIL_MEMBER }))
+  await page.goto('/front/members/1043')
+  await expect(page.locator('dl.kv')).toBeVisible()
+
+  /** 当前状态下的布局核对：三种宽度、可见主按钮计数、动作按钮尺寸与位置。 */
+  const checkLayout = async () => {
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      const [scrollWidth, clientWidth] = await page.evaluate(() =>
+        [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+      expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+      await expect(page.locator('h1')).toHaveCount(1)
+      // 确认对话框常驻 DOM，未打开时取消按钮只是被浏览器默认样式隐藏：主按钮按可见数核对恰一个。
+      await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+      for (const value of await heights(page, '.sheet.detail .btn')) expect(value, `${width} 宽`).toBeGreaterThanOrEqual(44)
+      // 动作按钮互不重叠，且整个落在键值面板的框内。
+      const sheet = (await page.locator('.sheet.detail').boundingBox())!
+      const boxes = await page.locator('.sheet.detail .btn').evaluateAll(elements =>
+        elements.map(element => (element as HTMLElement).getBoundingClientRect().toJSON()))
+      expect(boxes.length).toBeGreaterThanOrEqual(2)
+      for (let i = 0; i < boxes.length; i += 1) {
+        for (let j = i + 1; j < boxes.length; j += 1) {
+          const separate = boxes[i]!.bottom <= boxes[j]!.top || boxes[j]!.bottom <= boxes[i]!.top
+            || boxes[i]!.right <= boxes[j]!.left || boxes[j]!.right <= boxes[i]!.left
+          expect(separate, `${width} 宽：按钮 ${i} 与按钮 ${j} 重叠`).toBe(true)
+        }
+        expect(boxes[i]!.x, `${width} 宽`).toBeGreaterThanOrEqual(sheet.x)
+        expect(boxes[i]!.y).toBeGreaterThanOrEqual(sheet.y)
+        expect(boxes[i]!.x + boxes[i]!.width).toBeLessThanOrEqual(sheet.x + sheet.width)
+        expect(boxes[i]!.y + boxes[i]!.height).toBeLessThanOrEqual(sheet.y + sheet.height)
+      }
+    }
+  }
+
+  /** 文字与其背景的对比度核对（沿用本文件顶部的 WCAG 公式 helper），浅色与深色各一遍。 */
+  const checkContrast = async (pairs: ReadonlyArray<[foreground: string, background: string]>, theme: string) => {
+    for (const [foreground, background] of pairs) {
+      expect(await contrast(page, foreground, background), `${theme}：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+
+  // 有效会员：动作容器里「归档档案」是危险色按钮。
+  await expect(page.locator('.detail-actions .btn-danger')).toHaveText('归档档案')
+  await checkLayout()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await page.locator('.detail-actions .btn').first().evaluate(element =>
+    getComputedStyle(element).transitionDuration)).toBe('0s')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await checkContrast([['.detail-actions .btn-danger', '.sheet.detail']], '浅色')
+  await setTheme('dark')
+  await checkContrast([['.detail-actions .btn-danger', '.sheet.detail']], '深色')
+  await setTheme('light')
+
+  // 已归档会员：动作容器里「恢复档案」是次按钮，徽标是「已归档」，布局核对同样成立。
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ARCHIVED_MEMBER }))
+  await page.reload()
+  await expect(page.locator('.detail-actions .btn-secondary')).toHaveText('恢复档案')
+  await expect(page.locator('.member-card .badge')).toHaveText('已归档')
+  await checkLayout()
+  const archivedPairs: ReadonlyArray<[string, string]> = [
+    ['.detail-actions .btn-secondary', '.sheet.detail'], ['.badge-muted', '.sheet.detail'],
+  ]
+  await checkContrast(archivedPairs, '浅色')
+  await setTheme('dark')
+  await checkContrast(archivedPairs, '深色')
+  await setTheme('light')
+})
+
 test('建档页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主按钮、控件 ≥ 44px、字段按「标签 → 帮助 → 输入」上下排布；错误行与提示条对比度达标', async ({ page }) => {
   await signIn(page, RECEPTIONIST)
   // 第一次提交被 422 拒绝（姓名字段错误），之后的提交结果未知且核实 404（待核实面板）。
