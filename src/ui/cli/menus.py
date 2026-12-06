@@ -91,10 +91,39 @@ def auth_menu(handler: AuthHandler) -> list[MenuItem]:
 
 
 def member_menu(handler: MemberHandler) -> list[MenuItem]:
-    """构造本模块的已实现菜单入口。
-
-    只返回界面菜单项；业务列表仍使用 Page。当前不注册可执行操作。"""
-    return []
+    """会员、前台与管理员可查询会员；前台与管理员可建档、修改与按请求编号核实，管理员可归档恢复。"""
+    role = handler.current_role
+    if role not in {"member", "receptionist", "admin"}:
+        return []
+    items = [
+        MenuItem(
+            key="1", label="会员详情", operation=Operation.MEMBER_QUERY.value, action=handler.show,
+        ),
+        MenuItem(
+            key="2", label="会员列表", operation=Operation.MEMBER_QUERY.value, action=handler.list,
+        ),
+    ]
+    if role in {"receptionist", "admin"}:
+        items.extend([
+            MenuItem(
+                key="3", label="登记会员",
+                operation=Operation.MEMBER_CREATE.value, action=handler.create,
+            ),
+            MenuItem(
+                key="4", label="修改会员资料",
+                operation=Operation.MEMBER_UPDATE.value, action=handler.edit,
+            ),
+            MenuItem(
+                key="5", label="按请求编号核实",
+                operation=Operation.MEMBER_QUERY.value, action=handler.get_by_request,
+            ),
+        ])
+    if role == "admin":
+        items.append(MenuItem(
+            key="6", label="归档或恢复会员",
+            operation=Operation.MEMBER_SET_STATUS.value, action=handler.set_active,
+        ))
+    return items
 
 
 def product_menu(handler: ProductHandler) -> list[MenuItem]:
