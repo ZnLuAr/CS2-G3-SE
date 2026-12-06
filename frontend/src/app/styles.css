@@ -372,9 +372,10 @@ svg { display: block; }
   .topbar h1, .topbar-name { font-size: 24px; flex: 1; }
   .content { padding: var(--s-2) var(--s-2) var(--s-6); }
   /* 记分牌折成两行：条纹跑道贯穿两行，成员格独占第一行，「每页」与「筛选」并排在第二行。
-     三格都显式落在第 2 列起，auto-placement 才不会把「每页」塞进 16px 的第 1 列逐字换行。 */
+     三格都显式落在第 2 列起，auto-placement 才不会把「每页」塞进 16px 的第 1 列逐字换行。
+     条纹占位显式跨两行：网格没有显式的行模板时，`-1` 只到第 1 条行线，等价于只占第一行。 */
   .board { grid-template-columns: 16px 1fr 1fr; }
-  .board::before { grid-row: 1 / -1; }
+  .board::before { grid-row: 1 / span 2; }
   .board__cell--members { grid-column: 2 / -1; }
   .board__cell--page { grid-column: 2 / 3; }
   .board__cell--filter { grid-column: 3 / -1; }
