@@ -131,6 +131,30 @@ def test_unique_active_trigger_generated_column(product_logic, initialized_mysql
         ), {"id": enabled_rule.id}).scalar_one()
     assert not bool(original_active)
 
+    # 对非最新版本替换被拒（合同 12.3.3：历史版本不可原地修改、不允许分叉）。
+    with pytest.raises(ConflictError, match="只能替换最新版本"):
+        product_logic.replace_gift_rule(
+            ADMIN, enabled_rule.id, GiftRuleRevisionInput(
+                reward_gym_card_product_id=8, reward_quantity=1,
+                activation_policy="immediate",
+            )
+        )
+
+    # 重复启停幂等：返回当前视图且 updated_at 不变（合同 12.3.3 的幂等取向）。
+    with initialized_mysql_database.connect() as connection:
+        before = connection.execute(text(
+            "SELECT is_active, updated_at FROM lesson_package_gift_rules WHERE id = :id"
+        ), {"id": enabled_rule.id}).mappings().first()
+    again_replaced = product_logic.set_gift_rule_active(ADMIN, enabled_rule.id, False)
+    assert again_replaced.is_active is False
+    assert again_replaced.id == enabled_rule.id
+    with initialized_mysql_database.connect() as connection:
+        after = connection.execute(text(
+            "SELECT is_active, updated_at FROM lesson_package_gift_rules WHERE id = :id"
+        ), {"id": enabled_rule.id}).mappings().first()
+    assert bool(after["is_active"]) is False
+    assert after["updated_at"] == before["updated_at"]
+
 
 def test_trigger_version_unique(product_logic, initialized_mysql_database):
     created = product_logic.create_gift_rule(ADMIN, _rule_input())
