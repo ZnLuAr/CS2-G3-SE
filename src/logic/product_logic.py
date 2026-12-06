@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Callable
 
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from src.db.connection import transaction
-from src.errors import StorageError
+from src.db.support import is_duplicate_key
+from src.errors import ConflictError, StorageError
+from src.logging.events import Operation, log_success
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -128,16 +130,60 @@ class ProductLogic:
             raise StorageError("保存私教课包产品失败") from exc
 
     def get_gift_rule(self, actor: Actor, rule_id: int) -> LessonPackageGiftRuleView:
-        raise NotImplementedError
+        """按编号查询赠卡规则详情。单事务提交，失败转 StorageError；查询不记成功日志。"""
+        try:
+            with self._session_factory() as session, transaction(session):
+                return self._lesson_package_product_service.get_gift_rule(session, actor, rule_id)
+        except SQLAlchemyError as exc:
+            raise StorageError("查询赠卡规则失败") from exc
 
     def list_gift_rules(self, actor: Actor, query: LessonPackageGiftRuleQuery) -> Page[LessonPackageGiftRuleView]:
-        raise NotImplementedError
+        """按触发产品、奖励产品、启用与分页条件查询赠卡规则。单事务提交，失败转 StorageError。"""
+        try:
+            with self._session_factory() as session, transaction(session):
+                return self._lesson_package_product_service.list_gift_rules(session, actor, query)
+        except SQLAlchemyError as exc:
+            raise StorageError("查询赠卡规则失败") from exc
 
     def create_gift_rule(self, actor: Actor, data: LessonPackageGiftRuleInput) -> LessonPackageGiftRuleView:
-        raise NotImplementedError
+        """管理员创建赠卡规则版本 1。单事务提交；唯一约束冲突转 ConflictError。"""
+        try:
+            with self._session_factory() as session, transaction(session):
+                result = self._lesson_package_product_service.create_gift_rule(session, actor, data)
+        except IntegrityError as exc:
+            if is_duplicate_key(exc):
+                raise ConflictError("赠卡规则版本冲突，请刷新后重试") from exc
+            raise StorageError("保存赠卡规则失败") from exc
+        except SQLAlchemyError as exc:
+            raise StorageError("保存赠卡规则失败") from exc
+        log_success(Operation.GIFT_RULE_CREATE.value, actor_id=actor.account_id, result_id=result.id)
+        return result
 
     def replace_gift_rule(self, actor: Actor, rule_id: int, data: GiftRuleRevisionInput) -> LessonPackageGiftRuleView:
-        raise NotImplementedError
+        """管理员替换赠卡规则为新版本。单事务提交；唯一约束冲突转 ConflictError。"""
+        try:
+            with self._session_factory() as session, transaction(session):
+                result = self._lesson_package_product_service.replace_gift_rule(session, actor, rule_id, data)
+        except IntegrityError as exc:
+            if is_duplicate_key(exc):
+                raise ConflictError("赠卡规则版本冲突，请刷新后重试") from exc
+            raise StorageError("保存赠卡规则失败") from exc
+        except SQLAlchemyError as exc:
+            raise StorageError("保存赠卡规则失败") from exc
+        log_success(Operation.GIFT_RULE_REPLACE.value, actor_id=actor.account_id, result_id=result.id)
+        return result
 
     def set_gift_rule_active(self, actor: Actor, rule_id: int, active: bool) -> LessonPackageGiftRuleView:
-        raise NotImplementedError
+        """管理员启用或停用赠卡规则。单事务提交；唯一约束冲突转 ConflictError。"""
+        try:
+            with self._session_factory() as session, transaction(session):
+                result = self._lesson_package_product_service.set_gift_rule_active(session, actor, rule_id, active)
+        except IntegrityError as exc:
+            if is_duplicate_key(exc):
+                raise ConflictError("赠卡规则版本冲突，请刷新后重试") from exc
+            raise StorageError("保存赠卡规则失败") from exc
+        except SQLAlchemyError as exc:
+            raise StorageError("保存赠卡规则失败") from exc
+        operation = Operation.GIFT_RULE_ACTIVATE if active else Operation.GIFT_RULE_DEACTIVATE
+        log_success(operation.value, actor_id=actor.account_id, result_id=result.id)
+        return result
