@@ -1623,12 +1623,16 @@ describe('会员资料修改页（模拟响应）', () => {
       await h.queryClient.refetchQueries({ queryKey: ['member', '3', '1043'] })
       expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
       invalidate.mockClear()
+      // 刷新替身此后恒返回第三方值：就算保存完成时错先把提交值写进详情键再失效，随后的重取也会把第三方值取回来，
+      // 末值与失效两个断言都测不出「写入了详情键」。盯住写入调用，放行 PUT 后断言详情键没有被写过。
+      const setQueryData = vi.spyOn(h.queryClient, 'setQueryData')
 
       pending.resolve(RENAMED)
       await settle()
       expect(h.router.currentRoute.value.path).toBe(DETAIL)
       expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '3', '1043'] })
+      expect(setQueryData).not.toHaveBeenCalledWith(['member', '3', '1043'], expect.anything())
       expect(takeMemberSaved('1043')).toBe(true)
     })
 
@@ -1648,12 +1652,48 @@ describe('会员资料修改页（模拟响应）', () => {
         await h.queryClient.refetchQueries({ queryKey: ['member', '3', '1043'] })
         expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
         invalidate.mockClear()
+        // 与上一条相同：刷新替身恒返回第三方值，末值与失效断言测不出「写入了详情键」，盯住写入调用。
+        const setQueryData = vi.spyOn(h.queryClient, 'setQueryData')
 
         pending.resolve(RENAMED)
         await settle()
         expect(h.router.currentRoute.value.path).toBe(DETAIL)
         expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '3', '1043'] })
+        expect(setQueryData).not.toHaveBeenCalledWith(['member', '3', '1043'], expect.anything())
+        expect(takeMemberSaved('1043')).toBe(true)
+        expect(h.updateMember).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    // 系统时钟回拨：快照之后的一次写入可能时间更小、次数更大（响应晚到，写入时间落回快照之前）。
+    // 「时间变大、或时间相同而次数变大」判不出来，按标记任一变化判被写过——不覆盖只失效。
+    it('PUT 在途时系统时钟回拨、详情缓存随后被写入第三方值（时间变小、次数变大）：PUT 成功后不覆盖只失效，照常回详情并留下标记', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        const pending = deferred<MemberView>()
+        const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValue(OTHER)
+        const h = await mountEdit({ getMember, updateMember: vi.fn().mockReturnValue(pending.promise) })
+        const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+        await h.page.get('#member-name').setValue('林晓棠（已更新）')
+        await save(h.page)
+        expect(h.updateMember).toHaveBeenCalledTimes(1)
+        // 把时钟拨回保存发出之前再写入第三方值：写入时间比快照小、写入次数比快照大。
+        vi.setSystemTime(Date.now() - 5_000)
+        h.queryClient.setQueryData(['member', '3', '1043'], OTHER)
+        expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
+        invalidate.mockClear()
+        // 刷新替身此后恒返回第三方值，末值与失效断言测不出「写入了详情键」，盯住写入调用。
+        const setQueryData = vi.spyOn(h.queryClient, 'setQueryData')
+
+        pending.resolve(RENAMED)
+        await settle()
+        expect(h.router.currentRoute.value.path).toBe(DETAIL)
+        expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '3', '1043'] })
+        expect(setQueryData).not.toHaveBeenCalledWith(['member', '3', '1043'], expect.anything())
         expect(takeMemberSaved('1043')).toBe(true)
         expect(h.updateMember).toHaveBeenCalledTimes(1)
       } finally {
@@ -1793,6 +1833,35 @@ describe('会员资料修改页（模拟响应）', () => {
         expect(h.router.currentRoute.value.path).toBe(EDIT)
         expect(noticeBody(h.page)).toBe(CONFLICT_MESSAGE)
         expect(h.page.get('.notice__actions button').text()).toBe('载入最新值')
+        expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
+        expect(takeMemberSaved('1043')).toBe(false)
+        expect(h.updateMember).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    // 系统时钟回拨：快照之后的一次写入可能时间更小、次数更大。「时间变大、或时间相同而次数变大」判不出来，
+    // 任一变化判得出来——两份值对不上时照常自动再读一次。
+    it('核实时系统时钟回拨、详情缓存随后被写入第三方值（时间变小、次数变大）：写入标记变了且与读数对不上——自动再读一次，取回第三方值后提示冲突', async () => {
+      await withFrozenDate(async () => {
+        const checking = deferred<MemberView>()
+        const getMember = vi.fn().mockResolvedValueOnce(ALICE).mockReturnValueOnce(checking.promise).mockResolvedValue(OTHER)
+        const h = await mountEdit({ getMember, updateMember: vi.fn().mockRejectedValue(networkFailure()) })
+        await h.page.get('#member-name').setValue('林晓棠（B）')
+        await save(h.page)
+        // 核实 GET 在途：把时钟拨回核实发出之前再写入第三方值——写入时间比快照小、写入次数比快照大。
+        vi.setSystemTime(Date.now() - 5_000)
+        h.queryClient.setQueryData(['member', '3', '1043'], OTHER)
+        expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
+
+        checking.resolve(ALICE)
+        await settle()
+        // 首次载入、核实读、自动再读各一次：旧判定把这次写入当成快照之前的值，不会读第二次。
+        expect(verifyReads(h)).toBe(2)
+        expect(detailReads(h)).toBe(3)
+        expect(h.router.currentRoute.value.path).toBe(EDIT)
+        expect(noticeBody(h.page)).toBe(CONFLICT_MESSAGE)
+        expect(h.page.get('.notice__actions button').text()).toBe('载入最新值')
+        expect(input(h.page, '#member-name')).toBe('林晓棠（B）')
         expect(h.queryClient.getQueryData(['member', '3', '1043'])).toEqual(OTHER)
         expect(takeMemberSaved('1043')).toBe(false)
         expect(h.updateMember).toHaveBeenCalledTimes(1)

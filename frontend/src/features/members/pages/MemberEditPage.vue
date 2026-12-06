@@ -157,7 +157,7 @@ interface Attempt {
   sent: MemberInput
   before: MemberInput
   /**
-   * 最近一次请求（PUT 或核实 GET）发出前，详情缓存的写入标记：请求返回后标记变大了，
+   * 最近一次请求（PUT 或核实 GET）发出前，详情缓存的写入标记：请求返回后标记变了（写入时间或写入次数任一变化），
    * 说明期间别的查询（例如窗口重新聚焦触发的后台刷新）写过缓存，手里的这份值不再覆盖它。
    */
   snapshot: CacheWrite
@@ -288,12 +288,13 @@ function cacheWriteMark(key: readonly unknown[]): CacheWrite {
 }
 
 /**
- * 缓存在请求发出后有没有被写过：写入时间变大了就是。时间相同（同一毫秒里有两次写入）时比较写入次数，
- * 次数变大了也算——次数在每次成功写入缓存时都加一，能把同一毫秒里的两次写入分开；
- * 没被写过时标记与发出前记下的完全相同。
+ * 缓存在请求发出后有没有被写过：写入时间与写入次数只要有一个变了就是。两者都只在成功写入缓存时变化，
+ * 任一变化都说明期间有别的写入，两个标记完全相同才是没被写过。同一毫秒里的第二次写入（时间相同）
+ * 由次数显出来，系统时钟回拨后的写入（时间变小、次数变大）与缓存被清空后重建的取数（时间变新、次数重置）
+ * 由另一个标记显出来；把没被写成被写过，后果只是多读一次或改用失效，都是保守方向。
  */
 function writtenSince(mark: CacheWrite, snapshot: CacheWrite): boolean {
-  return mark.at > snapshot.at || (mark.at === snapshot.at && mark.count > snapshot.count)
+  return mark.at !== snapshot.at || mark.count !== snapshot.count
 }
 
 /**
@@ -475,7 +476,7 @@ function rejected(error: ApiError): void {
  * 等于提交值视为已保存；等于原值按“没有保存”处理（保留输入、允许再保存）——这个读数不是保存没生效的证明，
  * PUT 可能仍在服务器上提交中；两者都不等说明被其他人改了。核实请求本身失败、
  * 或返回的响应体不是合同形状的会员对象时进入「未得出结论」：这次 PUT 可能已经生效，确认前不能再保存。
- * 比较只用核实读数。请求在途期间详情缓存被别的查询写过（写入标记晚于发出请求前记下的标记）、
+ * 比较只用核实读数。请求在途期间详情缓存被别的查询写过（写入标记与发出请求前记下的不一致）、
  * 且写进去的档案与读数对不上时，两份值在服务器上的先后无法由客户端确定（写入时间只说明响应何时到达，
  * 保存之前发出的后台刷新可能读得更早、回来得更晚）：自动再读一次，以第二次的读数为准——它在前一份读取和核实读数都返回之后才发出。
  * 第二次读数等于提交值时视为已保存（PUT 之后读到了提交值）；不是提交值、又与之后写进缓存的档案对不上时不再继续读，
@@ -486,7 +487,7 @@ async function verify(): Promise<void> {
   if (!current || phase.value === 'verifying') return
   phase.value = 'verifying'
   for (let round = 0; round < 2; round += 1) {
-    // 核实请求发出前详情缓存的写入标记：返回后变大了说明期间被别的查询写过，核实取回的值不覆盖它。
+    // 核实请求发出前详情缓存的写入标记：返回后变了说明期间被别的查询写过，核实取回的值不覆盖它。
     current.snapshot = cacheWriteMark(current.key)
     let view: unknown
     try {
