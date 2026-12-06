@@ -24,7 +24,7 @@
       </div>
       <div class="btns">
         <!-- 始终可点：前端未读数可能过期（并发来了新通知），以操作后的后端实际结果为准，0 条时提示没有未读通知。 -->
-        <button type="button" class="btn btn-primary" :disabled="readAllPending" @click="confirmOpen = true">
+        <button type="button" class="btn btn-primary" :disabled="readAllPending" @click="openConfirm()">
           {{ readAllPending ? '正在标记…' : '全部标为已读' }}
         </button>
       </div>
@@ -75,7 +75,7 @@
     <ConfirmDialog
       v-model:open="confirmOpen"
       title="全部标为已读"
-      message="将把您的全部未读通知标记为已读，此操作无法撤销。"
+      :message="confirmMessage"
       confirm-label="全部标为已读"
       @confirm="readAll()"
     />
@@ -94,7 +94,8 @@ import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import PaginationBar from '../../../shared/components/PaginationBar.vue'
 import Scoreboard from '../../../shared/components/Scoreboard.vue'
 import { isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
-import { useNotificationApi } from '../api'
+import { type Page } from '../../../shared/api/types'
+import { useNotificationApi, type NotificationView } from '../api'
 import { PAGE_SIZES, parseNotificationQuery, toNotificationLocationQuery, toNotificationParams } from '../listQuery'
 import NotificationItem from '../components/NotificationItem.vue'
 
@@ -136,11 +137,12 @@ watch(data, (value) => {
 const activeFilters = computed(() => (list.value.tab === 'unread' ? ['只看未读'] : []))
 
 const emptyTitle = computed(() => (list.value.page > 1 ? '这一页没有通知记录' : list.value.tab === 'unread' ? '没有未读通知' : '还没有通知'))
+// 未读页签的 total 就是未读数，分不清空库与全部已读；「还没有未读通知」对两种情形都成立。
 const emptyMessage = computed(() =>
   list.value.page > 1
     ? '页码超出了范围，正在回到第 1 页。'
     : list.value.tab === 'unread'
-      ? '全部通知都已读过。'
+      ? '还没有未读通知。'
       : '候补递补或关闭后，结果会出现在这里。')
 
 function writeQuery(next: Partial<{ tab: 'all' | 'unread'; page: number; pageSize: number }>): void {
@@ -162,6 +164,20 @@ function changePageSize(pageSize: number): void {
 // ---------- 全部已读：确认对话框 → mutation → 顶部提示 ----------
 
 const confirmOpen = ref(false)
+/** 打开确认框那一刻从顶栏共享的未读数缓存读到的条数；缓存未命中（未加载过）时为 null。 */
+const confirmUnread = ref<number | null>(null)
+/** 正文写明当时看到的未读条数，帮用户核对影响范围；实际更新数以操作后的后端结果为准。 */
+const confirmMessage = computed(() => (confirmUnread.value === null
+  ? '将把您的全部未读通知标记为已读，此操作无法撤销。'
+  : `将把您的全部 ${confirmUnread.value} 条未读通知标记为已读，此操作无法撤销。`))
+
+function openConfirm(): void {
+  // 顶栏未读数与列表共享同一查询键（['notifications', 账号, 'unread']），直接读缓存即可，不新增观察者。
+  const unread = queryClient.getQueryData<Page<NotificationView>>(['notifications', owner, 'unread'])
+  confirmUnread.value = unread ? unread.total : null
+  confirmOpen.value = true
+}
+
 const topNotice = ref<{ variant: 'ok' | 'err' | 'warn'; count?: number; message?: string } | null>(null)
 
 const { mutate: readAll, isPending: readAllPending } = useMutation({

@@ -79,7 +79,7 @@ test('mock：未读分页签请求 unreadOnly=true，无未读时显示空态', 
   unreadTotal = 0
   await page.reload()
   await expect(page.getByText('没有未读通知')).toBeVisible()
-  await expect(page.getByText('全部通知都已读过。')).toBeVisible()
+  await expect(page.getByText('还没有未读通知。')).toBeVisible()
 })
 
 test('mock：顶栏显示未读数，非会员角色不显示通知入口', async ({ page }) => {
@@ -143,7 +143,8 @@ test('mock：全部已读经确认对话框后显示实际更新数并刷新列�
   await page.getByRole('button', { name: '全部标为已读' }).click()
   const dialog = page.locator('dialog')
   await expect(dialog).toBeVisible()
-  await expect(dialog.locator('.dialog__message')).toHaveText('将把您的全部未读通知标记为已读，此操作无法撤销。')
+  // 正文条数来自打开确认框时顶栏未读数缓存的 total（mockList 对轮询请求也按 total 应答）。
+  await expect(dialog.locator('.dialog__message')).toHaveText('将把您的全部 2 条未读通知标记为已读，此操作无法撤销。')
   await dialog.getByRole('button', { name: '全部标为已读' }).click()
   await expect(page.locator('.notice--ok')).toContainText('已将')
   await expect(page.locator('.notice--ok')).toContainText('条通知标记为已读。')
@@ -155,6 +156,8 @@ test('mock：全部已读无未读时提示没有未读通知', async ({ page })
   await page.route(READ_ALL_URL, route => route.fulfill({ json: { memberId: '7', updatedCount: 0, readAt: CREATED } }))
   await page.goto('/notifications')
   await page.getByRole('button', { name: '全部标为已读' }).click()
+  // 未读数缓存的 total 是 0：正文照实写明 0 条，确认后由后端结果提示「没有未读通知」。
+  await expect(page.locator('dialog .dialog__message')).toHaveText('将把您的全部 0 条未读通知标记为已读，此操作无法撤销。')
   await page.locator('dialog').getByRole('button', { name: '全部标为已读' }).click()
   await expect(page.locator('.notice--ok')).toHaveText(/没有未读通知。/)
 })

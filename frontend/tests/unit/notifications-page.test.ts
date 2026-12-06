@@ -142,7 +142,7 @@ describe('通知页（模拟响应）', () => {
 
     const emptyUnread = await mountPage('/notifications?tab=unread', { listNotifications: vi.fn().mockResolvedValue(reply([], 0)) })
     expect(emptyUnread.wrapper.text()).toContain('没有未读通知')
-    expect(emptyUnread.wrapper.text()).toContain('全部通知都已读过。')
+    expect(emptyUnread.wrapper.text()).toContain('还没有未读通知。')
     // 记分牌在未读页签下直接给出未读总数。
     expect(emptyUnread.wrapper.get('.board__big').text()).toBe('0')
 
@@ -287,15 +287,18 @@ describe('通知页（模拟响应）', () => {
     const listNotifications = vi.fn()
       .mockResolvedValueOnce(reply([PROMOTED, CLOSED], 2))
       .mockResolvedValueOnce(reply([CLOSED], 1))
+    // 预置顶栏共享的未读数缓存：确认框打开时读同键缓存，正文写明当时看到的条数。
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.setQueryData(['notifications', '2', 'unread'], unreadReply(1))
     const { wrapper, markAllRead } = await mountPage('/notifications', {
       listNotifications,
       markAllRead: vi.fn().mockResolvedValue({ memberId: '7', updatedCount: 2, readAt: CREATED }),
-    })
+    }, queryClient)
     await wrapper.get('.filters .btn-primary').trigger('click')
     const dialog = wrapper.get('dialog')
     expect(dialog.attributes('open')).toBeDefined()
     expect(dialog.get('.dialog__title').text()).toBe('全部标为已读')
-    expect(dialog.get('.dialog__message').text()).toBe('将把您的全部未读通知标记为已读，此操作无法撤销。')
+    expect(dialog.get('.dialog__message').text()).toBe('将把您的全部 1 条未读通知标记为已读，此操作无法撤销。')
     // 确认按钮是次按钮（非危险操作），取消是主按钮（ConfirmDialog 既有约定）。
     await dialog.findAll('button').find(button => button.text() === '全部标为已读')!.trigger('click')
     await flushPromises()
@@ -307,10 +310,14 @@ describe('通知页（模拟响应）', () => {
   })
 
   it('全部已读没有未读时提示「没有未读通知。」', async () => {
+    // 未读数缓存为 0：确认框正文照实写明 0 条，确认后由后端结果提示「没有未读通知」。
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.setQueryData(['notifications', '2', 'unread'], unreadReply(0))
     const { wrapper, markAllRead } = await mountPage('/notifications', {
       markAllRead: vi.fn().mockResolvedValue({ memberId: '7', updatedCount: 0, readAt: CREATED }),
-    })
+    }, queryClient)
     await wrapper.get('.filters .btn-primary').trigger('click')
+    expect(wrapper.get('.dialog__message').text()).toBe('将把您的全部 0 条未读通知标记为已读，此操作无法撤销。')
     await wrapper.get('dialog').findAll('button').find(button => button.text() === '全部标为已读')!.trigger('click')
     await flushPromises()
     expect(markAllRead).toHaveBeenCalled()
