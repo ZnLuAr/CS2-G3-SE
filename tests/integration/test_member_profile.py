@@ -206,8 +206,8 @@ def _seed_archive_relations(engine):
         connection.execute(text("INSERT INTO courses (id,name,duration_minutes) VALUES (1,'Archive course',60)"))
         connection.execute(text("INSERT INTO rooms (id,name) VALUES (1,'Room A')"))
         connection.execute(text(
-            "INSERT INTO course_sessions (id,course_id,coach_id,room_id,course_name,kind,starts_at,ends_at) VALUES "
-            "(1,1,30,1,'Archive course','private','2026-01-10 02:00:00','2026-01-10 03:00:00')"
+            "INSERT INTO course_sessions (id,course_id,coach_id,room_id,course_name,kind,capacity,starts_at,ends_at) "
+            "VALUES (1,1,30,1,'Archive course','private',1,'2026-01-10 02:00:00','2026-01-10 03:00:00')"
         ))
         connection.execute(text(
             "INSERT INTO gym_card_products (id,kind,name,price) VALUES (1,'duration','Month card',199.00)"
