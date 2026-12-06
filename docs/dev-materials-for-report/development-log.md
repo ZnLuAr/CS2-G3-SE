@@ -579,3 +579,14 @@
 - **评审修正**：PR #33 首次推送的 CI 失败于 `test_bulk_reads_use_single_in_query`——真实 SQLAlchemy 的 `str(TextClause)` 返回编译结果，expanding 参数为 `IN (__[POSTCOMPILE_ids])`。改为读取 `statement.text` / `statement.sql` 的字面 SQL。
 - **代码审计修正**：按 backend.md 12.5.4「一次调用装载根表与匹配子表」在仓储 `get` / `lock` 内补子表校验（缺子表抛 `StorageError`），同步 12.5.4 的四个只读方法声明与说明、功能清单状态；仓储用例增至 15 项，单元合计 45 项。修正后在 `6c1c23c` 上复跑 labs：1045 项中 1044 项通过、1 项失败（已知基线），用时 471.13 秒。
 - **遗留问题**：`set_gym_card_product_gift_enabled` 的「停用仍被启用赠卡规则引用」校验待 GIFT-01 落地后补；卡产品 MySQL 并发与约束用例属 TEST-06；CLI 与 Web 入口未接入。
+
+
+### [2026-12-01] 私教课包产品实现（PKG-01 / 02 / 03 / 07）
+
+- **完成内容**：实现 `LessonPackageProductRepository` 的 `create` / `get` / `lock` / `list` / `update_terms` / `set_sale_enabled`（单表，无子表）；`LessonPackageProductService` 的创建、修改、详情、列表与销售启停；`ProductLogic` 的 5 个用例入口，每入口一个事务、数据库异常统一转 `StorageError`。
+- **合同对齐**：按 12.3.3 与 12.5.6——产品管理仅管理员，前台只能查询可销售产品；`lesson_credits` 正整数，`valid_days` 为 `None` 或正整数；列表按 `name ASC, id ASC` 稳定排序，`COUNT` 与分页共用同一组过滤条件；关键词 LIKE 按字面量转义并使用 `ESCAPE`；`is_sale_enabled` 只影响后续销售。
+- **与卡产品的差异**：课包产品是单表，不存在 12.5.4 那样的根表与子表完整性校验；服务不引入额外的只读方法，全部读写走 12.5.6 已声明的六个方法。
+- **测试**：新增 36 项单元测试（仓储 11、服务 25），以带标记的替身运行；断言取字面 SQL（`statement.text` / `.sql`），不使用 `str(TextClause)`。
+- **推送前数据库测试**：提交 `822c8d4` 经 labs 以 `all` 模式运行全套（推送到临时 ref `labs-run-20261201` 触发）：1036 项中 1035 项通过、1 项失败，用时 414.59 秒，唯一失败为已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，报告 `20261201-084425-labs-run-20261201-822c8d4.log`。
+- **评审修正（CodeRabbit #36）**：仓储 `_to_product` 把 MySQL 的 `is_sale_enabled`（TINYINT）归一为 `bool`；服务 `_normalize_query` 在读取分页字段前校验 `PageRequest` 实例，`paging=None` 改抛 `InvalidInputError`；两个测试模块改用共用的 `tests/support/sqlalchemy_stub.py`，不再互相覆盖替身（同进程两种导入顺序均通过，38 项）。
+- **待办**：赠卡规则的 5 个服务方法仍为占位，属 GIFT-01/02/03；CLI 与 Web 入口未接入。

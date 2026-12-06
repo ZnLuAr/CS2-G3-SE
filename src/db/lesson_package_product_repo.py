@@ -1,17 +1,25 @@
-"""私教课包产品数据访问接口。当前仅声明签名，方法尚未实现。"""
+"""私教课包产品数据访问。
+
+仓储只使用调用方传入的会话：不提交、不输出提示、不把数据库异常翻译成业务异常。
+未命中查询返回 ``None``，由服务层转换成业务异常。
+"""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.models.contracts import (
-    LessonPackageProductTerms,
-    NamedQuery,
-)
+from src.db.support import from_db_utc
+from src.errors.storage import StorageError
+from src.models.contracts import LessonPackageProductTerms, NamedQuery
 from src.models.lesson_package_product import LessonPackageProduct
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
+
+
+_COLUMNS = (
+    "id, name, price, lesson_credits, valid_days, is_sale_enabled, created_at, updated_at"
+)
 
 
 class LessonPackageProductRepository:
@@ -22,54 +30,172 @@ class LessonPackageProductRepository:
 
     def __init__(self, session: Session) -> None:
         """接收业务服务当前事务所用的数据库会话。"""
-        raise NotImplementedError("LessonPackageProductRepository.__init__ 尚未实现")
+        self._session = session
 
-    def create(
-        self, terms: LessonPackageProductTerms
-    ) -> LessonPackageProduct:
-        """创建私教课包产品；不自行提交。
+    def create(self, terms: LessonPackageProductTerms) -> LessonPackageProduct:
+        """创建私教课包产品；不自行提交，创建后回读整行。
 
-        返回：LessonPackageProduct；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("LessonPackageProductRepository.create 尚未实现")
+        返回：LessonPackageProduct。
+        """
+        from sqlalchemy import text
 
-    def get(
-        self, product_id: int
-    ) -> LessonPackageProduct | None:
-        """查询私教课包产品详情；未找到返回 None，由服务转成异常。
+        result = self._session.execute(
+            text(
+                "INSERT INTO lesson_package_products "
+                "(name, price, lesson_credits, valid_days, is_sale_enabled) "
+                "VALUES (:name, :price, :lesson_credits, :valid_days, TRUE)"
+            ),
+            {
+                "name": terms.name,
+                "price": terms.price,
+                "lesson_credits": terms.lesson_credits,
+                "valid_days": terms.valid_days,
+            },
+        )
+        product_id = result.lastrowid
+        if not product_id:
+            raise StorageError("保存私教课包产品失败")
+        created = self.get(int(product_id))
+        if created is None:  # pragma: no cover - 刚写入必然可读
+            raise StorageError("保存私教课包产品失败")
+        return created
 
-        返回：LessonPackageProduct | None；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("LessonPackageProductRepository.get 尚未实现")
+    def get(self, product_id: int) -> LessonPackageProduct | None:
+        """查询私教课包产品详情；未找到返回 None。"""
+        row = self._fetch_one(
+            f"SELECT {_COLUMNS} FROM lesson_package_products WHERE id = :product_id",
+            {"product_id": product_id},
+        )
+        return None if row is None else _to_product(row)
 
-    def lock(
-        self, product_id: int
-    ) -> LessonPackageProduct | None:
-        """锁定并读取最新产品记录；用于服务事务。
+    def lock(self, product_id: int) -> LessonPackageProduct | None:
+        """锁定并读取最新产品记录；用于服务事务。"""
+        row = self._fetch_one(
+            f"SELECT {_COLUMNS} FROM lesson_package_products "
+            "WHERE id = :product_id FOR UPDATE",
+            {"product_id": product_id},
+        )
+        return None if row is None else _to_product(row)
 
-        返回：LessonPackageProduct | None；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("LessonPackageProductRepository.lock 尚未实现")
+    def list(self, query: NamedQuery) -> tuple[list[LessonPackageProduct], int]:
+        """按名称关键词与启用状态查询产品，返回 (当页记录, 总条数)。
 
-    def list(
-        self, query: NamedQuery
-    ) -> tuple[list[LessonPackageProduct], int]:
-        """按条件查询并返回产品列表和总数。
-
-        返回：tuple[list[LessonPackageProduct], int]；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("LessonPackageProductRepository.list 尚未实现")
+        稳定排序：name ASC, id ASC；总数与分页使用同一组过滤条件。
+        """
+        where, params = _filters(query)
+        total = self._fetch_scalar(
+            f"SELECT COUNT(*) FROM lesson_package_products{where}", params
+        )
+        paging = query.paging
+        offset = (paging.page - 1) * paging.page_size
+        rows = self._fetch_all(
+            f"SELECT {_COLUMNS} FROM lesson_package_products{where} "
+            "ORDER BY name ASC, id ASC LIMIT :limit OFFSET :offset",
+            {**params, "limit": paging.page_size, "offset": offset},
+        )
+        return [_to_product(row) for row in rows], int(total or 0)
 
     def update_terms(
         self,
         product_id: int,
         terms: LessonPackageProductTerms,
     ) -> LessonPackageProduct:
-        """更新产品条款；不自行提交。
+        """更新产品条款；不自行提交，更新后回读整行。
 
-        返回：LessonPackageProduct；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("LessonPackageProductRepository.update_terms 尚未实现")
+        返回：LessonPackageProduct。
+        """
+        self._execute(
+            "UPDATE lesson_package_products SET name = :name, price = :price, "
+            "lesson_credits = :lesson_credits, valid_days = :valid_days "
+            "WHERE id = :product_id",
+            {
+                "product_id": product_id,
+                "name": terms.name,
+                "price": terms.price,
+                "lesson_credits": terms.lesson_credits,
+                "valid_days": terms.valid_days,
+            },
+        )
+        updated = self.get(product_id)
+        if updated is None:
+            raise StorageError("更新私教课包产品失败")
+        return updated
 
     def set_sale_enabled(
         self, product_id: int, enabled: bool
     ) -> LessonPackageProduct:
-        """设置产品销售启用状态；不自行提交。
+        """设置产品销售启用状态；不自行提交，更新后回读整行。
 
-        返回：LessonPackageProduct；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("LessonPackageProductRepository.set_sale_enabled 尚未实现")
+        返回：LessonPackageProduct。
+        """
+        self._execute(
+            "UPDATE lesson_package_products SET is_sale_enabled = :enabled "
+            "WHERE id = :product_id",
+            {"product_id": product_id, "enabled": enabled},
+        )
+        updated = self.get(product_id)
+        if updated is None:
+            raise StorageError("更新私教课包产品销售状态失败")
+        return updated
+
+    # ---------------- 内部 ----------------
+
+    def _execute(self, sql: str, params: dict) -> None:
+        from sqlalchemy import text
+
+        self._session.execute(text(sql), params)
+
+    def _fetch_one(self, sql: str, params: dict) -> dict | None:
+        from sqlalchemy import text
+
+        row = self._session.execute(text(sql), params).mappings().first()
+        return None if row is None else dict(row)
+
+    def _fetch_all(self, sql: str, params: dict) -> list[dict]:
+        from sqlalchemy import text
+
+        rows = self._session.execute(text(sql), params).mappings().all()
+        return [dict(row) for row in rows]
+
+    def _fetch_scalar(self, sql: str, params: dict):
+        from sqlalchemy import text
+
+        return self._session.execute(text(sql), params).scalar_one()
+
+
+def _filters(query: NamedQuery) -> tuple[str, dict]:
+    """把名称关键词与启用状态转换成 WHERE 子句与参数。"""
+    conditions: list[str] = []
+    params: dict = {}
+
+    keyword = (query.keyword or "").strip()
+    if keyword:
+        conditions.append("name LIKE :keyword ESCAPE '\\\\'")
+        params["keyword"] = f"%{_escape_like(keyword)}%"
+
+    if query.is_active is not None:
+        conditions.append("is_sale_enabled = :is_sale_enabled")
+        params["is_sale_enabled"] = query.is_active
+
+    where = "" if not conditions else " WHERE " + " AND ".join(conditions)
+    return where, params
+
+
+def _escape_like(value: str) -> str:
+    """按字面量匹配关键词：转义 LIKE 的通配符与转义符本身。"""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _to_product(values: dict) -> LessonPackageProduct:
+    """把数据库行转换为存储模型；时间列按 UTC 补回时区，布尔列归一为 bool。
+
+    MySQL 的 BOOLEAN 实际是 TINYINT(1)，驱动返回 int；视图声明为 bool，
+    这里统一转换，避免出现 1/0 而不是 True/False。
+    """
+    row = dict(values)
+    for key in ("created_at", "updated_at"):
+        value = row.get(key)
+        if value is not None:
+            row[key] = from_db_utc(value)
+    row["is_sale_enabled"] = bool(row.get("is_sale_enabled"))
+    return LessonPackageProduct(**row)
