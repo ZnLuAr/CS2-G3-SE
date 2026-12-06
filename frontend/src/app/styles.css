@@ -454,7 +454,13 @@ svg { display: block; }
 .account-link__results { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--r-s); overflow: hidden; }
 .account-link__results li { display: flex; align-items: center; gap: var(--s-2); min-height: 48px; padding: 0 var(--s-2); border-bottom: 1px solid var(--line); }
 .account-link__results li:last-child { border-bottom: 0; }
-.account-link__results li > span:first-child { flex: 1; }
+/* 搜索结果行是一个整体「编号 · 姓名 · 状态」：编号不伸缩，姓名与状态放进可收缩的容器，宽屏姓名紧跟编号、窄屏长姓名只在这里折行，状态不折行 */
+.account-link__results .account-link__result-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.account-link__result-status { white-space: nowrap; }
+/* 编号直输：输入限宽、按钮按内容宽，不再横跨整个面板；窄屏同一行放不下时按钮折到下一行 */
+.account-link__manual { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.account-link__manual .input { flex: 1 1 160px; max-width: 320px; }
+.account-link__manual .btn { flex: 0 0 auto; }
 @media (max-width: 719px) {
   /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
   .account-panel, .account-create { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }

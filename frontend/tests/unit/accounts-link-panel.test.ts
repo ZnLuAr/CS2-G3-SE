@@ -92,6 +92,13 @@ describe('关联与移交面板（模拟响应）', () => {
     expect(rows[0]).toContain('林晓棠')
     expect(rows[0]).toContain('有效')
     expect(rows[1]).toContain('已归档')
+    // 结果行的编号与「姓名 · 状态」是并列的两段：编号不伸缩，姓名与状态放进可收缩容器（状态不折行）。
+    const firstRow = wrapper.get('.account-link').findAll('.account-link__results li')[0]!
+    expect(firstRow.get('span.num').text()).toBe('34')
+    const name = firstRow.get('.account-link__result-name')
+    expect(name.text()).toContain('林晓棠')
+    expect(name.get('.account-link__result-status').text()).toBe('有效')
+    expect(name.find('span.num').exists()).toBe(false)
 
     await wrapper.get('.account-link').findAll('.account-link__results button')[0]!.trigger('click')
     await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
@@ -104,14 +111,35 @@ describe('关联与移交面板（模拟响应）', () => {
   it('直接输入会员编号时「使用编号」按钮可用并选中', async () => {
     const { wrapper } = await mountPanel()
     const picker = wrapper.get('.account-link').get('.account-link__picker')
-    const button = picker.get('.field-id button')
+    const button = picker.get('.account-link__manual button')
     expect(button.attributes('disabled')).toBeDefined()
-    await picker.get('input[aria-label="会员编号"]').setValue('34')
+    await picker.get('#account-link-member-id').setValue('34')
     expect(button.attributes('disabled')).toBeUndefined()
-    await picker.get('.field-id button').trigger('click')
+    await picker.get('.account-link__manual button').trigger('click')
     await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
     await flushPromises()
     expect(wrapper.get('dialog').text()).toContain('会员 34')
+  })
+
+  it('两个分支的编号输入都有可见标签，与输入框关联，帮助在标签与输入之间', async () => {
+    const member = await mountPanel()
+    const memberLabel = member.wrapper.get('.account-link label.field__label[for="account-link-member-id"]')
+    expect(memberLabel.text()).toBe('会员编号')
+    const memberField = member.wrapper.get('#account-link-member-id').element.closest('.field')!
+    // 与新建表单同一排法：标签 → 帮助 → 输入，帮助不再只靠占位符。
+    expect(memberField.querySelector('.field__hint')!.textContent).toContain('直接输入会员编号')
+    expect(memberField.querySelectorAll('.field__label, .field__hint, input').length).toBe(3)
+
+    await member.wrapper.unmount()
+    const coach = await mountPanel({ account: COACH_ACCOUNT })
+    const coachLabel = coach.wrapper.get('.account-link label.field__label[for="account-link-coach-id"]')
+    expect(coachLabel.text()).toBe('教练编号')
+    const coachField = coach.wrapper.get('#account-link-coach-id').element.closest('.field')!
+    expect(coachField.querySelector('.field__hint')!.textContent).toContain('教练档案查询功能尚未提供')
+    // 有错误时帮助让位给错误行，两者不同时出现。
+    await coach.wrapper.get('#account-link-coach-id').setValue('01')
+    expect(coach.wrapper.get('.account-link .field__error').text()).toContain('不以 0 开头的正整数')
+    expect(coach.wrapper.find('.account-link .field__hint').exists()).toBe(false)
   })
 
   it('教练账号只有编号输入；非法编号显示行内错误且确认按钮禁用', async () => {
@@ -120,7 +148,7 @@ describe('关联与移交面板（模拟响应）', () => {
     expect(body).toContain('教练档案查询功能尚未提供，请按编号输入')
     expect(wrapper.get('.account-link').find('input[aria-label="会员姓名"]').exists()).toBe(false)
 
-    const input = wrapper.get('.account-link').get('input[aria-label="教练编号"]')
+    const input = wrapper.get('.account-link').get('#account-link-coach-id')
     // 只保留数字，不剥离前导零：'013' 不是合法编号，行内错误提示且确认按钮禁用。
     await input.setValue('013a')
     expect((input.element as HTMLInputElement).value).toBe('013')
@@ -133,8 +161,8 @@ describe('关联与移交面板（模拟响应）', () => {
   it('无关联提交用 POST；确认提交后显示成功并刷新详情', async () => {
     const linkAccountProfile = vi.fn().mockResolvedValue(LINKED_MEMBER)
     const { wrapper, api } = await mountPanel({ linkAccountProfile })
-    await wrapper.get('.account-link').get('input[aria-label="会员编号"]').setValue('34')
-    await wrapper.get('.account-link').get('.field-id button').trigger('click')
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('34')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
     await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
     await flushPromises()
     await wrapper.get('dialog .btn-secondary').trigger('click')
@@ -152,8 +180,8 @@ describe('关联与移交面板（模拟响应）', () => {
     expect(body.text()).toContain('移交档案')
     expect(body.text()).toContain('会员 34 · 林晓棠')
 
-    await wrapper.get('.account-link').get('input[aria-label="会员编号"]').setValue('35')
-    await wrapper.get('.account-link').get('.field-id button').trigger('click')
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('35')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
     await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
     await flushPromises()
     const dialog = wrapper.get('dialog')
@@ -171,15 +199,15 @@ describe('关联与移交面板（模拟响应）', () => {
       .mockResolvedValueOnce(LINKED_MEMBER)
     const getMember = vi.fn().mockResolvedValue(MEMBER)
     const { wrapper, api } = await mountPanel({ account: LINKED_MEMBER, getMember, relinkAccountProfile })
-    await wrapper.get('.account-link').get('input[aria-label="会员编号"]').setValue('35')
-    await wrapper.get('.account-link').get('.field-id button').trigger('click')
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('35')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
     await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
     await flushPromises()
     await wrapper.get('dialog .btn-secondary').trigger('click')
     await flushPromises()
     expect(wrapper.get('.account-link').text()).toContain('该账号已关联其他档案，请改用移交。')
     // 输入保留。
-    expect((wrapper.get('.account-link').get('input[aria-label="会员编号"]').element as HTMLInputElement).value).toBe('35')
+    expect((wrapper.get('.account-link').get('#account-link-member-id').element as HTMLInputElement).value).toBe('35')
 
     // 再次提交换一条说明；改选后成功。
     await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
@@ -188,8 +216,8 @@ describe('关联与移交面板（模拟响应）', () => {
     await flushPromises()
     expect(wrapper.get('.account-link').text()).toContain('这个档案已关联其他账号。')
 
-    await wrapper.get('.account-link').get('input[aria-label="会员编号"]').setValue('34')
-    await wrapper.get('.account-link').get('.field-id button').trigger('click')
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('34')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
     await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
     await flushPromises()
     await wrapper.get('dialog .btn-secondary').trigger('click')
@@ -201,8 +229,8 @@ describe('关联与移交面板（模拟响应）', () => {
   it('404 区分账号与档案；角色与档案类型不匹配时给出固定文案', async () => {
     const relinkAccountProfile = vi.fn().mockRejectedValue(failure(404, '会员档案不存在'))
     const { wrapper } = await mountPanel({ account: LINKED_MEMBER, relinkAccountProfile })
-    await wrapper.get('.account-link').get('input[aria-label="会员编号"]').setValue('999')
-    await wrapper.get('.account-link').get('.field-id button').trigger('click')
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('999')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
     await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
     await flushPromises()
     await wrapper.get('dialog .btn-secondary').trigger('click')
@@ -215,8 +243,8 @@ describe('关联与移交面板（模拟响应）', () => {
     const getAccount = vi.fn().mockResolvedValue(LINKED_MEMBER)
     const getMember = vi.fn().mockResolvedValue(MEMBER)
     const { wrapper } = await mountPanel({ account: LINKED_MEMBER, relinkAccountProfile, getAccount, getMember })
-    await wrapper.get('.account-link').get('input[aria-label="会员编号"]').setValue('34')
-    await wrapper.get('.account-link').get('.field-id button').trigger('click')
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('34')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
     await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
     await flushPromises()
     await wrapper.get('dialog .btn-secondary').trigger('click')
@@ -230,8 +258,8 @@ describe('关联与移交面板（模拟响应）', () => {
     const relinkAccountProfile = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
     const getAccount = vi.fn().mockResolvedValue({ ...LINKED_MEMBER, memberId: '99' })
     const { wrapper } = await mountPanel({ account: LINKED_MEMBER, relinkAccountProfile, getAccount })
-    await wrapper.get('.account-link').get('input[aria-label="会员编号"]').setValue('34')
-    await wrapper.get('.account-link').get('.field-id button').trigger('click')
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('34')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
     await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
     await flushPromises()
     await wrapper.get('dialog .btn-secondary').trigger('click')

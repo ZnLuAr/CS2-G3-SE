@@ -35,43 +35,55 @@
       <p v-if="memberSearchError" class="field__error" role="alert">{{ memberSearchError }}</p>
       <ul v-if="memberResults.length > 0" class="account-link__results">
         <li v-for="member in memberResults" :key="member.id">
-          <span class="num">{{ member.id }}</span> · {{ member.name }} · {{ member.status === 'archived' ? '已归档' : '有效' }}
+          <span class="num">{{ member.id }}</span>
+          <span class="account-link__result-name">{{ member.name }} · <span class="account-link__result-status">{{ member.status === 'archived' ? '已归档' : '有效' }}</span></span>
           <button type="button" class="btn btn-quiet" :disabled="busy" @click="selectMember(member.id)">选择</button>
         </li>
       </ul>
-      <div class="field-id">
-        <input
-          v-model="manualMemberId"
-          class="input"
-          type="text"
-          inputmode="numeric"
-          placeholder="会员编号"
-          aria-label="会员编号"
-          maxlength="19"
-          :readonly="busy"
-          @input="onMemberIdInput"
-        />
-        <button type="button" class="btn btn-secondary" :disabled="busy || !isEntityId(manualMemberId)" @click="selectMember(manualMemberId)">
-          使用编号 <span class="num">{{ manualMemberId || '—' }}</span>
-        </button>
-      </div>
+      <!-- 编号直输用与新建表单相同的「标签 → 帮助 → 输入」排法，不靠占位符当标签 -->
+      <FormField id="account-link-member-id" label="会员编号" hint="搜索列表里没有时，直接输入会员编号。">
+        <template #default="{ id, describedby }">
+          <div class="account-link__manual">
+            <input
+              :id="id"
+              v-model="manualMemberId"
+              class="input"
+              type="text"
+              inputmode="numeric"
+              maxlength="19"
+              :aria-describedby="describedby"
+              :readonly="busy"
+              @input="onMemberIdInput"
+            />
+            <button type="button" class="btn btn-secondary" :disabled="busy || !isEntityId(manualMemberId)" @click="selectMember(manualMemberId)">
+              使用编号 <span class="num">{{ manualMemberId || '—' }}</span>
+            </button>
+          </div>
+        </template>
+      </FormField>
     </div>
     <div v-else-if="account.role === 'coach'" class="account-link__picker">
-      <div class="field-id">
-        <input
-          v-model="coachIdInput"
-          class="input"
-          type="text"
-          inputmode="numeric"
-          placeholder="教练编号"
-          aria-label="教练编号"
-          maxlength="19"
-          :readonly="busy"
-          @input="onCoachIdInput"
-        />
-        <p v-if="coachIdInvalid" class="field__error">教练编号应是不以 0 开头的正整数。</p>
-        <p class="field__hint">教练档案查询功能尚未提供，请按编号输入。</p>
-      </div>
+      <FormField
+        id="account-link-coach-id"
+        label="教练编号"
+        hint="教练档案查询功能尚未提供，请按编号输入。"
+        :error="coachIdInvalid ? '教练编号应是不以 0 开头的正整数。' : undefined"
+      >
+        <template #default="{ id, invalid, describedby }">
+          <input
+            :id="id"
+            v-model="coachIdInput"
+            class="input"
+            type="text"
+            inputmode="numeric"
+            maxlength="19"
+            :aria-invalid="invalid"
+            :aria-describedby="describedby"
+            :readonly="busy"
+            @input="onCoachIdInput"
+          />
+        </template>
+      </FormField>
     </div>
 
     <div class="form__actions">
@@ -100,6 +112,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog.vue'
+import FormField from '../../../shared/components/FormField.vue'
 import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
