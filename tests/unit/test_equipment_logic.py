@@ -1,11 +1,11 @@
-"""器械用例层隔离回归：异常映射、日志时机与提交未知编号。"""
+"""器械用例层隔离回归：异常映射、死锁重试、日志时机与提交未知编号。"""
 
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from unittest.mock import Mock, call
 
 import pytest
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from src.errors import ConflictError, OutcomeUnknownError, StorageError
 from src.logic.equipment_logic import EquipmentLogic
@@ -156,3 +156,56 @@ def test_unknown_commit_carries_record_id(method, args, record_id):
     with pytest.raises(OutcomeUnknownError) as error:
         getattr(EquipmentLogic(factory, service), method)(*args)
     assert error.value.record_id == record_id
+
+
+# 服务在提交前就返回含主键的结果；这两个入口的事务不预带编号，
+# 提交未知时由用例层把结果里的主键补到异常上。
+
+
+@pytest.mark.parametrize("method,args,result", [
+    ("create_equipment", (ADMIN, equipment_input()), EQUIPMENT_VIEW),
+    ("report_fault", (MEMBER, 7, "跑带异响"), MAINTENANCE_VIEW),
+])
+def test_generated_records_carry_id_on_unknown_commit(logic_parts, method, args, result):
+    logic, _, service, session, logged = logic_parts
+    session.commit.side_effect = SQLAlchemyError("connection lost")
+    getattr(service, method).return_value = result
+    with pytest.raises(OutcomeUnknownError) as error:
+        getattr(logic, method)(*args)
+    assert error.value.record_id == result.id
+    assert logged == []
+
+
+def _deadlock():
+    return OperationalError("INSERT", {}, Exception(1213, "Deadlock found when trying to get lock"))
+
+
+def test_report_fault_retries_once_on_deadlock_and_logs_once(logic_parts):
+    logic, _, service, session, logged = logic_parts
+    service.report_fault.side_effect = [_deadlock(), MAINTENANCE_VIEW]
+    view = logic.report_fault(MEMBER, 7, "跑带异响")
+    assert view is MAINTENANCE_VIEW
+    assert service.report_fault.call_count == 2
+    # 重试后的成功只记一次操作日志，重试前的回滚不记成功。
+    assert logged == [
+        ("equipment.report_fault", {"actor_id": MEMBER.account_id, "result_id": MAINTENANCE_VIEW.id}),
+    ]
+
+
+def test_report_fault_maps_deadlock_to_storage_after_retry(logic_parts):
+    logic, _, service, _, logged = logic_parts
+    service.report_fault.side_effect = [_deadlock(), _deadlock()]
+    with pytest.raises(StorageError, match="登记报修失败"):
+        logic.report_fault(MEMBER, 7, "跑带异响")
+    assert service.report_fault.call_count == 2
+    assert logged == []
+
+
+def test_report_fault_does_not_retry_other_operational_errors(logic_parts):
+    logic, _, service, session, _ = logic_parts
+    service.report_fault.side_effect = OperationalError(
+        "INSERT", {}, Exception(2003, "Can't connect to MySQL server"),
+    )
+    with pytest.raises(StorageError, match="登记报修失败"):
+        logic.report_fault(MEMBER, 7, "跑带异响")
+    assert service.report_fault.call_count == 1

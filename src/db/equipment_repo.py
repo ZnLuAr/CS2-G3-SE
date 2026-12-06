@@ -133,17 +133,33 @@ class EquipmentRepository:
             raise StorageError("无法读取已写入的器械")
         return created
 
+    def _locked_view(self, equipment_id: int) -> EquipmentView | None:
+        """以锁定当前读回读器械详情；按主键命中已存在的行，只加记录锁。
+
+        调用链在 verify_actor 里已有普通读，本事务的 REPEATABLE READ 快照早于
+        本仓储的写入；写入后的回读若用普通 get()，会从旧快照带回其他事务
+        已提交前的旧资料。锁定读不依赖快照，返回行的最新已提交内容。
+        """
+        row = self._session.execute(
+            text(f"SELECT {_EQUIPMENT_COLUMNS} FROM equipment WHERE id = :equipment_id FOR UPDATE").columns(
+                created_at=DateTime(), updated_at=DateTime(),
+            ),
+            {"equipment_id": equipment_id},
+        ).mappings().first()
+        return None if row is None else _equipment_view(row)
+
     def update(self, equipment_id: int, data: EquipmentUpdateInput) -> EquipmentView:
         """更新名称和位置；不写 asset_code 与 status，updated_at 由表自动维护。
 
-        调用方服务已确认目标存在；本方法不判断状态前置。
+        调用方服务已确认目标存在；本方法不判断状态前置。回读用同事务锁定读，
+        两个管理员提交同一新名称时，后来者也能回读到更新后的当前资料。
         """
         self._session.execute(
             text("UPDATE equipment SET name = :name, location = :location "
                  "WHERE id = :equipment_id"),
             {"name": data.name, "location": data.location, "equipment_id": equipment_id},
         )
-        updated = self.get(equipment_id)
+        updated = self._locked_view(equipment_id)
         if updated is None:
             raise StorageError("无法读取已写入的器械")
         return updated
@@ -297,8 +313,12 @@ class MaintenanceRepository:
     def has_open(self, equipment_id: int) -> bool:
         """以锁定当前读检查器械是否存在未完成维修。
 
-        命中行加行锁，未命中时在范围内加间隙锁，阻止并发插入同一器械的未完成记录；
-        与调用方已持有的器械行锁配合，串行化同器械的并发报修。
+        命中行加行锁，未命中时在扫描范围加间隙锁；与调用方已持有的器械行锁
+        配合，串行化同器械的并发报修。锁定读不能用普通一致性读替代：调用链在
+        verify_actor 里已建立早于器械行锁的事务快照，持锁后的普通读看不到
+        锁前提交的未解决记录。间隙锁的代价是不同器械的并发报修在共享间隙上
+        互等时可能被 MySQL 以 1213 回滚其一，由用例层用新会话重试兜底
+        （EquipmentLogic.report_fault）；本域其余写路径不插入维修记录，无此环。
         """
         maintenance = table(
             "maintenance_records", column("id"), column("equipment_id"), column("resolved_at"),
