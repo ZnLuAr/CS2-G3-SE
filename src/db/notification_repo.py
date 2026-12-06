@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, bindparam, column, func, select, table, text
 
+from src.db.support import from_db_utc, to_db_utc
 from src.models.contracts import NotificationQuery, NotificationView, Page
 
 if TYPE_CHECKING:
@@ -25,14 +26,6 @@ _UNREAD = _NOTIFICATIONS.c.read_at.is_(None)
 NOTIFICATION_READ_KEY = "notification.read.applied"
 
 
-def _utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-
-
-def _stored(value: datetime) -> datetime:
-    return value.astimezone(timezone.utc).replace(tzinfo=None)
-
-
 def _view(row) -> NotificationView:
     session_id = row["session_id"]
     read_at = row["read_at"]
@@ -40,8 +33,8 @@ def _view(row) -> NotificationView:
         id=int(row["id"]), member_id=int(row["member_id"]),
         session_id=None if session_id is None else int(session_id),
         kind=row["kind"], title=row["title"], body=row["body"],
-        created_at=_utc(row["created_at"]),
-        read_at=None if read_at is None else _utc(read_at),
+        created_at=from_db_utc(row["created_at"]),
+        read_at=None if read_at is None else from_db_utc(read_at),
     )
 
 
@@ -102,12 +95,12 @@ class NotificationRepository:
             ).bindparams(bindparam("created_at", type_=DateTime())),
             {
                 "member_id": member_id, "session_id": session_id, "kind": kind,
-                "title": title, "body": body, "created_at": _stored(created_at),
+                "title": title, "body": body, "created_at": to_db_utc(created_at),
             },
         )
         return NotificationView(
             id=int(result.lastrowid), member_id=member_id, session_id=session_id, kind=kind,
-            title=title, body=body, created_at=_utc(created_at), read_at=None,
+            title=title, body=body, created_at=from_db_utc(created_at), read_at=None,
         )
 
     def mark_read(
@@ -131,7 +124,7 @@ class NotificationRepository:
         view = _view(row)
         if view.read_at is not None:
             return view
-        read_at = max(_utc(read_at), view.created_at)
+        read_at = max(from_db_utc(read_at), view.created_at)
         self._session.execute(
             text(
                 "UPDATE notifications SET read_at = :read_at "
@@ -139,7 +132,7 @@ class NotificationRepository:
             ).bindparams(bindparam("read_at", type_=DateTime())),
             {
                 "notification_id": notification_id, "member_id": member_id,
-                "read_at": _stored(read_at),
+                "read_at": to_db_utc(read_at),
             },
         )
         self._session.info[NOTIFICATION_READ_KEY] = True
@@ -163,6 +156,6 @@ class NotificationRepository:
                 "UPDATE notifications SET read_at = CASE WHEN created_at > :read_at THEN created_at ELSE :read_at END "
                 "WHERE member_id = :member_id AND read_at IS NULL"
             ).bindparams(bindparam("read_at", type_=DateTime())),
-            {"member_id": member_id, "read_at": _stored(read_at)},
+            {"member_id": member_id, "read_at": to_db_utc(read_at)},
         )
         return int(result.rowcount)

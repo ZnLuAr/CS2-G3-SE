@@ -450,3 +450,15 @@ def test_service_rejects_invalid_inputs_and_missing_records(db, call, error):
     admin = _service().login(db, "admin_1", "admin_1")
     with pytest.raises(error):
         call(_service(), admin, db)
+
+
+@pytest.mark.parametrize(("call", "label"), [
+    (lambda s, a, db: s.get_account(db, a, 0), "账号编号"),
+    (lambda s, a, db: s.relink_member(db, a, 5, 0), "会员编号"),
+    (lambda s, a, db: s.relink_coach(db, a, 6, 0), "教练编号"),
+], ids=["account", "member", "coach"])
+def test_invalid_ids_are_named_in_the_message(db, call, label):
+    """编号校验并入共享模块后，提示仍点明是哪一种编号不合法。"""
+    admin = _service().login(db, "admin_1", "admin_1")
+    with pytest.raises(InvalidInputError, match=f"^{label}必须是有效的正整数$"):
+        call(_service(), admin, db)

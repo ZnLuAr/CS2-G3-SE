@@ -42,6 +42,8 @@ class Operation(str, Enum):
     # 会员
     MEMBER_CREATE = "member.create"
     MEMBER_UPDATE = "member.update"
+    MEMBER_QUERY = "member.query"
+    MEMBER_SET_STATUS = "member.set_status"
     MEMBER_ACTIVATE = "member.activate"
     MEMBER_DEACTIVATE = "member.deactivate"
 
@@ -74,9 +76,14 @@ class Operation(str, Enum):
 
     # 评价
     REVIEW_CREATE = "review.create"
+    REVIEW_GET = "review.get"
+    REVIEW_LIST = "review.list"
 
     # 体测
     MEASUREMENT_RECORD = "measurement.record"
+    MEASUREMENT_GET = "measurement.get"
+    MEASUREMENT_LIST = "measurement.list"
+    MEASUREMENT_COMPARE = "measurement.compare"
 
     # 器械
     EQUIPMENT_CREATE = "equipment.create"
@@ -84,6 +91,19 @@ class Operation(str, Enum):
     EQUIPMENT_REPORT_FAULT = "equipment.report_fault"
     EQUIPMENT_FINISH_MAINTENANCE = "equipment.finish_maintenance"
     EQUIPMENT_RETIRE = "equipment.retire"
+
+    # 报表
+    REPORT_GET_PAYMENT = "report.get_payment"
+    REPORT_LIST_PAYMENTS = "report.list_payments"
+    REPORT_REVENUE = "report.revenue"
+    REPORT_MEMBERSHIP_STATS = "report.membership_stats"
+    REPORT_SESSION_STATS = "report.session_stats"
+    REPORT_COACH_STATS = "report.coach_stats"
+    REPORT_EXPORT_PAYMENTS = "report.export_payments"
+    REPORT_EXPORT_REVENUE = "report.export_revenue"
+    REPORT_EXPORT_MEMBERSHIPS = "report.export_memberships"
+    REPORT_EXPORT_SESSIONS = "report.export_sessions"
+    REPORT_EXPORT_COACHES = "report.export_coaches"
 
     # 站内通知（列表只记失败，已读标记在用例层记成功）
     NOTIFICATION_LIST = "notification.list"
@@ -176,6 +196,35 @@ def log_event(
         report_log_failure(operation_name, exc)
         return False
     return True
+
+
+def log_success(operation: str, *, actor_id: int, result_id: int | None = None) -> None:
+    """记录一条已提交操作的成功日志，供用例层在事务提交之后调用。
+
+    输入：固定操作名、操作者账号编号和可选的结果编号。
+    返回：无。异常：不抛出；日志故障只向标准错误输出固定提示，不改变已完成的业务结果。
+    数据变更：经 log_event 向 app.log 追加一条 INFO 级别的记录。
+    """
+    try:
+        log_event(
+            logging.INFO, operation=operation, outcome=Outcome.SUCCESS.value,
+            actor_id=actor_id, result_id=result_id,
+        )
+    except Exception as exc:
+        report_log_failure(operation, exc)
+
+
+def log_failure(operation: str, error: Exception) -> None:
+    """记录一条失败日志，只含操作名和异常，供没有操作者的系统入口调用。
+
+    输入：固定操作名和异常。
+    返回：无。异常：不抛出；日志故障只向标准错误输出固定提示，不改变业务结果。
+    数据变更：经 log_event 向 app.log 追加一条 ERROR 级别的记录。
+    """
+    try:
+        log_event(logging.ERROR, operation=operation, outcome=Outcome.FAILED.value, error=error)
+    except Exception as exc:
+        report_log_failure(operation, exc)
 
 
 def _text_value(value: object) -> str:

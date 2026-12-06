@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Callable
 
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from src.db.connection import transaction
 from src.errors import OutcomeUnknownError, StorageError
-from src.logging import Operation, Outcome, log_event
-from src.logging.events import report_log_failure
+from src.logging import Operation
+from src.logging.events import log_success
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -50,13 +49,7 @@ class ReviewLogic:
             else:
                 break
 
-        try:
-            log_event(
-                logging.INFO, operation=Operation.REVIEW_CREATE.value, outcome=Outcome.SUCCESS.value,
-                actor_id=actor.account_id, result_id=result.id,
-            )
-        except Exception as exc:
-            report_log_failure(Operation.REVIEW_CREATE.value, exc)
+        log_success(Operation.REVIEW_CREATE.value, actor_id=actor.account_id, result_id=result.id)
         return result
 
     def get_review(self, actor: Actor, review_id: int) -> ReviewView:

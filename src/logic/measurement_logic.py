@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Callable
 
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.db.connection import transaction
 from src.errors import OutcomeUnknownError, StorageError
-from src.logging import Operation, Outcome, log_event
-from src.logging.events import report_log_failure
+from src.logging import Operation
+from src.logging.events import log_success
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -48,13 +47,7 @@ class MeasurementLogic:
                     raise
         except SQLAlchemyError as exc:
             raise StorageError("保存体测记录失败") from exc
-        try:
-            log_event(
-                logging.INFO, operation=Operation.MEASUREMENT_RECORD.value,
-                outcome=Outcome.SUCCESS.value, actor_id=actor.account_id, result_id=result.id,
-            )
-        except Exception as exc:
-            report_log_failure(Operation.MEASUREMENT_RECORD.value, exc)
+        log_success(Operation.MEASUREMENT_RECORD.value, actor_id=actor.account_id, result_id=result.id)
         return result
 
     def get_measurement(self, actor: Actor, measurement_id: int) -> MeasurementView:

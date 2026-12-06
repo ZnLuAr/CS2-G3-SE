@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Callable
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -10,8 +9,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from src.db.connection import transaction
 from src.db.notification_repo import NOTIFICATION_READ_KEY
 from src.errors import OutcomeUnknownError, StorageError
-from src.logging import Operation, Outcome, log_event
-from src.logging.events import report_log_failure
+from src.logging import Operation
+from src.logging.events import log_success
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -23,17 +22,6 @@ if TYPE_CHECKING:
         Page,
     )
     from src.services.notification_service import NotificationService
-
-
-def _log_success(operation: Operation, *, actor_id: int, result_id: int | None) -> None:
-    """记录已提交操作的成功日志；日志故障只输出固定提示，不改变业务结果。"""
-    try:
-        log_event(
-            logging.INFO, operation=operation.value, outcome=Outcome.SUCCESS.value,
-            actor_id=actor_id, result_id=result_id,
-        )
-    except Exception as exc:
-        report_log_failure(operation.value, exc)
 
 
 class NotificationLogic:
@@ -71,7 +59,9 @@ class NotificationLogic:
                         exc.record_id = result.id
                     raise
                 if session.info.pop(NOTIFICATION_READ_KEY, None) and result is not None:
-                    _log_success(Operation.NOTIFICATION_READ, actor_id=actor.account_id, result_id=result.id)
+                    log_success(
+                        Operation.NOTIFICATION_READ.value, actor_id=actor.account_id, result_id=result.id,
+                    )
         except SQLAlchemyError as exc:
             raise StorageError("标记通知已读失败") from exc
         return result
@@ -86,5 +76,5 @@ class NotificationLogic:
         except SQLAlchemyError as exc:
             raise StorageError("标记全部通知已读失败") from exc
         if result.updated_count > 0:
-            _log_success(Operation.NOTIFICATION_READ_ALL, actor_id=actor.account_id, result_id=None)
+            log_success(Operation.NOTIFICATION_READ_ALL.value, actor_id=actor.account_id, result_id=None)
         return result

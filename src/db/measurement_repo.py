@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, Numeric, bindparam, text
 
+from src.db.support import from_db_utc, to_db_utc
 from src.models.contracts import MeasurementInput, MeasurementQuery, MeasurementView, Page
 
 if TYPE_CHECKING:
@@ -17,14 +18,6 @@ _COLUMNS = """
     m.id, m.member_id, m.coach_id, m.measured_at, m.created_at,
     m.height_cm, m.weight_kg, m.body_fat_pct
 """
-
-
-def _utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-
-
-def _stored(value: datetime) -> datetime:
-    return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _select(sql: str):
@@ -43,7 +36,7 @@ def _statement(sql: str):
 def _view(row) -> MeasurementView:
     return MeasurementView(
         id=int(row["id"]), member_id=int(row["member_id"]), coach_id=int(row["coach_id"]),
-        measured_at=_utc(row["measured_at"]), created_at=_utc(row["created_at"]),
+        measured_at=from_db_utc(row["measured_at"]), created_at=from_db_utc(row["created_at"]),
         height_cm=row["height_cm"], weight_kg=row["weight_kg"], body_fat_pct=row["body_fat_pct"],
     )
 
@@ -83,7 +76,7 @@ class MeasurementRepository:
 
         返回：MeasurementView | None。"""
         scope, params = self._scope(scope_member_id, scope_coach_id)
-        params.update(measurement_id=measurement_id, as_of=_stored(as_of))
+        params.update(measurement_id=measurement_id, as_of=to_db_utc(as_of))
         row = self._session.execute(
             _select(f"SELECT {_COLUMNS} FROM body_measurements m "
                     f"WHERE m.id = :measurement_id AND {scope}"), params,
@@ -101,10 +94,10 @@ class MeasurementRepository:
         返回：Page[MeasurementView]。"""
         scope, params = self._scope(scope_member_id, scope_coach_id)
         filters = [scope, "m.member_id = :member_id"]
-        params.update(member_id=query.member_id, as_of=_stored(as_of))
+        params.update(member_id=query.member_id, as_of=to_db_utc(as_of))
         if query.window is not None:
             filters.extend(["m.measured_at >= :start_at", "m.measured_at < :end_at"])
-            params.update(start_at=_stored(query.window.start), end_at=_stored(query.window.end))
+            params.update(start_at=to_db_utc(query.window.start), end_at=to_db_utc(query.window.end))
         where = " AND ".join(filters)
         total = self._session.execute(
             _statement(f"SELECT COUNT(*) FROM body_measurements m WHERE {where}"), params,
@@ -141,12 +134,12 @@ class MeasurementRepository:
         )
         result = self._session.execute(statement, {
             "member_id": data.member_id, "coach_id": coach_id,
-            "measured_at": _stored(data.measured_at), "created_at": _stored(created_at),
+            "measured_at": to_db_utc(data.measured_at), "created_at": to_db_utc(created_at),
             "height_cm": data.height_cm, "weight_kg": data.weight_kg,
             "body_fat_pct": data.body_fat_pct,
         })
         return MeasurementView(
             id=int(result.lastrowid), member_id=data.member_id, coach_id=coach_id,
-            measured_at=_utc(data.measured_at), created_at=_utc(created_at),
+            measured_at=from_db_utc(data.measured_at), created_at=from_db_utc(created_at),
             height_cm=data.height_cm, weight_kg=data.weight_kg, body_fat_pct=data.body_fat_pct,
         )

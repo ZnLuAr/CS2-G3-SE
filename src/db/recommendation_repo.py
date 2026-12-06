@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import Boolean, DateTime, Integer, String, column, select, table, text
 from sqlalchemy.exc import IntegrityError
 
-from src.db.support import from_db_utc, to_db_utc
+from src.db.support import from_db_utc, is_duplicate_key, to_db_utc
 from src.errors.business import ConflictError
 from src.models.contracts import (
     BookingStatus, CoachView, CourseTagInput, CourseTagView, CourseView, Page, PageRequest, RoomView, SessionView,
@@ -178,7 +178,7 @@ class RecommendationRepository:
             )
         except IntegrityError as exc:
             # 主键由数据库生成，唯一键冲突只可能来自 (course_id, tag)；其他完整性错误原样交给用例层。
-            if exc.orig.args and exc.orig.args[0] == 1062:
+            if is_duplicate_key(exc):
                 raise ConflictError("该课程已存在相同标签") from exc
             raise
         return CourseTagView(

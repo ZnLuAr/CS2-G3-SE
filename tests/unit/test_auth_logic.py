@@ -93,7 +93,7 @@ def _record(events):
 
 def test_success_log_is_written_after_commit(monkeypatch):
     events = []
-    monkeypatch.setattr("src.logic.auth_logic.log_event", _record(events))
+    monkeypatch.setattr("src.logging.events.log_event", _record(events))
     view = _logic(events).create_account(
         ADMIN, AccountInput(username="new_user", password="secret_1", role="member"),
     )
@@ -106,7 +106,7 @@ def test_success_log_is_written_after_commit(monkeypatch):
 
 def test_known_business_failure_does_not_log_success(monkeypatch):
     events = []
-    monkeypatch.setattr("src.logic.auth_logic.log_event", _record(events))
+    monkeypatch.setattr("src.logging.events.log_event", _record(events))
     logic = _logic(events, service=FakeService(events, error=InvalidState("不能执行")))
     with pytest.raises(InvalidState):
         logic.create_account(
@@ -117,7 +117,7 @@ def test_known_business_failure_does_not_log_success(monkeypatch):
 
 def test_unknown_commit_keeps_result_id_and_skips_success_log(monkeypatch):
     events = []
-    monkeypatch.setattr("src.logic.auth_logic.log_event", _record(events))
+    monkeypatch.setattr("src.logging.events.log_event", _record(events))
     logic = _logic(events, commit_error=RuntimeError("连接中断"))
     with pytest.raises(OutcomeUnknownError) as caught:
         logic.create_account(
@@ -129,7 +129,7 @@ def test_unknown_commit_keeps_result_id_and_skips_success_log(monkeypatch):
 
 def test_storage_failure_is_wrapped_with_safe_message(monkeypatch):
     events = []
-    monkeypatch.setattr("src.logic.auth_logic.log_event", _record(events))
+    monkeypatch.setattr("src.logging.events.log_event", _record(events))
     cause = SQLAlchemyError("password=secret")
     logic = _logic(events, service=FakeService(events, error=cause))
     with pytest.raises(StorageError) as caught:
@@ -143,7 +143,7 @@ def test_storage_failure_is_wrapped_with_safe_message(monkeypatch):
 
 def test_login_logs_after_commit(monkeypatch):
     events = []
-    monkeypatch.setattr("src.logic.auth_logic.log_event", _record(events))
+    monkeypatch.setattr("src.logging.events.log_event", _record(events))
     actor = _logic(events).login("admin_1", "secret_1")
     assert actor == ADMIN
     assert events == ["service", "flush", "commit", ("log", "auth.login", "success", 1, None)]
@@ -170,7 +170,7 @@ def test_login_logs_after_commit(monkeypatch):
 def test_each_write_operation_logs_its_registered_name(monkeypatch, action, operation):
     """停用、恢复、关联和移交在提交后分别记录对应操作名。"""
     events = []
-    monkeypatch.setattr("src.logic.auth_logic.log_event", _record(events))
+    monkeypatch.setattr("src.logging.events.log_event", _record(events))
     action(_logic(events))
     assert events == ["service", "flush", "commit", ("log", operation, "success", 1, 5)]
 
@@ -183,9 +183,9 @@ def test_log_failure_does_not_change_committed_result(monkeypatch):
     def broken_log(*args, **kwargs):
         raise OSError("磁盘已满")
 
-    monkeypatch.setattr("src.logic.auth_logic.log_event", broken_log)
+    monkeypatch.setattr("src.logging.events.log_event", broken_log)
     monkeypatch.setattr(
-        "src.logic.auth_logic.report_log_failure",
+        "src.logging.events.report_log_failure",
         lambda operation, exc: reported.append((operation, type(exc).__name__)),
     )
     view = _logic(events).create_account(

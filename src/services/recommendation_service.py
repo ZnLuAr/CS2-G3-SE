@@ -20,6 +20,7 @@ from src.models.contracts import (
 )
 from src.models.recommendation import RecommendationSignal, RecommendationSource
 from src.services.recommendation_snapshot import SNAPSHOT_MAX_AGE, RecommendationSnapshotStore
+from src.services.validation import MAX_ID, require_positive_id
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -37,11 +38,6 @@ MIN_SHARED_MEMBERS = 3
 QUERY_OPERATION = Operation.RECOMMENDATION_QUERY.value
 
 
-def _positive_id(value: int, label: str) -> None:
-    if type(value) is not int or not 1 <= value <= 2**63 - 1:
-        raise InvalidInputError(f"{label}必须是有效的正整数")
-
-
 def _tag(value: str) -> str:
     if not isinstance(value, str):
         raise InvalidInputError("标签必须是字符串")
@@ -55,11 +51,11 @@ def _check_paging(paging: PageRequest) -> None:
     if not isinstance(paging, PageRequest):
         raise InvalidInputError("分页参数格式不正确")
     if (
-        type(paging.page) is not int or not 1 <= paging.page <= 2**63 - 1
+        type(paging.page) is not int or not 1 <= paging.page <= MAX_ID
         or type(paging.page_size) is not int or not 1 <= paging.page_size <= 100
     ):
         raise InvalidInputError("分页参数必须是正整数，每页条数须在 1 至 100 之间")
-    if (paging.page - 1) * paging.page_size > 2**63 - 1:
+    if (paging.page - 1) * paging.page_size > MAX_ID:
         raise InvalidInputError("分页位置超出数据库可用范围")
 
 
@@ -119,7 +115,7 @@ class RecommendationService:
         """
         if not isinstance(data, CourseTagInput):
             raise InvalidInputError("课程标签输入格式不正确")
-        _positive_id(data.course_id, "课程编号")
+        require_positive_id(data.course_id, "课程编号")
         data = replace(data, tag=_tag(data.tag))
         actor = self._auth_service.verify_actor(session, actor)
         if actor.role != "admin":
@@ -139,7 +135,7 @@ class RecommendationService:
         重复删除得到相同结果，不抛异常。
         返回：CourseTagRemovalView。数据变更由调用方 Logic 提交，实际删除后申请推荐快照刷新。
         """
-        _positive_id(course_id, "课程编号")
+        require_positive_id(course_id, "课程编号")
         tag = _tag(tag)
         actor = self._auth_service.verify_actor(session, actor)
         if actor.role != "admin":
@@ -157,7 +153,7 @@ class RecommendationService:
         已复核身份的任意角色均可查询；课程不存在抛 NotFoundError，分页参数非法抛 InvalidInputError。
         返回：Page[CourseTagView]。不写数据。
         """
-        _positive_id(course_id, "课程编号")
+        require_positive_id(course_id, "课程编号")
         _check_paging(paging)
         self._auth_service.verify_actor(session, actor)
         repo = RecommendationRepository(session)
@@ -180,7 +176,7 @@ class RecommendationService:
         """
         if not isinstance(query, RecommendationQuery):
             raise InvalidInputError("推荐查询格式不正确")
-        _positive_id(query.member_id, "会员编号")
+        require_positive_id(query.member_id, "会员编号")
         if type(query.top_n) is not int or not 1 <= query.top_n <= 20:
             raise InvalidInputError("推荐数量必须是 1～20 的整数")
         actor = self._auth_service.verify_actor(session, actor)

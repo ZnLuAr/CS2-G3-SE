@@ -7,6 +7,7 @@ from pathlib import Path
 from src.config import AppSettings, DatabaseConfig, LogConfig
 from src.errors.business import InvalidInputError
 from src.logging import close_logging, configure_logging, log_event
+from src.logging.events import log_failure, log_success
 from src.logging.snapshots import query_log_snapshot, read_log_snapshot
 from src.models.contracts import LogQuery
 
@@ -144,6 +145,53 @@ def test_log_event_returns_false_and_reports_when_write_fails(tmp_path, capsys):
     finally:
         close_logging()
     assert "操作日志记录失败" in capsys.readouterr().err
+
+
+def test_log_success_and_log_failure_pin_level_and_fields(tmp_path):
+    """固定入口的级别与字段：成功记 INFO 并带操作者与结果编号，失败记 ERROR 且只带异常类型。"""
+    configure_logging(_settings(tmp_path))
+    try:
+        log_success("review.create", actor_id=7, result_id=42)
+        log_success("notification.read_all", actor_id=7)
+        log_failure("recommendation.refresh", RuntimeError("password=secret"))
+    finally:
+        close_logging()
+
+    raw = (tmp_path / "app.log").read_text(encoding="utf-8")
+    assert "secret" not in raw
+    lines = [json.loads(line) for line in raw.splitlines()]
+    assert [(line["level"], line["operation"], line["outcome"]) for line in lines] == [
+        ("INFO", "review.create", "success"),
+        ("INFO", "notification.read_all", "success"),
+        ("ERROR", "recommendation.refresh", "failed"),
+    ]
+    assert [(line["actor_id"], line["request_id"], line["result_id"]) for line in lines] == [
+        (7, None, 42), (7, None, None), (None, None, None),
+    ]
+    assert [line["error_type"] for line in lines] == [None, None, "RuntimeError"]
+
+
+def test_fixed_entries_report_instead_of_raising_when_write_fails(tmp_path, capsys):
+    """固定入口遇到写入异常时同样只输出固定提示，不向用例层抛出。"""
+    configure_logging(_settings(tmp_path))
+    try:
+        file_handler = logging.getLogger("gym.app").handlers[0]
+
+        def broken_emit(record):
+            raise OSError("磁盘已满")
+
+        original_emit, file_handler.emit = file_handler.emit, broken_emit
+        try:
+            log_success("review.create", actor_id=7, result_id=42)
+            log_failure("recommendation.refresh", RuntimeError("x"))
+        finally:
+            file_handler.emit = original_emit
+    finally:
+        close_logging()
+    assert capsys.readouterr().err.splitlines() == [
+        "操作日志记录失败（review.create，OSError）",
+        "操作日志记录失败（recommendation.refresh，OSError）",
+    ]
 
 
 def test_rotation_keeps_backups_and_snapshot_reads_them_newest_first(tmp_path):

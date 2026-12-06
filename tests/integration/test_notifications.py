@@ -207,7 +207,7 @@ def test_mark_read_is_idempotent_and_never_crosses_member_scope(initialized_mysq
     # 用真实 Session 走完 Logic → Service → Repo，收集用例层发出的成功日志，
     # 核对仓储写入时的 session.info 标记能跨提交保留、提交后被用例层读取并清除。
     logged = Mock()
-    monkeypatch.setattr("src.logic.notification_logic.log_event", logged)
+    monkeypatch.setattr("src.logging.events.log_event", logged)
 
     first = logic.mark_read(MEMBER, own.id)
     assert first.created_at == created and first.read_at >= first.created_at

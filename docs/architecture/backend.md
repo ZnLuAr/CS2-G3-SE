@@ -1212,6 +1212,10 @@ def log_event(
     attendance_change: AttendanceChange | None = None,
 ) -> bool: ...
 
+def log_success(operation: str, *, actor_id: int, result_id: int | None = None) -> None: ...
+
+def log_failure(operation: str, error: Exception) -> None: ...
+
 def report_log_failure(operation: str, error: Exception) -> None: ...
 
 def close_logging() -> None: ...
@@ -1238,6 +1242,8 @@ def close_logging() -> None: ...
 `report_log_failure(operation, error)` 输出日志失败的固定提示：向标准错误写一行 `操作日志记录失败（{operation}，{异常类型名}）`，只含操作名和异常类型；标准错误流不可写时直接返回。
 
 调用方约定：日志失败不改变业务结果。`log_event` 抛出异常时，调用方捕获后以同一操作名调用 `report_log_failure`，不自行打印、记录堆栈或另写日志；返回 `False` 时固定提示已由 `log_event` 输出，调用方不重复提示。两种情况下异常都不进入业务流程。业务合同另有规定的输出除外，例如 13.4.3 的结构化更正记录。
+
+`log_success` 与 `log_failure` 是按上述约定实现的两个固定入口：`log_success` 以 `INFO` 级别记录 `success`，字段为操作名、操作者账号编号和可选的结果编号，供用例层在事务提交成功之后调用；`log_failure` 以 `ERROR` 级别记录 `failed`，不带操作者编号、请求编号与结果编号，异常字段按 `log_event` 的约定记录类型与安全消息，供没有操作者的系统入口调用。两者在 `log_event` 抛出异常时转调 `report_log_failure`，不向调用方抛出。
 
 `close_logging` 刷新并释放日志文件句柄，允许重复调用。关闭失败向标准错误输出固定安全提示。
 
@@ -1909,6 +1915,7 @@ class MemberService:
 - 数据变更：修改 status 和 archived_at，不删除任何记录，不撤销既有卡或课包。
 - 事务：锁定档案并复核当前状态。
 - 归档不删除已有预约；已有预约仍可由会员本人、本课教练、前台或管理员按原权限签到，并可由教练或管理员结算、标记缺席或取消。
+- 实现状态：`set_member_status` 三层与 CLI 会员菜单（建档、详情、列表、修改、归档恢复、按请求编号核实）已按本节实现；会员档案已是目标状态时重复设置返回当前视图，不重复写入（对齐 13.2.1「同目标状态重复启停返回当前 View」的口径）；状态值非法按 12.8.1 的输入校验抛 `InvalidInputError`。归档后拒绝新销售、新预约与卡来源入场的校验由对应领域实现（12.8.2、13.5.1、15.2.5）。
 
 #### 12.3.2 GymCardProductService
 

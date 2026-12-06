@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Callable
 
@@ -10,8 +9,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.db.connection import transaction
 from src.errors import StorageError
-from src.logging import Operation, Outcome, log_event
-from src.logging.events import report_log_failure
+from src.logging import Operation
+from src.logging.events import log_failure, log_success
 from src.services.recommendation_snapshot import (
     SNAPSHOT_MAX_AGE, RecommendationSnapshotStore, build_recommendation_snapshot,
 )
@@ -36,25 +35,6 @@ TAG_REMOVE_OPERATION = Operation.COURSE_TAG_REMOVE.value
 REFRESH_OPERATION = Operation.RECOMMENDATION_REFRESH.value
 
 
-def _log_success(operation: str, *, actor_id: int, result_id: int | None) -> None:
-    """记录已提交操作的成功日志；日志故障只输出固定提示，不改变业务结果。"""
-    try:
-        log_event(
-            logging.INFO, operation=operation, outcome=Outcome.SUCCESS.value,
-            actor_id=actor_id, result_id=result_id,
-        )
-    except Exception as exc:
-        report_log_failure(operation, exc)
-
-
-def _log_failure(operation: str, error: Exception) -> None:
-    """记录系统入口的失败日志，只含操作名和异常类型；日志故障不改变业务结果。"""
-    try:
-        log_event(logging.ERROR, operation=operation, outcome=Outcome.FAILED.value, error=error)
-    except Exception as exc:
-        report_log_failure(operation, exc)
-
-
 class RecommendationLogic:
     def __init__(
         self,
@@ -74,7 +54,7 @@ class RecommendationLogic:
         except SQLAlchemyError as exc:
             raise StorageError("保存课程标签失败") from exc
         self._snapshots.request_refresh()
-        _log_success(TAG_ADD_OPERATION, actor_id=actor.account_id, result_id=result.course_id)
+        log_success(TAG_ADD_OPERATION, actor_id=actor.account_id, result_id=result.course_id)
         return result
 
     def remove_course_tag(self, actor: Actor, course_id: int, tag: str) -> CourseTagRemovalView:
@@ -86,7 +66,7 @@ class RecommendationLogic:
             raise StorageError("删除课程标签失败") from exc
         if result.removed:
             self._snapshots.request_refresh()
-        _log_success(TAG_REMOVE_OPERATION, actor_id=actor.account_id, result_id=course_id)
+        log_success(TAG_REMOVE_OPERATION, actor_id=actor.account_id, result_id=course_id)
         return result
 
     def list_course_tags(self, actor: Actor, course_id: int, paging: PageRequest) -> Page[CourseTagView]:
@@ -121,7 +101,7 @@ class RecommendationLogic:
             snapshot = build_recommendation_snapshot(self._read_source(as_of))
         except Exception as exc:
             self._snapshots.request_refresh()
-            _log_failure(REFRESH_OPERATION, exc)
+            log_failure(REFRESH_OPERATION, exc)
             raise
         self._snapshots.replace(snapshot)
 

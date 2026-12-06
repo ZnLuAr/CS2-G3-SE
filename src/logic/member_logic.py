@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Callable
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from src.db.connection import transaction
+from src.db.support import is_duplicate_key
 from src.errors import OutcomeUnknownError, StorageError
 from src.logging import Operation, Outcome, log_event
 from src.logging.events import report_log_failure
@@ -73,7 +74,7 @@ class MemberLogic:
         except IntegrityError as exc:
             # 同一 request_id 的唯一约束冲突交给 create_member 换新事务回放；
             # 其他完整性错误和其他数据库错误一样转成 StorageError。
-            if _is_duplicate_key(exc):
+            if is_duplicate_key(exc):
                 raise
             raise StorageError("保存会员档案失败") from exc
         except SQLAlchemyError as exc:
@@ -119,14 +120,24 @@ class MemberLogic:
         return result
 
     def set_member_status(self, actor: Actor, member_id: int, status: MemberStatus) -> MemberView:
-        """设置会员状态；属于 MEM-06，尚未实现。"""
-        raise NotImplementedError("MemberLogic.set_member_status 尚未实现")
+        """归档或恢复会员；同一事务内锁定档案、写入状态并返回最新值。
 
-
-def _is_duplicate_key(exc: IntegrityError) -> bool:
-    """判断是否为 MySQL 1062（唯一键重复）；只有这类冲突才按 12.7.3 回放胜者结果。"""
-    args = getattr(exc.orig, "args", ())
-    return bool(args) and args[0] == 1062
+        提交未知时附上会员编号（record_id）供按编号核实；成功后按方向记日志：
+        归档记 member.deactivate，恢复记 member.activate。
+        只持 members 一行锁且它是全局锁序第一位，不与遵守锁序的事务成环，不做死锁重试。
+        """
+        result = None
+        try:
+            with self._session_factory() as session:
+                with transaction(session, record_id=member_id):
+                    result = self._member_service.set_member_status(session, actor, member_id, status)
+        except SQLAlchemyError as exc:
+            raise StorageError("保存会员状态失败") from exc
+        operation = (
+            Operation.MEMBER_DEACTIVATE if result.status == "archived" else Operation.MEMBER_ACTIVATE
+        )
+        _log_operation(operation, actor, result.id)
+        return result
 
 
 def _log_operation(

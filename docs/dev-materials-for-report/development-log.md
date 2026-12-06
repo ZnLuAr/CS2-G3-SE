@@ -24,12 +24,22 @@
 - **测试**：`member-edit-page.test.ts` 新增 2 条、改写 1 条（103 → 105）：冻结 `Date.now` 造同毫秒写入的核实与 `PUT` 两条路径；「再读取回提交值」用例补详情键不被写入的断言。把源码换回上一轮时这 2 条新用例失败；变异核对 3 项全部被用例抓住（比较与写入判定分别回到只按时间、`syncCache` 先写入再失效）。Vitest 280 项通过（另 3 条 `it.todo`）、`npm run build`；本轮没有重跑浏览器测试。
 - **遗留问题**：同毫秒写入出现在核实第一轮时多一次读取、出现在结论处时把写入换成失效，都是罕见边界上的保守行为。
 
+
 ### [2026-12-06] 会员资料修改页的第五轮审计修正（PR #31）
 
 - **变更内容**：`MemberEditPage.vue` 三处：① `verify()` 改为最多读两轮，比较只用核实读数——读数返回后详情缓存在请求期间被别的查询写过、且写进去的档案与读数对不上时自动再读一次；第二次读数等于提交值视为已保存，不是提交值且仍与缓存对不上则进入“未得出结论”；写进缓存的值与读数相同时不读第二次，页面已不拥有这次提交时不读第二次。“取消在途查询后取缓存写入时间”从 `syncCache` 拆成 `settleCache`，保存成功与核实共用，`syncCache` 改为同步并接收写入时间。② `loadLatest()`（“载入最新值”）先取详情缓存里当前的会员档案，是会员对象就用它回填，否则用提示里的快照。③ 新增 `expireCacheOnLeave()`：先取消在途的详情查询，再做不触发重取的失效（`refetchType: 'none'`）；`expireIfUnresolved()` 在提交记录存在且阶段为 `unresolved` 时调用它，入口是 `resolveLeave(true)`、`reset()` 与 `onBeforeUnmount`。页面已不拥有时的迟到结果路径（`expireCache`）保持默认失效。文档：前端架构分册第 7 节把“不再拥有”与“缓存已被写过”拆成两句（上一轮日志记录的拆句当时没有落到合同段落），核实段改为自动再读的规则，离开时的失效补上“先取消在途、不触发本页重取”与卸载、重置两个入口，第 8 节清单与计数；设计决策新增条目并给上一轮条目加被取代说明；功能清单 FE-MEM-03 的说明与计数；`frontend/tests/README.md` 的覆盖与写法提示。
 - **原因**：PR #31 上一轮审计修正之后 CodeRabbit 的增量审计 4 条，逐条核实都成立：① 合同把“页面已不拥有”与“缓存已被写过”并成一句，读成缓存被写过就不回详情（Minor；实现与决定记录都是“只有不拥有才不回详情”，只改措辞）；② 按缓存写入时间选比较用的观察值会选到过时的值——写入时间只说明响应何时到达，保存之前发出的后台刷新可能读得更早、回来得更晚（Minor）；③ “载入最新值”只用提示里冻结的快照，提示之后缓存被后台刷新更新时，只改名再保存会把之后的变化覆盖回去（Major）；④ 未得出结论时确认离开的默认失效让仍挂载的本页查询立刻重取，读到保存前的值并被标成新鲜；核实中确认离开、请求在跳转提交前失败时，页面带着“未得出结论”卸载或重置，没有人失效（Minor，两段）。
 - **测试**：`member-edit-page.test.ts` 改写 3 条、新增 10 条（核实期间缓存写入的四种组合各自动再读、相同值不读第二次、页面已不拥有时不读第二次、再读期间缓存又被写入的两种结果、载入最新值用缓存里更新的值、未得出结论时离开不重取与先取消在途读取、核实中离开后请求才失败的卸载与换会员两个入口），93 → 103；把源码换回上一轮时这 12 条失败；变异核对 16 项全部被用例抓住。Vitest 278 项通过（另 3 条 `it.todo`）、`npm run build`、Edge Playwright 52 项通过（用例未改，重跑确认）。
 - **遗留问题**：核实时读数与缓存对不上要多读一次；后台刷新频繁时第二次仍可能对不上，这时进入“未得出结论”，由用户点“重新确认”。
+
+
+### [2026-12-06] 会员归档与恢复三层及 CLI 会员菜单（MEM-01～04、MEM-06）
+
+- **变更内容**：实现 `MemberRepository.set_status`（行锁内写 status、archived_at、updated_at 三列并按主键回读）、`MemberService.set_member_status`（仅管理员；锁定后复核状态，已是目标状态幂等返回当前视图，非法状态值与编号在触库前拒绝）、`MemberLogic.set_member_status`（单事务提交，提交未知带会员编号核实，成功后归档记 member.deactivate、恢复记 member.activate）；`Operation` 枚举会员分节追加 `MEMBER_QUERY` 与 `MEMBER_SET_STATUS`；`MemberHandler` 实现建档、详情、列表、修改、归档恢复五个处理器并新增按请求编号核实入口，`member_menu` 按角色登记六个菜单项（会员可见详情与列表，前台与管理员可建档修改，仅管理员可归档恢复）。
+- **原因**：MEM-06 三层停在占位；MEM-01～04 的服务与用例层已实现但命令行没有入口，命令行用户无法使用会员功能。
+- **测试**：单元新增 service 8 项、repo 4 项、logic 6 项、CLI 17 项；MySQL 集成新增 5 项（归档恢复写入与约束、权限与非法输入拒绝、归档不动预约卡课包收款、并发归档与改资料、重复归档幂等），在专用测试环境按 `-k member_profile` 运行。
+- **遗留问题**：归档后拒绝新销售、新预约与卡来源入场的校验随预约、销售与入场功能落地后验收；MySQL 集成用例的专用测试环境运行结果以测试笔记为准。
+
 
 ### [2026-12-01] 会员资料修改页的第四轮审计修正（PR #31）
 
@@ -38,17 +48,20 @@
 - **测试**：`member-edit-page.test.ts` 改写 2 条（核实期间缓存写入提交值 → 已保存并回详情留标记、缓存仍是提交值；“正在确认…”用例改为扣住核实 `GET`，断言按钮文字与禁用后再放行）、新增 7 条（缓存写入第三方值 → 冲突并可载入最新值、缓存写入原值 → 保存没有成功、缓存里不是会员对象 → 退回核实读数；未得出结论时确认离开经“返回详情”/ 侧栏 / 换会员各让原会员的详情与列表键失效，“继续修改”不失效不发请求），86 → 93；变异核对新增 6 项全部被用例抓住，连同前 18 项重跑仍全抓。Vitest 268 项通过（另 3 条 `it.todo`）、`npm run build`、Edge Playwright 52 项通过（用例未改，重跑确认）。
 - **遗留问题**：缓存里等于原值时仍按“保存没有成功”处理（已知局限：这个读数不是保存没生效的证明）；真实联调待执行。
 
+
 ### [2026-12-01] 会员资料修改页的第二轮审计修正（PR #31）
 
 - **变更内容**：`MemberEditPage.vue` 三处：① 缓存写入的归属规则——新增 `owns(current)`（没卸载且 `attempt` 仍是这次提交），`syncCache` 在 `await cancelQueries` 之后按归属决定写缓存还是只 `invalidateQueries` 原会员的详情键，`submit` / `verify` 的每条结果路径在 `syncCache` 之后、改界面或跳转之前再查一次归属；核实的冲突分支也改走 `syncCache`（先取消在途查询）。② 回详情没走成的恢复——`leaveAsSaved` 把 `router.push` 包进 `try/catch`，以当前路径是否等于详情路径判断是否回成；没回成就清标记，页面仍挂载且仍拥有提交时恢复 `leaving`、阶段回 `idle`、回填保存后的值，顶部绿条“资料已保存，但没能返回详情页，可以点顶部“返回详情”。”。③ 换到另一名会员时丢弃草稿——加 `onBeforeRouteUpdate`（同一编号放行；保存已确认或档案不存在放行；不脏且空闲放行；其余复用离开确认的对话框，“继续修改”中止导航），放行或“放弃”后由 `watch(memberId, …, { flush: 'sync' })` 调 `reset()` 清掉提交记录、原值、输入、错误、提示、阶段与 `leaving`，新会员的查询返回后回填。
 - **原因**：PR #31 第三轮修正后的 CodeRabbit 增量审计 6 条：`await cancelQueries` 期间页面可能已卸载（登录失效清掉了缓存），续体仍 `setQueryData` 会在清理之后重建上一会话的条目；确认离开后再进同一会员保存，迟到的旧 `PUT` 响应会盖掉新保存的缓存；核实取回第三方值的分支没有先取消在途查询就写缓存；回详情的跳转被守卫中止或抛错时标记残留、表单停在 `saving` 没有提示；路由换 `memberId` 时复用页面实例，上一名会员的草稿会被发往新会员的 `PUT`；架构分册第 8 节把“换会员”和“卸载”两种用例的结果写成同一句，与当时用例的实际期望不一致。另按追评把设计决策里“等于原值视为没有保存”改成“按‘没有保存’处理，但这个读数不是保存没生效的证明”。
 - **测试**：`member-edit-page.test.ts` 改写 4 条、新增 12 条（卸载或换会员后不写缓存、结论不带到新页面 5 条，迟到响应不盖掉新保存 1 条，回详情失败 2 条，换会员的确认与重置 4 条），挂载工具加 `queryClient` 选项以复用同一份缓存；变异核对 24 项，23 项被用例抓住，1 项（重置改成 pre-flush watch）等价。Vitest 244 项通过（另 3 条 `it.todo`）、`npm run build`、Edge Playwright 52 项通过（用例未改，重跑确认）。
 
+
 ### [2026-12-01] 会员资料修改页的第三轮审计修正（PR #31）
 
 - **变更内容**：`MemberEditPage.vue` 五处：① `owns(current)` 加会话身份——实时读 `auth.actor?.accountId`（取不到按 `'anonymous'`）与页面建立时记下的 `owner` 比较，账号变了或会话被清理都按不拥有处理；② `leaveAsSaved` 在 `router.push(详情)` 前调 `resolveLeave(false)`，还没回答的换会员确认按“继续修改”收掉、对话框关闭；③ 标记按次持有——`savedNotice.ts` 的 `markMemberSaved(id)` 返回凭证 `SavedMark`，`clearMemberSaved(mark)` 只在当前标记正是这一次时清，`takeMemberSaved` 读掉时凭证一并作废，页面在 `leaveAsSaved` 里持本次的凭证；④ 新增 `expireCache(current)`（失效详情键与列表键），`submit` / `verify` 每条“页面不拥有”分支里结果未知（网络错误、5xx、非 `ApiError`、2xx 响应体不是会员对象、核实请求非 4xx 失败）时先调它再返回，明确被拒绝（4xx）照旧直接返回；⑤ 不覆盖更新的快照——`Attempt` 加 `snapshotAt`，发出 `PUT` 前与每次发出核实 `GET` 前记下详情缓存的 `dataUpdatedAt`，`syncCache` 在 `await cancelQueries` 后页面仍拥有且写入时间没变大才 `setQueryData`，否则只失效（列表缓存无论如何都失效）。
 - **原因**：PR #31 第四轮修正后的 CodeRabbit 增量审计 6 条：登录失效时接口适配先清会话与查询缓存、页面要等跳转登录页的导航提交才卸载，这之间 `PUT` 成功会把上一会话的资料写回刚清空的缓存；换会员的确认还没回答时保存成功，对话框会留到回详情之后，残留的“放弃”会去完成一次已取消的换会员导航；`clearMemberSaved` 按编号清，早先一次回详情迟到以失败结束时会清掉后来同一会员又一次保存的标记；换会员后迟到的未知结果只是返回，`PUT` 可能已经提交而 30 秒内再进原会员详情会显示保存前的值；核实读数可能比缓存里后台刷新写入的值旧，`cancelQueries` 拦不住已写进缓存的结果。第六条是 `frontend/tests/README.md` 的指引与改写后的用例漂移（侧栏离开现在只失效不写入），改写指引。
 - **测试**：`member-edit-page.test.ts` 新增 16 条（会话身份 2、收掉确认 2、标记按次持有 1、未知结果失效 4、不覆盖快照 3、接口适配之外的异常 4——主会话复核后补）、改写 2 条（422 不失效、核实失败失效），挂载夹具暴露 `auth`；`member-detail-page.test.ts` 的 `clearMemberSaved` 用例改写为凭证口径并新增 1 条。变异核对 18 项全部被用例抓住；主会话另抽 10 处，9 处被抓，存活的 1 处（`submit` 失败路径去掉非 `ApiError` 这一项）由复核后补的用例抓住。Vitest 261 项通过（另 3 条 `it.todo`）、`npm run build`、Edge Playwright 52 项通过（用例未改，重跑确认；复核后补用例时源码未改，没有再跑）。
+
 
 ### [2026-11-30] 会员资料修改页的审计修正（PR #31）
 
@@ -57,6 +70,7 @@
 - **测试**：`member-edit-page.test.ts` +14（刷新失败 2、未得出结论 2、缓存写入与提交上下文 6、对话框文案与全局跳转 4），`member-detail-page.test.ts` +1；每条修正做了变异核对（改回旧逻辑时对应用例失败，见测试笔记）。Vitest 232 项通过（另 3 条 `it.todo`）、`npm run build`、Edge Playwright 52 项通过。
 - **文档**：前端架构分册第 7 节修改页段落与第 8 节计数、`frontend/README.md`、`frontend/tests/README.md`、`frontend/src/features/README.md`、功能清单 FE-MEM-03 备注；设计决策补核实读不等行锁的已知局限与“未得出结论”态的取舍。
 - **遗留问题**：建档页 `MemberCreatePage.vue` 的草稿守卫有同样的全局跳转缺口（在 dev 上、不在本 PR 范围，未改）；未修改时按钮禁用（Q1）、核实失败进入未得出结论态（Q2）、保存中离开也确认（Q4）仍是默认实现，待用户确认，对应 3 条 `it.todo` 占位保留；核实读到“等于原值”不能证明保存没生效（`update_member` 的行锁到提交才释放、核实读不等锁），接受的理由记在设计决策。
+
 
 ### [2026-11-30] 会员资料修改页（FE-MEM-03）
 
@@ -67,6 +81,7 @@
 - **rebase**：分支基于 `feat/frontend-member-create` 开发，PR #30 合并后 `git rebase --onto` 到 dev 的 `01369c5`，三个提交 patch 不变（`range-diff` 全部 `=`），rebase 后 Vitest 215 + 3 todo、Edge Playwright 43 通过。
 - **文档**：前端架构分册第 1、7、8 节补修改页段落与计数；`frontend/README.md`、`frontend/tests/README.md`、`frontend/src/features/README.md` 与功能清单 FE-MEM-03 同步；`tests/README.md` 的详情页覆盖句补上 PR #26 审计修正的两条单测。
 - **遗留问题**：真实联调待执行；未修改时按钮禁用、核实失败的提示、保存中离开也确认等为默认实现，待用户确认（PR #31 待决定项），对应 3 条 `it.todo` 占位；页内“返回会员列表”与详情页一样不还原来时的筛选条件。
+
 
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
@@ -106,6 +121,15 @@
 - **变更内容**：按设计定案（方向 A「运动表现 / 记分牌」）重写 `frontend/src/app/styles.css`：设计令牌（颜色、字体、字号、间距、圆角、固定尺寸，浅 / 深两套）与外壳、筛选条、表格与号牌、状态徽章、分页条、状态块的样式类。外壳拆出 `TopBar.vue`（页标题 `h1`、角色、账号、退出登录）与 `AppSidebar.vue`（炭黑导航轨、按角色分组、当前项指示条），`App.vue` 只做布局与抽屉开关（≤1023px 侧栏收进抽屉，收起时 `visibility: hidden` 让链接离开 Tab 序）。会员列表页加记分牌条（`Scoreboard.vue`：总数、页码、每页条数、筛选摘要，加载期显示骨架条），筛选条改为姓名搜索 + 会员编号 + 状态分段 + 按钮组，窄屏纵向堆叠、表格行变卡片；`StatusTag.vue` 替换为共享 `StatusBadge.vue`（`onDark` 时为青柠挂牌）；「正在更新…」从 `.sheet` 内移到外层 `.table-block`（`.sheet` 为了圆角裁切溢出，原来把它裁掉）。数字字体随包：`@fontsource/barlow-condensed@5.3.0` 的 latin-600 / latin-700，`main.ts` 两行导入。
 - **原因**：用户要求视觉重新做成契合健身房主题、可识别、且可扫描性与可用性不降；外壳与列表页是前台和管理员登录后看到的第一屏，先把它们和公共组件定下来，详情 / 建档 / 修改三页与后续列表页直接复用样式类。
 - **遗留问题**：深色主题只通过 `<html data-theme="dark">` 生效，切换界面与记住偏好未做；列表仍只用模拟响应验证，真实联调（真实后端加数据库）待执行；设计文档、原型与截图在本地 `docs/design-drafts/`，入库与路径待定；方向 A 的最终确认、字体随包还是系统字体由用户决定；详情、建档、修改三页在后续 PR 按设计文档 5.9～5.12、5.14 节实现。
+
+### [2026-11-30] 跨模块合并重复的辅助函数，菜单操作名全部引用枚举
+
+- **变更内容**：六类只差名字、实现相同的私有辅助函数合并为共享实现，调用方改引用，业务行为不变（差异见下）。日志：`src/logic/auth_logic.py`、`recommendation_logic.py`、`notification_logic.py` 各有一份 `_log_success`，推荐用例层另有 `_log_failure`，并入日志模块 `src/logging/events.py`，命名 `log_success(operation, *, actor_id, result_id=None)` 与 `log_failure(operation, error)`；`review_logic.py` 与 `measurement_logic.py` 提交后内联的同形状 `log_event` 调用同样改引用，共五个用例层改引用。菜单：`src/ui/cli/menus.py` 评价、体测、报表菜单及子菜单的 17 个字面量操作名改引用 `Operation` 枚举（操作名枚举，值是「模块.动作」形式的固定字符串），枚举补 16 个成员（评价 2、体测 3、报表 11；`measurement.record` 原已有）。数据库层：`member_logic.py` 与 `attendance_logic.py` 的 `_is_duplicate_key` 并入 `src/db/support.py`，改名 `is_duplicate_key`，`review_repo.py` 与 `recommendation_repo.py` 两处内联的 1062 判断改引用它；体测、通知、消课三个仓储的私有 `_utc`/`_stored` 改用同模块既有的 `from_db_utc`/`to_db_utc`。服务层：通知、体测、报表、推荐、认证五个服务的 `_positive_id` 与 `_MAX_ID` 并入新建的 `src/services/validation.py`（`require_positive_id(value, label="编号")`、`MAX_ID`），通知与体测服务逐行相同的 `_timestamp` 并为同模块的 `require_timestamp`。测试：`tests/unit/test_menu_operations.py` 重写为核对全部 12 个菜单构造函数在 4 个角色下的操作名，并新增按语法树（AST，Python 把源码解析成的树结构）核对写法的静态用例，覆盖 `src/ui/cli` 下全部源码（含 `app.py` 的登录菜单项），禁止给 `MenuItem` 改名，并把登记表与主菜单实际引用的构造函数对齐；`tests/unit/test_logging.py` 补两条用例钉住两个日志入口的级别与字段；新增 `tests/unit/test_validation.py`；认证服务、课程标签、推荐查询的测试补上编号提示文字断言；六个用例层测试文件里 20 处 `monkeypatch.setattr` 的目标改到 `src.logging.events`，`tests/integration/test_notifications.py` 的 `log_event` 替身目标同样改到 `src.logging.events`（断言不变）。合同 11.1 补 `log_success`/`log_failure` 的签名与说明。
+- **原因**：通知条目与设计决策「成功日志在用例层提交后记录」都把 `_log_success`、`_utc/_stored`、`_positive_id/_timestamp` 的合并记为另开 PR；评价、体测、报表菜单的 17 个字面量与合同 11.1「`log_event` 接收固定操作名」的要求不一致。合并 `_stored` 前逐个调用点核对传入时刻的来源：`_stored` 对不带时区的值按本地时间换算，`to_db_utc` 对此抛 `ValueError`；写入时刻都经服务层 `_timestamp` 校验为带时区，或由 `datetime.now(timezone.utc)` 生成，没有不带时区的传入路径。
+- **行为差异**：编号校验的提示文字统一为「{label}必须是有效的正整数」：通知由「编号必须是数据库范围内的正整数」、体测由「记录编号必须是有效的正整数」、报表由「编号必须为 BIGINT 范围内的正整数」变为「编号必须是有效的正整数」。校验范围（1 到 2^63−1，`bool` 不算整数）与异常类型 `InvalidInputError` 不变；其余路径没有差异，五个服务、三个仓储与两个用例层的既有单元测试在未改断言的情况下全部通过。
+- **验证**：本地 `python -m src.cmd.test unit` 905 项通过（基线 870；新增 35 项为菜单用例 +8、`test_validation.py` +20、`test_logging.py` +2、认证服务 +3、课程标签 +2），95 项 MySQL 用例排除；`pytest tests/contracts tests/api -q` 64 项通过；变异核对见测试笔记同日条目。
+- **遗留问题**：MySQL 用例未在本机运行（本机没有数据库），结果以专用测试环境为准。同类重复未纳入本次范围：`review_service.py` 的 `_validate_id`/`_MAX_ID`（提示文字与旧通知版相同）；`account_repo.py` 的 `_utc`、`payment_repo.py` 与 `report_repo.py` 的 `_utc_input`/`_utc_output`（接受字符串或 `None`，签名不同）；`cmd/db.py` 的重复判断（还匹配异常文本 duplicate）；`attendance_logic.py` 的 `_log_settlement`（接收 `Operation` 与 `Actor`，形状不同）。部分「断言不出现日志」的用例只依赖替身收集到的记录，替身失效时仍会通过（基线即如此），本次未收紧。
+
 ### [2026-11-30] 通知与标签推荐补操作名，已读标记记录成功日志
 
 - **变更内容**：`Operation` 枚举新增 8 个操作名：`notification.list`、`notification.read`、`notification.read_all`、`course_tag.list`、`course_tag.add`、`course_tag.remove`、`recommendation.query`、`recommendation.refresh`。推荐服务与推荐用例层原有的日志调用（查询失败、标签添加与删除成功、快照刷新失败）改为引用枚举；CLI 通知菜单与推荐菜单的操作名同步改为枚举，CLI 记录失败与拒绝时用同一个名字。通知用例层补成功日志：`mark_read` 在事务提交成功后、仓储在本事务内实际写入了已读时刻时记录一次 `notification.read`（`result_id` 为通知编号）；`mark_all_read` 在实际更新数大于 0 时记录一次 `notification.read_all`。日志写入失败只向标准错误输出固定提示，不改变业务结果。

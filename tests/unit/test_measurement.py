@@ -351,7 +351,7 @@ def test_dependent_repositories_emit_mysql_locking_current_reads():
 
 def test_logic_commits_success_and_logs_only_identifiers(db, service, monkeypatch):
     events = []
-    monkeypatch.setattr("src.logic.measurement_logic.log_event", lambda *args, **kwargs: events.append(kwargs))
+    monkeypatch.setattr("src.logging.events.log_event", lambda *args, **kwargs: events.append(kwargs))
     logic = MeasurementLogic(lambda: Session(db.engine), service)
     result = logic.record(COACH, measurement())
     assert db.session.scalar(select(db.measurements.c.id)) == result.id
@@ -387,14 +387,14 @@ def test_logic_unknown_commit_retains_record_id(db, service, monkeypatch):
 
 
 def test_logic_audit_failure_keeps_committed_record(db, service, monkeypatch, capsys):
-    monkeypatch.setattr("src.logic.measurement_logic.log_event", Mock(side_effect=RuntimeError("private")))
+    monkeypatch.setattr("src.logging.events.log_event", Mock(side_effect=RuntimeError("private")))
     result = MeasurementLogic(lambda: Session(db.engine), service).record(COACH, measurement())
     assert db.session.scalar(select(db.measurements.c.id)) == result.id
     assert capsys.readouterr().err == "操作日志记录失败（measurement.record，RuntimeError）\n"
 
 
 def test_logic_audit_failure_keeps_result_when_stderr_is_unwritable(db, service, monkeypatch):
-    monkeypatch.setattr("src.logic.measurement_logic.log_event", Mock(side_effect=OSError("private")))
+    monkeypatch.setattr("src.logging.events.log_event", Mock(side_effect=OSError("private")))
     with monkeypatch.context() as patch:
         patch.setattr("sys.stderr", Mock(write=Mock(side_effect=OSError("stream unavailable"))))
         result = MeasurementLogic(lambda: Session(db.engine), service).record(COACH, measurement())

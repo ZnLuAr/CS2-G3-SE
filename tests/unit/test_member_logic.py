@@ -15,7 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 import src.logic.member_logic as member_logic_module
 from src.errors import OutcomeUnknownError, StorageError
-from src.errors.business import InvalidInputError
+from src.errors.business import InvalidInputError, PermissionDenied
 from src.logging import Operation, Outcome
 from src.models.contracts import (
     Actor,
@@ -115,6 +115,9 @@ class _FakeService:
 
     def update_member(self, session, actor, member_id, data):
         return self._handle(("update_member", session, actor, member_id, data))
+
+    def set_member_status(self, session, actor, member_id, status):
+        return self._handle(("set_member_status", session, actor, member_id, status))
 
 
 class MemberLogicTestBase(unittest.TestCase):
@@ -273,6 +276,79 @@ class ListMembersTest(MemberLogicTestBase):
         with self.assertRaises(StorageError):
             self._logic(_FakeService(error=SQLAlchemyError("boom"))).list_members(_actor(), self._query())
         self.assertTrue(self.session.closed)
+
+
+def _admin_actor():
+    return Actor(account_id=10, role="admin", member_id=None, coach_id=None)
+
+
+class SetMemberStatusTest(MemberLogicTestBase):
+    """合同 12.4.1：归档与恢复在一个事务内提交；提交未知带会员编号；成功后按方向记日志。"""
+
+    def test_uses_transaction_with_record_id(self):
+        service = _FakeService(view=_view())
+
+        result = self._logic(service).set_member_status(_admin_actor(), 7, "archived")
+
+        self.assertEqual(result.id, 7)
+        self.assertEqual(len(self.transactions), 1)
+        self.assertTrue(self.transactions[0].entered)
+        # 状态设置不带请求编号，提交未知时用会员编号核实。
+        self.assertIsNone(self.transactions[0].request_id)
+        self.assertEqual(self.transactions[0].record_id, 7)
+        self.assertTrue(self.session.closed)
+
+    def test_maps_sqlalchemy_error_to_storage_error(self):
+        with self.assertRaises(StorageError):
+            self._logic(_FakeService(error=SQLAlchemyError("boom"))).set_member_status(
+                _admin_actor(), 7, "archived"
+            )
+        self.assertTrue(self.session.closed)
+        self.assertEqual(self.logged, [])
+
+    def test_logs_deactivate_after_archive_commit(self):
+        view = _view()
+        service = _FakeService(view=MemberView(
+            id=view.id, name=view.name, phone=view.phone, status="archived",
+            archived_at=view.updated_at, created_at=view.created_at, updated_at=view.updated_at,
+        ))
+
+        result = self._logic(service).set_member_status(_admin_actor(), 7, "archived")
+
+        self.assertEqual(result.status, "archived")
+        kwargs = self.logged[0]["kwargs"]
+        self.assertEqual(kwargs["operation"], Operation.MEMBER_DEACTIVATE.value)
+        self.assertEqual(kwargs["outcome"], Outcome.SUCCESS.value)
+        self.assertEqual(kwargs["actor_id"], 10)
+        self.assertIsNone(kwargs["request_id"])
+        self.assertEqual(kwargs["result_id"], 7)
+
+    def test_logs_activate_after_restore_commit(self):
+        view = _view()
+        service = _FakeService(view=view)
+
+        result = self._logic(service).set_member_status(_admin_actor(), 7, "active")
+
+        self.assertEqual(result.status, "active")
+        self.assertEqual(self.logged[0]["kwargs"]["operation"], Operation.MEMBER_ACTIVATE.value)
+
+    def test_no_log_when_service_raises(self):
+        service = _FakeService(error=PermissionDenied("当前角色不能归档或恢复会员"))
+        with self.assertRaises(PermissionDenied):
+            self._logic(service).set_member_status(_actor(), 7, "archived")
+
+        self.assertEqual(self.logged, [])
+
+    def test_commit_unknown_raises_outcome_unknown_with_record_id(self):
+        self._fail_commit = True
+        service = _FakeService(view=_view())
+        with self.assertRaises(OutcomeUnknownError) as ctx:
+            self._logic(service).set_member_status(_admin_actor(), 7, "archived")
+
+        self.assertEqual(ctx.exception.record_id, 7)
+        self.assertIsNone(ctx.exception.request_id)
+        self.assertTrue(self.session.closed)
+        self.assertEqual(self.logged, [])
 
 
 class UpdateMemberTest(MemberLogicTestBase):
