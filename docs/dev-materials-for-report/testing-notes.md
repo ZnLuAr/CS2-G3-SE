@@ -9,10 +9,13 @@
 
 ### [2026-12-07] 器械域第一轮审计修正验证（PR #39）
 
-- **环境**：Windows 11 独立工作树（分支 `feat/equipment`，基线 `1cbd49b`），本机虚拟环境；本机无 MySQL，MySQL 集成用例未在本轮运行（专用测试环境串行排队中），labs 验证待补。
+- **环境**：Windows 11 独立工作树（分支 `feat/equipment`，基线 `1cbd49b`），本机虚拟环境；本机无 MySQL，MySQL 集成用例在专用测试环境（labs，真实 MySQL）运行。
 - **单元与契约**：基线 `python -B -X utf8 -m src.cmd.test unit` 1063 passed, 117 deselected；修正后 1070 passed, 118 deselected（新增：用例层 1213 重试 3 例与提交未知带编号 2 例、服务层状态筛选类型 1 例、CLI 提示转义 1 例；仓储替身的 update 用例改写为断言回读语句带 FOR UPDATE，计数不变）。`unittest discover -s tests/contracts -p test_backend_contracts.py` 前后均 9 OK；`pytest tests/contracts -q` 前后均 12 passed。
 - **变异核对**（改回旧逻辑确认对应用例失败，再还原）：① `report_fault` 去掉重试 → 两个 1213 重试用例失败；② `create_equipment` / `report_fault` 不补 `record_id` → 两个提交未知用例失败；③ 状态筛选退回先判成员 → `EquipmentQuery(status=[])` 用例失败；④ 提示语退回不转义 → 提示转义用例失败；⑤ `finish_maintenance` 与 `report_fault` 的锁序对调 → 两个跨仓储锁序用例（父替身统一调用列表）失败；⑥ `update` 回读退回普通 `get()` → 仓储替身的回读语句断言失败。第 6 项最初集成用例本机不可跑，靠补上的 SQL 形状断言在单元层完成核对。
-- **MySQL 集成用例**：18 条就位（原 17 条 + 新增 `test_concurrent_fault_reports_on_different_equipment_both_commit`：空 `maintenance_records` 上两台不同器械并发报修，断言两条都提交且各有一条未解决记录）；同器械并发报修后者被拒的既有用例为 `test_concurrent_fault_reports_leave_single_record`。成对 CHECK 负向用例改为断言错误号 3819 并补对照插入、竞争与锁序断言收紧后，行为预期不变；待 labs 空闲后以 `-k equipment` 子集与全套补跑确认。
+- **MySQL 集成用例**：18 条就位（原 17 条 + 新增 `test_concurrent_fault_reports_on_different_equipment_both_commit`：空 `maintenance_records` 上两台不同器械并发报修，断言两条都提交且各有一条未解决记录）；同器械并发报修后者被拒的既有用例为 `test_concurrent_fault_reports_leave_single_record`。成对 CHECK 负向用例改为断言错误号 3819 并补对照插入、竞争与锁序断言收紧后，行为预期不变。
+- **专用环境结果**（提交 `404e618`）：`tests/integration/test_equipment.py` 18 passed，109.80 秒；全套 1 failed（已知基线 `test_mysql_cli_reaches_login_and_exits`）/ 1187 passed，746.12 秒。
+- **新并发用例的变异核对**：`report_fault` 去掉重试（`retry_deadlock` 固定为 `False`）时该用例以 1213 失败在 `INSERT INTO maintenance_records`，重试保留时通过。用例的两个线程用会员与教练两个不同操作者，并在 `has_open` 之后用第二个 Barrier 让两个事务都取得间隙锁后再插入，死锁每次必现、不依赖线程时序。
+- **并发用例的两个线程要用不同操作者**：服务层写入口的 `verify_actor` 先锁定操作者自己的账号行（`SELECT ... FOR UPDATE`，锁到事务结束），两个线程用同一个账号时第二个事务在账号行锁上排队，用例声称的竞争面（间隙锁、业务行锁）走不到。本用例第一版两个线程都用教练账号，第二个线程在账号行锁上等到 30 秒客户端读超时（2013），变异与真跑都失败但原因不是死锁；改用不同操作者后两者才分别呈现「1213 死锁」与「通过」。判断并发用例是否有效，要看变异后的失败原因是否就是被守护的那条路径。
 - **并发用例上界的说明**：三个既有竞争用例与新用例的有限上界来自三层叠加——Barrier 60 秒超时破裂、`future.result(timeout=60)`、测试引擎继承生产引擎的客户端 30 秒读写超时（`create_engine` 的 `connect_args`，卡住的数据库调用被客户端掐断）。逐用例超时未引入：本机 Windows 无 SIGALRM，pytest-timeout 的 signal 模式不可用、thread 模式只报告不中断；改动 CI 配置影响全部单元，超出本单元范围。
 
 ### [2026-12-07] 器械域 MySQL 集成验证（EQ-01～07）

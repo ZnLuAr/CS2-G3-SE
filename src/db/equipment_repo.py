@@ -136,9 +136,9 @@ class EquipmentRepository:
     def _locked_view(self, equipment_id: int) -> EquipmentView | None:
         """以锁定当前读回读器械详情；按主键命中已存在的行，只加记录锁。
 
-        调用链在 verify_actor 里已有普通读，本事务的 REPEATABLE READ 快照早于
-        本仓储的写入；写入后的回读若用普通 get()，会从旧快照带回其他事务
-        已提交前的旧资料。锁定读不依赖快照，返回行的最新已提交内容。
+        UPDATE 之后，本事务的普通读看到的是自己刚写入的行版本，它建立在
+        取得行锁时的最新已提交版本上，回读不会带回旧资料。这里仍用锁定读，
+        让「回读的就是锁内的最新状态」不依赖这一引擎细节。
         """
         row = self._session.execute(
             text(f"SELECT {_EQUIPMENT_COLUMNS} FROM equipment WHERE id = :equipment_id FOR UPDATE").columns(

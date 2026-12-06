@@ -174,7 +174,7 @@ class EquipmentRepositoryTest(unittest.TestCase):
         self.assertEqual(params, {"name": "椭圆机", "location": "二楼", "equipment_id": 7})
         self.assertNotIn("status", sql)
         self.assertNotIn("asset_code", sql)
-        # 回读用同事务锁定读：普通一致性读会从 verify_actor 建立的旧快照带回旧资料。
+        # 回读用同事务锁定读：回读语句按主键带 FOR UPDATE，取行锁内的当前资料。
         readback_sql, readback_params = session.calls[1]
         self.assertEqual(readback_sql, f"{EQUIPMENT_SELECT_SQL} FOR UPDATE")
         self.assertEqual(readback_params, {"equipment_id": 7})

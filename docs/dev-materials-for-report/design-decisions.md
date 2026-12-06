@@ -27,7 +27,7 @@
   2. 保留锁定读，在用例层对 1213 用新会话重试一次（评价创建的同款先例）。
 - **决定**：选项 2。
 - **理由**：前提经核对不成立——`report_fault` 的完整路径是 `verify_actor` → 锁器械行 → `has_open`，而 `verify_actor` 内 `AccountRepository.lock_profile_links` 的开头两条普通 SELECT（读 member/coach 关联编号）就是事务的第一次一致性读，REPEATABLE READ 快照在此时建立，早于器械行锁。改用普通读后，并发窗口内后来者读不到胜者刚提交的未解决记录，只能靠器械状态当前读兜底，抛出的异常从 `ConflictError`（已有未完成维修）变成 `InvalidState`（状态不允许），现有 MySQL 用例 `test_concurrent_fault_reports_leave_single_record` 断言的行为会变。保留锁定读则同器械语义完全不变；间隙锁代价收窄为「不同器械并发报修可能 1213 回滚其一」，而 1213 表示事务已被整体回滚、无残留写入，服务调用（INSERT + UPDATE 同事务）可原样重做，重试一次即可提交。死锁环只可能由两个都插入 `maintenance_records` 的事务构成：`retire_equipment` 持间隙锁但不插入维修记录，无法成为环的一边；`finish_maintenance` 不经 `has_open`（按主键锁定维修行，无间隙锁），因此只有 `report_fault` 需要重试。
-- **影响**：`equipment_repo.py` 的 `has_open` docstring、`equipment_logic.py` 的模块注释与 `report_fault`、backend.md 器械章行为段与实现状态段；新增空表双器械并发报修双提交的 MySQL 用例与 1213 重试的单元用例。
+- **影响**：`equipment_repo.py` 的 `has_open` docstring、`equipment_logic.py` 的模块注释与 `report_fault`、backend.md 器械章行为段与实现状态段；新增空表双器械并发报修双提交的 MySQL 用例与 1213 重试的单元用例。该用例的两个线程用不同操作者：服务层写入口先锁定操作者自己的账号行，同一账号的两个事务在账号行上排队，走不到间隙锁；并在 `has_open` 之后用第二个 Barrier 固定竞态窗口，使死锁每次必现。
 
 ### [2026-12-06] 器械域的状态门禁、重复完成语义与锁序
 
