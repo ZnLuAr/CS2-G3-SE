@@ -16,7 +16,7 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import event, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from src.db.connection import transaction
@@ -124,7 +124,10 @@ def test_broken_child_write_rolls_back_root_together(initialized_mysql_database)
     """子表写入失败（valid_days=0 违反 CHECK）时，同事务的根表写入一起回滚。"""
     engine = initialized_mysql_database
 
-    with pytest.raises(IntegrityError):
+    # MySQL 3819（CHECK 违反）的 SQLSTATE 不属于 23 类，PyMySQL 驱动下
+    # SQLAlchemy 包装成 OperationalError 而非 IntegrityError；两者都是
+    # SQLAlchemyError 子类，服务层同样转 StorageError。
+    with pytest.raises((IntegrityError, OperationalError)):
         with Session(engine) as session, transaction(session):
             GymCardProductRepository(session).create_duration(
                 _duration_terms(name="Broken", valid_days=0)
@@ -183,7 +186,9 @@ def test_list_keyword_is_literal_filters_and_pages_stably(initialized_mysql_data
     assert list_ids(keyword="50%_\\") == ([created["B Beta 50%_\\"]], 1)
     # 漏转义时 "50%" 作为模式会命中 C Beta 50xy；字面量匹配只命中 B。
     assert list_ids(keyword="50%") == ([created["B Beta 50%_\\"]], 1)
-    assert list_ids(keyword="50_") == ([created["B Beta 50%_\\"]], 1)
+    # B 的名称里 "50" 后面是 "%"，不含字面量 "50_"；漏转义时 "50_" 作为
+    # 模式（"50" 加任意一个字符）会同时命中 B（"50%"）与 C（"50x"）。
+    assert list_ids(keyword="50_") == ([], 0)
     assert list_ids(keyword="50xy") == ([created["C Beta 50xy"]], 1)
     assert list_ids(keyword="\\") == ([created["B Beta 50%_\\"]], 1)
     assert list_ids(keyword="Beta") == (
