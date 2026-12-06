@@ -1,4 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { ref } from 'vue'
@@ -267,6 +269,18 @@ describe('账号列表页（模拟响应）', () => {
     } finally {
       document.body.removeChild(host)
     }
+  })
+
+  it('窄屏下详情面板动作按钮为触控高度、账号表格的用户名格允许折行', () => {
+    // jsdom 不计算媒体查询里的布局，按 styles.css 文本断言规则存在（口径同 design-tokens 对窄屏表头的检查）。
+    const styles = readFileSync(join(process.cwd(), 'src/app/styles.css'), 'utf8')
+    const accountsSection = styles.split('/* ===== 账号管理（FE-1） ===== */')[1]!
+    const narrow = accountsSection.split('@media (max-width: 719px)')[1]!
+    expect(narrow).toMatch(/\.account-panel__actions \.btn\s*\{[^}]*min-height:\s*var\(--ctl-h\)/)
+    // 折行规则限定在账号表格（account-table），不影响会员页的同名列。
+    expect(narrow).toMatch(/\.account-table td\.c-name\s*\{[^}]*white-space:\s*normal[^}]*overflow-wrap:\s*anywhere/)
+    const table = readFileSync(join(process.cwd(), 'src/features/accounts/components/AccountTable.vue'), 'utf8')
+    expect(table).toContain('class="data account-table"')
   })
 
   it('分页与每页条数写回地址栏', async () => {

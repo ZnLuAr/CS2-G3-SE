@@ -1,6 +1,6 @@
 <template>
-  <!-- tabindex="-1"：收起详情面板后触发行已不在文档里（翻页、筛选变化）时，焦点回到表格兜底 -->
-  <table ref="table" class="data" tabindex="-1">
+  <!-- tabindex="-1"：收起详情面板后触发行已不在文档里（翻页、筛选变化）时，焦点回到表格兜底；account-table 供样式分节限定到账号表格 -->
+  <table ref="table" class="data account-table" tabindex="-1">
     <thead>
       <tr>
         <th class="c-id" scope="col">账号编号</th>
