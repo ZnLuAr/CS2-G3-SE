@@ -244,6 +244,9 @@ def test_create_reports_unknown_outcome_with_record_id(client):
     ({"username": "new_user", "password": "a" * 5, "role": "member"}, ["password"]),
     ({"username": "new_user", "password": "a" * 33, "role": "member"}, ["password"]),
     ({"username": "new_user", "password": "密码密码", "role": "member"}, ["password"]),
+    # ≥ 6 字符的非法字符没有长度可拦，全靠字符集分支：这两条守着 validate_password_format 的白名单。
+    ({"username": "new_user", "password": "密码密码密码密码", "role": "member"}, ["password"]),
+    ({"username": "new_user", "password": "abcd_1 ", "role": "member"}, ["password"]),
     ({"username": "new_user", "password": PASSWORD, "role": "boss"}, ["role"]),
 ])
 def test_invalid_create_shape_lists_fields_without_echoing_values(client, body, fields):

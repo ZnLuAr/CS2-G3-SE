@@ -100,7 +100,8 @@ test('mock：新建会员账号成功，结果面板可去关联档案；密码�
   await page.route('**/api/accounts', async route => {
     if (route.request().method() === 'POST') {
       bodies.push(route.request().postDataJSON())
-      await route.fulfill({ status: 201, json: account('99', 'new_user', 'member') })
+      // 合同「业务成功统一 200」，真实路由即返回 200。
+      await route.fulfill({ status: 200, json: account('99', 'new_user', 'member') })
     } else {
       await route.continue()
     }

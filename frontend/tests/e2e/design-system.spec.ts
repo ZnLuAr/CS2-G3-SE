@@ -4,7 +4,16 @@ import { signIn } from './support'
 // 设计系统（方向 A「运动表现 / 记分牌」，令牌与样式类见 src/app/styles.css）在真实渲染结果上的核对：
 // 布局尺寸、触控目标、记分牌、一页一个主按钮、焦点环、对比度、减少动效、深色主题、抽屉、字体随包。
 const RECEPTIONIST = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
+const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const CREATED = '2026-10-19T02:00:00Z'
+// 形状按合同 AccountView；三条覆盖会员、停用教练、管理员三种行。
+const ACCOUNTS = [
+  { id: '12', username: 'alice', role: 'member', isActive: true, memberId: '34', coachId: null },
+  { id: '7', username: 'bob_coach', role: 'coach', isActive: false, memberId: null, coachId: '13' },
+  { id: '8', username: 'carol', role: 'admin', isActive: true, memberId: null, coachId: null },
+]
+const ACCOUNT_PAGE = { items: ACCOUNTS, total: 3, page: 1, pageSize: 20 }
+const ACCOUNTS_URL = /\/api\/accounts(\?|$)/
 // 形状按合同 MemberView；20 条正好一页。
 const MEMBERS = Array.from({ length: 20 }, (_, index) => ({
   id: String(1042 + index),
@@ -39,6 +48,14 @@ async function openDetail(page: Page, path = '/front/members/1043'): Promise<voi
   await page.route(DETAIL_URL, route => route.fulfill({ json: DETAIL_MEMBER }))
   await page.goto(path)
   await expect(page.locator('dl.kv')).toBeVisible()
+}
+
+/** 管理员账号列表初始态：有数据的列表页，新建按钮是次按钮，页面上没有打开的面板。 */
+async function openAccounts(page: Page): Promise<void> {
+  await signIn(page, ADMIN)
+  await page.route(ACCOUNTS_URL, route => route.fulfill({ json: ACCOUNT_PAGE }))
+  await page.goto('/admin/accounts')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
 }
 
 /** 一组元素外框的某个边（CSS 像素），用来核对是否并排或对齐。 */
@@ -302,6 +319,62 @@ test('建档页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主�
   // 只读输入框在深色下仍能看清文字。
   await expect(page.locator('#member-name')).toHaveCSS('color', 'rgb(243, 242, 238)')
   await setTheme('light')
+})
+
+test('账号管理页 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1 与主按钮、控件 ≥ 44px、390 下列标题可访问；对比度与减少动效达标', async ({ page }) => {
+  await openAccounts(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 主按钮按可见布局核对：停用确认框（ConfirmDialog）的取消按钮也是 .btn-primary，对话框未打开时
+    // 被 UA 样式隐藏但仍在 DOM，按类数会多数一个；初始列表态可见的主按钮只有筛选条上的「新建账号」。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    await expect(page.locator('.filters .btn-primary:visible')).toHaveText('新建账号')
+    // 隐藏对话框里的按钮高为 0，尺寸核对只看可见控件。
+    for (const selector of ['.btn:not(.btn-quiet):visible', '.input:visible', '.pages button:visible']) {
+      for (const value of await heights(page, selector)) expect(value, selector).toBeGreaterThanOrEqual(44)
+    }
+    for (const value of await heights(page, '.seg button:visible')) expect(value).toBeGreaterThanOrEqual(42)
+    if (width < 720) {
+      // 表头只是视觉隐藏：读屏软件仍能按列名读值。
+      await expect(page.locator('thead')).toBeHidden()
+      await expect(page.getByRole('columnheader', { name: '用户名' })).toHaveCount(1)
+    }
+  }
+
+  // 对比度：账号页的正文、徽章、记分牌与侧栏配对，浅色与深色都 ≥ 4.5:1。
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+  const pairs: ReadonlyArray<[string, string]> = [
+    ['tbody tr td.c-name', '.sheet'],
+    ['.badge-ok', '.sheet'],
+    ['.badge-muted', '.sheet'],
+    ['.data th', '.data th'],
+    ['.board__label', '.board'],
+    ['.board__text', '.board'],
+    ['.rail a[aria-current="page"]', '.rail'],
+    ['.rail a.todo', '.rail'],
+  ]
+  const checkContrast = async (theme: string) => {
+    for (const [foreground, background] of pairs) {
+      expect(await contrast(page, foreground, background), `${theme}：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+  await checkContrast('浅色')
+  await setTheme('dark')
+  await checkContrast('深色')
+  await setTheme('light')
+
+  // 减少动效：过渡为 0s。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  for (const selector of ['.btn-primary:visible', '.seg button', 'tbody tr']) {
+    expect(await page.locator(selector).first().evaluate(element => getComputedStyle(element).transitionDuration), selector).toBe('0s')
+  }
 })
 
 test('记分牌条：数字来自列表接口，筛选摘要复述地址栏条件，窄屏折成一行', async ({ page }) => {
