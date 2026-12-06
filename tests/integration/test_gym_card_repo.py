@@ -331,13 +331,13 @@ def test_lock_member_duration_cards_blocks_concurrent_append(initialized_mysql_d
 
     start = Barrier(2)
 
-    def append(sale_item_id):
+    def append(sale_item_id, product_id):
         with Session(engine) as session, session.begin():
             repo = GymCardRepository(session)
             start.wait(timeout=10)
             cards = repo.lock_member_duration_cards_affecting_start(10)
             next_start = max(card.valid_until for card in cards)
-            data = _dur_data(purchase_sale_item_id=sale_item_id, product_id=8,
+            data = _dur_data(purchase_sale_item_id=sale_item_id, product_id=product_id,
                              name="Season card", valid_days=30, start_policy="append",
                              valid_from=next_start,
                              valid_until=next_start + timedelta(days=30))
@@ -345,8 +345,8 @@ def test_lock_member_duration_cards_blocks_concurrent_append(initialized_mysql_d
             return aggregate.duration
 
     with ThreadPoolExecutor(max_workers=2) as workers:
-        first = workers.submit(append, 503)
-        second = workers.submit(append, 504)
+        first = workers.submit(append, 503, 7)
+        second = workers.submit(append, 504, 8)
         results = [first.result(timeout=60), second.result(timeout=60)]
 
     # 先提交者的失效日是后提交者的起始日：接续日期不重叠。
