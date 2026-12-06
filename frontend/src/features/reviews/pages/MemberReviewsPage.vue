@@ -32,12 +32,11 @@
       </div>
     </section>
 
-    <template v-if="phase !== 'success'">
-      <p class="section-title">我的评价</p>
-      <div ref="listAnchor">
-        <ReviewListPanel variant="member" />
-      </div>
-    </template>
+    <!-- 成功面板替换表单位置，下方的本人评价列表保留：失效缓存后刚提交的这条出现在面板下方，「查看我的评价」滚动到列表段。 -->
+    <p class="section-title">我的评价</p>
+    <div ref="listAnchor">
+      <ReviewListPanel variant="member" />
+    </div>
   </div>
 </template>
 <script setup lang="ts">

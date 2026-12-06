@@ -156,6 +156,27 @@ describe('评价提交表单（模拟响应）', () => {
     expect((page.get('#review-comment-count').element as HTMLElement).textContent).toContain('0 / 1000')
   })
 
+  it('提交成功后列表段保留：「查看我的评价」滚动到列表锚点，成功面板不退出', async () => {
+    // jsdom 没有实现 scrollIntoView：记下原值、用替身收集调用，用完恢复原状。
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const { page } = await mountPage()
+    await fill(page, '8', 4, '')
+    await submit(page)
+    expect(page.get('.result-block').text()).toContain('已提交')
+    // 成功态下方的本人评价列表仍在渲染（未被卸载）。
+    expect(page.get('.section-title').text()).toBe('我的评价')
+    expect(page.text()).toContain('还没有提交过评价')
+
+    await page.findAll('button').find(button => button.text() === '查看我的评价')!.trigger('click')
+    await flushPromises()
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(page.get('.result-block').text()).toContain('已提交')
+    expect(page.find('form[aria-label="提交评价"]').exists()).toBe(false)
+    Element.prototype.scrollIntoView = originalScrollIntoView
+  })
+
   it('422 的 fields 对上输入框时行内显示；404 / 403 在表单顶部显示后端说明', async () => {
     const createReview = vi.fn()
       .mockRejectedValueOnce(failure(422, '评分必须是 1 至 5 的整数', 'continue', ['rating']))
