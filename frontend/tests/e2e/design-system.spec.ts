@@ -269,9 +269,11 @@ test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主�
   expect(await page.locator('.detail-actions .btn').first().evaluate(element =>
     getComputedStyle(element).transitionDuration)).toBe('0s')
   await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await checkContrast([['.detail-actions .btn-danger', '.sheet.detail']], '浅色')
+  // 危险按钮的文字画在按钮自带的红底上（styles.css 的 .btn-danger 自带 background），前后景取按钮自身；
+  // 没有自带底色的文字（徽标、说明文字）才对所在面板量。
+  await checkContrast([['.detail-actions .btn-danger', '.detail-actions .btn-danger']], '浅色')
   await setTheme('dark')
-  await checkContrast([['.detail-actions .btn-danger', '.sheet.detail']], '深色')
+  await checkContrast([['.detail-actions .btn-danger', '.detail-actions .btn-danger']], '深色')
   await setTheme('light')
 
   // 已归档会员：整页重载后详情请求才再发，这次拿到已归档档案；动作容器里「恢复档案」是次按钮，徽标是「已归档」，布局核对同样成立。
@@ -279,8 +281,10 @@ test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主�
   await expect(page.locator('.detail-actions .btn-secondary')).toHaveText('恢复档案')
   await expect(page.locator('.member-card .badge')).toHaveText('已归档')
   await checkLayout()
+  // 恢复按钮（次按钮）同样自带底色（styles.css 的 .btn-secondary），对按钮自身量；
+  // 「已归档」徽标没有底色，文字直接画在键值面板上，对 .sheet.detail 量。
   const archivedPairs: ReadonlyArray<[string, string]> = [
-    ['.detail-actions .btn-secondary', '.sheet.detail'], ['.badge-muted', '.sheet.detail'],
+    ['.detail-actions .btn-secondary', '.detail-actions .btn-secondary'], ['.badge-muted', '.sheet.detail'],
   ]
   await checkContrast(archivedPairs, '浅色')
   await setTheme('dark')
