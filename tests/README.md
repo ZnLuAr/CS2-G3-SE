@@ -51,7 +51,7 @@ python -m src.cmd.test all --config config.test.json
 
 `Read-Host -MaskInput` 需要 PowerShell 7.1 以上；其他终端可通过本地测试配置填写密码。测试会清理专用库的结构或业务数据，应选择仅用于测试的数据库。
 
-统一入口先持有数据库命名锁，再启动 pytest；fixture 复核测试库名、连接和锁归属。CLI 子进程停止后才清理数据库，测试结束释放连接。用例在连接上改过的会话级设置（例如把锁等待超时调到 1 秒）在连接归还连接池时恢复为服务器默认值，由 `integration/test_session_settings.py` 守护。配置缺失、库名不符或锁被占用时命令返回失败；先检查配置和占用测试进程，再重新执行。直接 pytest 时 MySQL 用例显示显式跳过提示。
+统一入口先持有数据库命名锁，再启动 pytest；fixture 复核测试库名、连接和锁归属。CLI 子进程停止后才清理数据库，测试结束释放连接。用例在连接上把会话级锁等待超时（`innodb_lock_wait_timeout`）调短后，连接归还连接池时这一项恢复为服务器默认值，由 `integration/test_session_settings.py` 守护；其他会话级设置不在恢复范围内，用例改了要自行还原。配置缺失、库名不符或锁被占用时命令返回失败；先检查配置和占用测试进程，再重新执行。直接 pytest 时 MySQL 用例显示显式跳过提示。
 
 ## 推送前的数据库测试
 
