@@ -17,18 +17,24 @@
 
 ## 日志
 
+### [2026-12-07] 会员归档浏览器用例运行通过（FE-MEM-06）
+
+- **变更内容**：浏览器用例在提交 `b421ac0` 上全量运行，51 项通过 / 0 失败（49.8 秒，Edge 通道）；修正只落在测试用例——对比度量测前 `page.emulateMedia({ reducedMotion: 'reduce' })` 避免量到 `.btn` 颜色过渡的中途值（过渡检查移到该用例全部对比度量测之后、只在已归档状态页做），建档页待处理命令横幅用例补 390×844 段（「去处理」链接折行后仍可见可用且 ≥ 44px、无横向滚动）。
+- **原因**：`.btn` 的颜色有 0.12 秒过渡，切主题后立刻量对比度会量到过渡中途的色值；共享提示条的窄屏规则让「去处理」链接在 390 宽折到第二行，需要核对其仍可用。
+- **遗留问题**：真实后端联调（全部用例基于模拟应答）与 Chromium 通道未运行。
+
 ### [2026-12-07] 归档页待核实态的视觉评审修正（FE-MEM-06）
 
 - **变更内容**：`styles.css` 共享规则 `.notice__text` 的 `min-width: 0` 改为 `min(100%, 18em)`——390 宽下待核实提示条不再被动作按钮挤成竖排，按钮组放不下时整组折到第二行；`.detail-actions .btn` 与本页待核实提示条按钮（`member-status-pending` 类限定）加 `min-width: 120px`，进行中文案（「正在归档…」）不再撑宽动作区；待核实说明改为指向「刷新核对」按钮（不再写会被读成刷新浏览器的「请刷新后核对」），「重新提交」按钮按本次命令的动作命名（「重新归档 / 重新恢复」）；`design-system.spec.ts` 补待核实态 390 宽核对项。
 - **原因**：视觉评审应修 1（P1：390 宽提示条竖排错乱）、应修 2（P2：进行中文案撑宽动作区、面板抖动）与建议 2、建议 3 前半（说明指向按钮、按钮按动作命名）。
-- **测试**：Vitest 182 项通过（20 个文件，新增恢复方向命名用例 1 项）；`npm run build` 通过；5190 端口实测三态动作区列宽恒 120px（1440 与 1024）、390 宽待核实提示条高 176px 且无横向滚动；Playwright 用例只写未跑。
+- **测试**：Vitest 182 项通过（20 个文件，新增恢复方向命名用例 1 项）；`npm run build` 通过；5190 端口实测三态动作区列宽恒 120px（1440 与 1024）、390 宽待核实提示条高 176px 且无横向滚动；Playwright 运行结果见 2026-12-07 条目。
 - **遗留问题**：外壳横幅（`PendingCommandsBanner`）在 390 宽的「去处理」链接随共享规则折到第二行（1440 宽不变）——样式表触屏断点注释本就写明「放不下时折到下一行」，e2e 放行时一并核对横幅用例。
 
 ### [2026-12-07] 会员归档与恢复的 Web 入口（FE-MEM-06）
 
 - **变更内容**：`src/web` 新增 `POST /api/members/{member_id}/status` 路由（路径参数 `BusinessId`，请求体 `MemberStatusRequest` 只含 `status` 且 `extra="forbid"`；权限仅管理员由 Service 校验，固定路由 `/by-request/{request_id}` 保持在 `/{member_id}` 之前）；`tests/api/test_members.py` 追加替身路由用例（请求体映射与 camelCase 输出、422 `fields`、401、403 / 404 / 409、503 `verify` 带 `recordId`、`/by-request` 不被新路由吞）；`frontend/src/features/members/api.ts` 加 `setMemberStatus`（命令不接取消信号）；`MemberDetailPage.vue` 加仅管理员的归档 / 恢复操作（确认对话框写明目标会员与后果，成功后写详情缓存并按账号失效列表缓存，403 / 409 / 422 显示后端说明、404 重新拉详情，结果未知按 `recordId` 核实、重新提交固定重发原目标，路由参数原地切换与页面卸载后的迟到结果只写缓存）；`styles.css` 加 `.detail-actions` 动作容器。
 - **原因**：MEM-06 三层与 CLI 入口已在 dev 上，浏览器端没有归档 / 恢复入口，管理员无法在 Web 完成「展示当前状态，确认后更新」的验收。
-- **测试**：`pytest tests/api` 在 52 项基线上新增 16 项共 68 项通过；Vitest 新增 `member-archive.test.ts` 13 项共 181 项通过（20 个文件）；`npm run build` 通过；Playwright 新增 `member-archive.spec.ts` 6 项与 `design-system.spec.ts` 详情页管理员态核对项 1 项（未运行，e2e 由负责人在放行时隙统一执行）。
+- **测试**：`pytest tests/api` 在 52 项基线上新增 16 项共 68 项通过；Vitest 新增 `member-archive.test.ts` 13 项共 181 项通过（20 个文件）；`npm run build` 通过；Playwright 新增 `member-archive.spec.ts` 6 项与 `design-system.spec.ts` 详情页管理员态核对项 1 项（运行结果见 2026-12-07 条目）。
 - **遗留问题**：全部用模拟响应验证，真实联调待执行；归档后拒绝新销售、新预约与卡来源入场随对应领域落地后验收。
 
 ### [2026-12-06] 会员归档与恢复三层及 CLI 会员菜单（MEM-01～04、MEM-06）
