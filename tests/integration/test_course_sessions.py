@@ -1,9 +1,9 @@
 """在 MySQL 上验证排课、按请求编号核实与结束课次。
 
 覆盖 INSERT 落行与操作记录、真实 SQL 的撞期与相邻窗口、模板时长复核、
-同一请求编号与重叠排课的并发推演、排课与停用教练的串行化、停用资源拒绝、
-快照独立性、结束课次的结算前置与幂等并发、核实可见性、取消课次不再挡期
-与课表占用口径（BE-1 口径回归）。
+不同教练与场地并发排课互不挡道、同一请求编号与重叠排课的并发推演、
+排课与停用教练的串行化、停用资源拒绝、快照独立性、结束课次的结算前置
+与幂等并发、核实可见性、取消课次不再挡期与课表占用口径（与课表查询一致）。
 """
 
 from __future__ import annotations
@@ -291,6 +291,46 @@ def test_has_conflict_ignores_cancelled_sessions(course_logic, initialized_mysql
 
 
 # ===== 排课：并发 =====
+def test_concurrent_create_session_disjoint_resources_both_succeed(course_logic, initialized_mysql_database):
+    """不同教练与场地的并发排课互不挡道，双方都成功。
+
+    按「教练或场地时段重叠」的非主键条件做锁定读可能不命中任何行，InnoDB
+    退而在扫描范围上加间隙锁；两个不相交事务的间隙锁互相兼容，随后各自的
+    插入落入对方间隙被挡，其中一个事务收到 1213 后由 Logic 内重试成功，
+    用例不感知重试。
+    """
+    engine = initialized_mysql_database
+    # 教练用种子的 20/21；模板与场地各建独立的一套——共用模板会先被模板行锁
+    # 串行，测不到间隙锁面。
+    course_a = course_logic.create_course(ADMIN, COURSE_DATA)
+    course_b = course_logic.create_course(
+        ADMIN, CourseInput(name="私教体能课", description=None, kind="private", duration_minutes=60))
+    room_a = course_logic.create_room(ADMIN, ROOM_DATA)
+    room_b = course_logic.create_room(ADMIN, RoomInput(name="二号房", location=None))
+    request_id_a = str(uuid.uuid4())
+    request_id_b = str(uuid.uuid4())
+
+    def schedule_a():
+        return _logic(engine).create_session(
+            ADMIN, _session_data(course_a.id, 20, room_a.id), request_id_a)
+
+    def schedule_b():
+        return _logic(engine).create_session(
+            ADMIN, _session_data(course_b.id, 21, room_b.id), request_id_b)
+
+    outcomes = _run_concurrent(schedule_a, schedule_b)
+    assert [status for status, _ in outcomes] == ["ok", "ok"]  # 无异常外溢
+    view_a, view_b = (value for _, value in outcomes)
+    assert view_a.status == view_b.status == "scheduled"
+    assert view_a.id != view_b.id
+    assert _scalar(engine, "SELECT COUNT(*) FROM course_sessions") == 2
+    # 两个请求编号各留一条操作记录，分别指向各自的课次。
+    for request_id, view in ((request_id_a, view_a), (request_id_b, view_b)):
+        record = _row(engine, "SELECT operation, result_id FROM operation_records "
+                              "WHERE request_id = :rid", {"rid": request_id})
+        assert (record.operation, record.result_id) == ("create_session", view.id)
+
+
 def test_create_session_same_request_id_concurrent_plays_back_winner(course_logic, initialized_mysql_database):
     logic_source = course_logic
     engine = initialized_mysql_database
@@ -448,7 +488,7 @@ def test_get_session_by_request_visibility(course_logic, initialized_mysql_datab
         logic.get_session_by_request(MEMBER, cancel_request_id)
 
 
-# ===== 课表占用口径（BE-1 回归） =====
+# ===== 课表占用口径回归 =====
 def test_booking_check_constraints_guard(course_logic, initialized_mysql_database):
     logic = course_logic
     engine = initialized_mysql_database
