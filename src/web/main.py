@@ -13,6 +13,7 @@ from src.config import AppSettings, load_config
 from src.web.errors import register_error_handlers
 from src.web.routers.auth import router as auth_router
 from src.web.routers.members import router as members_router
+from src.web.routers.reports import router as reports_router
 from src.web.security import TokenManager
 
 
@@ -49,9 +50,11 @@ def create_app(settings: AppSettings) -> FastAPI:
             allow_credentials=False,
             allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
+            expose_headers=["Content-Disposition"],
         )
     application.include_router(auth_router)
     application.include_router(members_router)
+    application.include_router(reports_router)
     register_error_handlers(application)
     return application
 

@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from dataclasses import fields
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 from src.errors.base import ErrorAction
-from src.models.contracts import Actor, MemberStatus, MemberView, Page, Role
+from src.models.contracts import (
+    Actor, CoachStatsView, MemberStatus, MemberView, MembershipStats, Page, Role,
+    RevenueBreakdownView, RevenueView, SaleKind, SessionStatsView,
+)
 
 
 def _validate_business_id(value: str) -> str:
@@ -164,3 +169,150 @@ class ApiErrorResponse(ApiModel):
     error_type: str
     request_id: str | None = None
     record_id: BusinessId | None = None
+
+
+# ================== 报表与导出 ==================
+
+
+def _parse_report_date(value: str) -> date:
+    """日期窗口参数：形状先由正则固定，再解析成日期；不存在的日历日期在这里失败。"""
+    return date.fromisoformat(value)
+
+
+ReportDate = Annotated[
+    str,
+    StringConstraints(strict=True, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    AfterValidator(_parse_report_date),
+]
+
+
+def _report_money(value: Decimal) -> str:
+    """金额固定两位小数（合同 17.3），不经过浮点。"""
+    return format(value, ".2f")
+
+
+def _report_rate(value: Decimal | None) -> str | None:
+    """到课率：比率字符串，固定 4 位小数，四舍五入到偶数；不能计算时为 None。"""
+    return None if value is None else format(value.quantize(Decimal("0.0001")), "f")
+
+
+class RevenueWindowResponse(ApiModel):
+    start: datetime
+    end: datetime
+
+
+class RevenueBreakdownResponse(ApiModel):
+    sale_kind: SaleKind
+    payment_count: int
+    total_amount: str
+
+
+class RevenueResponse(ApiModel):
+    """实收汇总：窗口回显（UTC）、总额与固定两类的分类小计。"""
+
+    window: RevenueWindowResponse
+    total_payment_count: int
+    total_amount: str
+    breakdowns: list[RevenueBreakdownResponse]
+
+    @classmethod
+    def from_view(cls, view: RevenueView) -> RevenueResponse:
+        return cls(
+            window=RevenueWindowResponse(start=to_utc(view.window.start), end=to_utc(view.window.end)),
+            total_payment_count=view.total_payment_count,
+            total_amount=_report_money(view.total_amount),
+            breakdowns=[
+                RevenueBreakdownResponse(sale_kind=item.sale_kind, payment_count=item.payment_count,
+                                         total_amount=_report_money(item.total_amount))
+                for item in view.breakdowns
+            ],
+        )
+
+
+class MembershipStatsResponse(ApiModel):
+    """`MembershipStats` 的 HTTP 表示；字段顺序与合同 13.8.1 一致。"""
+
+    as_of: datetime
+    business_date: date
+    active_member_profiles: int
+    archived_member_profiles: int
+    valid_duration_gym_card_count: int
+    usable_visit_gym_card_count: int
+    members_with_gym_access: int
+    future_duration_gym_cards: int
+    expired_duration_gym_cards: int
+    exhausted_visit_gym_cards: int
+    void_gym_cards: int
+    remaining_visit_entries: int
+    active_lesson_package_count: int
+    future_lesson_packages: int
+    expired_lesson_packages: int
+    void_lesson_packages: int
+    exhausted_lesson_packages: int
+    remaining_lessons: int
+    available_lessons: int
+    reserved_lessons: int
+
+    @classmethod
+    def from_view(cls, view: MembershipStats) -> MembershipStatsResponse:
+        return cls(as_of=to_utc(view.as_of), business_date=view.business_date, **{
+            field.name: getattr(view, field.name)
+            for field in fields(MembershipStats)
+            if field.name not in ("as_of", "business_date")
+        })
+
+
+class SessionStatsResponse(ApiModel):
+    """单节私教课的预约与到课统计；`attendance_rate` 不能计算时为 None。"""
+
+    session_id: BusinessId
+    starts_at: datetime
+    reserved_count: int
+    checked_in_count: int
+    completed_count: int
+    no_show_count: int
+    cancelled_count: int
+    attendance_rate: str | None
+
+    @classmethod
+    def from_view(cls, view: SessionStatsView) -> SessionStatsResponse:
+        return cls(
+            session_id=str(view.session_id), starts_at=to_utc(view.starts_at),
+            reserved_count=view.reserved_count, checked_in_count=view.checked_in_count,
+            completed_count=view.completed_count, no_show_count=view.no_show_count,
+            cancelled_count=view.cancelled_count, attendance_rate=_report_rate(view.attendance_rate),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[SessionStatsView]) -> SessionStatsPageResponse:
+        return SessionStatsPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total, page=page.page, page_size=page.page_size,
+        )
+
+
+class CoachStatsResponse(ApiModel):
+    """单个教练在窗口内的完成课次与到课人次；包含零业绩教练。"""
+
+    coach_id: BusinessId
+    coach_name: str
+    completed_sessions: int
+    attended_members: int
+
+    @classmethod
+    def from_view(cls, view: CoachStatsView) -> CoachStatsResponse:
+        return cls(
+            coach_id=str(view.coach_id), coach_name=view.coach_name,
+            completed_sessions=view.completed_sessions, attended_members=view.attended_members,
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[CoachStatsView]) -> CoachStatsPageResponse:
+        return CoachStatsPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total, page=page.page, page_size=page.page_size,
+        )
+
+
+SessionStatsPageResponse = PageResponse[SessionStatsResponse]
+CoachStatsPageResponse = PageResponse[CoachStatsResponse]
