@@ -82,9 +82,11 @@ def test_create_concurrent_same_asset_code_one_wins(
     initialized_mysql_database, equipment_logic,
 ):
     barrier = Barrier(2)
+    # 超时让 Barrier 破裂并抛 BrokenBarrierError：并发用例只在 60 秒内判胜负，不挂起。
+    barrier_timeout = 60
 
     def build(index):
-        barrier.wait()
+        barrier.wait(barrier_timeout)
         try:
             return _create(equipment_logic, asset_code="EQ-C"), None
         except ConflictError as exc:
@@ -217,9 +219,11 @@ def test_concurrent_fault_reports_leave_single_record(
     engine = initialized_mysql_database
     created = _create(equipment_logic)
     barrier = Barrier(2)
+    # 超时让 Barrier 破裂并抛 BrokenBarrierError：并发用例只在 60 秒内判胜负，不挂起。
+    barrier_timeout = 60
 
     def report(index):
-        barrier.wait()
+        barrier.wait(barrier_timeout)
         try:
             return equipment_logic.report_fault(index, created.id, f"报修{index}"), None
         except ConflictError as exc:
@@ -382,24 +386,29 @@ def test_concurrent_retire_races_fault_report(
     engine = initialized_mysql_database
     created = _create(equipment_logic)
     barrier = Barrier(2)
+    # 超时让 Barrier 破裂并抛 BrokenBarrierError：并发用例只在 60 秒内判胜负，不挂起。
+    barrier_timeout = 60
 
     def retire():
-        barrier.wait()
+        barrier.wait(barrier_timeout)
         try:
             return "retired", None
         except InvalidState as exc:
             return None, exc
 
     def report():
-        barrier.wait()
+        barrier.wait(barrier_timeout)
         try:
             return "reported", None
         except (InvalidState, ConflictError) as exc:
             return None, exc
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        retire_outcome = pool.submit(retire).result()
-        report_outcome = pool.submit(report).result()
+        # 两个任务都提交后再收结果：先收会阻塞到对方到齐 Barrier 之前。
+        retire_future = pool.submit(retire)
+        report_future = pool.submit(report)
+        retire_outcome = retire_future.result(timeout=60)
+        report_outcome = report_future.result(timeout=60)
     outcomes = [retire_outcome[0], report_outcome[0]]
     # 器械行锁串行化两个操作：恰一个成功，另一个因已报废或未完成维修被拒。
     assert sorted(o for o in outcomes if o is not None) in (["reported"], ["retired"])
