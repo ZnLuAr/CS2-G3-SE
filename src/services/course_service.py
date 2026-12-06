@@ -1,7 +1,7 @@
 """课程模板与课次服务：模板增改查启停、排课、按请求编号核实与课次只读查询。
 
 权限在服务层校验；写操作不提交：数据变更由调用方 Logic 在本次事务中提交或回滚。
-结束课次与取消课次由后续单元实现。
+取消课次由后续单元实现。
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
+from src.db.booking_repo import BookingRepository
 from src.db.course_repo import CoachRepository, CourseRepository, RoomRepository, SessionRepository
 from src.db.operation_repo import OperationRepository
 from src.errors import (
@@ -291,8 +292,39 @@ class CourseService:
         return view
 
     def complete_session(self, session: Session, actor: Actor, session_id: int) -> SessionView:
-        """本课教练或管理员结束课次；由后续单元实现。"""
-        raise NotImplementedError("CourseService.complete_session 尚未实现")
+        """本课教练或管理员结束课次：锁定课次复核状态后仅把 status 改为 completed。
+
+        重复结束靠状态复核幂等：再次调用返回课次的当前 View，不写数据，因此
+        本方法不带请求编号（合同 13.2.4）。只改课次状态，不动预约与候补；
+        仍有开放预约（reserved 或 checked_in）时拒绝结束，消课或缺席结算由
+        预约入口完成后才能结束。锁定课次后生成一次当前时刻再判定。
+        权限：本课教练（actor.coach_id 与课次 coach_id 一致）或管理员；
+        其他角色与不存在的课次统一抛 NotFoundError，不泄露他人课次存在性。
+        异常：InvalidInputError 编号不合法；NotFoundError 不存在或越权；
+        InvalidState 已取消、未下课或仍有开放预约；StorageError 幂等读取失败。
+        """
+        current = self._auth.verify_actor(session, actor)
+        target_id = require_positive_id(session_id, "课次编号")
+        sessions = SessionRepository(session)
+        target = sessions.lock(target_id)
+        if target is None:
+            raise NotFoundError("课次不存在")
+        if current.role != "admin" and current.coach_id != target.coach_id:
+            raise NotFoundError("课次不存在")
+        # 锁内确认课次存在后再生成当前时刻，之后的判定都用这一个值。
+        now = datetime.now(timezone.utc)
+        if target.status == "completed":
+            view = sessions.get(target_id)
+            if view is None:
+                raise StorageError("读取课次失败")
+            return view
+        if target.status == "cancelled":
+            raise InvalidState("课次已取消，不能结束")
+        if now < target.ends_at:
+            raise InvalidState("课次尚未下课，不能结束")
+        if BookingRepository(session).has_open_for_session(target_id):
+            raise InvalidState("仍有已预约或已签到的学员，结算后才能结束课次")
+        return sessions.set_status(target_id, "completed")
 
     def cancel_session(self, session: Session, actor: Actor, session_id: int, request_id: str) -> SessionView:
         """管理员取消课次；由后续单元实现。"""

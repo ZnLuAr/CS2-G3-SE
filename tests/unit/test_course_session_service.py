@@ -9,6 +9,7 @@ import hashlib
 import json
 import unittest
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
@@ -20,6 +21,7 @@ from src.errors import (
     NotFoundError,
     PermissionDenied,
     ScheduleConflict,
+    StorageError,
 )
 from src.models.contracts import (
     Actor,
@@ -30,7 +32,7 @@ from src.models.contracts import (
     SessionInput,
     SessionView,
 )
-from src.models.course import Coach, Course, Room
+from src.models.course import Coach, Course, CourseSession, Room
 from src.models.operation import OperationRecord
 from src.services.course_service import CourseService
 
@@ -84,6 +86,19 @@ def _room(room_id=5, is_active=True) -> Room:
         id=room_id, name="一号房", location=None, is_active=is_active,
         created_at=NOW, updated_at=NOW,
     )
+
+
+def _course_session(**overrides) -> CourseSession:
+    """已下课的 scheduled 课次存储行：结束课次用例的默认锁定结果。"""
+    now = datetime.now(timezone.utc)
+    fields = dict(
+        id=100, course_id=1, course_name="私教体验课", kind="private",
+        coach_id=20, room_id=5,
+        starts_at=now - timedelta(hours=1), ends_at=now - timedelta(minutes=30),
+        capacity=1, status="scheduled", created_at=NOW, updated_at=NOW,
+    )
+    fields.update(overrides)
+    return CourseSession(**fields)
 
 
 def _session_view(session_id=100, status="scheduled", available_count=1,
@@ -153,18 +168,28 @@ class _FakeSessionRepo:
     instances: list["_FakeSessionRepo"] = []
 
     get_result: SessionView | None = None
+    lock_result: CourseSession | None = None
     existing_rows: list[dict] = []  # has_conflict 按真实 SQL 语义评估的既有课次
 
     def __init__(self, session):
         self.created_with: tuple | None = None
         self.conflict_called_with: tuple | None = None
+        self.lock_calls: list[int] = []
+        self.status_updates: list[tuple[int, str]] = []
         _FakeSessionRepo.instances.append(self)
 
     def get(self, session_id):
         return type(self).get_result
 
     def lock(self, session_id):
-        return None
+        self.lock_calls.append(session_id)
+        return type(self).lock_result
+
+    def set_status(self, session_id, status):
+        self.status_updates.append((session_id, status))
+        # 非 scheduled 不计算余位（get 的既有口径）：结束后可用名额为 0。
+        available = 1 if status == "scheduled" else 0
+        return _session_view(session_id=session_id, status=status, available_count=available)
 
     def create(self, data, *, course_name, kind):
         self.created_with = (data, course_name, kind)
@@ -220,6 +245,20 @@ class _FakeRoomRepo:
         return type(self).lock_result
 
 
+class _FakeBookingRepo:
+    instances: list["_FakeBookingRepo"] = []
+
+    has_open_result = False
+
+    def __init__(self, session):
+        self.checked: list[int] = []
+        _FakeBookingRepo.instances.append(self)
+
+    def has_open_for_session(self, session_id):
+        self.checked.append(session_id)
+        return type(self).has_open_result
+
+
 class CreateSessionTestBase(unittest.TestCase):
     def setUp(self):
         _FakeOperationRepo.instances = []
@@ -227,6 +266,7 @@ class CreateSessionTestBase(unittest.TestCase):
         _FakeOperationRepo.get_for_update_result = None
         _FakeSessionRepo.instances = []
         _FakeSessionRepo.get_result = None
+        _FakeSessionRepo.lock_result = None
         _FakeSessionRepo.existing_rows = []
         _FakeCoachRepo.instances = []
         _FakeCoachRepo.lock_result = _coach()
@@ -234,6 +274,8 @@ class CreateSessionTestBase(unittest.TestCase):
         _FakeCourseRepo.lock_result = _course()
         _FakeRoomRepo.instances = []
         _FakeRoomRepo.lock_result = _room()
+        _FakeBookingRepo.instances = []
+        _FakeBookingRepo.has_open_result = False
         self.auth = _FakeAuth()
         patches = [
             patch.object(course_service_module, "OperationRepository", _FakeOperationRepo),
@@ -241,6 +283,7 @@ class CreateSessionTestBase(unittest.TestCase):
             patch.object(course_service_module, "CoachRepository", _FakeCoachRepo),
             patch.object(course_service_module, "CourseRepository", _FakeCourseRepo),
             patch.object(course_service_module, "RoomRepository", _FakeRoomRepo),
+            patch.object(course_service_module, "BookingRepository", _FakeBookingRepo),
         ]
         for item in patches:
             item.start()
@@ -543,6 +586,124 @@ class GetSessionByRequestTest(CreateSessionTestBase):
         with self.assertRaises(InvalidInputError):
             self.service.get_session_by_request(Mock(), ADMIN, "not-a-uuid")
         self.assertEqual(_FakeOperationRepo.instances, [])
+
+
+class CompleteSessionTestBase(CreateSessionTestBase):
+    OTHER_COACH = Actor(account_id=9, role="coach", member_id=None, coach_id=21)
+
+    def setUp(self):
+        super().setUp()
+        _FakeSessionRepo.lock_result = _course_session()
+
+
+class CompleteSessionTest(CompleteSessionTestBase):
+    def test_complete_session_requires_coach_or_admin(self):
+        """会员、前台与其他课的教练统一 NotFoundError，不泄露课次存在性。"""
+        for actor in (MEMBER, RECEPTIONIST, self.OTHER_COACH):
+            with self.subTest(role=actor.role):
+                with self.assertRaises(NotFoundError) as ctx:
+                    self.service.complete_session(Mock(), actor, 100)
+                self.assertEqual(str(ctx.exception), "课次不存在")
+        # 拒绝后不写状态，也未触达预约检查。
+        self.assertEqual(_FakeSessionRepo.instances[0].status_updates, [])
+        self.assertEqual(_FakeBookingRepo.instances, [])
+        # 本课教练与管理员通过。
+        result = self.service.complete_session(Mock(), COACH, 100)
+        self.assertEqual(result.status, "completed")
+        _FakeSessionRepo.instances = []
+        result = self.service.complete_session(Mock(), ADMIN, 100)
+        self.assertEqual(result.status, "completed")
+
+    def test_complete_session_missing_session(self):
+        _FakeSessionRepo.lock_result = None
+        with self.assertRaises(NotFoundError) as ctx:
+            self.service.complete_session(Mock(), ADMIN, 100)
+        self.assertEqual(str(ctx.exception), "课次不存在")
+        self.assertEqual(_FakeBookingRepo.instances, [])
+
+    def test_complete_session_rejects_invalid_session_id(self):
+        for bad in (0, -1, True, "1"):
+            with self.subTest(session_id=bad):
+                with self.assertRaises(InvalidInputError):
+                    self.service.complete_session(Mock(), ADMIN, bad)
+        self.assertEqual(_FakeSessionRepo.instances, [])
+
+    def test_complete_session_idempotent_returns_current_view(self):
+        """重复结束：锁内读到 completed 直接返回当前 View，不 UPDATE 也不查预约。"""
+        _FakeSessionRepo.lock_result = _course_session(status="completed")
+        _FakeSessionRepo.get_result = _session_view(status="completed", available_count=0)
+        result = self.service.complete_session(Mock(), ADMIN, 100)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.available_count, 0)
+        self.assertEqual(_FakeSessionRepo.instances[0].status_updates, [])
+        self.assertEqual(_FakeBookingRepo.instances, [])
+
+    def test_complete_session_rejects_cancelled(self):
+        _FakeSessionRepo.lock_result = _course_session(status="cancelled")
+        with self.assertRaises(InvalidState) as ctx:
+            self.service.complete_session(Mock(), ADMIN, 100)
+        self.assertEqual(str(ctx.exception), "课次已取消，不能结束")
+        self.assertEqual(_FakeSessionRepo.instances[0].status_updates, [])
+        self.assertEqual(_FakeBookingRepo.instances, [])
+
+    def test_complete_session_before_end_rejected(self):
+        future = datetime.now(timezone.utc) + timedelta(hours=2)
+        _FakeSessionRepo.lock_result = _course_session(
+            starts_at=future - timedelta(minutes=60), ends_at=future)
+        with self.assertRaises(InvalidState) as ctx:
+            self.service.complete_session(Mock(), ADMIN, 100)
+        self.assertEqual(str(ctx.exception), "课次尚未下课，不能结束")
+        self.assertEqual(_FakeSessionRepo.instances[0].status_updates, [])
+        self.assertEqual(_FakeBookingRepo.instances, [])
+
+    def test_complete_session_with_open_booking_rejected(self):
+        _FakeBookingRepo.has_open_result = True
+        with self.assertRaises(InvalidState) as ctx:
+            self.service.complete_session(Mock(), ADMIN, 100)
+        self.assertEqual(
+            str(ctx.exception), "仍有已预约或已签到的学员，结算后才能结束课次")
+        self.assertEqual(_FakeSessionRepo.instances[0].status_updates, [])
+        self.assertEqual(_FakeBookingRepo.instances[0].checked, [100])
+
+    def test_complete_session_updates_status_only(self):
+        """通过全部复核后仅 UPDATE status：返回的 View 已结束且余位为 0。"""
+        result = self.service.complete_session(Mock(), ADMIN, 100)
+        self.assertEqual(result.id, 100)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.available_count, 0)
+        self.assertEqual(_FakeSessionRepo.instances[0].status_updates, [(100, "completed")])
+        self.assertEqual(_FakeBookingRepo.instances[0].checked, [100])
+        self.assertEqual(_FakeOperationRepo.instances, [])  # 不写操作记录
+
+    def test_complete_session_idempotent_read_missing_maps_to_storage(self):
+        _FakeSessionRepo.lock_result = _course_session(status="completed")
+        _FakeSessionRepo.get_result = None
+        with self.assertRaises(StorageError) as ctx:
+            self.service.complete_session(Mock(), ADMIN, 100)
+        self.assertEqual(str(ctx.exception), "读取课次失败")
+
+    def test_complete_session_generates_now_after_lock(self):
+        """当前时刻在课次行锁取得之后生成一次（合同 13.2.4 时间基准）。"""
+        events: list[str] = []
+
+        class _RecordingDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):  # noqa: N802 - 与 datetime.now 同签名
+                events.append("now")
+                return datetime.now(tz)
+
+        original_lock = _FakeSessionRepo.lock
+
+        def lock(self_repo, session_id):
+            events.append("lock")
+            return original_lock(self_repo, session_id)
+
+        with patch.object(_FakeSessionRepo, "lock", lock), \
+                patch.object(course_service_module, "datetime", _RecordingDatetime):
+            self.service.complete_session(Mock(), ADMIN, 100)
+
+        self.assertEqual(events, ["lock", "now"])
+        self.assertEqual(events.count("now"), 1)
 
 
 if __name__ == "__main__":

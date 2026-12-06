@@ -4,7 +4,7 @@ Logic 负责创建与关闭 Session、决定事务边界，并在提交成功后
 权限与业务规则在服务内校验；本层不直接操作 SQL。
 排课带 request_id（create_session 在操作记录表的幂等操作名内），其余写操作
 不带 request_id，修改与启停把 record_id 传入事务供提交结果未知时核实。
-结束课次与取消课次由后续单元实现。
+取消课次由后续单元实现。
 """
 
 from __future__ import annotations
@@ -291,8 +291,29 @@ class CourseLogic:
             raise StorageError("查询课次失败") from exc
 
     def complete_session(self, actor: Actor, session_id: int) -> SessionView:
-        """结束课次；由后续单元实现。"""
-        raise NotImplementedError("CourseLogic.complete_session 尚未实现")
+        """结束课次；提交成功后记录课次结束日志。
+
+        结束课次不带请求编号：重复结束由服务内的状态复核返回当前 View，不写
+        数据，也不经过操作记录表（合同 13.2.4）。record_id 传入事务供提交结果
+        未知时按课次核实；1213 死锁在原参数上重试一次。
+        """
+        result = None
+        retry_deadlock = True
+        while True:
+            try:
+                with self._session_factory() as session, transaction(session, record_id=session_id):
+                    result = self._course_service.complete_session(session, actor, session_id)
+                break
+            except OutcomeUnknownError:
+                raise
+            except SQLAlchemyError as exc:
+                # MySQL 1213 表示事务已回滚，可用新会话重试一次。
+                if not (retry_deadlock and isinstance(exc, OperationalError)
+                        and exc.orig.args and exc.orig.args[0] == 1213):
+                    raise StorageError("结束课次失败") from exc
+                retry_deadlock = False
+        log_success(Operation.SESSION_COMPLETE.value, actor_id=actor.account_id, result_id=result.id)
+        return result
 
     # ===== 场地 =====
     def create_room(self, actor: Actor, data: RoomInput) -> RoomView:

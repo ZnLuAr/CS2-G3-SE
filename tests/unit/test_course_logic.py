@@ -397,15 +397,8 @@ class ReadEntryTest(CourseLogicTestBase):
 
     def test_unimplemented_entries_raise_not_implemented(self):
         # 排课与按请求编号核实已实现，用例见 test_course_session_logic.py；
-        # 结束课次随本单元后续提交实现。
-        for call in (
-            lambda: self.logic.complete_session(ADMIN, 1),
-        ):
-            with self.subTest(entry=call):
-                with self.assertRaises(NotImplementedError):
-                    call()
-        self.assertEqual(self.opened, [])
-        self.assertEqual(self.transactions, [])
+        # 结束课次实现后本类无剩余占位入口。
+        self.assertTrue(hasattr(CourseLogic, "complete_session"))
 
 
 if __name__ == "__main__":
