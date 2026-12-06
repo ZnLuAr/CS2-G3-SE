@@ -86,7 +86,7 @@
 
       <div class="form__actions">
         <template v-if="panel">
-          <button v-if="recordId !== null" type="button" class="btn btn-primary" :disabled="busy" @click="verify">
+          <button v-if="recordId !== null" type="button" class="btn btn-primary" :disabled="busy" @click="verify(attempt)">
             {{ phase === 'verifying' ? '正在查询…' : '再查一次' }}
           </button>
           <button v-if="recordId === null" type="button" class="btn btn-primary" :disabled="busy" @click="refreshList">刷新列表核对</button>
@@ -162,6 +162,8 @@ const recordId = ref<EntityId | null>(null)
 /** 结果未知时冻结的原输入；重新提交复用这一份。 */
 const frozenInput = ref<MeasurementInput | null>(null)
 const result = ref<MeasurementView | null>(null)
+/** 提交代号：开始提交、换会员重置、卸载时自增；在途请求醒来后代号不一致就丢弃结果，不再写页面状态。 */
+let attempt = 0
 
 const busy = computed(() => phase.value === 'submitting' || phase.value === 'verifying')
 const submitting = computed(() => phase.value === 'submitting')
@@ -232,30 +234,29 @@ async function submit(): Promise<void> {
   if (busy.value) return
   const input = normalizeInput()
   if (input === null) return
+  const mine = ++attempt
   frozenInput.value = input
   recordId.value = null
   phase.value = 'submitting'
-  await send(input)
+  await send(input, mine)
 }
 
 /** 结果未知后的重新提交：复用冻结的原输入，按钮文案已点明可能重复。 */
 async function resubmit(): Promise<void> {
   const input = frozenInput.value
   if (!input || busy.value) return
+  const mine = ++attempt
   phase.value = 'submitting'
-  await send(input)
+  await send(input, mine)
 }
 
-async function send(input: MeasurementInput): Promise<void> {
+async function send(input: MeasurementInput, mine: number): Promise<void> {
+  let record: MeasurementView
   try {
-    const record = await api.recordMeasurement(input)
-    // 2xx 但响应体不是记录对象：结果按未知处理，停在待核实面板。
-    if (!isMeasurementView(record)) {
-      enterPanel('noRecord')
-      return
-    }
-    confirmed(record)
+    record = await api.recordMeasurement(input)
   } catch (error) {
+    // 在途期间重置 / 换会员 / 卸载：迟到的失败与结果未知不再碰页面状态。
+    if (mine !== attempt) return
     if (!(error instanceof ApiError)) {
       enterPanel('noRecord')
       return
@@ -269,7 +270,7 @@ async function send(input: MeasurementInput): Promise<void> {
       // 本路由的核实带记录编号而非请求编号：有 recordId 先核实，没有则靠刷新列表。
       recordId.value = error.payload.recordId ?? null
       if (recordId.value !== null) {
-        await verify()
+        await verify(mine)
         return
       }
       enterPanel('noRecord')
@@ -280,7 +281,19 @@ async function send(input: MeasurementInput): Promise<void> {
       return
     }
     rejected(error)
+    return
   }
+  if (mine !== attempt) {
+    // 迟到的成功：结果仍算数，失效缓存让列表重取；不再写页面状态。
+    void queryClient.invalidateQueries({ queryKey: ['measurements', owner] })
+    return
+  }
+  // 2xx 但响应体不是记录对象：结果按未知处理，停在待核实面板。
+  if (!isMeasurementView(record)) {
+    enterPanel('noRecord')
+    return
+  }
+  confirmed(record)
 }
 
 /** 明确被拒绝（422 / 403 / 404 / 409）：表单恢复可编辑，保留已填内容。 */
@@ -311,19 +324,26 @@ function enterPanel(which: Note): void {
 }
 
 /** 按记录编号查详情核实：查到进成功态；404 停在面板说明没查到；其余失败停面板提示稍后再试。 */
-async function verify(): Promise<void> {
+async function verify(mine: number): Promise<void> {
   const id = recordId.value
   if (!id) return
   panel.value = true
   phase.value = 'verifying'
   try {
     const record = await api.getMeasurement(id)
+    if (mine !== attempt) {
+      // 迟到的核实成功：只失效缓存，不写页面状态。
+      void queryClient.invalidateQueries({ queryKey: ['measurements', owner] })
+      return
+    }
     if (!isMeasurementView(record)) {
       enterPanel(recordId.value !== null ? 'failed' : 'noRecord')
       return
     }
     confirmed(record)
   } catch (error) {
+    // 在途期间重置 / 换会员 / 卸载：迟到的核实结果不再碰页面状态。
+    if (mine !== attempt) return
     if (error instanceof ApiError && error.status === 404) {
       enterPanel('notFound')
       return
@@ -343,6 +363,7 @@ function confirmed(record: MeasurementView): void {
   // 提交在途时离开了页面，请求在卸载后才成功：只失效缓存，不再动界面。
   if (unmounted) return
   // 提交在途时换了会员（直跳地址栏）：结果属于原会员，只失效缓存，不写进新会员的页面。
+  // attempt 已在 send / verify 的每个 await 之后拦住迟到的结果，这条会员归属判断是第二道保险。
   if (record.memberId !== props.memberId) return
   clearErrors()
   result.value = record
@@ -356,6 +377,8 @@ watch(() => props.memberId, () => reset())
 
 /** 「再录一次」：回到空表单，测量时间重置为当前时刻。 */
 function reset(): void {
+  // 代号自增：在途的提交与核实醒来后不再写状态（无在途时自增没有副作用）。
+  attempt += 1
   result.value = null
   successNotice.value = null
   panel.value = false
@@ -371,5 +394,5 @@ function reset(): void {
 
 /** 页面已卸载：之后请求才成功时只失效缓存。 */
 let unmounted = false
-onBeforeUnmount(() => { unmounted = true })
+onBeforeUnmount(() => { unmounted = true; attempt += 1 })
 </script>

@@ -210,6 +210,38 @@ test('mock：录入结果未知无 recordId——待核实面板给「刷新列�
   expect(posts).toBe(1)
 })
 
+test('mock：提交在途时经地址栏换会员，迟到的提交结果不写新页面', async ({ page }) => {
+  await signIn(page, COACH)
+  let releasePost!: () => void
+  const postGate = new Promise<void>(resolve => { releasePost = resolve })
+  await mockList(page, async route => {
+    if (route.request().method() === 'POST') {
+      // 应答挂起直到页面已经离开；整页导航后请求通常已被浏览器取消，fulfill 失败可忽略。
+      await postGate
+      try {
+        await route.fulfill({ json: view('77', '2026-12-06T02:00:00Z') })
+      } catch { /* 请求已随导航取消 */ }
+      return
+    }
+    await route.fulfill({ json: PAGE_ONE })
+  })
+  await page.goto('/coach/members/12/measurements')
+  await page.getByLabel('测量时间').fill('2026-12-06T10:00')
+  await page.getByLabel('身高').fill('172')
+  await page.getByLabel('体重').fill('65.5')
+  await page.getByRole('button', { name: '保存体测记录' }).click()
+  // POST 已真实发出并挂在拦截里。
+  await page.waitForRequest(request => request.method() === 'POST' && request.url().includes('/api/measurements'))
+  // 经地址栏直跳另一名会员：整页导航，旧实例销毁；随后放行迟到的成功应答。
+  await page.goto('/coach/members/34/measurements')
+  releasePost()
+  await expect(page.getByText('会员 34')).toBeVisible()
+  // 新页面没有旧提交的成功态、成功提示或待核实面板。
+  await expect(page.getByText('已保存体测记录')).toHaveCount(0)
+  await expect(page.getByText('测量时间 2026-12-06，记录编号 77。')).toHaveCount(0)
+  await expect(page.getByText('保存结果待核实')).toHaveCount(0)
+})
+
 test('mock：会员体测页对比区自动选最早最晚发参，结果板展示三格差值', async ({ page }) => {
   await signIn(page, MEMBER)
   const compares: string[][] = []

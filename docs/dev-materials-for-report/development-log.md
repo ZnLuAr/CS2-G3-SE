@@ -1,4 +1,4 @@
-# 开发日志
+﻿# 开发日志
 
 > 时间线式记录关键变更：什么时候改了什么、为什么改。
 > 用于各次 project update 与技术报告，证明项目是迭代演进的。
@@ -22,8 +22,8 @@
 
 - **变更内容**：`src/web` 新增体测路由族（`POST /measurements`、`GET /measurements`、`GET /measurements/compare`、`GET /measurements/{measurement_id}`），`schemas.py` 加 `MeasurementDecimal`（两位小数字符串）与响应模型，路由函数对缺少时区信息的 `measuredAt` 显式返回 422；前端新增 `features/measurements/`（API 适配与响应体守卫、数值规范化与分页解析、三条路由、会员历史页、教练页（编号入口与业务页共用）、录入表单、表格行内展开、详情键值、对比区组件），教练侧栏「我的教学」分组加过渡入口 `/coach/measurements`，`styles.css` 加展开行与对比板样式。
 - **原因**：功能清单 FE-MEASURE-01～03 要求体测录入、历史与详情、两记录对比的 Web 交付；教练课表（FE-10）未上线，先给可用的过渡入口。
-- **测试与遗留**：后端替身测试 47 项（`pytest tests/api` 99 项通过，基线 52）；前端单元测试新增 91 项（全量 259 项通过），`npm run build` 通过；浏览器用例 10 个已编写未执行；真实联调待执行。
-- **审计修正**：对比下拉与成功提示改为按浏览器时区显示测量时间（原直接截取 UTC 字符串，跨天差一天）；同一路由内直跳换会员时录入表单与待核实面板整体重置、对比下拉清掉旧选中值并按新记录重选（对比查询键的会员编号改为响应式，原写法换会员后不重取）、在途迟到的成功按记录归属不写回；前端数值守卫收紧到与后端同一条正则；e2e 只读断言改用可编辑性。补单元测试 5 项。
+- **测试与遗留**：后端替身测试 47 项（`pytest tests/api` 99 项通过，基线 52）；前端单元测试新增 94 项（全量 262 项通过），`npm run build` 通过；浏览器用例 11 个已编写未执行；真实联调待执行。
+- **审计修正**：对比下拉与成功提示改为按浏览器时区显示测量时间（原直接截取 UTC 字符串，跨天差一天）；同一路由内直跳换会员时录入表单与待核实面板整体重置、对比下拉清掉旧选中值并按新记录重选（对比查询键的会员编号改为响应式，原写法换会员后不重取）、在途迟到的成功按记录归属不写回；前端数值守卫收紧到与后端同一条正则；e2e 只读断言改用可编辑性；迟到守卫补全到提交与核实的全部分支（提交代号在每个 await 后核对，迟到结果只失效缓存）。补单元测试 8 项与浏览器用例 1 项。
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。

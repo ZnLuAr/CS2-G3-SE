@@ -316,4 +316,62 @@ describe('录入体测表单（模拟响应）', () => {
     expect(wrapper.text()).not.toContain('已保存体测记录')
     expect(wrapper.find('form').exists()).toBe(true)
   })
+
+  it('提交在途时换了会员：迟到的结果未知（带编号）不进新会员的待核实面板，也不自动核实', async () => {
+    let fail!: (error: unknown) => void
+    const gate = new Promise<never>((_, reject) => { fail = reject })
+    const { wrapper, getMeasurement } = await mountForm({
+      recordMeasurement: vi.fn().mockImplementation(() => gate),
+      getMeasurement: vi.fn().mockResolvedValue(SAVED),
+    })
+    await fill(wrapper)
+    await wrapper.get('form').trigger('submit')
+    await wrapper.setProps({ memberId: '34' })
+    await flushPromises()
+    // 放行迟到的 503 verify（带 recordId）：新会员页面不弹面板，也不会按旧编号去核实。
+    fail(failure(null, '服务暂时不可用。', 'verify', undefined, '77'))
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('保存结果待核实')
+    expect(getMeasurement).not.toHaveBeenCalled()
+  })
+
+  it('提交在途时换了会员：迟到的 422 不往新表单写错误，表单保持重置后的可编辑空态', async () => {
+    let fail!: (error: unknown) => void
+    const gate = new Promise<never>((_, reject) => { fail = reject })
+    const { wrapper } = await mountForm({
+      recordMeasurement: vi.fn().mockImplementation(() => gate),
+    })
+    await fill(wrapper)
+    await wrapper.get('form').trigger('submit')
+    await wrapper.setProps({ memberId: '34' })
+    await flushPromises()
+    fail(failure(422, '身高需在 100～250 厘米之间。', 'continue', ['heightCm']))
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('身高需在 100～250')
+    expect(wrapper.find('.notice--err').exists()).toBe(false)
+    const height = wrapper.get('#measurement-height').element as HTMLInputElement
+    expect(height.value).toBe('')
+    expect(height.readOnly).toBe(false)
+    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('核实中换了会员：迟到的核实结果不写进新会员页面', async () => {
+    let ok!: (value: MeasurementView) => void
+    const gate = new Promise<MeasurementView>(resolve => { ok = resolve })
+    const { wrapper } = await mountForm({
+      recordMeasurement: vi.fn().mockRejectedValue(failure(null, '服务暂时不可用。', 'verify', undefined, '77')),
+      getMeasurement: vi.fn().mockImplementation(() => gate),
+    })
+    await fill(wrapper)
+    // POST 立刻以结果未知带编号拒绝，自动核实挂在在途：进入「正在查询…」。
+    await submit(wrapper)
+    expect(wrapper.text()).toContain('正在查询…')
+    await wrapper.setProps({ memberId: '34' })
+    await flushPromises()
+    ok({ ...SAVED })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('已保存体测记录')
+    expect(wrapper.text()).not.toContain('正在查询…')
+    expect(wrapper.find('form').exists()).toBe(true)
+  })
 })
