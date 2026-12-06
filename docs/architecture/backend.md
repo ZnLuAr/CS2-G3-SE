@@ -5422,7 +5422,7 @@ Python 字段与 SQL 沿用 `snake_case`，HTTP 请求、查询参数和响应�
 
 列表路由使用 `page`、`pageSize` 及相应 Query 的筛选字段；日期窗口使用 `start`、`end`，映射为 DateWindow。业务详情、查询和命令成功统一返回 `200`。下载在完整读取和关闭查询会话后发送内容。分页范围、文本长度、判别种类、金额和时间校验以第 4 章及对应业务章节为准。
 
-HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
+HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置已随下载接口实现并在 `tests/api/test_reports.py` 验证。
 
 ### 17.4 业务路由组织
 
@@ -5447,13 +5447,19 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 体测 `MEASURE-01`～`MEASURE-03` | `/measurements` 创建、列表、详情；`GET /measurements/compare` | MeasurementView、MeasurementComparison、Page |
 | 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/{id}/retire`；维修完成动作 | EquipmentView、MaintenanceView、Page |
 | 收款 `PAY-01`、`PAY-02` | `GET /payments` 和 `/{id}` | PaymentView、Page；收款写入由销售用例完成 |
-| 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`/export` | 固定报表 View 或 CsvExport |
+| 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`GET /export/payments`、`/export/revenue`、`/export/memberships`、`/export/sessions`、`/export/coaches` | 固定报表 View 或 CsvExport |
 | 候补 `WAI-01`～`WAI-03` | `/waitlist` 加入、列表、详情；`POST /waitlist/{id}/leave`；`GET /sessions/{id}/waitlist-summary` | WaitlistView、Page；本课教练的人数查询返回 WaitlistSummaryView |
 | 通知 `NOTIFY-01`～`NOTIFY-03` | `GET /notifications`；`POST /notifications/{id}/read`、`/read-all` | NotificationView、NotificationReadResultView、Page |
 | 标签与推荐 `TAG-01`～`TAG-03`、`REC-01` | `GET/POST /courses/{id}/tags` 查询及添加；`POST /courses/{id}/tags/remove`，请求体含 `tag`；`GET /recommendations?memberId=...` | CourseTagView、CourseTagRemovalView、推荐 Page |
 | 日志 `LOG-04` | `POST /log-snapshots`；`GET /log-snapshots/{snapshotId}/entries` | 快照标识与 Page[LogEntry] |
 
 `/measurements/compare` 等固定动作路由优先于 `/{id}` 匹配。路径的完整请求类型、返回类型和允许角色随对应 Logic 的字段与权限合同登记在路由声明中，OpenAPI 由同一类型声明生成。公开路由只连接用户用例；递补、关闭队列、快照刷新和 Worker 调度按系统用例执行。
+
+#### 报表与导出（`src/web/routers/reports.py`）
+
+报表与导出共九条 `GET` 路由，只允许管理员访问（Service 层 `_authorize` 校验）。四张报表返回 `RevenueResponse`、`MembershipStatsResponse`、`Page[SessionStatsResponse]`、`Page[CoachStatsResponse]`，字段形状按 §13.8.1：金额是两位小数字符串，到课率 `attendanceRate` 是 4 位小数字符串，课次尚不能计算到课率时为 `null`。五条 `/export/...` 路由返回下载字节，`Content-Type: text/csv; charset=utf-8`，`Content-Disposition` 提供下载文件名，文件名不含引号、分号、换行等不安全字符（白名单校验，不合形状回落 `export.csv`）。
+
+日期窗口查询参数 `start`、`end` 收 `YYYY-MM-DD` 日期，路由层用应用配置的门店时区换算为当天零点的带时区 `DateWindow`（前含后不含）；`start` 不早于 `end` 返回 422。`/reports/sessions` 与 `/export/sessions` 的日期窗口是可选参数，但必须成对出现。分页与筛选参数（`status`、`coachId`、`roomId`）只作用于课次统计与课次导出；导出接口不带分页，超过 10,000 行时返回 422。
 
 ### 17.5 请求恢复与错误响应
 

@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-07] 报表与导出的 Web 路由与经营统计页（FE-REPORT-01～05）
+
+- **变更内容**：后端新增 `src/web/routers/reports.py`（九条 `GET` 路由：四张报表与五条 `/export/...` CSV 下载），`schemas.py` 增加报表序列化类型（金额两位小数字符串、到课率 4 位小数字符串或 `null`），`main.py` 注册路由并在 CORS 增加 `expose_headers=["Content-Disposition"]`；`tests/api/test_reports.py` 以替身 Logic 覆盖 28 项。前端新增 `features/reports/` 功能域（`api.ts`、`query.ts`、`format.ts`、`download.ts`、9 个组件与页面），路由替身换成真实页面挂到 `/admin/reports`；公共客户端 `client.ts` 增加 `download()`（`responseType: 'blob'`、60 秒超时、Blob 错误体先解析成 JSON 再走统一错误映射、文件名白名单校验与回落），jsdom 的 Blob 没有 `text()` 方法，读响应体走 `FileReader`。
+- **关键口径**：日期窗口在路由层换算——HTTP 收 `YYYY-MM-DD`，按应用配置的门店时区取当天零点组成前含后不含区间；页面「今天」按浏览器本地日期取（默认最近 7 天），页脚注明「统计日期按门店营业时区计算」。导出一次一个：导出中五个按钮全部禁用，反馈条在下一次点击时清空；422 用警告提示条显示后端说明，超时、网络失败、服务不可用各用固定文案。
+- **测试**：Vitest 新增 `download` 27 项、`reports-query` 12 项、`reports-format` 8 项、`reports-page` 18 项（合计 65 项，全量 233 项通过）；Playwright 新增 `reports.spec.ts` 10 项与 `design-system.spec.ts` 报表页布局 1 项（只写未跑，由负责人在放行时隙执行）。功能清单 FE-REPORT 五行改「开发中」并备注待真实联调。
+
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。
