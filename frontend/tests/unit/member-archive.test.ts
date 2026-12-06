@@ -148,7 +148,7 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(wrapper.get('.sheet.detail .btn-primary').text()).toBe('修改资料')
   })
 
-  it('待核实（仍是原状态）后点「重新提交」固定重发原目标：两次调用参数相同，第二次成功进入成功态', async () => {
+  it('待核实（仍是原状态）后点「重新归档」固定重发原目标：两次调用参数相同，第二次成功进入成功态', async () => {
     const getMember = vi.fn()
       .mockResolvedValueOnce(ALICE)
       .mockResolvedValueOnce(ALICE)
@@ -158,16 +158,28 @@ describe('会员归档与恢复（模拟响应）', () => {
       .mockResolvedValueOnce(ARCHIVED_ALICE)
     const { wrapper } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
     await confirmDialog(wrapper, '.btn-danger')
-    // 自动核实返回原状态：停在「暂时无法确认」并给出两个动作。
-    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功，请刷新后核对。')
+    // 自动核实返回原状态：停在「暂时无法确认」，说明指向「刷新核对」按钮。
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功，请点“刷新核对”核对结果后再决定是否重新归档。')
     const actions = wrapper.get('.notice__actions').findAll('button')
-    expect(actions.map(button => button.text())).toEqual(['刷新核对', '重新提交'])
+    expect(actions.map(button => button.text())).toEqual(['刷新核对', '重新归档'])
     await actions[1]!.trigger('click')
     await flushPromises()
-    // 重新提交没有在中间态上翻转方向：两次都是归档。
+    // 重新归档没有在中间态上翻转方向：两次都是归档。
     expect(setMemberStatus.mock.calls).toEqual([['1043', 'archived'], ['1043', 'archived']])
     expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
     expect(wrapper.find('.notice--warn').exists()).toBe(false)
+  })
+
+  it('恢复方向的待核实态：说明与动作按钮都按「恢复」命名', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(EVE)
+      .mockResolvedValueOnce(EVE)
+    const setMemberStatus = vi.fn()
+      .mockRejectedValue(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '14'))
+    const { wrapper } = await mountDetail('/front/members/14', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-secondary')
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次恢复是否成功，请点“刷新核对”核对结果后再决定是否重新恢复。')
+    expect(wrapper.get('.notice__actions').findAll('button').map(button => button.text())).toEqual(['刷新核对', '重新恢复'])
   })
 
   it('403 显示后端说明，数据与按钮状态不变', async () => {
@@ -209,7 +221,7 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(wrapper.find('.notice--warn').exists()).toBe(false)
   })
 
-  it('核实仍是原状态：warn 提示给「刷新核对」「重新提交」，点「刷新核对」查到目标状态后转成功', async () => {
+  it('核实仍是原状态：warn 提示给「刷新核对」「重新归档」，点「刷新核对」查到目标状态后转成功', async () => {
     const getMember = vi.fn()
       .mockResolvedValueOnce(ALICE)
       .mockResolvedValueOnce(ALICE)
@@ -217,7 +229,7 @@ describe('会员归档与恢复（模拟响应）', () => {
     const setMemberStatus = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
     const { wrapper } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
     await confirmDialog(wrapper, '.btn-danger')
-    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功，请刷新后核对。')
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功，请点“刷新核对”核对结果后再决定是否重新归档。')
     const refresh = wrapper.get('.notice__actions').findAll('button')[0]!
     expect(refresh.text()).toBe('刷新核对')
     await refresh.trigger('click')
@@ -235,7 +247,7 @@ describe('会员归档与恢复（模拟响应）', () => {
     const { wrapper } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
     await confirmDialog(wrapper, '.btn-danger')
     // 第一次核实失败（网络错误）：停在待核实态。
-    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功，请刷新后核对。')
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功，请点“刷新核对”核对结果后再决定是否重新归档。')
     const refresh = wrapper.get('.notice__actions').findAll('button')[0]!
     await refresh.trigger('click')
     await flushPromises()

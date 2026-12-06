@@ -34,12 +34,12 @@
       <!-- 结果未知：不重发归档或恢复请求，按后端回填的会员编号核实；member-status-pending 用来限定本提示条按钮的最小宽度 -->
       <NoticeBar v-if="pending.active" variant="warn" title="结果待核实" class="member-status-pending">
         <p v-if="pending.phase === 'verifying'">正在查询操作结果…</p>
-        <p v-else>暂时无法确认这次{{ pending.target === 'archived' ? '归档' : '恢复' }}是否成功，请刷新后核对。</p>
+        <p v-else>暂时无法确认这次{{ pendingAction }}是否成功，请点“刷新核对”核对结果后再决定是否重新{{ pendingAction }}。</p>
         <template #actions>
           <button type="button" class="btn btn-secondary" :disabled="pending.phase === 'verifying'" @click="verifyOutcome">
             {{ pending.phase === 'verifying' ? '正在查询…' : '刷新核对' }}
           </button>
-          <button type="button" class="btn btn-secondary" :disabled="pending.phase === 'verifying'" @click="resubmit">重新提交</button>
+          <button type="button" class="btn btn-secondary" :disabled="pending.phase === 'verifying'" @click="resubmit">重新{{ pendingAction }}</button>
         </template>
       </NoticeBar>
       <section class="detail-block" aria-label="基本资料">
@@ -201,7 +201,10 @@ const statusAction = computed(() => {
   return data.value.status === 'active' ? '归档档案' : '恢复档案'
 })
 
-/** 提交归档或恢复；explicit 是「重新提交」传入的原目标状态，不在核实后的中间态上重算方向。 */
+/** 待核实提示条按本次命令的动作说话：说明与「重新归档 / 重新恢复」按钮都用它，不出现不说明提交什么的「重新提交」。 */
+const pendingAction = computed(() => (pending.target === 'archived' ? '归档' : '恢复'))
+
+/** 提交归档或恢复；explicit 是「重新归档 / 重新恢复」传入的原目标状态，不在核实后的中间态上重算方向。 */
 async function submitStatus(explicit?: MemberStatus): Promise<void> {
   const current = data.value
   if (!current || busy.value || pending.active) return
@@ -251,7 +254,7 @@ function enterPending(target: MemberStatus, recordId: EntityId | null, subject: 
   pending.subject = subject
 }
 
-/** 核实命令结果：查到的状态等于目标按成功处理；仍是原状态或查不到都停在待核实态，等用户选「刷新核对」或「重新提交」。 */
+/** 核实命令结果：查到的状态等于目标按成功处理；仍是原状态或查不到都停在待核实态，等用户选「刷新核对」或「重新归档 / 重新恢复」。 */
 async function verifyOutcome(): Promise<void> {
   // 没有后端回填的编号时用本页会员编号（操作目标就是它）。
   const id = pending.recordId ?? memberId.value
@@ -295,7 +298,7 @@ async function applyResult(view: MemberView, subject: EntityId): Promise<void> {
   commandNotice.value = view.status === 'archived' ? `已归档 ${view.name}。` : `已恢复 ${view.name}。`
 }
 
-/** 「重新提交」固定重发原目标状态（后端幂等，重复提交同一目标安全），不在待核实的中间态上重算方向。 */
+/** 「重新归档 / 重新恢复」固定重发原目标状态（后端幂等，重复提交同一目标安全），不在待核实的中间态上重算方向。 */
 function resubmit(): void {
   const target = pending.target
   pending.active = false

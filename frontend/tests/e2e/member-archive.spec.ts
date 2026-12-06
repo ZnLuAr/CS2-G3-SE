@@ -129,14 +129,14 @@ test('mock：核实仍是原状态时给出两个动作，重新提交安全', a
     if (statusRequests === 1) return route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError', '1043') })
     return route.fulfill({ json: ARCHIVED })
   })
-  // 核实拿到的是原状态（仍有效）：停在「暂时无法确认」。
+  // 核实拿到的是原状态（仍有效）：停在「暂时无法确认」，说明指向「刷新核对」按钮。
   await page.getByRole('button', { name: '归档档案', exact: true }).click()
   await page.locator('dialog').getByRole('button', { name: '归档档案', exact: true }).click()
   const warn = page.locator('.notice--warn')
-  await expect(warn).toContainText('暂时无法确认这次归档是否成功，请刷新后核对。')
+  await expect(warn).toContainText('暂时无法确认这次归档是否成功，请点“刷新核对”核对结果后再决定是否重新归档。')
   await expect(warn.getByRole('button', { name: '刷新核对', exact: true })).toBeVisible()
-  // 「重新提交」固定重发原目标（后端幂等）：第二次命令成功收敛到归档。
-  await warn.getByRole('button', { name: '重新提交', exact: true }).click()
+  // 「重新归档」固定重发原目标（后端幂等）：第二次命令成功收敛到归档。
+  await warn.getByRole('button', { name: '重新归档', exact: true }).click()
   await expect(page.locator('.notice--ok')).toContainText('已归档 林晓棠。')
   await expect(page.locator('.member-card .badge')).toHaveText('已归档')
   expect(statusRequests).toBe(2)
