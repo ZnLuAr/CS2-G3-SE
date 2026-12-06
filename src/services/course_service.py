@@ -169,9 +169,12 @@ class CourseService:
             bookable_after = datetime.now(timezone.utc)
         elif current.role == "coach":
             scope_coach_id = actor.coach_id
+        # 教练恒为本人课表：查询条件里的教练编号覆盖为本人编号，与范围一致，
+        # 传入他人编号既不报错也不返回他人课次。
+        coach_id = scope_coach_id if scope_coach_id is not None else query.coach_id
         return SessionRepository(session).list(
             SessionQuery(
-                kind=query.kind, coach_id=query.coach_id, room_id=query.room_id,
+                kind=query.kind, coach_id=coach_id, room_id=query.room_id,
                 window=query.window, status=query.status, paging=paging,
             ),
             scope_coach_id=scope_coach_id, bookable_after=bookable_after,

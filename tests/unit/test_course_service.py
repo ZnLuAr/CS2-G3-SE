@@ -351,7 +351,7 @@ class CourseServiceTest(unittest.TestCase):
     def test_list_sessions_coach_scope(self):
         page = Page(items=[_session_view()], total=1, page=1, page_size=20)
         _FakeSessionRepo.list_result = page
-        # 教练传他人 coach_id：范围参数仍是本人编号，且原样编号透传给仓储。
+        # 教练传他人 coach_id：查询条件被覆盖为本人编号，结果恒为本人课表。
         result = self.service.list_sessions(
             Mock(), COACH, SessionQuery(coach_id=21, paging=PageRequest())
         )
@@ -359,7 +359,7 @@ class CourseServiceTest(unittest.TestCase):
         _, query, scope_coach_id, bookable_after = _FakeSessionRepo.calls[0]
         self.assertEqual(scope_coach_id, 20)
         self.assertIsNone(bookable_after)
-        self.assertEqual(query.coach_id, 21)
+        self.assertEqual(query.coach_id, 20)
 
     def test_list_sessions_member_gets_bookable_after(self):
         self.service.list_sessions(Mock(), MEMBER, SessionQuery(status="scheduled"))

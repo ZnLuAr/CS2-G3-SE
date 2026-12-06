@@ -49,7 +49,7 @@ def course_logic(initialized_mysql_database):
            (1, 'catalog_member1', 'unused', 'member'), (2, 'catalog_member2', 'unused', 'member'),
            (3, 'catalog_coach1', 'unused', 'coach'), (4, 'catalog_coach2', 'unused', 'coach'),
            (5, 'catalog_admin', 'unused', 'admin'), (6, 'catalog_reception', 'unused', 'receptionist')""",
-        "INSERT INTO members (id, name) VALUES (10, 'Member 1'), (11, 'Member 2')",
+        "INSERT INTO members (id, name) VALUES (10, 'Member 1'), (11, 'Member 2'), (12, 'Member 3')",
         "INSERT INTO coaches (id, name) VALUES (20, 'Coach 1'), (21, 'Coach 2')",
         "INSERT INTO member_account_links (account_id, member_id, linked_at, linked_by) VALUES (1, 10, :t, 5), (2, 11, :t, 5)",
         "INSERT INTO coach_account_links (account_id, coach_id, linked_at, linked_by) VALUES (3, 20, :t, 5), (4, 21, :t, 5)",
@@ -82,28 +82,38 @@ def _seed_session(engine, *, session_id, course_id=1, coach_id=20, room_id=1, st
             "starts": starts_at, "ends": ends_at, "capacity": capacity, "status": status})
 
 
-def _seed_booking(engine, *, booking_id, session_id, member_id=10, status="reserved"):
-    """直插一条预约，用于预约占用统计；非 reserved 状态按表约束补签到与结束时刻。"""
+def _seed_booking(engine, *, booking_id, session_id, member_id=10, status="reserved",
+                  lesson_package_id=1):
+    """直插一条预约，用于预约占用统计；非 reserved 状态按表约束补签到与结束时刻。
+
+    课包默认 1（会员 10 的），其他会员传对应编号：外键要求
+    (lesson_package_id, member_id) 指向该会员本人的课包。
+    """
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO bookings (id, member_id, session_id, lesson_package_id, status, booked_at, "
             "checked_in_at, closed_at) "
-            "VALUES (:id, :member, :session, 1, :status, :booked, :checked_in, :closed)"
+            "VALUES (:id, :member, :session, :package, :status, :booked, :checked_in, :closed)"
         ), {"id": booking_id, "member": member_id, "session": session_id,
+            "package": lesson_package_id,
             "status": status, "booked": "2026-12-01 11:00:00",
             "checked_in": None if status == "reserved" else "2026-12-01 11:01:00",
             "closed": "2026-12-01 11:02:00" if status == "completed" else None})
 
 
 def _seed_package(engine):
-    """建一个课包产品、销售单与课包，供预约占用统计的外键使用。"""
+    """建一个课包产品，并为会员 10、11、12 各建一条销售链与课包（1/2/3），
+    供预约外键 (lesson_package_id, member_id) 使用。"""
     statements = [
         "INSERT INTO lesson_package_products (id, name, price, lesson_credits) VALUES (1, '体验课包', 100.00, 10)",
-        "INSERT INTO sale_orders (id, member_id, kind, total_amount, sold_at, operator_id) VALUES (1, 10, 'lesson_package', 100.00, :t, 5)",
-        "INSERT INTO sale_items (id, sale_order_id, member_id, kind, product_name, quantity, unit_price, line_amount) VALUES (1, 1, 10, 'lesson_package', '体验课包', 1, 100.00, 100.00)",
-        "INSERT INTO lesson_package_sale_items (sale_item_id, member_id, lesson_package_product_id) VALUES (1, 10, 1)",
-        "INSERT INTO lesson_packages (id, member_id, product_id, purchase_sale_item_id, name, total_lessons, remaining_lessons, reserved_lessons, valid_from) VALUES (1, 10, 1, 1, '体验课包', 10, 10, 0, '2026-12-01')",
     ]
+    for member, order, item, package in ((10, 1, 1, 1), (11, 2, 2, 2), (12, 3, 3, 3)):
+        statements.extend([
+            f"INSERT INTO sale_orders (id, member_id, kind, total_amount, sold_at, operator_id) VALUES ({order}, {member}, 'lesson_package', 100.00, :t, 5)",
+            f"INSERT INTO sale_items (id, sale_order_id, member_id, kind, product_name, quantity, unit_price, line_amount) VALUES ({item}, {order}, {member}, 'lesson_package', '体验课包', 1, 100.00, 100.00)",
+            f"INSERT INTO lesson_package_sale_items (sale_item_id, member_id, lesson_package_product_id) VALUES ({item}, {member}, 1)",
+            f"INSERT INTO lesson_packages (id, member_id, product_id, purchase_sale_item_id, name, total_lessons, remaining_lessons, reserved_lessons, valid_from) VALUES ({package}, {member}, 1, {item}, '体验课包', 10, 10, 0, '2026-12-01')",
+        ])
     with engine.begin() as connection:
         for statement in statements:
             connection.execute(text(statement), {"t": "2026-12-01 10:00:00"})
@@ -252,9 +262,10 @@ def test_list_sessions_counts_occupied_correctly(course_logic, initialized_mysql
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     _seed_session(initialized_mysql_database, session_id=95, course_id=course.id, coach_id=coach.id, room_id=room.id)
-    _seed_booking(initialized_mysql_database, booking_id=70, session_id=95, status="reserved")
-    _seed_booking(initialized_mysql_database, booking_id=71, session_id=95, status="checked_in")
-    _seed_booking(initialized_mysql_database, booking_id=72, session_id=95, status="completed")
+    # 同一课次的预约分属不同会员（uq_booking_member_session）；completed 不计入占用。
+    _seed_booking(initialized_mysql_database, booking_id=70, session_id=95, member_id=10, status="reserved", lesson_package_id=1)
+    _seed_booking(initialized_mysql_database, booking_id=71, session_id=95, member_id=11, status="checked_in", lesson_package_id=2)
+    _seed_booking(initialized_mysql_database, booking_id=72, session_id=95, member_id=12, status="completed", lesson_package_id=3)
 
     view = course_logic.get_session(ADMIN, 95)
     assert (view.capacity, view.occupied_count, view.available_count) == (1, 2, 0)
@@ -302,13 +313,14 @@ def test_list_sessions_member_scope_and_window_filter(course_logic, initialized_
     # 会员查过去的课次详情：NotFoundError 隐藏存在性。
     with pytest.raises(NotFoundError):
         course_logic.get_session(MEMBER, 100)
-    # 教练只见本人课次。
-    assert [item.id for item in course_logic.list_sessions(COACH, SessionQuery(paging=PageRequest())).items] == [99]
+    # 教练看到本人全部课次（含过去的 100），看不到他人课次。
+    assert [item.id for item in course_logic.list_sessions(COACH, SessionQuery(paging=PageRequest())).items] == [100, 99]
     _seed_session(initialized_mysql_database, session_id=101, course_id=course.id, coach_id=21, room_id=room.id,
                   starts_at="2026-12-25 12:00:00", ends_at="2026-12-25 13:00:00")
-    assert [item.id for item in course_logic.list_sessions(COACH, SessionQuery(paging=PageRequest())).items] == [99]
+    assert [item.id for item in course_logic.list_sessions(COACH, SessionQuery(paging=PageRequest())).items] == [100, 99]
+    # 其他教练只见本人的 101。
     other = course_logic.list_sessions(OTHER_COACH, SessionQuery(paging=PageRequest()))
-    assert sorted(item.id for item in other.items) == [99, 101]
+    assert [item.id for item in other.items] == [101]
     # 教练传他人 coach_id 参数被覆盖回本人范围：不泄露他人课次。
     scoped = course_logic.list_sessions(OTHER_COACH, SessionQuery(coach_id=20, paging=PageRequest()))
     assert [item.id for item in scoped.items] == [101]
