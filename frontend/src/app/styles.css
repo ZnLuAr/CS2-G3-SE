@@ -200,6 +200,7 @@ svg { display: block; }
 /* 图标对齐第一行文字（14px × 1.5 的行高里 16px 的图标下沉约 3px） */
 .notice__icon { margin-top: 3px; }
 .notice__body { display: grid; gap: var(--s-1); min-width: 0; overflow-wrap: anywhere; }
+.notice__body .notice__line { margin: 0; }
 .notice__title { font-weight: 700; }
 .notice__actions { display: flex; flex: none; gap: var(--s-2); }
 

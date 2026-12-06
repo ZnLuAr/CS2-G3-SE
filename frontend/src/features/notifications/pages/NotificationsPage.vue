@@ -2,8 +2,9 @@
   <div class="page">
     <!-- 全部已读的结果反馈（成功 / 明确拒绝 / 结果未知），保留至下一次切换页签、翻页或改每页条数 -->
     <NoticeBar v-if="topNotice" :variant="topNotice.variant">
-      <template v-if="topNotice.count !== undefined">已将 <span class="num">{{ topNotice.count }}</span> 条通知标记为已读。</template>
-      <template v-else>{{ topNotice.message }}</template>
+      <!-- 成功提示用整句一个节点：默认插槽若拆成多个节点会被 .notice__body 的 grid 切成多行 -->
+      <p v-if="topNotice.count !== undefined" class="notice__line">已将 {{ topNotice.count }} 条通知标记为已读。</p>
+      <p v-else class="notice__line">{{ topNotice.message }}</p>
     </NoticeBar>
     <!-- 只有替换式错误态才撤掉记分牌；后台刷新失败时列表与分页都保留，记分牌也保留。
          翻页或改条件期间 data 还是上一查询的占位数据，总数不能和新的筛选摘要并排显示，先给骨架条 -->
