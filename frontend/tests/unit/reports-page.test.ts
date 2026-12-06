@@ -202,6 +202,33 @@ describe('经营统计页（模拟响应）', () => {
     })
   })
 
+  it('改动每页条数写回地址栏，两张表的请求都回到第 1 页', async () => {
+    const api = stubApi()
+    // 两张表都放足够多的数据：改每页条数前的页码超出改后的范围也不会误判成越界
+    api.getSessionStats.mockResolvedValue({ ...SESSION_PAGE, total: 120 })
+    api.getCoachStats.mockResolvedValue({ ...COACH_PAGE, total: 120 })
+    const { wrapper, router, api: stubbed } = await mountReports(
+      '/admin/reports?from=2026-01-01&to=2026-01-31&page=3&coachPage=3&pageSize=20', api,
+    )
+    expect(stubbed.getSessionStats).toHaveBeenLastCalledWith(
+      { start: '2026-01-01', end: '2026-02-01', page: 3, pageSize: 20 }, expect.anything(),
+    )
+    expect(stubbed.getCoachStats).toHaveBeenLastCalledWith(
+      { start: '2026-01-01', end: '2026-02-01', page: 3, pageSize: 20 }, expect.anything(),
+    )
+
+    // 在课次表的下拉里改每页条数：两张表共用，改完两张表都回第 1 页（1 是默认值，不写回地址栏）
+    await wrapper.get('section[aria-labelledby="report-sessions-title"]').get('.pager .select').setValue('50')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ from: '2026-01-01', to: '2026-01-31', pageSize: '50' })
+    expect(stubbed.getSessionStats).toHaveBeenLastCalledWith(
+      { start: '2026-01-01', end: '2026-02-01', page: 1, pageSize: 50 }, expect.anything(),
+    )
+    expect(stubbed.getCoachStats).toHaveBeenLastCalledWith(
+      { start: '2026-01-01', end: '2026-02-01', page: 1, pageSize: 50 }, expect.anything(),
+    )
+  })
+
   it('地址栏页码超出范围时回到第 1 页并提示，占位数据不下结论', async () => {
     const api = stubApi()
     api.getSessionStats.mockResolvedValue({ items: [], total: 0, page: 99, pageSize: 20 })

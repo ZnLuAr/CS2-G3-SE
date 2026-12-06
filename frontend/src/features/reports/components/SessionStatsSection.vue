@@ -110,6 +110,7 @@ function changePage(page: number): void {
 }
 
 function changePageSize(pageSize: number): void {
-  emit('update-query', { pageSize, page: 1 })
+  // 每页条数两张表共用：改动时两张表的页码都回 1（设计 §5.2.3）。
+  emit('update-query', { pageSize, page: 1, coachPage: 1 })
 }
 </script>
