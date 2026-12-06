@@ -65,7 +65,7 @@
       >
         <template #actions>
           <button v-if="filtered" type="button" class="btn btn-secondary" @click="clearFilters">清除筛选</button>
-          <button v-else-if="emptyWithoutFilters" type="button" class="btn btn-primary" @click="showCreate = true">新建账号</button>
+          <button v-else-if="emptyWithoutFilters" type="button" class="btn" :class="showCreate || openAccountId ? 'btn-secondary' : 'btn-primary'" @click="showCreate = true">新建账号</button>
         </template>
       </EmptyState>
       <template v-else>

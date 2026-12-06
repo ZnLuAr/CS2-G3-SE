@@ -149,6 +149,18 @@ describe('账号列表页（模拟响应）', () => {
     expect(router.currentRoute.value.query).toEqual({})
   })
 
+  it('空库打开新建面板后容器内只有一个主按钮（表单的创建按钮），空状态卡的新建账号降为次按钮', async () => {
+    const { wrapper } = await mountList('/admin/accounts', vi.fn().mockResolvedValue(reply([], 0)))
+    await wrapper.get('.state button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('form[aria-label="新建账号"]').exists()).toBe(true)
+    const primary = wrapper.findAll('.page .btn-primary')
+    expect(primary).toHaveLength(1)
+    expect(primary[0]!.text()).toBe('创建账号')
+    expect(wrapper.get('.state button').classes()).toContain('btn-secondary')
+    expect(wrapper.get('.state button').classes()).not.toContain('btn-primary')
+  })
+
   it('地址栏页码超出范围时回到第 1 页，不停在空页上', async () => {
     const { wrapper, router, listAccounts } = await mountList('/admin/accounts?page=99', vi.fn().mockResolvedValue(reply([], 128, 99, 20)))
     expect(listAccounts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
