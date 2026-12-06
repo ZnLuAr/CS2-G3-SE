@@ -234,7 +234,10 @@ def test_get_coach_prompts_id_and_prints_view(monkeypatch, capsys):
     _input(monkeypatch, ["7"])
     handler.get_coach()
     assert logic.get_coach.call_args.args[1:] == (7,)
-    assert "张教练" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "张教练" in out
+    # 启用状态在详情输出中清晰可见。
+    assert "启用：是" in out
 
 
 def test_get_session_prompts_id_and_prints_view(monkeypatch, capsys):
