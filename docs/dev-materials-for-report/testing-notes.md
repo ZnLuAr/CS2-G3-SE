@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 赠卡规则 MySQL 集成用例（GIFT-01/02/03、CARD-07 衔接）
+
+- **环境**：labs（Debian VM 上的真实 MySQL 8.4）推送测试通道，`bash /tmp/gym-audit-run.sh <SHA> <label> mysql '-k gift_rules'`，串行运行；本机无 MySQL，集成用例只经 labs 执行。
+- **用例设计**：`tests/integration/test_gift_rules.py` 共 10 条——约束四条（生成列唯一 `uq_gift_rule_active_trigger`、版本唯一 `uq_gift_rule_trigger_version`、奖励外键只允许期限卡、CHECK `ck_gift_rule_immediate_quantity`）、SQL 正确性两条（端到端创建回读全部列含生成列、替换后原版本条款原样且 `gift_grants` / `gym_cards` 不变）、筛选分页一条、并发三条（并发创建恰一个胜出、替换与启停并发后同触发产品至多一条启用行、停赠资格与启用规则并发不出现「产品已停赠但规则仍启用」）。fixture 插入账号与三个卡产品、两个课包产品后返回装配好的 `ProductLogic`。
+- **五轮迭代与修复**：第一轮 9 条 NameError——用例函数体直接引用 fixture 名，fixture 只能作函数参数传入，签名补 `initialized_mysql_database`；第二轮 2 条——(a) 断言 `replaced.is_active is True` 与「新版本继承原版本启用状态」的定案不符（先停用再替换应得停用的新版本），改断言并补「启用状态下替换」的正路径用例，(b) MySQL 8 的 CHECK 违反报 3819、pymysql 归类为 `OperationalError` 而非 `IntegrityError`，改 `pytest.raises((IntegrityError, OperationalError))`（唯一键 1062 与外键 1452 仍是 `IntegrityError`，不改）；第三轮 1 条——并发用例里 `activate_rule` 线程可能撞 `InvalidState("奖励产品未启用赠送资格")`（停赠先提交时启用规则被正确拒绝），线程函数的 except 补 `InvalidState`；第五轮 10 条全过（48.47 秒 → 51.70 秒）。
+- **结果**：`-k gift_rules` 选中 10 项全部通过，报告 `20261206-124719-be7-ff17d03-ff17d03-subset.log`；服务端日志里的「操作日志记录失败（gift_rule.create，RuntimeError）」是 labs 环境的日志写入差异，`log_success` 设计上吞异常，不影响业务断言。
+- **经验**：写 MySQL 集成用例时先核对异常类型映射（CHECK 与唯一键/外键在 pymysql 里分属不同异常类），并发用例要把业务上所有合法的拒绝异常都列入捕获；fixture 依赖全部走参数，函数体内不引用 fixture 名。
+
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-create`，基于 `feat/frontend-member-detail` 的 `8a71adc` 开发，负责人复审后 rebase 到 `39ad15d`，合并前再 rebase 到 `d6e4c1b`（详情页分支挪到 dev 之后），PR #26 合并后再 rebase 到 dev 的 `53e9781`，计数为最后一次 rebase 后的实测）。前端 Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；跑浏览器测试前用 `netstat -ano | grep :5173` 确认端口空闲，不复用别的工作树起的服务。

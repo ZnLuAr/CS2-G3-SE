@@ -1961,6 +1961,8 @@ class GymCardProductService:
 
 上述六个方法都先复核身份。创建和修改返回写入后的固定 `GymCardProductView`；详情不存在抛 `NotFoundError`；列表按 `name ASC, id ASC` 返回 `Page[GymCardProductView]`；布尔参数或产品条款非法抛 `InvalidInputError`。创建、修改和销售启停各自使用一个事务并锁定目标产品。赠送停用先以普通查询解析引用规则及其触发课包产品，再在写事务中按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁和复核，避免逆序补锁。查询不修改数据。
 
+实现状态：六个方法均已按本节合同实现。`set_gym_card_product_gift_enabled(False)` 在存在引用该产品的启用赠卡规则时抛 `InvalidState` 且不修改产品；无引用或并发窗口内引用消失时按单表路径停用，重复停用幂等返回当前 View。启用赠送资格（`True`）不做引用检查。与销售侧的联调随私教课包销售功能验收。
+
 #### 12.3.3 LessonPackageProductService 与赠卡规则
 
 ```python
@@ -2027,6 +2029,8 @@ class LessonPackageProductService:
 - `get` 返回固定 View，`list` 返回 `Page[LessonPackageGiftRuleView]`；不存在或越权抛项目异常，不返回 `None`。
 
 课包产品的创建、修改、详情、列表和销售启停与健身房卡产品保持相同返回类型、分页和异常合同。规则详情输入正整数编号；规则列表按 `trigger_product_id ASC, version DESC, id DESC` 稳定分页。`replace_gift_rule` 返回新版本 View，`set_gift_rule_active` 返回目标版本的最新 View。规则写操作在一个事务内按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁，创建新版本、停用旧版本和写审计日志一起提交；任何校验失败均无数据变更。
+
+实现状态：赠卡的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）已按本节合同实现。查询方法仅管理员可用；写方法由 `ProductLogic` 同名入口在一个事务内调用，`IntegrityError` 的唯一键冲突（1062）映射为 `ConflictError`，其余数据库异常映射为 `StorageError`。`replace_gift_rule` 的新版本继承原版本的启用状态，并要求原规则是最新版本（否则抛 `ConflictError`）；`set_gift_rule_active` 对重复停用和重复启用都幂等返回当前 View。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`；与销售侧的联调随私教课包销售功能验收。
 
 #### 12.3.4 EntitlementQueryService
 
@@ -2837,6 +2841,8 @@ class LessonPackageGiftRuleRepository(Protocol):
 ```
 
 规则锁定结果按 `id` 升序返回。服务层先锁触发课包产品，再锁规则，最后锁奖励期限卡产品的根记录和子表；替换规则通过新增版本和停用旧版本完成。
+
+实现状态：本节九个方法已按合同实现（`src/db/lesson_package_gift_rule_repo.py`）。SQL 全部参数绑定，时间列与生成列 `active_trigger_product_id` 由数据库维护；布尔列在仓储层归一为 `bool`。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`。
 
 #### 12.5.8 LessonPackageRepository
 

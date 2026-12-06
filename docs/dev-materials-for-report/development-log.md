@@ -17,6 +17,15 @@
 
 ## 日志
 
+### [2026-12-07] 赠卡规则实现与赠送停用引用校验（GIFT-01 / 02 / 03、CARD-07 衔接）
+
+- **完成内容**：实现 `LessonPackageGiftRuleRepository` 的九个方法（详情、锁定、按条件分页列表、按触发产品锁全部版本、按生成列锁启用版本、按奖励产品锁启用版本、创建版本、设置启用状态）；`LessonPackageProductService` 的赠卡五方法（查询、创建、替换、启停）与 `GymCardProductService.set_gym_card_product_gift_enabled` 的引用校验；`ProductLogic` 的赠卡五入口与 CLI 产品菜单的赠卡四项（列表、创建、替换、启停）。
+- **合同对齐**：按 12.3.3、12.5.7 与 12.4.2——规则查询与管理仅管理员；`create_gift_rule` 只创建版本 1 且要求触发产品可销售、无任何历史版本；`replace_gift_rule` 只替换最新版本，新版本继承原版本启用状态，先停用旧版本再插入新版本（同一事务，避免生成列唯一约束冲突）；`set_gift_rule_active(True)` 锁全部版本后拒绝与另一启用版本并存，重复停用与重复启用都幂等返回当前 View；写操作按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁；`IntegrityError` 唯一键冲突（1062）转 `ConflictError` 不重试。
+- **CARD-07 衔接**：`set_gym_card_product_gift_enabled(False)` 先以普通查询收集引用该产品的启用赠卡规则，无引用走原单表路径；有引用时按锁序逐个锁触发产品并复核，引用仍在则抛 `InvalidState` 且不修改产品，引用已消失则继续停用；重复停用幂等。
+- **测试**：单元 153 项（仓储 16、服务与 Logic 122、CLI 15）；MySQL 集成用例 `tests/integration/test_gift_rules.py` 10 条（生成列唯一、版本唯一、奖励外键、CHECK 约束、端到端创建、替换保留历史、筛选分页与三个并发用例）。
+- **推送前数据库测试**：提交 `ff17d03` 经 labs 以 mysql 模式运行 `-k gift_rules` 子集，10 项全部通过，报告 `20261206-124719-be7-ff17d03-ff17d03-subset.log`。前四轮的失败为测试自身问题（fixture 未作参数传入、断言与「新版本继承启用状态」决定不一致、CHECK 违反的异常类型、并发用例缺 `InvalidState` 捕获），业务代码未改。
+- **遗留问题**：赠卡的 CLI 已接入、Web 入口未接入；销售时读取启用规则与并发赠卡执行随私教课包销售（PKG-04）交付。
+
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
 - **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。
@@ -578,7 +587,7 @@
 - **推送前数据库测试**：提交 `43608a6` 经 labs 以 `all` 模式运行全套，1044 项中 1043 项通过、1 项失败（已知基线），用时 500.21 秒，报告 `20261201-032621-feat-product-management-43608a6.log`。
 - **评审修正**：PR #33 首次推送的 CI 失败于 `test_bulk_reads_use_single_in_query`——真实 SQLAlchemy 的 `str(TextClause)` 返回编译结果，expanding 参数为 `IN (__[POSTCOMPILE_ids])`。改为读取 `statement.text` / `statement.sql` 的字面 SQL。
 - **代码审计修正**：按 backend.md 12.5.4「一次调用装载根表与匹配子表」在仓储 `get` / `lock` 内补子表校验（缺子表抛 `StorageError`），同步 12.5.4 的四个只读方法声明与说明、功能清单状态；仓储用例增至 15 项，单元合计 45 项。修正后在 `6c1c23c` 上复跑 labs：1045 项中 1044 项通过、1 项失败（已知基线），用时 471.13 秒。
-- **遗留问题**：`set_gym_card_product_gift_enabled` 的「停用仍被启用赠卡规则引用」校验待 GIFT-01 落地后补；卡产品 MySQL 并发与约束用例属 TEST-06；CLI 与 Web 入口未接入。
+- **遗留问题**：`set_gym_card_product_gift_enabled` 的「停用仍被启用赠卡规则引用」校验待 GIFT-01 落地后补（已处理：随 2026-12-07 赠卡规则实现交付）；卡产品 MySQL 并发与约束用例属 TEST-06；CLI 与 Web 入口未接入。
 
 
 ### [2026-12-01] 私教课包产品实现（PKG-01 / 02 / 03 / 07）
