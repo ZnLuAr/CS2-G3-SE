@@ -436,3 +436,23 @@ svg { display: block; }
   .login-intro h1 { font-size: 32px; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
+
+/* ---------- 通知列表：卡片式条目（标题 / 正文 / 时间 / 徽标 / 未读标记 / 关联入口） ---------- */
+.notice-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.notice-item { display: grid; gap: var(--s-1); min-height: 48px; padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); }
+.notice-item:last-child { border-bottom: 0; }
+.notice-item__head { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.notice-item__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
+.notice-item__title { font-size: 16px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.notice-item--read .notice-item__title { font-weight: 500; color: var(--text-2); }
+.notice-item__body { margin: 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.notice-item__meta { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; font-size: 13px; color: var(--text-3); }
+.notice-item__meta .btn-quiet { margin-left: auto; }
+.notice-item__link { color: var(--text-2); }
+.notice-item__link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- 顶栏通知入口：会员的未读提示（数字牌复用号牌样式）；窄屏放不下，由侧栏入口承担 ---------- */
+.topbar-notify { display: inline-flex; align-items: center; gap: var(--s-1); min-height: var(--ctl-h); padding: 0 var(--s-2); font-size: 14px; font-weight: 500; color: var(--text); text-decoration: none; border-radius: var(--r-m); }
+.topbar-notify:hover { background: var(--bg-surface); }
+.topbar-notify__count { height: 20px; padding: 0 6px; }
+@media (max-width: 719px) { .topbar-notify { display: none; } }
