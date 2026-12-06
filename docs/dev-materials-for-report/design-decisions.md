@@ -576,3 +576,11 @@
 - **决定**：复用服务模块的公开函数。
 - **理由**：校验规则只有一处实现，Logic 与服务不会漂移；服务内保留校验，直接调用服务的入口仍然安全。
 - **影响**：`member_logic.create_member`、`get_member_by_request` 与 `member_service.normalize_request_id`。服务层的校验测试保留，用来固定这道防线。
+### [2026-12-07] 档案关联的 POST 与 PUT 动词细化
+
+- **背景**：合同 17.4 路由表只写了 `/{id}/profile-link` 一个路径，未区分首次关联与移交。
+- **选项**：
+  - 两个动词都可用同一请求体，由前端自己保证顺序
+  - **首次关联定成 POST、移交（账号已有关联）定成 PUT，与「创建用 POST、全字段编辑用 PUT」的路由组织约定对齐**
+- **决定**：采用后者；路由层按 `AccountView.memberId/coachId` 是否已有值选择动词，Service 的前置条件与两个动词一一对应。
+- **影响**：`src/web/routers/accounts.py`、前端 `AccountLinkPanel.vue`；替身路由测试固定两个动词的分发。

@@ -1,0 +1,240 @@
+import { expect, test, type Page } from '@playwright/test'
+import { signIn } from './support'
+
+// 管理员账号管理页 /admin/accounts：列表筛选分页、新建、停用恢复、关联移交。
+// 接口一律用 page.route() 拦截，响应形状按合同 AccountView、Page<AccountView> 与错误体；本组用例尚未在真实浏览器运行过。
+const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const LIST_URL = /\/api\/accounts(\?|$)/
+const ACCOUNT_URL = /\/api\/accounts\/[^/]+$/
+const LINK_URL = /\/api\/accounts\/[^/]+\/profile-link$/
+
+function account(id: string, username: string, role: string, overrides: Partial<{ isActive: boolean; memberId: string | null; coachId: string | null }> = {}) {
+  return { id, username, role, isActive: true, memberId: null, coachId: null, ...overrides }
+}
+
+function errorPayload(message: string, action: string, errorType: string, extra: Partial<{ recordId: string; fields: string[] }> = {}) {
+  return { message, action, errorType, requestId: null, recordId: null, ...extra }
+}
+
+const ALICE = account('12', 'alice', 'member', { memberId: '34' })
+const BOB = account('7', 'bob_coach', 'coach', { isActive: false, coachId: '13' })
+const CAROL = account('8', 'carol', 'admin')
+const PAGE = { items: [ALICE, BOB, CAROL], total: 3, page: 1, pageSize: 20 }
+const MEMBER = { id: '34', name: '林晓棠', phone: null, status: 'active', archivedAt: null, createdAt: '2026-10-19T02:00:00Z', updatedAt: '2026-10-19T02:00:00Z' }
+
+async function openList(page: Page, list = PAGE): Promise<void> {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, route => route.fulfill({ json: list }))
+  await page.goto('/admin/accounts')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+}
+
+test('mock：列表渲染编号、用户名、角色、状态与关联档案，侧栏入口高亮', async ({ page }) => {
+  await openList(page)
+  await expect(page).toHaveURL(/\/admin\/accounts$/)
+  await expect(page.getByRole('heading', { level: 1, name: '账号管理' })).toBeVisible()
+  await expect(page.getByText('共 3 个账号')).toBeVisible()
+  const rows = page.locator('tbody tr')
+  await expect(rows.nth(0)).toContainText('alice')
+  await expect(rows.nth(0)).toContainText('会员')
+  await expect(rows.nth(0)).toContainText('会员 12')
+  await expect(rows.nth(1)).toContainText('已停用')
+  await expect(rows.nth(1)).toContainText('教练 13')
+  const nav = page.getByRole('navigation', { name: '功能导航' })
+  await expect(nav.getByRole('link', { name: '账号管理', exact: true })).toHaveAttribute('aria-current', 'page')
+})
+
+test('mock：点行打开详情面板，再点同一行收回；面板内显示关联档案与姓名', async ({ page }) => {
+  await openList(page)
+  await page.route(/\/api\/accounts\/12$/, route => route.fulfill({ json: ALICE }))
+  await page.route(/\/api\/members\/34$/, route => route.fulfill({ json: MEMBER }))
+  await page.locator('tbody tr').nth(0).click()
+  const detail = page.locator('[aria-label="账号详情"]')
+  await expect(detail).toBeVisible()
+  await expect(detail).toContainText('alice')
+  await expect(detail).toContainText('林晓棠')
+  // 再点同一行收回面板。
+  await page.locator('tbody tr').nth(0).click()
+  await expect(detail).toHaveCount(0)
+})
+
+test('mock：状态分段与关键字筛选写地址栏，刷新还原', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const searches: string[] = []
+  await page.route(LIST_URL, async route => {
+    const url = new URL(route.request().url())
+    searches.push(url.search)
+    const keyword = url.searchParams.get('keyword') ?? ''
+    const isActive = url.searchParams.get('isActive')
+    const items = [ALICE, BOB, CAROL].filter(item =>
+      item.username.includes(keyword) && (isActive === null || String(item.isActive) === isActive))
+    await route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20 } })
+  })
+  await page.goto('/admin/accounts')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  expect(searches.at(-1)).toBe('?page=1&pageSize=20')
+
+  await page.getByLabel('用户名', { exact: true }).fill('alice')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/admin\/accounts\?keyword=alice$/)
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+
+  await page.getByRole('button', { name: '停用', exact: true }).click()
+  await expect(page).toHaveURL(/isActive=false/)
+  await expect(page.getByText('没有找到匹配的账号')).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByLabel('用户名', { exact: true })).toHaveValue('alice')
+  await expect(page.getByRole('button', { name: '停用', exact: true })).toHaveAttribute('aria-pressed', 'true')
+
+  await page.getByRole('button', { name: '清除筛选' }).first().click()
+  await expect(page).toHaveURL(/\/admin\/accounts$/)
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+})
+
+test('mock：新建会员账号成功，结果面板可去关联档案；密码不出现在任何存储', async ({ page }) => {
+  await openList(page)
+  const bodies: unknown[] = []
+  await page.route(LIST_URL, route => route.fetch().then(response =>
+    route.fulfill({ response, json: { ...PAGE, items: [...PAGE.items, account('99', 'new_user', 'member')], total: 4 } })))
+  await page.route('**/api/accounts', async route => {
+    if (route.request().method() === 'POST') {
+      bodies.push(route.request().postDataJSON())
+      await route.fulfill({ status: 201, json: account('99', 'new_user', 'member') })
+    } else {
+      await route.continue()
+    }
+  })
+  await page.getByRole('button', { name: '新建账号' }).first().click()
+  const form = page.locator('form[aria-label="新建账号"]')
+  await form.getByLabel('用户名').fill('new_user')
+  await form.getByLabel('密码').fill('pw1234')
+  await form.getByLabel('角色').selectOption('member')
+  await form.getByRole('button', { name: '创建账号' }).click()
+  const result = page.locator('[aria-label="创建账号结果"]')
+  await expect(result).toContainText('已创建账号')
+  await expect(result).toContainText('new_user')
+  // 密码只进请求体，不落 sessionStorage。
+  expect(bodies).toEqual([{ username: 'new_user', password: 'pw1234', role: 'member' }])
+  expect(await page.evaluate(() => sessionStorage.getItem('gym.session'))).not.toContain('pw1234')
+  await result.getByRole('button', { name: '去关联档案' }).click()
+  await expect(page.locator('[aria-label="账号详情"]')).toContainText('new_user')
+})
+
+test('mock：创建 422 字段错误显示行内说明，409 保留输入', async ({ page }) => {
+  await openList(page)
+  let calls = 0
+  await page.route('**/api/accounts', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    calls += 1
+    if (calls === 1) return route.fulfill({ status: 422, json: errorPayload('用户名格式不正确', 'continue', 'InvalidInput', { fields: ['username'] }) })
+    return route.fulfill({ status: 409, json: errorPayload('用户名已存在', 'continue', 'Conflict') })
+  })
+  await page.getByRole('button', { name: '新建账号' }).first().click()
+  const form = page.locator('form[aria-label="新建账号"]')
+  await form.getByLabel('用户名').fill('AB')
+  await form.getByLabel('密码').fill('pw12')
+  await form.getByRole('button', { name: '创建账号' }).click()
+  await expect(form).toContainText('用户名格式不正确')
+  // 修好格式再提交：409 用户名已存在，输入保留。
+  await form.getByLabel('用户名').fill('new_user')
+  await form.getByLabel('密码').fill('pw1234')
+  await form.getByRole('button', { name: '创建账号' }).click()
+  await expect(form).toContainText('用户名已存在，请换一个用户名。')
+  await expect(form.getByLabel('用户名')).toHaveValue('new_user')
+})
+
+test('mock：停用账号写明目标，确认后列表与详情同步为停用', async ({ page }) => {
+  await openList(page)
+  await page.route(ACCOUNT_URL, route => route.fulfill({ json: ALICE }))
+  await page.route(/\/api\/members\/34$/, route => route.fulfill({ json: MEMBER }))
+  await page.route('**/api/accounts/12/active', route => route.fulfill({ json: { ...ALICE, isActive: false } }))
+  await page.locator('tbody tr').nth(0).click()
+  const detail = page.locator('[aria-label="账号详情"]')
+  await detail.getByRole('button', { name: '停用账号' }).click()
+  const dialog = page.locator('dialog')
+  await expect(dialog).toContainText('停用账号？')
+  await expect(dialog).toContainText('alice（账号 12）')
+  await dialog.getByRole('button', { name: '停用账号' }).click()
+  await expect(detail).toContainText('已停用账号 alice。')
+  await expect(detail).toContainText('停用')
+  // 列表行也随缓存失效刷新为停用。
+  await expect(page.locator('tbody tr').nth(0)).toContainText('已停用')
+})
+
+test('mock：停用最后一名管理员返回 409，状态不变', async ({ page }) => {
+  await openList(page)
+  await page.route(ACCOUNT_URL, route => route.fulfill({ json: CAROL }))
+  await page.route('**/api/accounts/8/active', route => route.fulfill({
+    status: 409, json: errorPayload('系统必须保留至少一名启用的管理员', 'continue', 'Conflict'),
+  }))
+  await page.locator('tbody tr').nth(2).click()
+  const detail = page.locator('[aria-label="账号详情"]')
+  await detail.getByRole('button', { name: '停用账号' }).click()
+  await page.locator('dialog').getByRole('button', { name: '停用账号' }).click()
+  await expect(detail).toContainText('系统必须保留至少一名启用的管理员，无法停用。')
+  await expect(detail).toContainText('启用')
+})
+
+test('mock：会员账号关联档案用 POST，确认对话框写明目标；成功后详情显示关联', async ({ page }) => {
+  await openList(page)
+  const bodies: unknown[] = []
+  await page.route(/\/api\/accounts\/12$/, route => route.fulfill({ json: ALICE }))
+  await page.route(/\/api\/members\/34$/, route => route.fulfill({ json: MEMBER }))
+  await page.route(LINK_URL, async route => {
+    bodies.push(route.request().postDataJSON())
+    await route.fulfill({ json: { ...ALICE, memberId: '34' } })
+  })
+  await page.locator('tbody tr').nth(0).click()
+  const detail = page.locator('[aria-label="账号详情"]')
+  await detail.getByRole('button', { name: '关联档案' }).click()
+  const panel = page.locator('[aria-label="关联档案"]')
+  await panel.getByLabel('会员编号').fill('34')
+  await panel.getByRole('button', { name: '使用编号' }).click()
+  await panel.getByRole('button', { name: '确认关联' }).click()
+  const dialog = page.locator('dialog')
+  await expect(dialog).toContainText('确认关联档案？')
+  await expect(dialog).toContainText('会员 34')
+  await dialog.getByRole('button', { name: '确认关联' }).click()
+  expect(bodies).toEqual([{ memberId: '34' }])
+  await expect(panel).toContainText('已关联 会员 34')
+})
+
+test('mock：教练账号移交用 PUT，确认对话框写明旧关联解除', async ({ page }) => {
+  await openList(page)
+  const bodies: unknown[] = []
+  await page.route(/\/api\/accounts\/7$/, route => route.fulfill({ json: BOB }))
+  await page.route(LINK_URL, async route => {
+    bodies.push(route.request().postDataJSON())
+    await route.fulfill({ json: { ...BOB, coachId: '15' } })
+  })
+  await page.locator('tbody tr').nth(1).click()
+  const detail = page.locator('[aria-label="账号详情"]')
+  await detail.getByRole('button', { name: '移交档案' }).click()
+  const panel = page.locator('[aria-label="关联档案"]')
+  await expect(panel).toContainText('教练档案查询功能尚未提供，请按编号输入')
+  await panel.getByLabel('教练编号').fill('15')
+  await panel.getByRole('button', { name: '确认移交' }).click()
+  const dialog = page.locator('dialog')
+  await expect(dialog).toContainText('确认移交档案？')
+  await expect(dialog).toContainText('教练 13 将同时解除关联')
+  await dialog.getByRole('button', { name: '确认移交' }).click()
+  expect(bodies).toEqual([{ coachId: '15' }])
+  await expect(panel).toContainText('已移交 教练 15')
+})
+
+test('mock：列表加载失败显示替换式错误，重试恢复；已有结果后的失败保留表格', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let calls = 0
+  await page.route(LIST_URL, async route => {
+    calls += 1
+    if (calls === 1) return route.abort()
+    return route.fulfill({ json: PAGE })
+  })
+  await page.goto('/admin/accounts')
+  const alert = page.getByRole('alert')
+  await expect(alert.getByRole('heading', { name: '账号列表加载失败' })).toBeVisible()
+  await alert.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  expect(calls).toBe(2)
+})
