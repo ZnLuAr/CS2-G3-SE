@@ -12,7 +12,7 @@
     </thead>
     <tbody>
       <template v-for="entry in rows" :key="`${entry.timestamp}-${entry.operation}-${entry.requestId ?? ''}`">
-        <tr :class="{ 'is-open': openKey === rowKey(entry) }" @click="toggle(entry)">
+        <tr @click="toggle(entry)">
           <td class="c-time num">{{ formatDateTime(entry.timestamp) }}</td>
           <td class="c-level"><span class="badge" :class="levelClass(entry.level)">{{ entry.level }}</span></td>
           <td class="c-op num">{{ entry.operation }}</td>
