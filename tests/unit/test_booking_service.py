@@ -857,6 +857,32 @@ class TestCourseCancelSession:
             with Session(booking_env.engine) as session:
                 booking_env.course.cancel_session(session, ADMIN, 0, RID)
 
+    def test_cancel_session_same_request_replays_committed_view(self, booking_env):
+        # 空课次的并发同编号取消不走候选漂移重开：胜者提交后，重试事务在课次锁内
+        # 以锁定读复核操作记录命中，直接回放当前 View，不再改状态或写第二条记录。
+        _add_operation(
+            booking_env, RID, actor_id=16, operation="cancel_session",
+            payload_hash=_cancel_session_payload_hash(1), result_id=1,
+        )
+        with Session(booking_env.engine) as session, session.begin():
+            view = booking_env.course.cancel_session(session, ADMIN, 1, RID)
+        assert view.status == "scheduled"
+        assert _row(booking_env, "SELECT COUNT(*) AS n FROM operation_records")["n"] == 1
+        assert _row(booking_env, "SELECT status FROM course_sessions WHERE id = 1")["status"] == "scheduled"
+
+    def test_cancel_session_same_request_actor_mismatch_conflicts(self, booking_env):
+        _add_operation(
+            booking_env, RID, actor_id=11, operation="cancel_session",
+            payload_hash=_cancel_session_payload_hash(1), result_id=1,
+        )
+        with pytest.raises(ConflictError, match="该请求编号已用于其他内容"):
+            with Session(booking_env.engine) as session:
+                booking_env.course.cancel_session(session, ADMIN, 1, RID)
+        # 内容摘要不一致同样按冲突处理：换个课次编号即换摘要。
+        with pytest.raises(ConflictError, match="该请求编号已用于其他内容"):
+            with Session(booking_env.engine) as session:
+                booking_env.course.cancel_session(session, ADMIN, 2, RID)
+
 
 # ===== 候补服务（本单元只读方法） =====
 

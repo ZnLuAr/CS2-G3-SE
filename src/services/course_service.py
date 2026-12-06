@@ -308,19 +308,49 @@ class CourseService:
             raise PermissionDenied("只有管理员可以取消课次")
         require_positive_id(session_id, "课次编号")
         canonical_request_id = normalize_request_id(request_id)
+        payload_hash = _cancel_session_payload_hash(session_id)
         target = SessionRepository(session).lock(session_id)
         if target is None:
             raise NotFoundError("课次不存在")
+        # 课次锁内以锁定读复核操作记录：空课次的并发同编号取消不走候选漂移
+        # 重开，胜者提交后本事务重取候选仍为空、状态检查会误判「课次已取消」；
+        # 命中说明等锁期间有并发胜者提交，按回放规则返回当前 View，不再改状态。
+        record = OperationRepository(session).get_by_request_for_update(canonical_request_id)
+        if record is not None:
+            return self._replay_cancel_session(session, record, current, session_id, payload_hash)
         if target.status == "completed":
             raise InvalidState("课次已完成，不能取消")
         if target.status == "cancelled":
             raise InvalidState("课次已取消")
         view = SessionRepository(session).set_status(session_id, "cancelled")
-        payload_hash = _cancel_session_payload_hash(session_id)
         OperationRepository(session).create(
             request_id=canonical_request_id, actor_id=current.account_id,
             operation="cancel_session", payload_hash=payload_hash, result_id=session_id,
         )
+        return view
+
+    def _replay_cancel_session(
+        self,
+        session: Session,
+        record: OperationRecord,
+        current: Actor,
+        session_id: int,
+        payload_hash: str,
+    ) -> SessionView:
+        """核对已存在的请求记录并返回课次的当前 View；内容不同时抛冲突。
+
+        操作名、操作者与内容摘要任一不一致说明该编号被其他请求占用；
+        原课次已被删除属于存储不一致，抛 StorageError。
+        """
+        if (
+            record.operation != "cancel_session"
+            or record.actor_id != current.account_id
+            or record.payload_hash != payload_hash
+        ):
+            raise ConflictError("该请求编号已用于其他内容，请使用新的请求编号")
+        view = SessionRepository(session).get(session_id)
+        if view is None:
+            raise StorageError("原请求的课次不存在，无法重放结果")
         return view
 
     def _replay_create_session(
