@@ -226,8 +226,14 @@ def test_create_session_rejects_when_time_gap_differs_from_course(course_logic, 
     engine = initialized_mysql_database
     course, coach_id, room = _catalog(logic)
     starts_at = DAY.replace(hour=13)
+    # 非整分钟差在输入校验就被拒绝，消息与锁内复核不同。
+    bad_gap = SessionInput(course_id=course.id, coach_id=coach_id, room_id=room.id,
+                           starts_at=starts_at, ends_at=starts_at + timedelta(minutes=60, seconds=1))
+    with pytest.raises(InvalidInputError, match="起止时间差必须是整分钟"):
+        logic.create_session(ADMIN, bad_gap, str(uuid.uuid4()))
+    # 整分钟但不等于模板时长，通过输入校验后在锁内以模板时长复核拒绝。
     data = SessionInput(course_id=course.id, coach_id=coach_id, room_id=room.id,
-                        starts_at=starts_at, ends_at=starts_at + timedelta(minutes=60, seconds=1))
+                        starts_at=starts_at, ends_at=starts_at + timedelta(minutes=90))
     with pytest.raises(InvalidInputError, match="起止时间差必须等于模板时长"):
         logic.create_session(ADMIN, data, str(uuid.uuid4()))
     assert _scalar(engine, "SELECT COUNT(*) FROM course_sessions") == 0
