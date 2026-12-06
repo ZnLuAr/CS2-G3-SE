@@ -1,0 +1,83 @@
+<template>
+  <section aria-labelledby="report-revenue-title">
+    <SectionHead title="实收汇总" title-id="report-revenue-title">
+      <button type="button" class="btn btn-secondary" :disabled="exporting" @click="$emit('export', 'payments')">
+        {{ exporting ? '正在导出…' : '导出收款明细' }}
+      </button>
+      <button type="button" class="btn btn-secondary" :disabled="exporting" @click="$emit('export', 'revenue')">
+        {{ exporting ? '正在导出…' : '导出实收汇总' }}
+      </button>
+    </SectionHead>
+    <LoadingState v-if="isPending" message="正在加载实收汇总…" />
+    <ErrorState
+      v-else-if="isError && !settled"
+      title="实收汇总加载失败"
+      :message="loadFailureMessage(error)"
+      retryable
+      retry-label="重试"
+      @retry="refetch()"
+    />
+    <template v-else-if="data">
+      <ErrorState
+        v-if="isError"
+        title="实收汇总刷新失败"
+        :message="loadFailureMessage(error)"
+        retryable
+        retry-label="重试"
+        @retry="refetch()"
+      />
+      <!-- 空数据保持固定口径：总额 0.00、笔数 0、分类表固定两行，不出空状态块 -->
+      <RevenueBoard
+        :label="settled ? '实收汇总' : '正在加载'"
+        :total="settled ? data.totalAmount : null"
+        :count="settled ? data.totalPaymentCount : null"
+        :from="from"
+        :to="to"
+      />
+      <div class="table-block">
+        <span v-if="isFetching && settled" class="updating" role="status">正在更新…</span>
+        <div class="sheet">
+          <table class="data data--stats">
+            <thead>
+              <tr>
+                <th scope="col">销售类别</th>
+                <th scope="col">笔数</th>
+                <th scope="col">金额（元）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in data.breakdowns" :key="row.saleKind">
+                <td class="c-main">{{ SALE_KIND_LABELS[row.saleKind] ?? row.saleKind }}</td>
+                <td class="c-stat c-num num" data-label="笔数">{{ formatCount(row.paymentCount) }}</td>
+                <td class="c-stat c-num num" data-label="金额（元）">{{ formatAmount(row.totalAmount) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </template>
+  </section>
+</template>
+<script setup lang="ts">
+import { computed } from 'vue'
+import { keepPreviousData, useQuery } from '@tanstack/vue-query'
+import ErrorState from '../../../shared/components/ErrorState.vue'
+import LoadingState from '../../../shared/components/LoadingState.vue'
+import { loadFailureMessage } from '../../../shared/api/errors'
+import { useReportsApi, type ExportKind, type RevenueParams } from '../api'
+import { formatAmount, formatCount, SALE_KIND_LABELS } from '../format'
+import RevenueBoard from './RevenueBoard.vue'
+import SectionHead from './SectionHead.vue'
+
+const props = defineProps<{ params: RevenueParams; from: string; to: string; owner: string; exporting: boolean }>()
+const emit = defineEmits<{ export: [kind: ExportKind] }>()
+
+const api = useReportsApi()
+const { data, isPending, isError, error, isFetching, isPlaceholderData, refetch } = useQuery({
+  queryKey: ['reports', props.owner, 'revenue', props.params],
+  queryFn: ({ queryKey, signal }) => api.getRevenue(queryKey[3] as RevenueParams, signal),
+  placeholderData: keepPreviousData,
+})
+
+const settled = computed(() => data.value !== undefined && !isPlaceholderData.value)
+</script>

@@ -436,3 +436,28 @@ svg { display: block; }
   .login-intro h1 { font-size: 32px; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
+
+/* ---------- 经营统计页：分区标题行、指标分组、统计表 ---------- */
+.section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.section-head .btns { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
+.sheet.stat { display: grid; gap: var(--s-3); padding: var(--s-4); align-content: start; }
+.sheet.stat h3 { font-size: 16px; font-weight: 700; }
+.stat-grid .kv { grid-template-columns: 140px minmax(0, 1fr); }
+/* 统计表只读：行不可点，去掉手型与悬停高亮；数字列右对齐 */
+.data.data--stats tbody tr { cursor: default; }
+.data.data--stats tbody tr:hover { background: transparent; }
+.data--stats .c-num { text-align: right; }
+
+@media (max-width: 1023px) {
+  .stat-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 719px) {
+  /* 统计表的卡片：编号与时间各占一整行，其余数字排成三列，每格用 data-label 补上列名 */
+  .data.data--stats tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .data--stats td.c-main { grid-column: 1 / -1; }
+  .data--stats td.c-stat { display: grid; gap: var(--s-1); }
+  .data--stats td.c-stat::before { content: attr(data-label); font-size: 12px; color: var(--text-3); }
+  .data--stats td.c-stat.c-num { text-align: left; }
+}
