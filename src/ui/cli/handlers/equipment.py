@@ -1,18 +1,26 @@
-"""按业务划分的 CLI 交互接口。构造函数已实现，业务操作仍为占位。"""
+"""采集器械表单并展示台账、报修与维修历史结果。
+
+输入由 prompts 采集：文本经 q/Q 取消（抛 InputCancelled），空值由提示重输；
+确认在写入前进行，取消或否定不调用业务入口。
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
-from src.models.contracts import Actor
 from src.logic.equipment_logic import EquipmentLogic
+from src.models.contracts import Actor, EquipmentInput, EquipmentQuery, EquipmentStatus, EquipmentUpdateInput, Role
+from src.ui.cli import formatters, prompts
+
+# 状态筛选的合法取值，与器械表状态列一致；留空表示不筛选。
+_STATUS_FILTERS = ("available", "maintenance", "retired")
 
 
 class EquipmentHandler:
-    """收集输入、确认操作、调用业务服务并展示结果。
+    """收集输入、确认操作、调用器械业务入口并展示结果。
 
     get_actor 每次取得当前身份；不接收数据库会话，不实现业务规则。
-    各操作返回 None 表示交互完成；当前只声明接口，调用即报未实现。
+    各操作返回 None 表示交互完成。
     """
 
     def __init__(
@@ -27,58 +35,116 @@ class EquipmentHandler:
         self._get_actor = get_actor
         self._timezone_name = timezone_name
 
-    def create_equipment(self) -> None:
-        """组织 EquipmentService.create_equipment 的交互步骤。
+    @property
+    def current_role(self) -> Role:
+        """取得当前菜单角色，业务权限由服务复核。"""
+        return self._get_actor().role
 
-        输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("EquipmentHandler.create_equipment 尚未实现")
+    def create_equipment(self) -> None:
+        """收集资产编号、名称与位置，确认后录入台账。"""
+        actor = self._get_actor()
+        asset_code = prompts.prompt_text("资产编号（q 取消）：")
+        name = prompts.prompt_text("名称（q 取消）：")
+        location = prompts.prompt_text("位置（q 取消）：")
+        if not prompts.prompt_confirm("确认录入这件器械？"):
+            return
+        view = self._logic.create_equipment(
+            actor, EquipmentInput(asset_code=asset_code, name=name, location=location),
+        )
+        print(formatters.format_equipment(view, timezone_name=self._timezone_name))
 
     def update_equipment(self) -> None:
-        """组织 EquipmentService.update_equipment 的交互步骤。
-
-        输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("EquipmentHandler.update_equipment 尚未实现")
+        """按编号回显原资料后收集新名称与新位置，确认后完整提交。"""
+        actor = self._get_actor()
+        equipment_id = prompts.prompt_int("器械编号（q 取消）：", minimum=1)
+        view = self._logic.get_equipment(actor, equipment_id)
+        name = prompts.prompt_text(f"新名称（原 {view.name}，q 取消）：")
+        location = prompts.prompt_text(f"新位置（原 {view.location}，q 取消）：")
+        if not prompts.prompt_confirm("确认修改？"):
+            return
+        updated = self._logic.update_equipment(
+            actor, equipment_id, EquipmentUpdateInput(name=name, location=location),
+        )
+        print(formatters.format_equipment(updated, timezone_name=self._timezone_name))
 
     def get_equipment(self) -> None:
-        """组织 EquipmentService.get_equipment 的交互步骤。
-
-        输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("EquipmentHandler.get_equipment 尚未实现")
+        """按编号展示器械详情。"""
+        actor = self._get_actor()
+        equipment_id = prompts.prompt_int("器械编号（q 取消）：", minimum=1)
+        view = self._logic.get_equipment(actor, equipment_id)
+        print(formatters.format_equipment(view, timezone_name=self._timezone_name))
 
     def list_equipment(self) -> None:
-        """组织 EquipmentService.list_equipment 的交互步骤。
+        """先收集关键词与状态筛选，再分页展示器械列表。
 
-        输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("EquipmentHandler.list_equipment 尚未实现")
+        筛选条件在翻页闭包里保持不变：改变条件需重新进入本入口。
+        """
+        from src.ui.cli.menus import browse_pages
+
+        actor = self._get_actor()
+        keyword = prompts.prompt_optional_text(
+            "关键词筛选（编号、名称或位置，留空表示不筛选）：",
+        )
+        status = self._prompt_status_filter()
+        browse_pages(
+            lambda paging: self._logic.list_equipment(
+                actor,
+                EquipmentQuery(keyword=keyword or "", status=status, paging=paging),
+            ),
+            lambda page: formatters.format_equipment_list(page, timezone_name=self._timezone_name),
+        )
+
+    def _prompt_status_filter(self) -> EquipmentStatus | None:
+        """读取状态筛选；留空表示不筛选，非法值提示后重输。"""
+        while True:
+            raw = prompts.prompt_optional_text(
+                "状态筛选（available / maintenance / retired，留空表示不筛选）：",
+            )
+            if raw is None:
+                return None
+            if raw in _STATUS_FILTERS:
+                return raw
+            print("状态筛选只接受 available、maintenance 或 retired，请重试。")
 
     def report_fault(self) -> None:
-        """组织 EquipmentService.report_fault 的交互步骤。
-
-        输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("EquipmentHandler.report_fault 尚未实现")
+        """收集器械编号与故障描述，确认后登记报修。"""
+        actor = self._get_actor()
+        equipment_id = prompts.prompt_int("器械编号（q 取消）：", minimum=1)
+        description = prompts.prompt_text("故障描述（q 取消）：")
+        if not prompts.prompt_confirm("确认提交报修？"):
+            return
+        view = self._logic.report_fault(actor, equipment_id, description)
+        print(formatters.format_maintenance(view, timezone_name=self._timezone_name))
 
     def finish_maintenance(self) -> None:
-        """组织 EquipmentService.finish_maintenance 的交互步骤。
-
-        输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("EquipmentHandler.finish_maintenance 尚未实现")
+        """按维修记录编号确认后完成维修；重复请求返回当前记录。"""
+        actor = self._get_actor()
+        maintenance_id = prompts.prompt_int("维修记录编号（q 取消）：", minimum=1)
+        if not prompts.prompt_confirm("确认完成这条维修？"):
+            return
+        view = self._logic.finish_maintenance(actor, maintenance_id)
+        print(formatters.format_maintenance(view, timezone_name=self._timezone_name))
 
     def list_maintenance(self) -> None:
-        """组织 EquipmentService.list_maintenance 的交互步骤。
+        """按器械编号分页展示维修历史。"""
+        from src.ui.cli.menus import browse_pages
 
-        输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("EquipmentHandler.list_maintenance 尚未实现")
+        actor = self._get_actor()
+        equipment_id = prompts.prompt_int("器械编号（q 取消）：", minimum=1)
+        browse_pages(
+            lambda paging: self._logic.list_maintenance(actor, equipment_id, paging),
+            lambda page: formatters.format_maintenance_records(
+                page, timezone_name=self._timezone_name,
+            ),
+        )
 
     def retire_equipment(self) -> None:
-        """组织 EquipmentService.retire_equipment 的交互步骤。
-
-        输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("EquipmentHandler.retire_equipment 尚未实现")
+        """按编号回显器械后确认报废；报废后不能再报修或完成维修。"""
+        actor = self._get_actor()
+        equipment_id = prompts.prompt_int("器械编号（q 取消）：", minimum=1)
+        view = self._logic.get_equipment(actor, equipment_id)
+        print(formatters.format_equipment(view, timezone_name=self._timezone_name))
+        if not prompts.prompt_confirm("确认报废这件器械？报废后不能再报修或完成维修。"):
+            return
+        retired = self._logic.retire_equipment(actor, equipment_id)
+        print(formatters.format_equipment(retired, timezone_name=self._timezone_name))

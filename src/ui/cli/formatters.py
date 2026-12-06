@@ -226,12 +226,13 @@ def format_equipment(view: EquipmentView, *, timezone_name: str) -> str:
 
 
 def format_maintenance(view: MaintenanceView, *, timezone_name: str) -> str:
-    """返回中文展示文本。"""
+    """返回中文展示文本；解决时刻与解决人编号同时为空表示未完成。"""
     details = _lines([
         ("编号", view.id),
         ("器械编号", view.equipment_id),
         ("描述", view.description),
         ("报修时刻", view.reported_at),
+        ("状态", "未修复" if view.resolved_at is None else "已修复"),
         ("解决时刻", view.resolved_at),
         ("操作人编号", view.operator_id),
         ("解决人编号", view.resolved_by),
