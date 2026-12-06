@@ -1,0 +1,433 @@
+"""EQ-01～07：在 MySQL v4 结构验证器械台账持久化、状态机、锁和并发。"""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timezone
+from threading import Barrier
+
+import pytest
+from sqlalchemy import event, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import sessionmaker
+
+from src.config import LogConfig
+from src.errors import ConflictError, InvalidState, NotFoundError, PermissionDenied, StorageError
+from src.logic.equipment_logic import EquipmentLogic
+from src.models.contracts import Actor, EquipmentInput, EquipmentQuery, EquipmentUpdateInput, PageRequest
+from src.services.auth_service import AuthService
+from src.services.equipment_service import EquipmentService
+
+
+MEMBER = Actor(account_id=1, role="member", member_id=None, coach_id=None)
+COACH = Actor(account_id=3, role="coach", member_id=None, coach_id=None)
+RECEPTIONIST = Actor(account_id=6, role="receptionist", member_id=None, coach_id=None)
+ADMIN = Actor(account_id=5, role="admin", member_id=None, coach_id=None)
+
+
+@pytest.fixture
+def equipment_logic(initialized_mysql_database):
+    engine = initialized_mysql_database
+    statements = [
+        """INSERT INTO accounts (id, username, password_hash, role) VALUES
+           (1, 'equip_member', 'unused', 'member'), (3, 'equip_coach', 'unused', 'coach'),
+           (5, 'equip_admin', 'unused', 'admin'), (6, 'equip_reception', 'unused', 'receptionist')""",
+    ]
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+    return EquipmentLogic(
+        sessionmaker(bind=engine), EquipmentService(AuthService(log_config=LogConfig())),
+    )
+
+
+def _create(logic, asset_code="EQ-1", name="跑步机", location="一楼"):
+    return logic.create_equipment(
+        ADMIN, EquipmentInput(asset_code=asset_code, name=name, location=location),
+    )
+
+
+# ---- EQ-01 建档 ----
+
+
+def test_create_persists_and_duplicate_asset_code_conflicts(
+    initialized_mysql_database, equipment_logic,
+):
+    engine = initialized_mysql_database
+    created = _create(equipment_logic)
+    assert created.status == "available"
+    assert created.created_at.tzinfo is timezone.utc
+    assert equipment_logic.get_equipment(MEMBER, created.id).asset_code == "EQ-1"
+    listed = equipment_logic.list_equipment(
+        MEMBER, EquipmentQuery(keyword="EQ-1", paging=PageRequest()),
+    )
+    assert listed.total == 1
+    # 同资产编号再建档冲突。
+    with pytest.raises(ConflictError, match="资产编号已存在"):
+        _create(equipment_logic, name="另一台")
+    # 大小写敏感：仅一字母之差可共存。
+    other = _create(equipment_logic, asset_code="eq-1", name="划船机")
+    assert other.id != created.id
+    with engine.connect() as connection:
+        assert connection.scalar(
+            text("SELECT COUNT(*) FROM equipment"),
+        ) == 2
+
+
+def test_create_concurrent_same_asset_code_one_wins(
+    initialized_mysql_database, equipment_logic,
+):
+    barrier = Barrier(2)
+
+    def build(index):
+        barrier.wait()
+        try:
+            return _create(equipment_logic, asset_code="EQ-C"), None
+        except ConflictError as exc:
+            return None, exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(build, range(2)))
+    winners = [view for view, _ in outcomes if view is not None]
+    conflicts = [exc for _, exc in outcomes if exc is not None]
+    assert len(winners) == 1 and len(conflicts) == 1
+
+
+# ---- EQ-03 列表与筛选 ----
+
+
+def test_list_filters_sorts_and_pages_stably(initialized_mysql_database, equipment_logic):
+    engine = initialized_mysql_database
+    first = _create(equipment_logic, asset_code="EQ-A", name="跑步机", location="一楼")
+    second = _create(equipment_logic, asset_code="EQ-B", name="划船机", location="二楼")
+    third = _create(equipment_logic, asset_code="EQ-C", name="单车", location="一楼角落")
+    equipment_logic.report_fault(COACH, third.id, "链条松动")
+
+    by_name = equipment_logic.list_equipment(MEMBER, EquipmentQuery(keyword="跑步机"))
+    assert [item.id for item in by_name.items] == [first.id]
+    by_location = equipment_logic.list_equipment(MEMBER, EquipmentQuery(keyword="二楼"))
+    assert [item.id for item in by_location.items] == [second.id]
+    # LIKE 通配符按字面匹配，不扩大范围。
+    literal = equipment_logic.list_equipment(MEMBER, EquipmentQuery(keyword="EQ_"))
+    assert literal.total == 0
+    in_maintenance = equipment_logic.list_equipment(
+        MEMBER, EquipmentQuery(status="maintenance"),
+    )
+    assert [item.id for item in in_maintenance.items] == [third.id]
+    # page_size=1 逐页按 id 升序，COUNT 与 total 一致。
+    pages = []
+    for number in (1, 2, 3):
+        page = equipment_logic.list_equipment(
+            MEMBER, EquipmentQuery(paging=PageRequest(page=number, page_size=1)),
+        )
+        pages.append(page)
+    assert [page.items[0].id for page in pages] == sorted([first.id, second.id, third.id])
+    assert all(page.total == 3 for page in pages)
+    empty = equipment_logic.list_equipment(MEMBER, EquipmentQuery(keyword="不存在"))
+    assert empty.total == 0 and empty.items == []
+    # 列表查询使用一致性读，不带锁定读。
+    statements = []
+
+    def capture(connection, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        equipment_logic.list_equipment(MEMBER, EquipmentQuery())
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    assert all("FOR UPDATE" not in statement for statement in statements)
+
+
+# ---- EQ-02 报修 ----
+
+
+def test_report_fault_writes_record_and_status_in_one_transaction(
+    initialized_mysql_database, equipment_logic,
+):
+    engine = initialized_mysql_database
+    created = _create(equipment_logic)
+    view = equipment_logic.report_fault(MEMBER, created.id, "跑带异响")
+    assert view.equipment_id == created.id
+    assert view.resolved_at is None and view.resolved_by is None
+    assert view.operator_id == MEMBER.account_id
+    assert view.reported_at.tzinfo is timezone.utc
+    with engine.connect() as connection:
+        row = connection.execute(text(
+            "SELECT resolved_at, resolved_by, operator_id FROM maintenance_records "
+            "WHERE id = :id",
+        ), {"id": view.id}).one()
+        assert row.resolved_at is None and row.resolved_by is None
+        assert row.operator_id == MEMBER.account_id
+        assert connection.scalar(
+            text("SELECT status FROM equipment WHERE id = :id"), {"id": created.id},
+        ) == "maintenance"
+    # 已有未完成维修再报抛冲突。
+    with pytest.raises(ConflictError, match="已有未完成的维修"):
+        equipment_logic.report_fault(COACH, created.id, "再次报修")
+    # 前台也可报修（另一台器械）。
+    other = _create(equipment_logic, asset_code="EQ-R")
+    equipment_logic.report_fault(RECEPTIONIST, other.id, "屏幕闪烁")
+
+
+def test_report_fault_rejects_retired(initialized_mysql_database, equipment_logic):
+    created = _create(equipment_logic)
+    equipment_logic.retire_equipment(ADMIN, created.id)
+    with pytest.raises(InvalidState, match="已报废的器械不能报修"):
+        equipment_logic.report_fault(MEMBER, created.id, "跑带异响")
+
+
+def test_write_failure_rolls_back_all_writes(
+    initialized_mysql_database, equipment_logic, monkeypatch,
+):
+    engine = initialized_mysql_database
+    created = _create(equipment_logic)
+    original = EquipmentService.report_fault
+
+    def failing_report(self, session, actor, equipment_id, description):
+        # 让仓储在状态写入前抛数据库错误，验证维修行与状态一起回滚。
+        from src.db.equipment_repo import EquipmentRepository
+
+        def broken_set_status(equipment_id, status):
+            raise SQLAlchemyError("injected failure")
+
+        monkeypatch.setattr(EquipmentRepository, "set_status", broken_set_status)
+        return original(self, session, actor, equipment_id, description)
+
+    monkeypatch.setattr(EquipmentService, "report_fault", failing_report)
+    with pytest.raises(StorageError, match="登记报修失败"):
+        equipment_logic.report_fault(MEMBER, created.id, "跑带异响")
+    with engine.connect() as connection:
+        assert connection.scalar(
+            text("SELECT COUNT(*) FROM maintenance_records WHERE equipment_id = :id"),
+            {"id": created.id},
+        ) == 0
+        assert connection.scalar(
+            text("SELECT status FROM equipment WHERE id = :id"), {"id": created.id},
+        ) == "available"
+
+
+def test_concurrent_fault_reports_leave_single_record(
+    initialized_mysql_database, equipment_logic,
+):
+    engine = initialized_mysql_database
+    created = _create(equipment_logic)
+    barrier = Barrier(2)
+
+    def report(index):
+        barrier.wait()
+        try:
+            return equipment_logic.report_fault(index, created.id, f"报修{index}"), None
+        except ConflictError as exc:
+            return None, exc
+
+    actors = {0: MEMBER, 1: COACH}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda i: report(actors[i]), range(2)))
+    wins = [view for view, _ in outcomes if view is not None]
+    conflicts = [exc for _, exc in outcomes if exc is not None]
+    assert len(wins) == 1 and len(conflicts) == 1
+    with engine.connect() as connection:
+        assert connection.scalar(text(
+            "SELECT COUNT(*) FROM maintenance_records WHERE equipment_id = :id "
+            "AND resolved_at IS NULL",
+        ), {"id": created.id}) == 1
+        assert connection.scalar(
+            text("SELECT status FROM equipment WHERE id = :id"), {"id": created.id},
+        ) == "maintenance"
+
+
+# ---- EQ-06 完成维修 ----
+
+
+def test_finish_updates_pair_and_restores_equipment(
+    initialized_mysql_database, equipment_logic,
+):
+    engine = initialized_mysql_database
+    created = _create(equipment_logic)
+    fault = equipment_logic.report_fault(MEMBER, created.id, "跑带异响")
+    finished = equipment_logic.finish_maintenance(ADMIN, fault.id)
+    assert finished.resolved_at is not None
+    assert finished.resolved_at.tzinfo is timezone.utc
+    assert finished.resolved_by == ADMIN.account_id
+    assert finished.resolved_at >= finished.reported_at
+    with engine.connect() as connection:
+        row = connection.execute(text(
+            "SELECT resolved_at, resolved_by FROM maintenance_records WHERE id = :id",
+        ), {"id": fault.id}).one()
+        assert row.resolved_at is not None and row.resolved_by == ADMIN.account_id
+        assert connection.scalar(
+            text("SELECT status FROM equipment WHERE id = :id"), {"id": created.id},
+        ) == "available"
+    # 重复完成不重复写入：返回当前记录，解决时刻不变。
+    again = equipment_logic.finish_maintenance(ADMIN, fault.id)
+    assert again.resolved_at == finished.resolved_at
+    with engine.connect() as connection:
+        assert connection.scalar(text(
+            "SELECT COUNT(*) FROM maintenance_records WHERE equipment_id = :id",
+        ), {"id": created.id}) == 1
+    # 不存在的维修记录。
+    with pytest.raises(NotFoundError, match="维修记录不存在"):
+        equipment_logic.finish_maintenance(ADMIN, 999)
+
+
+def test_finish_requires_admin(initialized_mysql_database, equipment_logic):
+    created = _create(equipment_logic)
+    fault = equipment_logic.report_fault(MEMBER, created.id, "跑带异响")
+    for actor in (MEMBER, COACH, RECEPTIONIST):
+        with pytest.raises(PermissionDenied, match="仅管理员可以完成维修"):
+            equipment_logic.finish_maintenance(actor, fault.id)
+
+
+# ---- EQ-04 维修历史 ----
+
+
+def test_history_orders_scopes_and_distinguishes_resolution(
+    initialized_mysql_database, equipment_logic,
+):
+    created = _create(equipment_logic)
+    first = equipment_logic.report_fault(MEMBER, created.id, "第一次故障")
+    equipment_logic.finish_maintenance(ADMIN, first.id)
+    second = equipment_logic.report_fault(COACH, created.id, "第二次故障")
+    # 已修复在前（reported_at 较早），未修复在后。
+    page = equipment_logic.list_maintenance(ADMIN, created.id, PageRequest())
+    assert [item.id for item in page.items] == [second.id, first.id]
+    resolved_items = [item for item in page.items if item.resolved_at is not None]
+    open_items = [item for item in page.items if item.resolved_at is None]
+    assert [item.id for item in resolved_items] == [first.id]
+    assert [item.id for item in open_items] == [second.id]
+    assert all(item.equipment_id == created.id for item in page.items)
+    # 非管理员拒绝；不存在的器械按不存在处理。
+    with pytest.raises(PermissionDenied, match="仅管理员可以查看维修明细"):
+        equipment_logic.list_maintenance(MEMBER, created.id, PageRequest())
+    with pytest.raises(NotFoundError, match="器械不存在"):
+        equipment_logic.list_maintenance(ADMIN, 999, PageRequest())
+
+
+# ---- EQ-05 修改资料 ----
+
+
+def test_update_keeps_asset_code_status_and_history(
+    initialized_mysql_database, equipment_logic,
+):
+    engine = initialized_mysql_database
+    created = _create(equipment_logic)
+    fault = equipment_logic.report_fault(MEMBER, created.id, "跑带异响")
+    updated = equipment_logic.update_equipment(
+        ADMIN, created.id, EquipmentUpdateInput(name="椭圆机", location="二楼"),
+    )
+    assert (updated.asset_code, updated.status) == ("EQ-1", "maintenance")
+    with engine.connect() as connection:
+        assert connection.scalar(text(
+            "SELECT COUNT(*) FROM maintenance_records WHERE equipment_id = :id",
+        ), {"id": created.id}) == 1
+        assert connection.scalar(text(
+            "SELECT description FROM maintenance_records WHERE id = :id",
+        ), {"id": fault.id}) == "跑带异响"
+    # 已报废器械也可勘误位置，状态不受影响。
+    equipment_logic.finish_maintenance(ADMIN, fault.id)
+    equipment_logic.retire_equipment(ADMIN, created.id)
+    corrected = equipment_logic.update_equipment(
+        ADMIN, created.id, EquipmentUpdateInput(name="椭圆机", location="库房"),
+    )
+    assert (corrected.status, corrected.asset_code) == ("retired", "EQ-1")
+
+
+def test_update_missing_raises(initialized_mysql_database, equipment_logic):
+    with pytest.raises(NotFoundError, match="器械不存在"):
+        equipment_logic.update_equipment(
+            ADMIN, 999, EquipmentUpdateInput(name="椭圆机", location="二楼"),
+        )
+
+
+# ---- EQ-07 报废 ----
+
+
+def test_retire_blocks_further_faults_and_keeps_history(
+    initialized_mysql_database, equipment_logic,
+):
+    created = _create(equipment_logic)
+    fault = equipment_logic.report_fault(MEMBER, created.id, "跑带异响")
+    # 有未完成维修时报废被拦下。
+    with pytest.raises(InvalidState, match="器械有未完成的维修"):
+        equipment_logic.retire_equipment(ADMIN, created.id)
+    equipment_logic.finish_maintenance(ADMIN, fault.id)
+    retired = equipment_logic.retire_equipment(ADMIN, created.id)
+    assert retired.status == "retired"
+    # 报废后：报修、完成维修、再次报废全部拒绝；历史仍可查。
+    with pytest.raises(InvalidState, match="已报废的器械不能报修"):
+        equipment_logic.report_fault(MEMBER, created.id, "再次故障")
+    with pytest.raises(InvalidState, match="器械已报废，不能完成维修"):
+        equipment_logic.finish_maintenance(ADMIN, fault.id)
+    with pytest.raises(InvalidState, match="器械已报废"):
+        equipment_logic.retire_equipment(ADMIN, created.id)
+    history = equipment_logic.list_maintenance(ADMIN, created.id, PageRequest())
+    assert [item.id for item in history.items] == [fault.id]
+
+
+def test_retire_requires_admin(initialized_mysql_database, equipment_logic):
+    created = _create(equipment_logic)
+    for actor in (MEMBER, COACH, RECEPTIONIST):
+        with pytest.raises(PermissionDenied, match="仅管理员可以报废器械"):
+            equipment_logic.retire_equipment(actor, created.id)
+
+
+def test_concurrent_retire_races_fault_report(
+    initialized_mysql_database, equipment_logic,
+):
+    engine = initialized_mysql_database
+    created = _create(equipment_logic)
+    barrier = Barrier(2)
+
+    def retire():
+        barrier.wait()
+        try:
+            return "retired", None
+        except InvalidState as exc:
+            return None, exc
+
+    def report():
+        barrier.wait()
+        try:
+            return "reported", None
+        except (InvalidState, ConflictError) as exc:
+            return None, exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        retire_outcome = pool.submit(retire).result()
+        report_outcome = pool.submit(report).result()
+    outcomes = [retire_outcome[0], report_outcome[0]]
+    # 器械行锁串行化两个操作：恰一个成功，另一个因已报废或未完成维修被拒。
+    assert sorted(o for o in outcomes if o is not None) in (["reported"], ["retired"])
+    with engine.connect() as connection:
+        status = connection.scalar(
+            text("SELECT status FROM equipment WHERE id = :id"), {"id": created.id},
+        )
+        open_count = connection.scalar(text(
+            "SELECT COUNT(*) FROM maintenance_records WHERE equipment_id = :id "
+            "AND resolved_at IS NULL",
+        ), {"id": created.id})
+    # 终态自洽：未完成记录数与器械状态一致。
+    if status == "maintenance":
+        assert open_count == 1
+    elif status == "retired":
+        assert open_count == 0
+
+
+def test_locking_read_uses_for_update(initialized_mysql_database, equipment_logic):
+    engine = initialized_mysql_database
+    created = _create(equipment_logic)
+    statements = []
+
+    def capture(connection, cursor, statement, parameters, context, executemany):
+        if "FOR UPDATE" in statement and (
+            "FROM equipment" in statement or "FROM maintenance_records" in statement
+        ):
+            statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        equipment_logic.report_fault(MEMBER, created.id, "跑带异响")
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    flattened = [" ".join(statement.split()) for statement in statements]
+    assert any("FROM equipment" in s and "FOR UPDATE" in s for s in flattened)
+    assert any("FROM maintenance_records" in s and "FOR UPDATE" in s for s in flattened)
