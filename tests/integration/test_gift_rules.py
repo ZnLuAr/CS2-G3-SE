@@ -5,7 +5,7 @@ from threading import Barrier
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from src.config import LogConfig
@@ -96,7 +96,7 @@ def test_unique_active_trigger_generated_column(product_logic, initialized_mysql
                 "VALUES (3, 8, 1, 'immediate', 2, TRUE)"
             ))
 
-    # 停用唯一版本后，同触发产品可以创建新的启用版本（replace 路径）。
+    # 停用后替换：新版本继承原版本的停用状态（合同 12.3.3 的既定语义）。
     product_logic.set_gift_rule_active(ADMIN, created.id, False)
     replaced = product_logic.replace_gift_rule(
         ADMIN, created.id, GiftRuleRevisionInput(
@@ -105,7 +105,25 @@ def test_unique_active_trigger_generated_column(product_logic, initialized_mysql
         )
     )
     assert replaced.version == 2
-    assert replaced.is_active is True
+    assert replaced.is_active is False
+
+    # 原版本处于启用状态时替换（正常替换路径）：新版本继承启用状态，原版本被停用。
+    enabled_rule = product_logic.create_gift_rule(
+        ADMIN, _rule_input(trigger_product_id=4, reward_gym_card_product_id=8)
+    )
+    succeeded = product_logic.replace_gift_rule(
+        ADMIN, enabled_rule.id, GiftRuleRevisionInput(
+            reward_gym_card_product_id=7, reward_quantity=2,
+            activation_policy="append",
+        )
+    )
+    assert succeeded.version == 2
+    assert succeeded.is_active is True
+    with initialized_mysql_database.connect() as connection:
+        original_active = connection.execute(text(
+            "SELECT is_active FROM lesson_package_gift_rules WHERE id = :id"
+        ), {"id": enabled_rule.id}).scalar_one()
+    assert not bool(original_active)
 
 
 def test_trigger_version_unique(product_logic, initialized_mysql_database):
@@ -145,8 +163,9 @@ def test_immediate_quantity_check(product_logic, initialized_mysql_database):
             ADMIN, _rule_input(activation_policy="immediate", reward_quantity=2)
         )
     # SQL 层 ck_gift_rule_immediate_quantity 兜底。
+    # MySQL 8 的 CHECK 违反报 3819，pymysql 归类为 OperationalError；唯一键与外键仍是 IntegrityError。
     engine = initialized_mysql_database
-    with pytest.raises(IntegrityError):
+    with pytest.raises((IntegrityError, OperationalError)):
         with engine.begin() as connection:
             connection.execute(text(
                 "INSERT INTO lesson_package_gift_rules "
