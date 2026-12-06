@@ -7,6 +7,19 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 预约、取消预约与取消课次验证（BOOK-01～05、COURSE-03）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/booking`，基于 dev `3de6651`）；解释器用主检出虚拟环境；MySQL 用例在专用测试环境（labs）按 `-k "booking or course_cancellation"` 子集运行。
+- **准备**：Service 单测用类级替身替换仓储，断言锁序调用次序与异常翻译；SQLite 上用 `before_cursor_execute` 钩子剥离 SQL 里的字面 `FOR UPDATE`，让锁定读的夹具（占用清零、候补 `waiting` 行、入场记录直插）能在单元层生效；CLI 测试 monkeypatch `builtins.input` 后 Mock 不回显提示标签，断言提示文案改为把全部输入调用的参数拼接成一段再检索。并发集成用例按写法规则：并发线程用不同操作者账号（身份核验首步锁定操作者账号行，同账号两线程会在账号行锁上排队空转）；竞态窗口用第二个 Barrier 固定（monkeypatch 包原方法 + `threading.local` 只在首次调用处等待），起跑屏障带 60 秒超时，线程 join 上限兜底，避免用例自身挂死。
+- **单元**：`pytest tests/unit/test_booking_service.py` 82 项、`tests/unit/test_reservation_logic.py` 47 项、`tests/unit/test_booking_cli.py` 21 项、`tests/contracts` 12 项通过；其余 8 个 CLI 单元文件共 168 项无回归。
+- **MySQL 集成**：`tests/integration/test_bookings.py` 16 项 + `tests/integration/test_course_cancellation.py` 11 项，覆盖预约落行与操作记录、撞期半开区间、日期资格四路、归档拒绝、失败无残留、外键防线、取消释放与重复取消、入场后拒绝取消、列表生命周期、教练名单、候补互斥、取消课次整体释放、候选漂移 Event 编排重开、并发同编号回放、取消与创建并发。（labs 子集运行结果待补）
+- **变异核对**（labs，逐条单独跑最窄子集，去掉被测保护后用例必须失败）：最后一席去掉容量计数的锁定读、不同行并发去掉 1213 重试、同会员同课次去掉锁内重复检查、并发同编号取消去掉课次锁内复核、候选漂移去掉重取集合比对。（结果待补）
+- **发现与修正**：
+  1. 最后一席并发用例初版把第二个 Barrier 放在 `count_occupied` 之后，但两个线程预约同一课次时后到者停在课次行锁上到不了计数步骤，先手等满屏障超时直接失败：Barrier 移到幂等预查 `get_by_request` 之后——两个事务都已建立读取快照、尚未取任何业务锁，放行后败者在课次锁上等胜者提交，再靠计数的锁定当前读抛 `CapacityExceeded`。
+  2. 并发同编号取消用例的 `lock_then_wait` 原本对该线程每次 `SessionRepository.lock` 都等待，而取消路径上 lock 至少被调两次（编排一次、领域服务状态检查一次），第二次进屏障已无对手，等满 60 秒超时：改为 `threading.local` done 标志，只在线程的首次调用处等待，事务重开再进 lock 不再等。
+  3. 名为 `test_cancel_vs_entry_concurrent_one_wins` 的用例实际是顺序执行（直插入场记录后再取消），名字与执行方式不符：改名为 `test_cancel_rejected_after_entry`，起跑屏障全部补 60 秒超时。
+
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次查询验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/coach-course-catalog`，基于 dev `87e63ef`）；解释器用主检出虚拟环境。MySQL 用例在 labs 推送测试通道执行。

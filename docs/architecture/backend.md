@@ -2269,6 +2269,8 @@ AttendanceService.mark_no_show 执行：
 
 课包日期资格按课次发生日期判断。合法预约事后消课时，即使课包在结算当天已到期，也可以完成原预约的扣课。
 
+实现状态：`BookingService.book/cancel/get_booking/get_booking_by_request/list_bookings` 与 `cancel_for_session` 已按本节实现（`reserve_for_waitlist` 随候补单元交付）；`book` 按本节步骤锁序 `member -> course_session -> lesson_package` 执行，占用经 `LessonPackageRepository.reserve_one` 条件更新并复核余额；`cancel` 以 `lock_by_booking` 锁定当前读检查入场事实后经 `release_one` 释放占用。MySQL 集成用例见 `tests/integration/test_bookings.py`，运行结果记入测试笔记。
+
 #### 12.3.7 AccessService
 
 ```python
@@ -4183,6 +4185,8 @@ def cancel_session(
 
 候选为空时仍锁课次并完成取消。领域服务按同一 UTC 时刻更新各自记录，通知最后写入；Logic 统一提交。提交阶段结果未知时，调用方使用原 `request_id` 调用 `CourseLogic.get_session_by_request` 核实。
 
+实现状态：编排已按本节步骤实现。步骤 5 的「重查课次状态」落地为：取得课次锁后先以锁定读复核操作记录，命中同一请求且操作名、操作者与内容摘要一致时返回当前 View——空课次的并发同编号取消不走候选漂移重开，这是「同一请求重试返回当前 View」在该场景的落地（见设计决策）。本单元边界：候选含 `waiting` 候补时按 `InvalidState` 拒绝取消，候补关闭与 `waitlist_closed` 通知的接入点已留，随候补单元交付。Logic 的漂移重开最多三次、1213 死锁独立重开一次、1062 回放与 `OutcomeUnknownError` 携带 `record_id` 均已实现。MySQL 集成用例见 `tests/integration/test_course_cancellation.py`，运行结果记入测试笔记。
+
 ### 13.3 预约与取消预约
 
 #### 13.3.1 `BookingService.book`
@@ -4212,6 +4216,8 @@ def book(
 
 课包有效期只按课次开始日期判断，因此未来生效的课包可以提前预约其有效期内课次；健身房卡状态和有效期不参与预约资格判断。
 
+实现状态：`book` 已按本节事务步骤实现；教练角色一律按越权处理抛 `NotFoundError`（含本课教练，见 13.3.2 的越权口径）；步骤 6 的重复检查以锁定读覆盖任何状态的历史预约，步骤 7 的容量计数与撞期扫描都用锁定当前读。幂等预查、锁内复核、1062 回放与 1213 死锁重试一次由 `ReservationLogic` 承接。CLI 入口在预约菜单（会员用本人档案，员工可代约）；MySQL 集成用例见 `tests/integration/test_bookings.py`，运行结果记入测试笔记。
+
 #### 13.3.2 预约查询
 
 ```python
@@ -4229,6 +4235,8 @@ def list_bookings(
 - `BookingQuery.lesson_package_id` 对会员仍受本人范围限制，不能用编号扩大范围。
 - 列表按关联课次 `starts_at DESC, booking.id DESC` 稳定分页；空结果返回 `Page(items=[], total=0, ...)`。
 
+实现状态：三个查询入口已按本节实现。详情与按请求编号核实的越权统一抛 `NotFoundError`；按请求编号核实接受 `book` 与 `cancel_booking` 两类操作记录（12.7.1）；列表的范围过滤在 SQL 计数与分页前应用，总数与当前页同一快照。CLI 的预约列表对会员与教练不询问会员编号（服务强制收口到本人），对前台与管理员提供可选筛选。
+
 #### 13.3.3 `BookingService.cancel`
 
 ```python
@@ -4244,6 +4252,8 @@ def cancel(
 - **事务**：先读取定位键，再按 `member -> course_session -> lesson_package -> booking` 加锁；同类按 ID 升序。锁后复核所有权、状态、课包关联和当前时刻，并以锁定当前读检查是否有 `gym_entries.booking_id=booking_id`。递补由 `ReservationLogic` 开启独立事务，按第 12.4.2 节全局锁序执行。
 
 会员已经凭该预约登记入场后，不能再自行或由前台代为取消，以免先取得入场资格再释放课节占用。管理员执行的课次取消不受此限制，因为它处理的是场馆侧取消，且保留入场审计记录。
+
+实现状态：`cancel` 已按本节实现；权限按本节列表收紧为会员本人、前台与管理员（教练角色一律抛 `NotFoundError`，不泄露记录存在性）；入场事实检查以 `lock_by_booking` 锁定当前读加 `get_by_booking` 复核完成，释放占用经 `release_one` 条件更新并复核余额。递补（数据变更条款末句的独立事务）随候补单元交付，其余数据变更完整。CLI 入口先展示预约再确认取消，提交前打印请求编号与核实提示；MySQL 集成用例见 `tests/integration/test_bookings.py`，运行结果记入测试笔记。
 
 ### 13.4 签到、消课与缺席
 

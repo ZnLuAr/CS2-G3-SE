@@ -17,6 +17,14 @@
 
 ## 日志
 
+### [2026-12-07] 预约、取消预约与取消课次三层及命令行入口（BOOK-01～05、COURSE-03）
+
+- **变更内容**：`src/db/booking_repo.py` 补齐预约仓储（按会员/课次/课包的锁定读、开课候选列表、容量与撞期的锁定当前读、创建与状态写入、`has_open_for_package` 与体测授权检查 `has_current_coaching_booking`）；`waitlist_repo.py` 补两个只读方法（候补互斥检查与队列列表）；`lesson_package_repo.py::reserve_one`、`gym_entry_repo.py::get_by_booking / lock_by_booking` 按跨线共享文档逐字落地（预约、候补与入场单元共用）；`booking_service` 六方法按合同 13.3 实现（锁序 member → course_session → lesson_package，锁内幂等复核、日期资格、容量、撞期、候补互斥）；`reservation_logic` 六入口承接事务与幂等（1062 换事务回放、1213 死锁原编号重试一次、提交未知带记录编号上报）；`course_service.cancel_session` 按 13.2.5 实现整体取消；`reservation_logic.cancel_session` 编排候选快照、漂移重开（最多三次）与死锁独立重开；空课次的并发同编号取消在课次锁内先以锁定读复核操作记录再查状态，命中即回放当前 View（见设计决策）；CLI `BookingHandler` 六个交互入口与 `booking_menu` 角色过滤（取消课次仅管理员），写操作提交前打印请求编号与核实提示。
+- **原因**：交付功能清单 BOOK-01～05 与 COURSE-03；预约是「购买产品 → 约私教 → 签到 → 消课 → 评价」主链路的起点，体测授权关系（ENG-01）依赖开放预约。
+- **测试**：单元新增 service 82 项（含 SQLite 剥离 FOR UPDATE 的直插夹具）、logic 47 项、CLI 21 项；MySQL 集成新增 27 项（预约落行、并发竞争四类、资格边界、列表生命周期、取消课次整体释放、候选漂移 Event 编排重开、并发同编号回放），并发用例按写法规则用不同操作者并固定竞态窗口。
+- **遗留问题**：候补关闭与 `waitlist_closed` 通知随候补单元交付（当前 waiting 存在时拒绝取消课次）；取消预约后的独立递补同上；labs 子集运行与变异核对结果以测试笔记为准。
+
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次只读查询
 
 - **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。
