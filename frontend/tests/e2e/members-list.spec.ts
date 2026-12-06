@@ -55,12 +55,13 @@ test('mock：管理员外壳与账号页入口', async ({ page }) => {
   await expect(nav.getByRole('link', { name: '会员管理', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(nav.getByRole('link', { name: '会员资料', exact: true })).not.toHaveAttribute('aria-current', 'page')
 
+  // 账号列表是另一个接口（/api/accounts），这条用例单独给一份空应答，断言空库空态的标题。
+  await page.route(/\/api\/accounts(\?|$)/, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }))
   await nav.getByRole('link', { name: '账号管理', exact: true }).click()
   await expect(page).toHaveURL(/\/admin\/accounts$/)
   await expect(page.getByRole('heading', { level: 1, name: '账号管理' })).toBeVisible()
   await expect(nav.getByRole('link', { name: '账号管理', exact: true })).toHaveAttribute('aria-current', 'page')
-  // 账号管理页已实现：记分牌条按列表接口的 total 显示总数（上面的 LIST_URL 拦截给了 3 条）。
-  await expect(page.getByText('共 3 个账号')).toBeVisible()
+  await expect(page.getByText('还没有账号')).toBeVisible()
 })
 
 test('mock：教练首页指向课表占位页', async ({ page }) => {

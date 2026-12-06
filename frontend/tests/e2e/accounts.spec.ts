@@ -93,21 +93,24 @@ test('mock：状态分段与关键字筛选写地址栏，刷新还原', async (
 })
 
 test('mock：新建会员账号成功，结果面板可去关联档案；密码不出现在任何存储', async ({ page }) => {
-  await openList(page)
+  await signIn(page, ADMIN)
   const bodies: unknown[] = []
-  await page.route(LIST_URL, route => route.fetch().then(response =>
-    route.fulfill({ response, json: { ...PAGE, items: [...PAGE.items, account('99', 'new_user', 'member')], total: 4 } })))
+  // 列表拦截只注册一次，created 标志切换应答：创建成功后失效重取的列表带上新账号。
+  let created = false
+  await page.route(LIST_URL, route => route.fulfill({ json: created
+    ? { ...PAGE, items: [...PAGE.items, account('99', 'new_user', 'member')], total: 4 }
+    : PAGE }))
   // 「去关联档案」切到详情面板，面板会按新编号取详情。
   await page.route(/\/api\/accounts\/99$/, route => route.fulfill({ json: account('99', 'new_user', 'member') }))
   await page.route('**/api/accounts', async route => {
-    if (route.request().method() === 'POST') {
-      bodies.push(route.request().postDataJSON())
-      // 合同「业务成功统一 200」，真实路由即返回 200。
-      await route.fulfill({ status: 200, json: account('99', 'new_user', 'member') })
-    } else {
-      await route.continue()
-    }
+    if (route.request().method() !== 'POST') return route.continue()
+    bodies.push(route.request().postDataJSON())
+    // 合同「业务成功统一 200」，真实路由即返回 200；应答后再置标志，重取不会早于翻转。
+    await route.fulfill({ status: 200, json: account('99', 'new_user', 'member') })
+    created = true
   })
+  await page.goto('/admin/accounts')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
   await page.getByRole('button', { name: '新建账号' }).first().click()
   const form = page.locator('form[aria-label="新建账号"]')
   await form.getByLabel('用户名').fill('new_user')
