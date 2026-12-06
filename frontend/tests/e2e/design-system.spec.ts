@@ -203,6 +203,37 @@ test('布局 720～1023 宽：记分牌条两行排布，三格避开条纹列�
   }
 })
 
+// 两行结构下，加载与翻页的骨架态（标签行 + 16px 骨架条 + 内边距，两行合计 156px）比已加载矮，
+// 样式在 ≤1023px 块里用 min-height: 192px（桌面单行 96px 的两倍）兜底，下方工具栏与表格在
+// 请求期间不上下跳动。这里用门闩扣住列表接口的应答，在骨架态与数据到达后各量一次整条高度：
+// 平板两档相差不超过 8px（实测约 1px）。390 档是单行 flex 布局，min-height 已被 ≤719px 的块
+// 复位为 0，两态高度都不超过 72px 即未被撑高（骨架行与数字行固有相差几像素，不属本核对）。
+test('记分牌条：加载期间整条高度稳定，平板档由最小高度兜底且手机档不受波及', async ({ page }) => {
+  for (const width of [720, 1023, 390] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await signIn(page, RECEPTIONIST)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    await page.route(LIST_URL, async route => {
+      await gate
+      await route.fulfill({ json: PAGE })
+    })
+    await page.goto('/front/members')
+    await expect(page.locator('.board .skeleton')).toHaveCount(2)
+    const loadingHeight = (await page.locator('.board').boundingBox())!.height
+    release()
+    await expect(page.locator('.board .skeleton')).toHaveCount(0)
+    await expect(page.locator('tbody tr')).toHaveCount(20)
+    const loadedHeight = (await page.locator('.board').boundingBox())!.height
+    if (width >= 720) {
+      expect(Math.abs(loadedHeight - loadingHeight), `${width} 宽加载与已加载高度差`).toBeLessThanOrEqual(8)
+    } else {
+      expect(loadingHeight, `${width} 宽加载态高度`).toBeLessThanOrEqual(72)
+      expect(loadedHeight, `${width} 宽已加载高度`).toBeLessThanOrEqual(72)
+    }
+  }
+})
+
 test('详情页布局 1440 / 390 宽：无横向滚动、一页一个 h1、按钮 ≥ 44px、会员卡与键值按断点排布', async ({ page }) => {
   await openDetail(page)
   for (const width of [1440, 390]) {
