@@ -1,0 +1,239 @@
+import { describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import AccountListPage from '../../src/features/accounts/pages/AccountListPage.vue'
+import { appContextKey } from '../../src/app/context'
+import { accountApiKey, type AccountApi, type AccountView } from '../../src/features/accounts/api'
+import { memberApiKey, type MemberApi } from '../../src/features/members/api'
+import { ApiError } from '../../src/shared/api/errors'
+
+const ALICE: AccountView = { id: '9007199254740993', username: 'alice', role: 'member', isActive: true, memberId: '12', coachId: null }
+const BOB: AccountView = { id: '7', username: 'bob_coach', role: 'coach', isActive: false, memberId: null, coachId: '13' }
+const CAROL: AccountView = { id: '8', username: 'carol', role: 'admin', isActive: true, memberId: null, coachId: null }
+const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+
+function reply(items: AccountView[], total = items.length, page = 1, pageSize = 20) {
+  return { items, total, page, pageSize }
+}
+
+function failure(status: number | null, message: string, errorType = 'NetworkError', action: 'continue' | 'login' | 'exit' | 'verify' = 'continue') {
+  return new ApiError({ message, action, errorType, requestId: null, recordId: null }, status)
+}
+
+interface Harness {
+  wrapper: VueWrapper
+  router: ReturnType<typeof createRouter>
+  queryClient: QueryClient
+  listAccounts: ReturnType<typeof vi.fn>
+  accountApi: AccountApi
+}
+
+async function mountList(
+  url = '/admin/accounts',
+  listAccounts = vi.fn().mockResolvedValue(reply([ALICE, BOB, CAROL])),
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+): Promise<Harness> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/admin/accounts', component: AccountListPage }],
+  })
+  router.push(url)
+  await router.isReady()
+  const accountApi = {
+    listAccounts,
+    createAccount: vi.fn(), setAccountActive: vi.fn(),
+    linkAccountProfile: vi.fn(), relinkAccountProfile: vi.fn(),
+    getAccount: vi.fn(),
+  }
+  const wrapper = mount(AccountListPage, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        // 详情面板要用到完整账号 API 与会员 API（会员姓名附属查询），这里都给桩。
+        [accountApiKey as symbol]: accountApi as unknown as AccountApi,
+        [memberApiKey as symbol]: { getMember: vi.fn().mockResolvedValue(null), listMembers: vi.fn() } as unknown as MemberApi,
+        // 列表页从应用上下文取当前账号放进查询键；actor 是普通对象，与 Pinia store 解包后的形态一致。
+        [appContextKey as symbol]: { auth: { actor: ADMIN }, fatalMessage: ref<string | null>(null) },
+      },
+    },
+  })
+  await flushPromises()
+  return { wrapper, router, queryClient, listAccounts, accountApi: accountApi as unknown as AccountApi }
+}
+
+async function go(wrapper: VueWrapper, url: string): Promise<void> {
+  await wrapper.vm.$router.replace(url)
+  await flushPromises()
+}
+
+describe('账号列表页（模拟响应）', () => {
+  it('首次加载先显示加载反馈，随后按编号、用户名、角色、状态与关联档案渲染每一行', async () => {
+    let resolve!: (value: ReturnType<typeof reply>) => void
+    const pending = new Promise<ReturnType<typeof reply>>(done => { resolve = done })
+    const listAccounts = vi.fn().mockReturnValue(pending)
+    const { wrapper } = await mountList('/admin/accounts', listAccounts)
+    expect(listAccounts).toHaveBeenCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
+    expect(wrapper.get('[role="status"]').text()).toBe('正在加载账号列表…')
+
+    resolve(reply([ALICE, BOB, CAROL]))
+    await flushPromises()
+    const rows = wrapper.findAll('tbody tr').map(row => row.text())
+    expect(rows[0]).toContain('9007199254740993')
+    expect(rows[0]).toContain('alice')
+    expect(rows[0]).toContain('会员')
+    expect(rows[0]).toContain('启用')
+    expect(rows[0]).toContain('会员 12')
+    expect(rows[1]).toContain('bob_coach')
+    expect(rows[1]).toContain('教练 13')
+    expect(wrapper.text()).toContain('共 3 个账号')
+    // 本页没有时间字段，不需要时区脚注。
+    expect(wrapper.text()).not.toContain('时间按浏览器时区显示')
+  })
+
+  it('按用户名搜索写入地址栏并回到第一页，请求只带填写了的筛选项', async () => {
+    const { wrapper, router, listAccounts } = await mountList('/admin/accounts?page=3')
+    expect(listAccounts).toHaveBeenLastCalledWith({ page: 3, pageSize: 20 }, expect.any(AbortSignal))
+    await wrapper.get('input[aria-label="用户名"]').setValue('  ali ')
+    await wrapper.get('form.filters').trigger('submit')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ keyword: 'ali' })
+    expect(listAccounts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, keyword: 'ali' }, expect.any(AbortSignal))
+    expect(wrapper.get('.btn-quiet').text()).toBe('清除筛选')
+  })
+
+  it('状态分段立即生效并写地址栏，全部时不发 isActive', async () => {
+    const { wrapper, router, listAccounts } = await mountList('/admin/accounts?isActive=false')
+    expect(listAccounts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, isActive: false }, expect.any(AbortSignal))
+    expect(wrapper.findAll('.seg button').map(button => [button.text(), button.attributes('aria-pressed')]))
+      .toEqual([['全部', 'false'], ['启用', 'false'], ['停用', 'true']])
+
+    await wrapper.findAll('.seg button')[1]!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ isActive: 'true' })
+    expect(listAccounts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, isActive: true }, expect.any(AbortSignal))
+
+    await wrapper.findAll('.seg button')[0]!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(listAccounts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
+  })
+
+  it('空库提示新建账号（主按钮在空状态里），筛选无结果时提供清除筛选并还原地址栏', async () => {
+    const { wrapper, router } = await mountList('/admin/accounts', vi.fn().mockResolvedValue(reply([], 0)))
+    expect(wrapper.text()).toContain('还没有账号')
+    expect(wrapper.get('.state button').text()).toBe('新建账号')
+    expect(wrapper.get('.state button').classes()).toContain('btn-primary')
+    // 空库时筛选条上的「新建账号」降为次按钮，一页只有空状态里这一个主按钮。
+    expect(wrapper.get('.filters .btns .btn-secondary').text()).toBe('搜索')
+    expect(wrapper.get('.filters .btns button.btn-secondary:last-child').text()).toBe('新建账号')
+
+    await go(wrapper, '/admin/accounts?keyword=zzz')
+    expect(wrapper.text()).toContain('没有找到匹配的账号')
+    await wrapper.get('.state button').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({})
+  })
+
+  it('地址栏页码超出范围时回到第 1 页，不停在空页上', async () => {
+    const { wrapper, router, listAccounts } = await mountList('/admin/accounts?page=99', vi.fn().mockResolvedValue(reply([], 128, 99, 20)))
+    expect(listAccounts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(wrapper.text()).toContain('这一页没有账号记录')
+    expect(wrapper.text()).not.toContain('还没有账号')
+  })
+
+  it('加载失败按恢复动作给出原因，重试重新请求', async () => {
+    const listAccounts = vi.fn()
+      .mockResolvedValueOnce(reply([ALICE]))
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockRejectedValueOnce(failure(403, '当前角色不能管理账号', 'PermissionDenied'))
+    const { wrapper } = await mountList('/admin/accounts', listAccounts)
+    await go(wrapper, '/admin/accounts?page=2')
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('账号列表加载失败')
+    expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
+    // 翻页后的失败没有当前页的结果，用替换式的错误态：不保留上一页的表格，记分牌也撤掉。
+    expect(wrapper.find('tbody').exists()).toBe(false)
+    expect(wrapper.find('.board').exists()).toBe(false)
+
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('当前角色不能管理账号')
+  })
+
+  it('首次加载成功后后台刷新失败：保留表格与分页，上方显示刷新失败与重试，重试成功后撤掉', async () => {
+    const listAccounts = vi.fn()
+      .mockResolvedValueOnce(reply([ALICE, BOB, CAROL]))
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValueOnce(reply([ALICE, BOB, CAROL]))
+    const { wrapper, queryClient } = await mountList('/admin/accounts', listAccounts)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(3)
+
+    await queryClient.refetchQueries({ queryKey: ['accounts'] })
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('账号列表刷新失败')
+    expect(wrapper.get('.board__big').text()).toBe('3')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(3)
+
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('筛选无结果后清除筛选：占位的空结果不当成空库，记分牌先给骨架条', async () => {
+    let resolve!: (value: ReturnType<typeof reply>) => void
+    const pending = new Promise<ReturnType<typeof reply>>(done => { resolve = done })
+    const listAccounts = vi.fn()
+      .mockResolvedValueOnce(reply([], 0))
+      .mockReturnValueOnce(pending)
+    const { wrapper } = await mountList('/admin/accounts?keyword=zzz', listAccounts)
+    expect(wrapper.text()).toContain('没有找到匹配的账号')
+
+    await wrapper.get('.state button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.state').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('还没有账号')
+    expect(wrapper.get('.updating').text()).toBe('正在更新…')
+    expect(wrapper.findAll('.board .skeleton')).toHaveLength(2)
+
+    resolve(reply([ALICE, BOB, CAROL]))
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(3)
+  })
+
+  it('点击行打开详情面板，再点同一行收起；打开新建面板时详情关闭', async () => {
+    const { wrapper, accountApi } = await mountList('/admin/accounts')
+    // 详情面板加载该账号；会员姓名附属查询拿到 null 只显示编号。
+    vi.mocked(accountApi.getAccount).mockResolvedValue(ALICE)
+    await wrapper.get('tbody tr').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[aria-label="账号详情"]').text()).toContain('alice')
+
+    await wrapper.get('tbody tr').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[aria-label="账号详情"]').exists()).toBe(false)
+
+    await wrapper.get('.filters .btns button:last-child').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[aria-label="新建账号"]').exists()).toBe(true)
+    // 新建面板打开时列表照常显示。
+    expect(wrapper.findAll('tbody tr')).toHaveLength(3)
+  })
+
+  it('分页与每页条数写回地址栏', async () => {
+    const { wrapper, router, listAccounts } = await mountList('/admin/accounts?pageSize=50', vi.fn().mockResolvedValue(reply([ALICE, BOB], 128, 1, 50)))
+    expect(wrapper.text()).toContain('共 128 个账号')
+    await wrapper.findAll('.pages button').at(-1)!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ page: '2', pageSize: '50' })
+    expect(listAccounts).toHaveBeenLastCalledWith({ page: 2, pageSize: 50 }, expect.any(AbortSignal))
+
+    await wrapper.get('select').setValue('20')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(listAccounts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
+  })
+})
