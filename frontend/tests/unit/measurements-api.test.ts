@@ -38,6 +38,7 @@ describe('isMeasurementView', () => {
     ['体脂是数字而不是字符串', { ...VIEW, bodyFatPct: 21.3 }],
     ['体脂一位小数', { ...VIEW, bodyFatPct: '21.3' }],
     ['身高不是两位小数', { ...VIEW, heightCm: '172' }],
+    ['身高带前导零', { ...VIEW, heightCm: '0172.00' }],
     ['测量时间缺失', { ...VIEW, measuredAt: '' }],
     ['非对象', 'x'],
     ['null', null],

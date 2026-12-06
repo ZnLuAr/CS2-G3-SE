@@ -39,7 +39,8 @@ export interface MeasurementListParams {
   pageSize: number
 }
 
-const TWO_DECIMALS = /^\d+\.\d{2}$/
+// 记录数值用与后端 `MeasurementDecimal` 相同的正则：整数段不以 0 开头（0 本身除外）且最多 5 位，前导零与超长整数段都按形状不对处理。
+const TWO_DECIMALS = /^(0|[1-9]\d{0,4})\.\d{2}$/
 /** 对比差值可能为负（如 "-2.50"），比记录数值多一个可选负号。 */
 const TWO_DESIGN = /^-?\d+\.\d{2}$/
 

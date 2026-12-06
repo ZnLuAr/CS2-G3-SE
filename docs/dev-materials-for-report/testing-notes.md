@@ -12,7 +12,7 @@
 
 - **环境**：Windows 11，独立工作树 `D:/LithiumStudio/cs2-group3-se-fe-measurements`（分支 `feat/web-measurements`，基于 dev 的 `87e63ef`）；后端 pytest（替身数据库）与前端 Node 25.2.1、Vitest 4.1.12（jsdom，`TZ=Asia/Shanghai`）；`npm ci`、全量 vitest、`npm run build` 经 `tmp/push2/tools/heavy_slot.py` 闸口串行执行。
 - **后端替身**：`npx pytest tests/api`，99 项通过（基线 52 + 新增 47）。覆盖 camelCase 输出、Decimal 字符串转换、naive 时刻 422（无 `fields`）、数值格式 422 的 `fields` 不回显体测值、403 / 404 / 409、503 `verify` 的 `recordId`、`/compare` 先于 `/{id}` 匹配、非法路径编号。
-- **前端单元**：`npx vitest run`，24 个文件 254 项通过（基线 168；新增 `measurements-api` 19、`measurements-query` 25、`measurements-list-page` 12、`measurement-record-form` 20、`measurement-compare` 10，`navigation` 计数同步过渡入口）。覆盖守卫正反例、API 参数与取消信号、数值规范化与进位、地址栏分页、列表页两角色的渲染与错误态、录入表单状态机（校验、成功、422 行内、结果未知双分支）、对比选项排序与差值符号。
+- **前端单元**：`npx vitest run`，24 个文件 259 项通过（基线 168；新增 `measurements-api` 20、`measurements-query` 25、`measurements-list-page` 12、`measurement-record-form` 22、`measurement-compare` 12，`navigation` 计数同步过渡入口）。覆盖守卫正反例、API 参数与取消信号、数值规范化与进位、地址栏分页、列表页两角色的渲染与错误态、录入表单状态机（校验、成功、422 行内、结果未知双分支）、对比选项排序与差值符号、直跳换会员的重置。
 - **构建**：`npm run build`（`vue-tsc --noEmit` + `vite build`）通过。
 - **未运行**：`measurements.spec.ts` 9 项与 `design-system.spec.ts` 体测布局 1 项已编写未执行（任务范围只写不跑）；真实 API 联调 0 项。
 - **发现与修正**：
@@ -21,6 +21,7 @@
   3. 教练页的 403 专用错误态（带「返回首页」）原来嵌在 `v-else-if="data"` 模板内，数据级 403 没有数据、走不到这个分支，只显示无动作的通用错误；把该分支提到错误链顶层。
   4. 对比区的 `pair` 计算属性对刚录入、还没进选项列表的记录编号做非空断言，列表重取前会抛错；改为缺失时返回 `null`（对比查询暂停），列表重取后自动发出。`selectRecord` 的分支方向与其文档说明相反（新记录晚于当前较早一条时却设置了较早框），修正后补用例覆盖两个方向。
   5. 测试写法：普通对象里的 `ref` 不解包，`auth` 替身要用 `reactive` 包（照 `member-detail-page.test.ts` 先例）；假时钟下 `setValue` 必须 `await`，否则字段错误的 `watch` 在提交之后才跑、把错误删掉；jsdom 的 `datetime-local` 不接受带秒的值（`"2026-12-07T10:00:30"` 被清空），用分钟精度。
+  6. 审计修正：对比下拉与成功提示原直接截取 UTC 字符串，跨天时与浏览器时区差一天、与页面脚注自相矛盾，改用 `shared/format` 的格式化函数；e2e 只读断言用 `toBeDisabled` 语义错（该匹配器只认 `disabled` 属性，只读输入真跑必超时），改 `toBeEditable({ editable: false })`；前端守卫 `TWO_DECIMALS` 收紧到与后端同一条正则并补前导零用例（第 2 条的「前端守卫同步」至此落实）；同一路由直跳换会员（手改地址栏）时组件不重挂载，待核实面板的冻结输入与对比下拉选中值原样残留，重新提交会把请求发给旧会员——改为表单整体重置、迟到的成功按记录归属不写回、对比查询键内嵌响应式会员编号（原一次性求值导致换会员后不重取）并清掉不在新选项里的旧选中值；补单元测试 5 项，重跑全量 259 项通过。
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-create`，基于 `feat/frontend-member-detail` 的 `8a71adc` 开发，负责人复审后 rebase 到 `39ad15d`，合并前再 rebase 到 `d6e4c1b`（详情页分支挪到 dev 之后），PR #26 合并后再 rebase 到 dev 的 `53e9781`，计数为最后一次 rebase 后的实测）。前端 Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；跑浏览器测试前用 `netstat -ano | grep :5173` 确认端口空闲，不复用别的工作树起的服务。

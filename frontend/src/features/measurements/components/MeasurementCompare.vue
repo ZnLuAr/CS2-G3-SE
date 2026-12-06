@@ -65,6 +65,7 @@ import EmptyState from '../../../shared/components/EmptyState.vue'
 import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import { ApiError, loadFailureMessage } from '../../../shared/api/errors'
 import type { EntityId } from '../../../shared/api/types'
+import { formatDateTime } from '../../../shared/format'
 import {
   isMeasurementComparison, useMeasurementApi, type MeasurementComparison, type MeasurementView,
 } from '../api'
@@ -72,9 +73,12 @@ import {
 const api = useMeasurementApi()
 const props = defineProps<{ memberId: EntityId; owner: string }>()
 
+// 会员编号做成 computed：queryKey 内嵌 ref 才会响应变化，同一路由记录内直跳换会员后按新编号重取。
+const memberId = computed(() => props.memberId)
+
 // 选项来自最近 100 条（授权范围内）；选项键与列表页分开，避免互相挤掉缓存。
 const optionsQuery = useQuery({
-  queryKey: ['measurements', props.owner, 'options', props.memberId],
+  queryKey: ['measurements', props.owner, 'options', memberId],
   queryFn: ({ queryKey, signal }) =>
     api.listMeasurements({ memberId: queryKey[3] as EntityId, page: 1, pageSize: 100 }, signal),
 })
@@ -91,12 +95,15 @@ const beforeId = ref<EntityId | null>(null)
 const afterId = ref<EntityId | null>(null)
 
 function label(record: MeasurementView): string {
-  const time = record.measuredAt.slice(0, 10) + ' ' + record.measuredAt.slice(11, 16).replace('T', ' ')
-  return `${time}（编号 ${record.id}）`
+  // 与列表表格、详情卡一致按浏览器时区显示，直接截取 UTC 字符串会在跨天时差一天。
+  return `${formatDateTime(record.measuredAt)}（编号 ${record.id}）`
 }
 
 // 记录达到两条后自动选最早与最晚各一条；用户改动后以用户为准（watch 只在值为空时兜底）。
 watch(sortedOptions, items => {
+  // 同一路由记录内手改地址栏直跳其他会员（组件不重挂载）时，旧会员的选中编号不在新选项里，清掉后按新记录重新兜底。
+  if (beforeId.value !== null && !items.some(item => item.id === beforeId.value)) beforeId.value = null
+  if (afterId.value !== null && !items.some(item => item.id === afterId.value)) afterId.value = null
   if (items.length >= 2 && beforeId.value === null && afterId.value === null) {
     beforeId.value = items[0]!.id
     afterId.value = items[items.length - 1]!.id
@@ -119,7 +126,7 @@ const pair = computed<[EntityId, EntityId] | null>(() => {
 })
 
 const comparisonQuery = useQuery({
-  queryKey: ['measurements', props.owner, 'compare', props.memberId, pair],
+  queryKey: ['measurements', props.owner, 'compare', memberId, pair],
   queryFn: ({ queryKey, signal }) => {
     const [before, after] = queryKey[4] as [EntityId, EntityId]
     return api.compare(before, after, signal)

@@ -89,7 +89,8 @@ describe('体测对比（模拟响应）', () => {
     })
     const firstOptions = wrapper.findAll('select')[0]!.findAll('option')
     expect(firstOptions[0]!.attributes('value')).toBe('7')
-    expect(firstOptions[0]!.text()).toBe('2026-09-01 02:00（编号 7）')
+    // 下拉文案与表格一致按浏览器时区显示：TZ=Asia/Shanghai 下 02:00Z 是本地 10:00。
+    expect(firstOptions[0]!.text()).toBe('2026-09-01 10:00（编号 7）')
     expect(firstOptions).toHaveLength(3)
     expect(compare).toHaveBeenCalledWith('7', '9', expect.any(AbortSignal))
   })
@@ -156,6 +157,45 @@ describe('体测对比（模拟响应）', () => {
       compare: vi.fn().mockRejectedValue(failure(422, '记录不属于同一会员')),
     })
     expect(wrapper.find('.notice--err').text()).toContain('记录不属于同一会员')
+  })
+
+  it('直跳换会员：旧选中编号不在新选项里被清掉，按新会员的记录重新自动选', async () => {
+    const M34 = [record('21', '2026-12-01T02:00:00Z'), record('22', '2026-12-02T02:00:00Z')]
+    const { wrapper, listMeasurements, compare } = await mountCompare({
+      listMeasurements: vi.fn().mockImplementation((params: { memberId: string }) =>
+        Promise.resolve(pageOf(params.memberId === '12' ? [EARLY, MIDDLE, LATE] : M34))),
+    })
+    expect(compare).toHaveBeenCalledWith('7', '9', expect.any(AbortSignal))
+    await wrapper.setProps({ memberId: '34' })
+    await flushPromises()
+    await flushPromises()
+    expect(listMeasurements).toHaveBeenLastCalledWith({ memberId: '34', page: 1, pageSize: 100 }, expect.any(AbortSignal))
+    // 下拉换成新会员的最早与最晚，不再保留旧会员的选中值。
+    const selects = wrapper.findAll('select')
+    expect((selects[0]!.element as HTMLSelectElement).value).toBe('21')
+    expect((selects[1]!.element as HTMLSelectElement).value).toBe('22')
+    expect(compare).toHaveBeenLastCalledWith('21', '22', expect.any(AbortSignal))
+  })
+
+  it('直跳换会员：新会员数据未到时不发对比，也不带旧会员的编号', async () => {
+    let release34!: (value: Page<MeasurementView>) => void
+    const gate = new Promise<Page<MeasurementView>>(resolve => { release34 = resolve })
+    const M34 = [record('21', '2026-12-01T02:00:00Z'), record('22', '2026-12-02T02:00:00Z')]
+    const { wrapper, compare } = await mountCompare({
+      listMeasurements: vi.fn().mockImplementation((params: { memberId: string }) =>
+        params.memberId === '12' ? Promise.resolve(pageOf([EARLY, MIDDLE, LATE])) : gate),
+    })
+    expect(compare).toHaveBeenCalledTimes(1)
+    expect(compare).toHaveBeenCalledWith('7', '9', expect.any(AbortSignal))
+    await wrapper.setProps({ memberId: '34' })
+    await flushPromises()
+    // 新查询未决、选项被清空：选择器撤下，也不发任何对比请求。
+    expect(wrapper.findAll('select')).toHaveLength(0)
+    expect(compare).toHaveBeenCalledTimes(1)
+    release34(pageOf(M34))
+    await flushPromises()
+    await flushPromises()
+    expect(compare).toHaveBeenLastCalledWith('21', '22', expect.any(AbortSignal))
   })
 
   it('selectRecord 把录入的新记录设为较晚一条；早于当前较早一条时设为较早', async () => {

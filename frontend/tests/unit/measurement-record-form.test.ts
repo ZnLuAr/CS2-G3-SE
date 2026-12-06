@@ -279,4 +279,41 @@ describe('录入体测表单（模拟响应）', () => {
     expect(wrapper.text()).toContain('保存结果待核实')
     expect(getMeasurement).not.toHaveBeenCalled()
   })
+
+  it('直跳换会员：待核实面板清空、冻结输入重置，重新提交入口不再出现', async () => {
+    const { wrapper, recordMeasurement } = await mountForm({
+      recordMeasurement: vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。', 'continue')),
+    })
+    await fill(wrapper)
+    await submit(wrapper)
+    expect(wrapper.text()).toContain('保存结果待核实')
+    await wrapper.setProps({ memberId: '34' })
+    await flushPromises()
+    // 面板与冻结输入一并清掉：回到新编号的空表单，「重新提交」随面板消失，不会把旧会员的提交再发一次。
+    expect(wrapper.text()).not.toContain('保存结果待核实')
+    expect(wrapper.findAll('button').map(b => b.text())).not.toContain('重新提交（可能重复）')
+    const memberId = wrapper.get('#measurement-member').element as HTMLInputElement
+    expect(memberId.value).toBe('34')
+    const height = wrapper.get('#measurement-height').element as HTMLInputElement
+    expect(height.value).toBe('')
+    expect(height.readOnly).toBe(false)
+    expect(recordMeasurement).toHaveBeenCalledTimes(1)
+  })
+
+  it('提交在途时换了会员：迟到的成功属于旧会员，不写回新会员的成功态', async () => {
+    let ok!: (value: MeasurementView) => void
+    const gate = new Promise<MeasurementView>(resolve => { ok = resolve })
+    const { wrapper } = await mountForm({
+      recordMeasurement: vi.fn().mockImplementation(() => gate),
+    })
+    await fill(wrapper)
+    // 请求卡在在途时换会员；放行后成功响应里是旧会员（12）的记录。
+    await wrapper.get('form').trigger('submit')
+    await wrapper.setProps({ memberId: '34' })
+    await flushPromises()
+    ok({ ...SAVED })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('已保存体测记录')
+    expect(wrapper.find('form').exists()).toBe(true)
+  })
 })

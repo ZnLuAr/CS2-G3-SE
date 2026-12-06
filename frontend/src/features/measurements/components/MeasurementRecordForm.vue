@@ -119,6 +119,7 @@ import { ApiError, invalidFields, isUnknownOutcome } from '../../../shared/api/e
 import type { EntityId } from '../../../shared/api/types'
 import { isMeasurementView, useMeasurementApi, type MeasurementInput, type MeasurementView } from '../api'
 import { decimalInRange, normalizeDecimal } from '../listQuery'
+import { formatDate } from '../../../shared/format'
 import MeasurementDetail from './MeasurementDetail.vue'
 
 const FROZEN_HINT = '核实期间输入不能修改。'
@@ -341,12 +342,17 @@ function confirmed(record: MeasurementView): void {
   void queryClient.invalidateQueries({ queryKey: ['measurements', owner] })
   // 提交在途时离开了页面，请求在卸载后才成功：只失效缓存，不再动界面。
   if (unmounted) return
+  // 提交在途时换了会员（直跳地址栏）：结果属于原会员，只失效缓存，不写进新会员的页面。
+  if (record.memberId !== props.memberId) return
   clearErrors()
   result.value = record
-  successNotice.value = `测量时间 ${record.measuredAt.slice(0, 10)}，记录编号 ${record.id}。`
+  successNotice.value = `测量时间 ${formatDate(record.measuredAt)}，记录编号 ${record.id}。`
   phase.value = 'success'
   panel.value = false
 }
+
+// 同一路由记录内手改地址栏直跳其他会员（组件不重挂载）时整体重置：待核实面板、冻结输入与成功态都不带进新会员。
+watch(() => props.memberId, () => reset())
 
 /** 「再录一次」：回到空表单，测量时间重置为当前时刻。 */
 function reset(): void {
