@@ -9,7 +9,14 @@ from typing import Annotated, Generic, Literal, TypeVar
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 from src.errors.base import ErrorAction
-from src.models.contracts import Actor, MemberStatus, MemberView, Page, Role
+from src.models.contracts import (
+    AccountView,
+    Actor,
+    MemberStatus,
+    MemberView,
+    Page,
+    Role,
+)
 
 
 def _validate_business_id(value: str) -> str:
@@ -154,6 +161,76 @@ class LoginResponse(ApiModel):
 
 class LogoutResponse(ApiModel):
     logged_out: Literal[True] = True
+
+
+class AccountResponse(ApiModel):
+    """`AccountView` 的公共字段；编号为字符串，未关联的档案编号为 null。"""
+
+    id: BusinessId
+    username: str
+    role: Role
+    is_active: bool
+    member_id: BusinessId | None
+    coach_id: BusinessId | None
+
+    @classmethod
+    def from_view(cls, view: AccountView) -> AccountResponse:
+        return cls(
+            id=str(view.id),
+            username=view.username,
+            role=view.role,
+            is_active=view.is_active,
+            member_id=None if view.member_id is None else str(view.member_id),
+            coach_id=None if view.coach_id is None else str(view.coach_id),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[AccountView]) -> AccountPageResponse:
+        return AccountPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+AccountPageResponse = PageResponse[AccountResponse]
+
+
+class AccountCreateRequest(ApiModel):
+    """创建账号请求；用户名与密码规则与登录一致（合同 9.3）。"""
+
+    username: str
+    password: SecretStr = Field(min_length=6, max_length=32, repr=False)
+    role: Role
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if re.fullmatch(r"[a-z0-9_]{3,50}", normalized) is None:
+            raise ValueError("用户名格式不正确")
+        return normalized
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_format(cls, value: SecretStr) -> SecretStr:
+        if re.fullmatch(r"[A-Za-z0-9_-]{6,32}", value.get_secret_value()) is None:
+            raise ValueError("密码格式不正确")
+        return value
+
+
+class AccountActiveRequest(ApiModel):
+    """停用或恢复账号请求。"""
+
+    is_active: bool
+
+
+class AccountLinkRequest(ApiModel):
+    """档案关联请求；`memberId` 与 `coachId` 必须恰好提供一个，由路由函数判断。"""
+
+    member_id: BusinessId | None = None
+    coach_id: BusinessId | None = None
 
 
 class ApiErrorResponse(ApiModel):
