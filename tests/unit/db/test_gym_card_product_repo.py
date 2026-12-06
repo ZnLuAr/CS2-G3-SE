@@ -261,6 +261,44 @@ class ReadTest(unittest.TestCase):
         with self.assertRaises(StorageError):
             GymCardProductRepository(session).get(7)
 
+        # 完整性检查只发出读取，失败路径上没有写入语句。
+        self.assertTrue(
+            all("INSERT" not in sql and "UPDATE" not in sql for sql, _ in session.calls)
+        )
+
+    def test_get_raises_storage_error_when_both_children_exist(self):
+        """12.5.4：相反种类的子表也有行（两个子表并存），视为持久化完整性错误。
+
+        子表外键 (product_id, kind) 让这一状态在正常路径上不可达；替身按假想的
+        并存行模拟，覆盖两种根种类分支。
+        """
+        for kind, matching_rows, opposite_rows in (
+            ("duration", _duration_row(), _visit_row()),
+            ("visit", _visit_row(), _duration_row()),
+        ):
+            with self.subTest(kind=kind):
+                session = _FakeSession(
+                    [
+                        _Result(rows=[_product_row(kind=kind)]),
+                        _Result(rows=[matching_rows]),
+                        _Result(rows=[opposite_rows]),
+                    ]
+                )
+
+                with self.assertRaises(StorageError):
+                    GymCardProductRepository(session).get(7)
+
+                # 先读匹配子表，再按 product_id 反向检查另一张子表。
+                self.assertEqual(len(session.calls), 3)
+                self.assertIn(
+                    "duration_gym_card_products" if kind == "duration" else "visit_gym_card_products",
+                    session.calls[1][0],
+                )
+                self.assertIn(
+                    "visit_gym_card_products" if kind == "duration" else "duration_gym_card_products",
+                    session.calls[2][0],
+                )
+
 
 class ListTest(unittest.TestCase):
     def test_list_builds_keyword_filter_paging_and_sort(self):
@@ -273,6 +311,7 @@ class ListTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         count_sql, count_params = session.calls[0]
         self.assertIn("SELECT COUNT(*) FROM gym_card_products", count_sql)
+        self.assertIn(r"LIKE :keyword ESCAPE '\\'", count_sql)
         self.assertEqual(count_params["keyword"], "%50\\%\\_%")
         page_sql, page_params = session.calls[1]
         self.assertIn("ORDER BY name ASC, id ASC", page_sql)
