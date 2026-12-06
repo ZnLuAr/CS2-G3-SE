@@ -19,7 +19,7 @@
 
 ### [2026-12-07] 排课、按请求编号核实与结束课次（COURSE-02、COURSE-10）
 
-- **变更内容**：`src/db/course_repo.py` 的 `SessionRepository` 补 `create`（保存课程名称、类型、时长与固定容量快照）、`set_status`（行锁内改状态并按主键回读）与 `has_conflict`（教练或场地的半开区间重叠检查，锁定当前读、忽略已取消课次）；`src/db/operation_repo.py` 补 `get_by_request_for_update`（行锁定当前读）；`src/db/booking_repo.py` 补 `has_open_for_session`（统计 `reserved` 与 `checked_in` 预约）。`course_service` 实现 `create_session`（管理员；锁教练、模板、场地后复核启用状态、开始边界与锁内模板时长，撞期抛 `ScheduleConflict`）、`get_session_by_request`（核实 `session.create`/`session.query` 两类记录并回放结果）与 `complete_session`（本课教练或管理员；锁内状态复核幂等，仍有开放预约拒绝结束）；`course_logic` 三个入口装配单事务、1213 死锁重试一次与提交结果未知上报（`create_session` 带请求编号回放，`complete_session` 带 `record_id`）；`Operation` 枚举补 `SESSION_CREATE`/`SESSION_QUERY`/`SESSION_COMPLETE`；CLI 课程菜单管理员新增 21～23 项（排课打印请求编号并提示核实、按编号核实、结束课次先展示再确认），教练角色增加「结束课次」入口（第 9 项）。
+- **变更内容**：`src/db/course_repo.py` 的 `SessionRepository` 补 `create`（保存课程名称、类型、时长与固定容量快照）、`set_status`（行锁内改状态并按主键回读）与 `has_conflict`（教练或场地的半开区间重叠检查，锁定当前读、忽略已取消课次）；`src/db/operation_repo.py` 补 `get_by_request_for_update`（行锁定当前读）；`src/db/booking_repo.py` 补 `has_open_for_session`（统计 `reserved` 与 `checked_in` 预约）。`course_service` 实现 `create_session`（管理员；按合同 12.4.2 的顺序锁模板、教练、场地后复核启用状态、开始边界与锁内模板时长，撞期抛 `ScheduleConflict`）、`get_session_by_request`（核实 `create_session`/`cancel_session` 两类记录并回放结果）与 `complete_session`（本课教练或管理员；锁内状态复核幂等，仍有开放预约拒绝结束）；`course_logic` 三个入口装配单事务、1213 死锁重试一次与提交结果未知上报（`create_session` 带请求编号回放，`complete_session` 带 `record_id`）；CLI 课程菜单管理员新增 21～23 项（排课打印请求编号并提示核实、按编号核实、结束课次先展示再确认），教练角色增加「结束课次」入口（第 9 项）。
 - **原因**：交付 COURSE-02 排课与 COURSE-10 的结束课次部分；排课是预约、签到与消课业务的前置。
 - **遗留问题**：取消课次（COURSE-03）与预约、候补、签到随后续单元交付；`CourseService.cancel_session` 与对应 CLI 入口仍为占位。
 
