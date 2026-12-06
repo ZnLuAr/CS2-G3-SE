@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-07] 器械 Web 路由与前端页面（EQ-01～07 Web 线）
+
+- **变更内容**：器械域接入 Web 入口。后端 `src/web/routers/equipment.py` 八条路由（列表、建档、详情、修改、报修、完成维修、报废、维修历史）装配 `EquipmentLogic`，`schemas.py` 与 `main.py` 注册同步；前端新增器械功能域：API 适配、列表查询、输入校验、离开守卫、路由（`/equipment`、`/equipment/:equipmentId`、`/equipment/:equipmentId/fault-report`、`/admin/equipment/new`、`/admin/equipment/:equipmentId/edit`）、列表 / 详情 / 建档 / 修改 / 报修五个页面、状态徽标等五个组件与导航分组期望、样式分节。功能清单 FE-EQ-01～07 进入开发中。
+- **原因**：器械域 CLI 已交付，Web 入口按已确认合同复用同一批 Logic 与业务规则，前端补齐查询、状态处理与结果核实交互。
+- **测试**：后端替身 `tests/api/test_equipment.py` 59 项新增，`tests/api` 全量 111 项通过；前端 Vitest 新增 79 项（7 个文件，覆盖 API 适配、校验、五页交互与迟到结果守卫），合计 247 项 26 文件通过，生产构建通过；浏览器用例 20 + 7 条已写、未运行。
+- **遗留问题**：真实联调待执行；浏览器用例待测试通道运行；验收中的「类型」筛选后端无对应字段，列表提供关键词、状态与分页。
+
 ### [2026-12-06] 器械台账、报修、完成维修与报废（EQ-01～07）
 
 - **变更内容**：实现器械域全链路。`src/db/equipment_repo.py`：`EquipmentRepository`（get/list/create/update/set_status/lock）与 `MaintenanceRepository`（get/lock/list/create/finish/has_open），LIKE 关键词转义，列表按 id 升序、历史按 reported_at 降序稳定分页，`has_open` 以 `FOR UPDATE` 检查未完成维修；`src/services/equipment_service.py`：8 个方法按合同 14.2 做身份复核、角色权限矩阵（创建、修改、完成维修、报废与查看维修明细仅管理员，查询与报修对所有已登录角色开放）与状态机；`src/logic/equipment_logic.py`：8 个入口管理事务、异常映射（重复资产编号转 `ConflictError` 不重试）与提交后的成功日志；`src/ui/cli/handlers/equipment.py` 8 个处理器带筛选交互与确认，`equipment_menu` 8 项按角色过滤，`format_maintenance` 增加「未修复/已修复」状态行，`events.py` 增查询操作名 `EQUIPMENT_QUERY`。
