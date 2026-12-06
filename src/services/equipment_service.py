@@ -155,7 +155,9 @@ class EquipmentService:
         if len(keyword) > _MAX_KEYWORD_LENGTH:
             raise InvalidInputError("查询关键词最多 100 字")
         status = query.status
-        if status is not None and status not in _EQUIPMENT_STATUSES:
+        # 先判类型再判取值：列表等不可哈希值直接参与集合成员判断会抛 TypeError。
+        # 先判类型再判取值：列表等不可哈希值直接参与集合成员判断会抛 TypeError。
+        if status is not None and (not isinstance(status, str) or status not in _EQUIPMENT_STATUSES):
             raise InvalidInputError("状态筛选只接受 available、maintenance 或 retired")
         _validate_paging(query.paging)
         return EquipmentRepository(session).list(

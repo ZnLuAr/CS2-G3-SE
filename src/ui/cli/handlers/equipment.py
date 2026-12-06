@@ -54,12 +54,16 @@ class EquipmentHandler:
         print(formatters.format_equipment(view, timezone_name=self._timezone_name))
 
     def update_equipment(self) -> None:
-        """按编号回显原资料后收集新名称与新位置，确认后完整提交。"""
+        """按编号回显原资料后收集新名称与新位置，确认后完整提交。
+
+        存储的名称与位置可含控制字符，拼进提示语前先转义，
+        与展示层的处理一致。
+        """
         actor = self._get_actor()
         equipment_id = prompts.prompt_int("器械编号（q 取消）：", minimum=1)
         view = self._logic.get_equipment(actor, equipment_id)
-        name = prompts.prompt_text(f"新名称（原 {view.name}，q 取消）：")
-        location = prompts.prompt_text(f"新位置（原 {view.location}，q 取消）：")
+        name = prompts.prompt_text(f"新名称（原 {formatters.escape_text(view.name)}，q 取消）：")
+        location = prompts.prompt_text(f"新位置（原 {formatters.escape_text(view.location)}，q 取消）：")
         if not prompts.prompt_confirm("确认修改？"):
             return
         updated = self._logic.update_equipment(

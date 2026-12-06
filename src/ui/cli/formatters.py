@@ -25,8 +25,12 @@ _WORDS = {
 }
 
 
-def _text(value: str) -> str:
-    """使终端控制字符可见，避免备注改变终端内容。"""
+def escape_text(value: str) -> str:
+    """使终端控制字符可见，避免存储文本改变终端内容。
+
+    供展示层与交互提示共用：任何把存储文本拼进输出或提示语的位置，
+    都先经本函数转义，控制字符显示为可见的字面转义。
+    """
     return "".join(c if c.isprintable() else repr(c)[1:-1] for c in value)
 
 
@@ -43,7 +47,7 @@ def _value(value: object, zone: str) -> str:
         return value.isoformat()
     if isinstance(value, Decimal):
         return format(value, ".2f")
-    return _text(str(value))
+    return escape_text(str(value))
 
 
 def _phone(value: str | None) -> str | None:
@@ -527,7 +531,7 @@ def format_recommended_course(view: RecommendedCourseView, *, timezone_name: str
     ], timezone_name)
     sessions = "".join(
         f"课次 {session.id}：{_value(session.starts_at, timezone_name)}，"
-        f"教练 {_text(session.coach.name)}，场地 {_text(session.room.name)}，可用名额 {session.available_count}\n"
+        f"教练 {escape_text(session.coach.name)}，场地 {escape_text(session.room.name)}，可用名额 {session.available_count}\n"
         for session in view.upcoming_sessions
     )
     return details + "\n可约课次：\n" + sessions.rstrip("\n")
