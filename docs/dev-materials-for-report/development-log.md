@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-07] PR #40 第一轮自动审计的五条修正
+
+- **变更内容**：① `CourseLogic` 的三个创建方法在提交结果未知时把服务返回的新记录编号回填到 `OutcomeUnknownError`（沿用 `member_logic` / `auth_logic` 的既有做法；创建的编号在服务返回前未知，无法像修改与启停那样预先传入事务）；② 三个目录服务的同目标状态启停分支不再 `repository.get()` 回读，改为直接用锁定行构造 View 返回——REPEATABLE READ 下普通一致性读沿用事务先前快照，锁定行才是本次观察到的事实；③ `list_sessions` 的时间窗口起止改为比较 `require_timestamp` 归一化后的 UTC 值，夏令时回拨的重复小时内不再按墙上时间误判（跨 fold 合法窗口被拒、反向窗口漏拒）；④ CLI 课表浏览的日期范围两端只计算当天 00:00（不含终点不需要次日），单日窗口遇到 `9999-12-31` 无次日时抛 `InvalidInputError` 交操作边界提示重输，不再让 `OverflowError` 当未知异常退出 CLI；⑤ 固定日期的可见性用例（集成两条、单元一条）把 `course_service.datetime` 固定到种子时刻之间的固定时刻（`tests/support/clock.py` 新增参数化的 `utc_clock_at`），用例不再随真实时间在种子日期过后失效。
+- **原因**：PR #40 第一轮自动审计提出五条意见（一条 Major 关于测试时钟、四条 Minor），逐条对照代码核实后场景均成立，全部采纳。
+- **测试**：单元新增 5 项（创建提交未知带编号、三服务同状态返回锁定行、窗口 UTC 比较）并改写三条同状态旧用例，CLI 新增 3 项日期上界用例；每处修正做过变异核对（还原旧写法对应用例以断言失败的方式失败）。本机全量 `src.cmd.test unit` 通过；集成用例待专用测试环境运行。
+- **遗留问题**：`tests/integration/test_course_catalog.py` 的修正需在真实 MySQL 上验证，子集与期望结果记入测试笔记。
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次只读查询
 
 - **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。
