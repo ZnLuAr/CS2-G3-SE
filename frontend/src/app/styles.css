@@ -152,6 +152,9 @@ svg { display: block; }
 .board__unit-extra { display: none; }
 .board__cell--filter .board__row { gap: var(--s-2); }
 .board .skeleton i { background: var(--bg-rail-hover); }
+/* 骨架条里只有一个空元素、内容宽度为 0，作为 flex 子项不伸长时整条宽度就是 0 而看不见；
+   这里给基准宽度 160px，可收缩，窄格里随格子收窄而不会撑破。 */
+.board .skeleton { flex: 0 1 160px; }
 
 /* ---------- 输入框、筛选条、分段控件 ---------- */
 .input { display: block; width: 100%; height: var(--ctl-h); padding: 0 var(--s-2); font-size: 16px; color: var(--text); background: var(--bg-surface); border: 1px solid var(--line-control); border-radius: var(--r-m); min-width: 0; transition: border-color .12s; }
@@ -409,6 +412,9 @@ svg { display: block; }
   .board::before { display: none; }
   .board__cell { border-left: 0; padding: 0; flex-direction: row; align-items: baseline; justify-content: flex-start; gap: var(--s-1); }
   .board__label { display: none; }
+  /* 这一档的记分牌条按内容定宽：空骨架条的内在宽度是 0，flex-basis 不参与格子这层
+     尺寸解析，格子仍会塌成 0；给骨架条定宽 96px（与 32px 的数字相称）格子才撑得开。 */
+  .board .skeleton { width: 96px; }
   .board__big { font-size: 32px; line-height: 1; }
   .board__unit { font-size: 14px; }
   .board__unit-extra { display: inline; }

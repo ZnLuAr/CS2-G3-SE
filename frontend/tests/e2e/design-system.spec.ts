@@ -234,6 +234,43 @@ test('记分牌条：加载期间整条高度稳定，平板档由最小高度�
   }
 })
 
+// 加载态的骨架条是空元素、内容宽度为 0，修复前在记分牌条里完全看不见；样式表给记分牌里的
+// 骨架条补了宽度（桌面与平板格 160px，手机档定宽 96px）。实现时的实测（本机 Edge）：1440 /
+// 1023 / 720 三档加载态骨架条 160×16，390 档 96×16、两条并排同一行，四档页面均无横向滚动。
+// 宽度下限取实测最小值（96）的一半留足裕量，高度按样式表的 16px 允许 ±1 的渲染误差。
+test('记分牌条：加载期间骨架条有稳定宽度且落在所在格内', async ({ page }) => {
+  for (const width of [1440, 720, 390] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await signIn(page, RECEPTIONIST)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    await page.route(LIST_URL, async route => {
+      await gate
+      await route.fulfill({ json: PAGE })
+    })
+    await page.goto('/front/members')
+    await expect(page.locator('.board .skeleton')).toHaveCount(2)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽无横向滚动`).toBe(clientWidth)
+    const bars = await page.locator('.board .skeleton').evaluateAll(elements =>
+      elements.map(element => ({
+        inner: element.querySelector('i')!.getBoundingClientRect(),
+        cell: (element as HTMLElement).closest('.board__cell')!.getBoundingClientRect(),
+      })))
+    for (const { inner, cell } of bars) {
+      expect(inner.width, `${width} 宽骨架条宽`).toBeGreaterThanOrEqual(48)
+      expect(inner.height, `${width} 宽骨架条高`).toBeGreaterThanOrEqual(15)
+      expect(inner.height, `${width} 宽骨架条高`).toBeLessThanOrEqual(17)
+      expect(inner.left, `${width} 宽骨架条左缘不越出所在格`).toBeGreaterThanOrEqual(cell.left)
+      expect(inner.right, `${width} 宽骨架条右缘不越出所在格`).toBeLessThanOrEqual(cell.right)
+    }
+    release()
+    await expect(page.locator('.board .skeleton')).toHaveCount(0)
+    await expect(page.locator('.board__big')).toHaveText('128')
+  }
+})
+
 test('详情页布局 1440 / 390 宽：无横向滚动、一页一个 h1、按钮 ≥ 44px、会员卡与键值按断点排布', async ({ page }) => {
   await openDetail(page)
   for (const width of [1440, 390]) {
