@@ -138,7 +138,6 @@ const currentLinkText = computed(() => {
 // 会员搜索：关键字提交后才发请求；搜索结果与搜索失败都不影响已选档案。
 const memberKeyword = ref('')
 const memberResults = ref<MemberView[]>([])
-const memberSearched = ref(false)
 const memberSearchError = ref<string | null>(null)
 const manualMemberId = ref('')
 const coachIdInput = ref('')
@@ -180,7 +179,6 @@ async function searchMembers(): Promise<void> {
   try {
     const page = await memberApi.listMembers({ page: 1, pageSize: 10, keyword: memberKeyword.value.trim() || undefined })
     memberResults.value = page.items
-    memberSearched.value = true
   } catch (error) {
     memberSearchError.value = error instanceof ApiError ? loadFailureMessage(error) : '暂时无法搜索会员，请稍后重试。'
   }
@@ -327,7 +325,6 @@ function refreshAll(): void {
 watch(() => props.account.id, () => {
   memberKeyword.value = ''
   memberResults.value = []
-  memberSearched.value = false
   memberSearchError.value = null
   manualMemberId.value = ''
   coachIdInput.value = ''
