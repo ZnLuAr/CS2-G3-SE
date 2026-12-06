@@ -98,11 +98,15 @@ test('mock：单条标记已读后列表刷新、该行变已读、顶栏未读�
     const promoted = read ? { ...PROMOTED, readAt: CREATED } : PROMOTED
     return route.fulfill({ json: { items: [promoted, CLOSED], total: 2, page: 1, pageSize: 20 } })
   })
-  await page.route(READ_ONE_URL, route => route.fulfill({ json: { ...PROMOTED, readAt: CREATED } }))
+  await page.route(READ_ONE_URL, async route => {
+    // 先应答后切换：浏览器收到已读应答才失效列表并发起重取，重取的 GET 必然看到 read = true，
+    // 避免「click 返回后才置标志」与列表重取的竞态（重取成功后 30 秒新鲜期内不再发请求）。
+    await route.fulfill({ json: { ...PROMOTED, readAt: CREATED } })
+    read = true
+  })
   await page.goto('/notifications')
   await expect(page.locator('.notice-item').nth(0).locator('.notice-item__dot')).toBeVisible()
   await page.locator('.notice-item').nth(0).getByRole('button', { name: '标为已读' }).click()
-  read = true
   await expect(page.locator('.notice-item').nth(0).locator('.notice-item__dot')).toHaveCount(0)
   await expect(page.locator('.notice-item')).toHaveCount(2)
   await expect(page.getByRole('banner').locator('.topbar-notify .plate')).toBeHidden()
