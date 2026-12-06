@@ -8,12 +8,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import sessionmaker
 
+import src.services.course_service as course_service_module
 from src.config import LogConfig
 from src.errors import AuthenticationError, InvalidInputError, InvalidState, NotFoundError, PermissionDenied
 from src.logic.course_logic import CourseLogic
@@ -24,6 +26,7 @@ from src.services.auth_service import AuthService
 from src.services.coach_service import CoachService
 from src.services.course_service import CourseService
 from src.services.room_service import RoomService
+from tests.support.clock import utc_clock_at
 
 
 ADMIN = Actor(account_id=5, role="admin", member_id=None, coach_id=None)
@@ -35,6 +38,18 @@ RECEPTIONIST = Actor(account_id=6, role="receptionist", member_id=None, coach_id
 COACH_DATA = CoachInput(name="张教练", phone="13800000000")
 COURSE_DATA = CourseInput(name="私教体验课", description="一节体验课", kind="private", duration_minutes=60)
 ROOM_DATA = RoomInput(name="一号房", location="二楼")
+
+# 会员可见性以「课次开始晚于服务当前时刻」判定；固定日期的种子课次不固定时钟，
+# 用例会在种子日期过后随真实时间失效。固定时刻选在「过去的课次」（12-02）与
+# 被测未来课次（12-20、12-25）之间，两侧对照断言都由种子时刻决定。
+FROZEN_NOW = datetime(2026, 12, 10, 12, 0, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def frozen_service_clock():
+    """把课程服务的 datetime 固定到 FROZEN_NOW，使会员可见性断言与运行日期无关。"""
+    with patch.object(course_service_module, "datetime", utc_clock_at(FROZEN_NOW)):
+        yield
 
 
 @pytest.fixture
@@ -302,7 +317,7 @@ def test_update_room_keeps_sessions(course_logic, initialized_mysql_database):
 
 
 # ===== 课次查询 =====
-def test_list_sessions_counts_occupied_correctly(course_logic, initialized_mysql_database):
+def test_list_sessions_counts_occupied_correctly(course_logic, initialized_mysql_database, frozen_service_clock):
     _seed_package(initialized_mysql_database)
     coach = course_logic.create_coach(ADMIN, COACH_DATA)
     course = course_logic.create_course(ADMIN, COURSE_DATA)
@@ -337,7 +352,9 @@ def test_list_sessions_orders_by_starts_at_and_id(course_logic, initialized_mysq
     assert [item.id for item in page.items] == [97, 98, 96]
 
 
-def test_list_sessions_member_scope_and_window_filter(course_logic, initialized_mysql_database):
+def test_list_sessions_member_scope_and_window_filter(
+    course_logic, initialized_mysql_database, frozen_service_clock,
+):
     _seed_package(initialized_mysql_database)
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
