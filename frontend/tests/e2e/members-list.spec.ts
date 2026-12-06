@@ -44,7 +44,7 @@ test('mock：前台首页进入会员列表，按合同响应渲染表格、脱�
   await expect(page).toHaveURL(/\/front\/members\/13$/)
 })
 
-test('mock：管理员外壳与占位页', async ({ page }) => {
+test('mock：管理员外壳与账号页入口', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.route(LIST_URL, route => route.fulfill({ json: { items: MEMBERS, total: 3, page: 1, pageSize: 20 } }))
   await page.goto('/')
@@ -58,8 +58,9 @@ test('mock：管理员外壳与占位页', async ({ page }) => {
   await nav.getByRole('link', { name: '账号管理', exact: true }).click()
   await expect(page).toHaveURL(/\/admin\/accounts$/)
   await expect(page.getByRole('heading', { level: 1, name: '账号管理' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '相关功能未实现' })).toBeVisible()
-  await expect(page.getByText('管理账号和会员、教练档案关联。')).toBeVisible()
+  await expect(nav.getByRole('link', { name: '账号管理', exact: true })).toHaveAttribute('aria-current', 'page')
+  // 账号管理页已实现：记分牌条按列表接口的 total 显示总数（上面的 LIST_URL 拦截给了 3 条）。
+  await expect(page.getByText('共 3 个账号')).toBeVisible()
 })
 
 test('mock：教练首页指向课表占位页', async ({ page }) => {
