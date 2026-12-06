@@ -7,6 +7,15 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 产品仓储与服务审计修正验证（CARD-01/05/06/07、PKG-01/02/03/07）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/product-base`，基线 `01e18e9` 为 dev `e1e38a0` 加 PR #33、#36，本次修正至 `98686eb`）；解释器为主检出的项目虚拟环境；单元本机运行，MySQL 集成在专用测试环境（labs）运行。
+- **单元**：`python -m src.cmd.test unit` 1040 项通过（较基线 1025 新增：`test_product_logic.py` 20 项——7 个写入口提交后恰好一条 INFO 成功日志且启停各断言两个方向、4 个只读入口不记日志、业务异常不记日志、SQLAlchemyError 转 `StorageError`、`log_event` 抛异常仍返回结果且 `report_log_failure` 上报一次；两个服务测试文件补「失败后未写入」断言与先锁后写顺序断言，锁后失败断 `["lock"]`、锁前失败断 `[]`；补销售启停非管理员拒绝用例）。`tests/contracts` 9 项通过。
+- **变异核对**：① 注释卡产品服务 update 与赠送启停两处 `lock` 调用 → 6 项失败；② 把 update 的 kind 校验挪到 `update_visit_terms` 之后 → 4 项失败；③ 删除替身 `lock` 的调用记录 → 1 项失败。三组均确认有用例抓住后 `git checkout --` 还原。
+- **MySQL 集成**：新增 `tests/integration/test_product_repos.py` 9 项：创建回读（DECIMAL 精度、TINYINT 归一 bool、DATETIME(6) 按 UTC 补时区、根子表同事务）、`valid_days=0` 违反 CHECK 时根子表一起回滚、关键词 `%` `_` `\` 字面量匹配（漏转义时 `50%` 会多命中 `50xy` 的用例）与同 WHERE 手工 COUNT 对照、跨页 `name ASC, id ASC` 稳定与越界空页、课包关键词与停售过滤、四组行锁阻塞（根表、期限子表、次卡子表、课包各一对：A 持锁期间 B 的 `FOR UPDATE` 1 秒内未完成，释放后 B 拿到同一行）、直接删子表行后 `get` 抛 `StorageError`。行锁用 `before_cursor_execute` 监听按线程 ident 过滤第二连接的锁定读语句，避免与第一连接的语句混淆。
+- **专用测试环境**：提交 `9d0da8b` 首轮按 `-k product` 运行 7 过 2 败，两个失败均为测试写法问题：MySQL 3819（CHECK 违反）在 PyMySQL 驱动下包装为 `OperationalError` 而非 `IntegrityError`（两者同为 `SQLAlchemyError` 子类，服务层转 `StorageError` 不受影响）；关键词 `50_` 的期望值写错——预置名 "B Beta 50%_\" 中 `50` 后面是 `%`，字面量 `50_` 正确结果就是零命中，漏转义时它作为模式反而会命中两条。修正提交 `98686eb` 重跑 `bash /tmp/gym-audit-run.sh 98686eb product-fix-2 mysql '-k product'`：**9 项全部通过**（56.92 秒，报告落盘服务器报告目录）。已知基线 `test_mysql_cli_reaches_login_and_exits` 不在本子集，不受影响。
+- **教训**：子表存储模型（`DurationGymCardProduct` / `VisitGymCardProduct`）没有价格与时间列，集成断言要先对照真实模型选断言对象（首版把价格断言写在子表返回值上，实施时移到根记录与课包记录）；写库语句必须包 `transaction` 上下文，裸 `Session` close 会回滚。
+
 ### [2026-12-06] 会员归档恢复与 CLI 会员菜单验证（MEM-01～04、MEM-06）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/member-archive`，基于 `87e63ef`）；解释器为项目虚拟环境；单元与 CLI 用例本机运行，MySQL 集成用例在专用测试环境（labs）的 MySQL 上运行。

@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-07] 产品领域审计修正：子表完整性校验、LIKE 转义、写入口操作日志与测试补齐（CARD-01/05/06/07、PKG-01/02/03/07）
+
+- **变更内容**：按独立审计报告 9 条「应修」补齐健身房卡产品与私教课包产品。`GymCardProductRepository._require_child` 按合同 12.5.4 补「另一张子表也有行」抛 `StorageError`（反向存在性检查放在匹配子表读取之后）；`list` 关键词 LIKE 补 `ESCAPE '\\'`；根表时间转换换共享 `from_db_utc` 并删除仓储内的 `_timestamps`；`Operation` 枚举在产品销售分节后追加 6 个操作名（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`）；`ProductLogic` 7 个写入口改为写事务提交成功后记操作日志，销售与赠送启停按 `enabled` 方向选操作名，详情与列表只读入口不记日志，赠卡 5 个占位入口不动。
+- **原因**：审计发现双子表并存状态在仓储层没有防御、LIKE 未转义导致 `%` `_` `\` 被当作通配符、写入口没有操作日志，与合同 12.5.4、11.1 不符。
+- **测试**：两个产品服务单元文件补「失败后未写入」断言、`lock` 记入调用序列并断言先锁后写、补销售启停非管理员拒绝用例；新增 `tests/unit/test_product_logic.py`（事务边界、方向日志、只读不记日志、日志失败不改变业务结果）；新增 `tests/integration/test_product_repos.py` 9 项（创建回读、同事务回滚、关键词字面量与分页稳定、四组行锁阻塞、真实库删子表行后完整性报错）；变异核对三组（注释 lock、挪校验到写入后、去掉未写入断言）分别 6 / 4 / 1 项用例失败后还原。
+- **遗留问题**：赠送停用的「引用规则检查」待 GIFT-01 交付后接入；CLI 与 Web 入口未接入。
+
 ### [2026-12-06] 会员归档与恢复三层及 CLI 会员菜单（MEM-01～04、MEM-06）
 
 - **变更内容**：实现 `MemberRepository.set_status`（行锁内写 status、archived_at、updated_at 三列并按主键回读）、`MemberService.set_member_status`（仅管理员；锁定后复核状态，已是目标状态幂等返回当前视图，非法状态值与编号在触库前拒绝）、`MemberLogic.set_member_status`（单事务提交，提交未知带会员编号核实，成功后归档记 member.deactivate、恢复记 member.activate）；`Operation` 枚举会员分节追加 `MEMBER_QUERY` 与 `MEMBER_SET_STATUS`；`MemberHandler` 实现建档、详情、列表、修改、归档恢复五个处理器并新增按请求编号核实入口，`member_menu` 按角色登记六个菜单项（会员可见详情与列表，前台与管理员可建档修改，仅管理员可归档恢复）。
