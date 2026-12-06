@@ -8,6 +8,7 @@
       <p>{{ pendingIntro }}</p>
       <p v-if="pendingNote === 'pending'">刚刚核对过，这次操作还没有生效。</p>
       <p v-else-if="pendingNote === 'failed'">暂时无法查询，请稍后再试。</p>
+      <p v-else-if="pendingNote === 'unverifiable'">暂时无法核对这条维修记录，请稍后再试。</p>
       <template #actions>
         <button type="button" class="btn btn-primary" :disabled="busy" @click="verifyPending">
           {{ verifying ? '正在核对…' : '刷新核对' }}
@@ -128,7 +129,7 @@
           />
           <template v-else>
             <div class="sheet">
-              <MaintenanceTable :rows="maintenanceData.items" />
+              <MaintenanceTable :rows="maintenanceData.items" :locked="actionsLocked" @finish="confirmingFinish = $event" />
             </div>
             <PaginationBar
               :page="maintenanceData.page"
@@ -152,6 +153,14 @@
       danger
       @confirm="retire()"
     />
+    <ConfirmDialog
+      v-if="confirmingFinish !== null"
+      v-model:open="finishOpen"
+      title="完成维修？"
+      :message="`将把维修记录 ${confirmingFinish} 标记为已完成，器械「${data?.name ?? ''}」恢复为可用。完成后不能撤销。`"
+      confirm-label="完成维修"
+      @confirm="finish()"
+    />
   </div>
 </template>
 <script setup lang="ts">
@@ -168,7 +177,7 @@ import PaginationBar from '../../../shared/components/PaginationBar.vue'
 import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { formatDateTime } from '../../../shared/format'
-import { isEquipmentView, useEquipmentApi, type EquipmentView, type MaintenanceListParams } from '../api'
+import { isEquipmentView, isMaintenanceView, useEquipmentApi, type EquipmentView, type MaintenanceListParams, type MaintenanceView } from '../api'
 import { equipmentEditPath, equipmentFaultReportPath, ADMIN_EQUIPMENT_LIST_PATH } from '../listQuery'
 import EquipmentCard from '../components/EquipmentCard.vue'
 import EquipmentStatusBadge from '../components/EquipmentStatusBadge.vue'
@@ -180,6 +189,9 @@ interface Notice {
   title: string | null
   body: string
 }
+
+/** 结果待核实的动作：完成维修还要记下核对用的记录编号与点按钮时的分页。 */
+type PendingAction = { kind: 'retire' } | { kind: 'finish'; maintenanceId: EntityId; page: number; pageSize: number }
 
 const api = useEquipmentApi()
 const queryClient = useQueryClient()
@@ -241,18 +253,26 @@ let attempt = 0
 let unmounted = false
 
 const confirmingRetire = ref(false)
-const submitting = ref<'retire' | null>(null)
+/** 要完成维修的记录编号；null 表示没有打开完成维修的确认框。 */
+const confirmingFinish = ref<EntityId | null>(null)
+const finishOpen = computed({
+  get: () => confirmingFinish.value !== null,
+  set: (open: boolean) => { if (!open) confirmingFinish.value = null },
+})
+const submitting = ref<'retire' | 'finish' | null>(null)
 const verifying = ref(false)
 /** 结果待核实的动作；进入后四个动作全部禁用，页面只提供核对与重新提交。 */
-const pending = ref<{ kind: 'retire' } | null>(null)
-/** 待核实面板里的核对说明：unchecked 还没有核对结果，pending 核对到尚未生效，failed 核对本身失败。 */
-const pendingNote = ref<'unchecked' | 'pending' | 'failed'>('unchecked')
+const pending = ref<PendingAction | null>(null)
+/** 待核实面板里的核对说明：unchecked 还没有核对结果，pending 核对到尚未生效，failed 核对本身失败，unverifiable 两页都找不到这条记录。 */
+const pendingNote = ref<'unchecked' | 'pending' | 'failed' | 'unverifiable'>('unchecked')
 const noticing = ref<Notice | null>(null)
 const busy = computed(() => submitting.value !== null || verifying.value)
 
-const pendingIntro = computed(() => pending.value?.kind === 'retire'
-  ? '上次提交没有收到明确结果，这件器械可能已经报废。核对只查询器械详情，不会重复提交。'
-  : '')
+const pendingIntro = computed(() => {
+  if (pending.value?.kind === 'retire') return '上次提交没有收到明确结果，这件器械可能已经报废。核对只查询器械详情，不会重复提交。'
+  if (pending.value?.kind === 'finish') return `上次提交没有收到明确结果，维修记录 ${pending.value.maintenanceId} 可能已经完成。核对只查询维修记录，不会重复提交。`
+  return ''
+})
 
 /** 结果待核实或提交 / 核对在途时四个动作全部禁用（禁用的原因由待核实提示条自己说明）。 */
 const actionsLocked = computed(() => pending.value !== null || busy.value)
@@ -299,6 +319,16 @@ function actionRejected(message: string): void {
   pending.value = null
   pendingNote.value = 'unchecked'
   noticing.value = { variant: 'err', title: null, body: message }
+}
+
+/** 完成维修成功（或核实到已生效）：失效缓存并显示提示条；完成维修不改器械名称位置，不额外写详情键。 */
+function finishDone(record: MaintenanceView, name = data.value?.name ?? ''): void {
+  invalidateEquipment()
+  if (unmounted) return
+  submitting.value = null
+  pending.value = null
+  pendingNote.value = 'unchecked'
+  noticing.value = { variant: 'ok', title: '已完成维修', body: `维修记录 ${record.id} 已标记为已完成，器械「${name}」恢复为可用。` }
 }
 
 /** 从详情进入报修页。 */
@@ -353,21 +383,116 @@ function enterPendingRetire(): void {
   void verifyPending()
 }
 
-/** 核对报废是否已生效：重取详情，状态为已报废即已生效。 */
+/** 完成一条维修记录；确认框里的「完成维修」与待核实面板的「重新提交」共用。 */
+async function finish(maintenanceId?: EntityId): Promise<void> {
+  const id = equipmentId.value
+  const record = maintenanceId ?? confirmingFinish.value
+  if (!id || record === null || record === undefined || submitting.value !== null || verifying.value) return
+  confirmingFinish.value = null
+  const mine = ++attempt
+  submitting.value = 'finish'
+  try {
+    const view = await api.finishMaintenance(id, record)
+    if (mine !== attempt) {
+      // 迟到的成功：结果仍算数，失效缓存；不再写页面状态。
+      invalidateEquipment()
+      return
+    }
+    if (!isMaintenanceView(view) || view.equipmentId !== id || view.id !== record) {
+      enterPendingFinish(record)
+      return
+    }
+    finishDone(view)
+  } catch (error) {
+    if (mine !== attempt) return
+    submitting.value = null
+    // 401 与 exit 由全局处理器接管；网络失败、5xx 与 verify 按结果未知进入待核实面板。
+    if (!(error instanceof ApiError)) {
+      enterPendingFinish(record)
+      return
+    }
+    if (isUnknownOutcome(error)) {
+      if (error.payload.action === 'exit') {
+        pending.value = { kind: 'finish', maintenanceId: record, page: maintenancePage.value, pageSize: maintenancePageSize.value }
+        pendingNote.value = 'unchecked'
+        return
+      }
+      enterPendingFinish(record)
+      return
+    }
+    actionRejected(error.payload.message)
+  }
+}
+
+function enterPendingFinish(maintenanceId: EntityId): void {
+  submitting.value = null
+  pending.value = { kind: 'finish', maintenanceId, page: maintenancePage.value, pageSize: maintenancePageSize.value }
+  pendingNote.value = 'unchecked'
+  void verifyPending()
+}
+
+/** 核对待核实动作是否已生效：报废按详情状态，完成维修按维修记录是否已有完成时间。 */
 async function verifyPending(): Promise<void> {
   const id = equipmentId.value
-  if (!id || pending.value === null || busy.value) return
+  const action = pending.value
+  if (!id || action === null || busy.value) return
   const mine = ++attempt
   verifying.value = true
+  if (action.kind === 'retire') {
+    try {
+      const view = await api.getEquipment(id)
+      if (mine !== attempt) {
+        invalidateEquipment()
+        return
+      }
+      verifying.value = false
+      if (isEquipmentView(view) && view.status === 'retired') {
+        retiredDone(view)
+        return
+      }
+      pendingNote.value = 'pending'
+    } catch {
+      if (mine !== attempt) return
+      verifying.value = false
+      pendingNote.value = 'failed'
+    }
+    return
+  }
+  // 完成维修：详情与点按钮时那一页维修记录一起取；记录按报修时间排序，完成后位置不变。
   try {
-    const view = await api.getEquipment(id)
+    const [detail, page] = await Promise.all([
+      api.getEquipment(id),
+      api.listMaintenance(id, { page: action.page, pageSize: action.pageSize }),
+    ])
     if (mine !== attempt) {
       invalidateEquipment()
       return
     }
+    const name = isEquipmentView(detail) ? detail.name : (data.value?.name ?? '')
+    let record = page.items.find(item => item.id === action.maintenanceId) ?? null
+    if (record === null && action.page !== 1) {
+      // 那一页找不到这条记录（新报修把它挤到了后面）：再查第 1 页。
+      try {
+        const first = await api.listMaintenance(id, { page: 1, pageSize: action.pageSize })
+        if (mine !== attempt) {
+          invalidateEquipment()
+          return
+        }
+        record = first.items.find(item => item.id === action.maintenanceId) ?? null
+      } catch {
+        if (mine !== attempt) return
+        verifying.value = false
+        pendingNote.value = 'failed'
+        return
+      }
+    }
     verifying.value = false
-    if (isEquipmentView(view) && view.status === 'retired') {
-      retiredDone(view)
+    if (record === null) {
+      pendingNote.value = 'unverifiable'
+      return
+    }
+    if (record.resolvedAt !== null) {
+      finishDone(record, name)
       return
     }
     pendingNote.value = 'pending'
@@ -378,11 +503,16 @@ async function verifyPending(): Promise<void> {
   }
 }
 
-/** 待核实面板里的「重新提交」：报废再发一次；首次其实已生效时服务端答 409「器械已报废」，按已生效处理。 */
+/** 待核实面板里的「重新提交」：完成维修幂等重发（按成功处理）；报废再发一次，首次其实已生效时服务端答 409「器械已报废」，按已生效处理。 */
 async function resubmitPending(): Promise<void> {
-  if (pending.value?.kind !== 'retire') return
+  const action = pending.value
+  if (action === null) return
   const id = equipmentId.value
   if (!id || busy.value) return
+  if (action.kind === 'finish') {
+    await finish(action.maintenanceId)
+    return
+  }
   const mine = ++attempt
   submitting.value = 'retire'
   try {
@@ -447,6 +577,7 @@ watch(equipmentId, () => {
   // 代号自增：在途的提交与核实醒来后不再写状态（无在途时自增没有副作用）。
   attempt += 1
   confirmingRetire.value = false
+  confirmingFinish.value = null
   submitting.value = null
   verifying.value = false
   pending.value = null

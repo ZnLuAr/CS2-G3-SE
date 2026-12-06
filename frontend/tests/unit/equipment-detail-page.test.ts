@@ -28,9 +28,13 @@ const RECEPTIONIST: Actor = { accountId: '3', role: 'receptionist', memberId: nu
 
 const TREADMILL: EquipmentView = { id: '9007199254740993', assetCode: 'TM-01', name: '跑步机 01', location: '一楼有氧区', status: 'available', createdAt: CREATED, updatedAt: UPDATED }
 const IN_REPAIR: EquipmentView = { ...TREADMILL, id: '6', assetCode: 'DB-02', name: '可调哑铃架', location: '二楼力量区', status: 'maintenance' }
+/** 维修中的跑步机（编号不变）：完成维修用例的目标器械。 */
+const REPAIRING: EquipmentView = { ...TREADMILL, status: 'maintenance' }
 const RETIRED: EquipmentView = { ...TREADMILL, status: 'retired', updatedAt: UPDATED }
 const OPEN_RECORD: MaintenanceView = { id: '35', equipmentId: '9007199254740993', description: '跑带打滑，速度调不上去。', reportedAt: REPORTED, resolvedAt: null, operatorId: '7', resolvedBy: null }
 const DONE_RECORD: MaintenanceView = { id: '34', equipmentId: '9007199254740993', description: '显示屏不亮。', reportedAt: REPORTED, resolvedAt: RESOLVED, operatorId: '3', resolvedBy: '4' }
+/** 完成后的 35 号记录：服务端 POST …/finish 的返回视图。 */
+const FINISHED_RECORD: MaintenanceView = { ...OPEN_RECORD, resolvedAt: RESOLVED, resolvedBy: '4' }
 
 function maintenance(items: MaintenanceView[], total = items.length, page = 1, pageSize = 20) {
   return { items, total, page, pageSize }
@@ -47,12 +51,14 @@ interface Harness {
   getEquipment: ReturnType<typeof vi.fn>
   listMaintenance: ReturnType<typeof vi.fn>
   retireEquipment: ReturnType<typeof vi.fn>
+  finishMaintenance: ReturnType<typeof vi.fn>
 }
 
 interface ApiMocks {
   getEquipment?: ReturnType<typeof vi.fn>
   listMaintenance?: ReturnType<typeof vi.fn>
   retireEquipment?: ReturnType<typeof vi.fn>
+  finishMaintenance?: ReturnType<typeof vi.fn>
 }
 
 async function mountDetail(url: string, actor: Actor, mocks: ApiMocks = {}): Promise<Harness> {
@@ -72,12 +78,13 @@ async function mountDetail(url: string, actor: Actor, mocks: ApiMocks = {}): Pro
   const getEquipment = mocks.getEquipment ?? vi.fn().mockResolvedValue(TREADMILL)
   const listMaintenance = mocks.listMaintenance ?? vi.fn().mockResolvedValue(maintenance([OPEN_RECORD, DONE_RECORD]))
   const retireEquipment = mocks.retireEquipment ?? vi.fn()
+  const finishMaintenance = mocks.finishMaintenance ?? vi.fn()
   const wrapper = mount(EquipmentDetailPage, {
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
         [equipmentApiKey as symbol]: {
-          getEquipment, listMaintenance, retireEquipment, reportFault: vi.fn(), finishMaintenance: vi.fn(),
+          getEquipment, listMaintenance, retireEquipment, finishMaintenance, reportFault: vi.fn(),
         } as unknown as EquipmentApi,
         // 详情页从应用上下文取账号放进查询键、取角色决定显示哪些入口。
         [appContextKey as symbol]: { auth: reactive({ actor }), fatalMessage: ref<string | null>(null) },
@@ -85,7 +92,7 @@ async function mountDetail(url: string, actor: Actor, mocks: ApiMocks = {}): Pro
     },
   })
   await flushPromises()
-  return { wrapper, router, queryClient, getEquipment, listMaintenance, retireEquipment }
+  return { wrapper, router, queryClient, getEquipment, listMaintenance, retireEquipment, finishMaintenance }
 }
 
 /** 收集一个容器里所有按钮的「文本 → 是否禁用」；get()/findComponent() 返回的包装类型都能传进来。 */
@@ -360,6 +367,147 @@ describe('器械详情页（模拟响应）', () => {
     expect(wrapper.get('.asset-card__name').text()).toBe('可调哑铃架')
     expect(wrapper.find('.notice').exists()).toBe(false)
     expect(retireEquipment).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+  })
+
+  it('完成维修先弹确认对话框，确认后提交并显示成功提示，器械缓存失效', async () => {
+    const getEquipment = vi.fn().mockResolvedValue(REPAIRING)
+    const finishMaintenance = vi.fn().mockResolvedValue(FINISHED_RECORD)
+    const { wrapper, queryClient, finishMaintenance: called } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, finishMaintenance })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await wrapper.findAll('.related-block tbody button').find(button => button.text() === '完成维修')!.trigger('click')
+    const dialog = wrapper.get('dialog')
+    expect(dialog.attributes('open')).toBeDefined()
+    expect(dialog.get('.dialog__title').text()).toBe('完成维修？')
+    expect(dialog.get('.dialog__message').text()).toBe('将把维修记录 35 标记为已完成，器械「跑步机 01」恢复为可用。完成后不能撤销。')
+    await dialog.findAll('button').find(button => button.text() === '完成维修')!.trigger('click')
+    await flushPromises()
+
+    expect(called).toHaveBeenCalledWith('9007199254740993', '35')
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(wrapper.get('.notice--ok').text()).toContain('已完成维修')
+    expect(wrapper.get('.notice--ok').text()).toContain('维修记录 35 已标记为已完成，器械「跑步机 01」恢复为可用。')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+
+    await wrapper.findAll('button').find(button => button.text() === '知道了')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.notice').exists()).toBe(false)
+  })
+
+  it('完成维修结果未知：自动核对未生效停在待核实面板；「刷新核对」查到已完成后按成功展示', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(REPAIRING)
+      .mockResolvedValue(REPAIRING)
+    const listMaintenance = vi.fn()
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
+      .mockResolvedValue(maintenance([FINISHED_RECORD, DONE_RECORD]))
+    const finishMaintenance = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, listMaintenance, finishMaintenance })
+
+    await wrapper.findAll('.related-block tbody button').find(button => button.text() === '完成维修')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '完成维修')!.trigger('click')
+    await flushPromises()
+
+    // 结果未知后自动核对一次：那一页里 35 号记录仍未完成，停面板并说明。
+    expect(finishMaintenance).toHaveBeenCalledTimes(1)
+    const warn = wrapper.get('.notice--warn')
+    expect(warn.text()).toContain('结果待核实')
+    expect(warn.text()).toContain('上次提交没有收到明确结果，维修记录 35 可能已经完成。核对只查询维修记录，不会重复提交。')
+    expect(warn.text()).toContain('刚刚核对过，这次操作还没有生效。')
+    const state = buttons(wrapper.get('.detail-actions'))
+    expect(state['报修']).toBe('disabled')
+    expect(state['报废']).toBe('disabled')
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+
+    await wrapper.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('已完成维修')
+  })
+
+  it('待核实面板里「重新提交」完成维修：服务端幂等返回当前视图，按成功处理', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(REPAIRING)
+      .mockResolvedValue(REPAIRING)
+    const listMaintenance = vi.fn()
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
+      .mockResolvedValue(maintenance([FINISHED_RECORD, DONE_RECORD]))
+    const finishMaintenance = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+      .mockResolvedValueOnce(FINISHED_RECORD)
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, listMaintenance, finishMaintenance })
+
+    await wrapper.findAll('.related-block tbody button').find(button => button.text() === '完成维修')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '完成维修')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+
+    await wrapper.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(finishMaintenance).toHaveBeenCalledTimes(2)
+    expect(finishMaintenance).toHaveBeenLastCalledWith('9007199254740993', '35')
+    expect(wrapper.get('.notice--ok').text()).toContain('已完成维修')
+    expect(wrapper.get('.notice--ok').text()).toContain('维修记录 35 已标记为已完成')
+  })
+
+  it('完成维修被明确拒绝（409 器械已报废）：显示后端说明并失效缓存，不进待核实面板', async () => {
+    const getEquipment = vi.fn().mockResolvedValue(REPAIRING)
+    const finishMaintenance = vi.fn().mockRejectedValueOnce(failure(409, '器械已报废，不能完成维修'))
+    const { wrapper, queryClient } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, finishMaintenance })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await wrapper.findAll('.related-block tbody button').find(button => button.text() === '完成维修')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '完成维修')!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    expect(wrapper.get('.notice--err').text()).toContain('器械已报废，不能完成维修')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+  })
+
+  it('核对时那一页找不到这条维修记录：说明暂时无法核对，停留在待核实面板', async () => {
+    const getEquipment = vi.fn().mockResolvedValue(REPAIRING)
+    const listMaintenance = vi.fn()
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
+      .mockResolvedValue(maintenance([DONE_RECORD]))
+    const finishMaintenance = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, listMaintenance, finishMaintenance })
+
+    await wrapper.findAll('.related-block tbody button').find(button => button.text() === '完成维修')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '完成维修')!.trigger('click')
+    await flushPromises()
+
+    const warn = wrapper.get('.notice--warn')
+    expect(warn.text()).toContain('结果待核实')
+    expect(warn.text()).toContain('暂时无法核对这条维修记录，请稍后再试。')
+    expect(finishMaintenance).toHaveBeenCalledTimes(1)
+  })
+
+  it('完成维修在途时切到另一件器械：迟到的成功不写新页面，只让器械查询缓存失效', async () => {
+    let resolve!: (value: MaintenanceView) => void
+    const pending = new Promise<MaintenanceView>(done => { resolve = done })
+    const finishMaintenance = vi.fn().mockReturnValue(pending)
+    const getEquipment = vi.fn().mockResolvedValueOnce(REPAIRING).mockResolvedValue(IN_REPAIR)
+    const listMaintenance = vi.fn()
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
+      .mockResolvedValue(maintenance([]))
+    const { wrapper, router, queryClient } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, listMaintenance, finishMaintenance })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await wrapper.findAll('.related-block tbody button').find(button => button.text() === '完成维修')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '完成维修')!.trigger('click')
+    await flushPromises()
+    expect(finishMaintenance).toHaveBeenCalledTimes(1)
+
+    await router.push('/equipment/6')
+    await flushPromises()
+    resolve(FINISHED_RECORD)
+    await flushPromises()
+
+    expect(wrapper.get('.asset-card__name').text()).toBe('可调哑铃架')
+    expect(wrapper.find('.notice').exists()).toBe(false)
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
   })
 })

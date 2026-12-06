@@ -29,16 +29,27 @@
           </template>
           <span v-else class="empty-cell">—</span>
         </td>
-        <!-- 完成维修的入口随管理员动作一起接入；接入前未完成记录行的操作列显示占位。 -->
-        <td class="c-action"><span class="empty-cell">—</span></td>
+        <td class="c-action">
+          <button
+            v-if="record.resolvedAt === null"
+            type="button"
+            class="btn btn-secondary"
+            :disabled="locked"
+            @click="emit('finish', record.id)"
+          >完成维修</button>
+          <span v-else class="empty-cell">—</span>
+        </td>
       </tr>
     </tbody>
   </table>
 </template>
 <script setup lang="ts">
 import { formatDateTime } from '../../../shared/format'
+import type { EntityId } from '../../../shared/api/types'
 import type { MaintenanceView } from '../api'
 
-/** 维修记录表：行不可点、无悬停高亮（data--plain），只有管理员在器械详情页里看到。 */
-defineProps<{ rows: MaintenanceView[] }>()
+/** 维修记录表：行不可点、无悬停高亮（data--plain），只有管理员在器械详情页里看到。
+ *  locked：详情页处于待核实或提交在途时，行内「完成维修」一并禁用。 */
+defineProps<{ rows: MaintenanceView[]; locked?: boolean }>()
+const emit = defineEmits<{ finish: [maintenanceId: EntityId] }>()
 </script>

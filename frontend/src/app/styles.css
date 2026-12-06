@@ -465,6 +465,11 @@ svg { display: block; }
 .detail-actions .action { display: grid; gap: var(--s-1); }
 .action-note { font-size: 13px; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
 
+/* 报修页顶部的目标器械条：状态徽标、名称与资产编号横向排 */
+.fault-target { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; padding: var(--s-2) var(--s-3); }
+.fault-target__name { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.fault-target__meta { font-size: 13px; color: var(--text-2); }
+
 /* 资产卡：与会员卡同一套尺寸（320 × ≥200、左缘 16px 青柠跑道斜线），右下不放条码 */
 .asset-card { position: relative; display: grid; gap: var(--s-1); align-content: start; width: 320px; min-height: 200px; padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4); overflow: hidden; background: var(--bg-rail); color: var(--text-rail-strong); border: 1px solid var(--bg-rail); border-radius: var(--r-m); }
 .asset-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 16px; background: repeating-linear-gradient(45deg, var(--signal) 0 3px, transparent 3px 9px); }
