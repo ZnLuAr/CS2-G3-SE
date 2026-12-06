@@ -421,8 +421,8 @@ svg { display: block; }
   .data td.c-phone, .data td.c-created { grid-column: 1 / -1; grid-row: auto; }
   .data .c-id, .data .c-phone, .data .c-status, .data .c-created { width: auto; }
   .data td.c-phone, .data td.c-created { font-size: 13px; color: var(--text-2); }
-  /* 触屏宽度下返回链接补足到 44px 触控目标 */
-  .back { min-height: var(--ctl-h); }
+  /* 触屏宽度下返回链接与次要按钮补足到 44px 触控目标（.btn-quiet 桌面端保持 32px 紧凑高度） */
+  .back, .btn-quiet { min-height: var(--ctl-h); }
   /* 写入表单、结果面板与对话框：内边距收到 24；提示条右侧留白收到 16，「去处理」按钮放不下时折到下一行 */
   .form, .result-block, .dialog__body { padding: var(--s-3); }
   .form__legend { margin-bottom: calc(var(--s-1) * -1); }
