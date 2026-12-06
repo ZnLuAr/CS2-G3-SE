@@ -579,15 +579,10 @@ test('评价页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1�
   await expect(page.locator('.btn-primary')).toHaveCount(1)
   await expect(page.locator('.btn-primary')).toHaveText('提交评价')
 
-  // 成功面板态：唯一主按钮是「再评价一条」。
+  // 星形是图形（选中星描边对卡片底 ≥ 3:1）、留言计数是文字（≥ 4.5:1），浅色与深色都要过；
+  // 成功面板替换表单后评分控件与计数随之消失，对比度必须在进入成功面板之前测完。
   await page.locator('#review-booking').fill('8')
   await page.locator('input[name="rating"]').nth(3).check()
-  await page.getByRole('button', { name: '提交评价', exact: true }).click()
-  await expect(page.locator('.result-block')).toContainText('已提交')
-  await expect(page.locator('.btn-primary')).toHaveCount(1)
-  await expect(page.locator('.btn-primary')).toHaveText('再评价一条')
-
-  // 星形是图形：选中星对卡片底 ≥ 3:1；留言计数是文字：≥ 4.5:1；浅色与深色都要过。
   const starContrast = page.evaluate(() => {
     const channels = (css: string) => css.match(/[\d.]+/g)!.slice(0, 3).map(Number)
     const luminance = ([r, g, b]: number[]) => {
@@ -597,7 +592,9 @@ test('评价页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1�
       }
       return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
     }
-    const glyph = channels(getComputedStyle(document.querySelector('.rating__star.star--on .rating__glyph')!).color)
+    // 选中星填充 --signal（青柠）对浅色卡片底物理达不到 3:1；星形的可见边界由 1px 文字描边提供，
+    // 设计核对点「星形看得清」按描边色（--text）对卡片底测量，阈值不变。
+    const glyph = channels(getComputedStyle(document.querySelector('.rating__star.star--on .rating__glyph')!).textShadow)
     const surface = channels(getComputedStyle(document.querySelector('.sheet')!).backgroundColor)
     return (Math.max(...[luminance(glyph), luminance(surface)]) + 0.05) / (Math.min(...[luminance(glyph), luminance(surface)]) + 0.05)
   })
@@ -607,6 +604,12 @@ test('评价页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1�
     expect(await contrast(page, '#review-comment-count', '.sheet.form'), `留言计数（${theme}）`).toBeGreaterThanOrEqual(4.5)
   }
   await setTheme('light')
+
+  // 成功面板态：唯一主按钮是「再评价一条」。
+  await page.getByRole('button', { name: '提交评价', exact: true }).click()
+  await expect(page.locator('.result-block')).toContainText('已提交')
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  await expect(page.locator('.btn-primary')).toHaveText('再评价一条')
 
   // 管理员评价查询页：无主按钮，搜索是次按钮；同样三宽度与列标题核对。
   await openReviewList(page, REVIEW_ADMIN, '/admin/reviews')

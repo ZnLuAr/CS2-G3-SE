@@ -71,7 +71,9 @@ test('mock：会员本人评价列表分页与空态', async ({ page }) => {
   recent = true
   await page.getByRole('button', { name: '提交评价', exact: true }).click()
   await expect(page.locator('.result-block')).toContainText('已提交')
+  // 成功面板替换表单位置、列表段保留：点「查看我的评价」滚动到列表，成功面板不退出，刚提交的这条已在列表里。
   await page.getByRole('button', { name: '查看我的评价', exact: true }).click()
+  await expect(page.locator('.result-block')).toContainText('已提交')
   await expect(page.locator('tbody tr')).toHaveCount(1)
   await expect(page.locator('.board__big')).toHaveText('1')
 
