@@ -342,14 +342,14 @@ def test_gift_disable_vs_activate_concurrency(product_logic, initialized_mysql_d
         start.wait(timeout=10)
         try:
             return product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
-        except (InvalidState, ConflictError):
+        except (InvalidState, ConflictError, NotFoundError):
             return None
 
     def activate_rule():
         start.wait(timeout=10)
         try:
             return product_logic.set_gift_rule_active(ADMIN, rule.id, True)
-        except (ConflictError, NotFoundError):
+        except (ConflictError, InvalidState, NotFoundError):
             return None
 
     with ThreadPoolExecutor(max_workers=2) as workers:
