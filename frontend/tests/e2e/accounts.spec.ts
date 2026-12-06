@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { signIn } from './support'
 
 // 管理员账号管理页 /admin/accounts：列表筛选分页、新建、停用恢复、关联移交。
-// 接口一律用 page.route() 拦截，响应形状按合同 AccountView、Page<AccountView> 与错误体；本组用例尚未在真实浏览器运行过。
+// 接口一律用 page.route() 拦截，响应形状按合同 AccountView、Page<AccountView> 与错误体。
 const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const LIST_URL = /\/api\/accounts(\?|$)/
 const ACCOUNT_URL = /\/api\/accounts\/[^/]+$/
@@ -37,7 +37,7 @@ test('mock：列表渲染编号、用户名、角色、状态与关联档案，�
   const rows = page.locator('tbody tr')
   await expect(rows.nth(0)).toContainText('alice')
   await expect(rows.nth(0)).toContainText('会员')
-  await expect(rows.nth(0)).toContainText('会员 12')
+  await expect(rows.nth(0)).toContainText('会员 34')
   await expect(rows.nth(1)).toContainText('已停用')
   await expect(rows.nth(1)).toContainText('教练 13')
   const nav = page.getByRole('navigation', { name: '功能导航' })
@@ -97,6 +97,8 @@ test('mock：新建会员账号成功，结果面板可去关联档案；密码�
   const bodies: unknown[] = []
   await page.route(LIST_URL, route => route.fetch().then(response =>
     route.fulfill({ response, json: { ...PAGE, items: [...PAGE.items, account('99', 'new_user', 'member')], total: 4 } })))
+  // 「去关联档案」切到详情面板，面板会按新编号取详情。
+  await page.route(/\/api\/accounts\/99$/, route => route.fulfill({ json: account('99', 'new_user', 'member') }))
   await page.route('**/api/accounts', async route => {
     if (route.request().method() === 'POST') {
       bodies.push(route.request().postDataJSON())
@@ -128,16 +130,17 @@ test('mock：创建 422 字段错误显示行内说明，409 保留输入', asyn
   await page.route('**/api/accounts', async route => {
     if (route.request().method() !== 'POST') return route.continue()
     calls += 1
-    if (calls === 1) return route.fulfill({ status: 422, json: errorPayload('用户名格式不正确', 'continue', 'InvalidInput', { fields: ['username'] }) })
+    if (calls === 1) return route.fulfill({ status: 422, json: errorPayload('用户名与其他账号冲突', 'continue', 'InvalidInput', { fields: ['username'] }) })
     return route.fulfill({ status: 409, json: errorPayload('用户名已存在', 'continue', 'Conflict') })
   })
   await page.getByRole('button', { name: '新建账号' }).first().click()
   const form = page.locator('form[aria-label="新建账号"]')
-  await form.getByLabel('用户名').fill('AB')
-  await form.getByLabel('密码').fill('pw12')
+  // alice 能通过页面本地校验，由服务端拒绝：422 按 fields 显示在用户名输入框下。
+  await form.getByLabel('用户名').fill('alice')
+  await form.getByLabel('密码').fill('pw1234')
   await form.getByRole('button', { name: '创建账号' }).click()
-  await expect(form).toContainText('用户名格式不正确')
-  // 修好格式再提交：409 用户名已存在，输入保留。
+  await expect(form).toContainText('用户名与其他账号冲突')
+  // 换一个用户名再提交：409 用户名已存在，输入保留。
   await form.getByLabel('用户名').fill('new_user')
   await form.getByLabel('密码').fill('pw1234')
   await form.getByRole('button', { name: '创建账号' }).click()
@@ -149,11 +152,15 @@ test('mock：停用账号写明目标，确认后列表与详情同步为停用'
   await openList(page)
   await page.route(ACCOUNT_URL, route => route.fulfill({ json: ALICE }))
   await page.route(/\/api\/members\/34$/, route => route.fulfill({ json: MEMBER }))
-  await page.route('**/api/accounts/12/active', route => route.fulfill({ json: { ...ALICE, isActive: false } }))
+  // 先应答、后翻数据：POST 应答触发的列表重取可能先于标志翻转到达拦截器，顺序反了会被旧数据答错。
+  await page.route('**/api/accounts/12/active', async route => {
+    await route.fulfill({ json: { ...ALICE, isActive: false } })
+    ALICE.isActive = false
+  })
   await page.locator('tbody tr').nth(0).click()
   const detail = page.locator('[aria-label="账号详情"]')
   await detail.getByRole('button', { name: '停用账号' }).click()
-  const dialog = page.locator('dialog')
+  const dialog = page.locator('dialog[open]')
   await expect(dialog).toContainText('停用账号？')
   await expect(dialog).toContainText('alice（账号 12）')
   await dialog.getByRole('button', { name: '停用账号' }).click()
@@ -172,19 +179,21 @@ test('mock：停用最后一名管理员返回 409，状态不变', async ({ pag
   await page.locator('tbody tr').nth(2).click()
   const detail = page.locator('[aria-label="账号详情"]')
   await detail.getByRole('button', { name: '停用账号' }).click()
-  await page.locator('dialog').getByRole('button', { name: '停用账号' }).click()
+  await page.locator('dialog[open]').getByRole('button', { name: '停用账号' }).click()
   await expect(detail).toContainText('系统必须保留至少一名启用的管理员，无法停用。')
   await expect(detail).toContainText('启用')
 })
 
 test('mock：会员账号关联档案用 POST，确认对话框写明目标；成功后详情显示关联', async ({ page }) => {
-  await openList(page)
+  // ALICE 已关联档案、动作按钮是「移交档案」；关联动作改点一行未关联的会员账号。
+  const UNLINKED = account('15', 'dave', 'member')
+  await openList(page, { items: [UNLINKED, BOB, CAROL], total: 3, page: 1, pageSize: 20 })
   const bodies: unknown[] = []
-  await page.route(/\/api\/accounts\/12$/, route => route.fulfill({ json: ALICE }))
+  await page.route(/\/api\/accounts\/15$/, route => route.fulfill({ json: UNLINKED }))
   await page.route(/\/api\/members\/34$/, route => route.fulfill({ json: MEMBER }))
   await page.route(LINK_URL, async route => {
     bodies.push(route.request().postDataJSON())
-    await route.fulfill({ json: { ...ALICE, memberId: '34' } })
+    await route.fulfill({ json: { ...UNLINKED, memberId: '34' } })
   })
   await page.locator('tbody tr').nth(0).click()
   const detail = page.locator('[aria-label="账号详情"]')
@@ -193,7 +202,7 @@ test('mock：会员账号关联档案用 POST，确认对话框写明目标；�
   await panel.getByLabel('会员编号').fill('34')
   await panel.getByRole('button', { name: '使用编号' }).click()
   await panel.getByRole('button', { name: '确认关联' }).click()
-  const dialog = page.locator('dialog')
+  const dialog = page.locator('dialog[open]')
   await expect(dialog).toContainText('确认关联档案？')
   await expect(dialog).toContainText('会员 34')
   await dialog.getByRole('button', { name: '确认关联' }).click()
@@ -216,7 +225,7 @@ test('mock：教练账号移交用 PUT，确认对话框写明旧关联解除', 
   await expect(panel).toContainText('教练档案查询功能尚未提供，请按编号输入')
   await panel.getByLabel('教练编号').fill('15')
   await panel.getByRole('button', { name: '确认移交' }).click()
-  const dialog = page.locator('dialog')
+  const dialog = page.locator('dialog[open]')
   await expect(dialog).toContainText('确认移交档案？')
   await expect(dialog).toContainText('教练 13 将同时解除关联')
   await dialog.getByRole('button', { name: '确认移交' }).click()
