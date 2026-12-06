@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from src.config import LogConfig
@@ -225,6 +226,30 @@ def test_list_sessions_ignores_course_active(course_logic, initialized_mysql_dat
     assert 92 in [item.id for item in page.items]
 
 
+def test_update_course_keeps_session_snapshots(course_logic, initialized_mysql_database):
+    """修改模板名称与时长不改变已发布课次的快照列与起止时间。"""
+    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    course = course_logic.create_course(ADMIN, COURSE_DATA)
+    room = course_logic.create_room(ADMIN, ROOM_DATA)
+    _seed_session(initialized_mysql_database, session_id=110, course_id=course.id, coach_id=coach.id, room_id=room.id)
+
+    updated = course_logic.update_course(
+        ADMIN, course.id, CourseInput(name="改名课", description=None, kind="private", duration_minutes=90),
+    )
+    assert (updated.name, updated.duration_minutes) == ("改名课", 90)
+
+    detail = course_logic.get_session(ADMIN, 110)
+    # 课次快照列不变，时长由起止差得出也不变；联查的模板资料是当前值。
+    assert (detail.course_name, detail.kind, detail.duration_minutes) == ("私教体验课", "private", 60)
+    assert detail.course.id == course.id and detail.course.name == "改名课"
+    with initialized_mysql_database.connect() as connection:
+        row = connection.execute(text(
+            "SELECT course_name, kind, starts_at, ends_at FROM course_sessions WHERE id = 110"
+        )).one()
+    assert row.course_name == "私教体验课" and row.kind == "private"
+    assert (row.starts_at, row.ends_at) == (datetime(2026, 12, 20, 10, 0), datetime(2026, 12, 20, 11, 0))
+
+
 # ===== 场地 =====
 def test_create_room_persists_and_reads_back(course_logic):
     view = course_logic.create_room(ADMIN, ROOM_DATA)
@@ -253,6 +278,27 @@ def test_deactivate_room_keeps_history(course_logic, initialized_mysql_database)
     after = course_logic.set_room_active(ADMIN, room.id, False)
     assert after.is_active is False
     assert course_logic.get_session(ADMIN, 94).room.id == room.id
+
+
+def test_update_room_keeps_sessions(course_logic, initialized_mysql_database):
+    """修改场地名称与位置不改变该场地课次的关联与起止时间。"""
+    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    course = course_logic.create_course(ADMIN, COURSE_DATA)
+    room = course_logic.create_room(ADMIN, ROOM_DATA)
+    _seed_session(initialized_mysql_database, session_id=111, course_id=course.id, coach_id=coach.id, room_id=room.id)
+
+    updated = course_logic.update_room(ADMIN, room.id, RoomInput(name="二号房", location="三楼"))
+    assert (updated.name, updated.location) == ("二号房", "三楼")
+
+    detail = course_logic.get_session(ADMIN, 111)
+    # 课次仍关联原场地，场地资料联查当前值。
+    assert detail.room.id == room.id and detail.room.name == "二号房"
+    with initialized_mysql_database.connect() as connection:
+        row = connection.execute(text(
+            "SELECT room_id, starts_at, ends_at FROM course_sessions WHERE id = 111"
+        )).one()
+    assert row.room_id == room.id
+    assert (row.starts_at, row.ends_at) == (datetime(2026, 12, 20, 10, 0), datetime(2026, 12, 20, 11, 0))
 
 
 # ===== 课次查询 =====
@@ -382,3 +428,40 @@ def test_disabled_account_cannot_query_catalog(course_logic, initialized_mysql_d
         logic.list_coaches(stale, NamedQuery(paging=PageRequest()))
     with pytest.raises(AuthenticationError):
         logic.list_sessions(stale, SessionQuery(paging=PageRequest()))
+
+
+# ===== 目录筛选与约束防线 =====
+def test_catalog_keyword_escapes_like_wildcards(course_logic):
+    """关键词按字面匹配，% 与 _ 不当作 LIKE 通配符。"""
+    pct = course_logic.create_coach(ADMIN, CoachInput(name="百分%号教练", phone=None))
+    line = course_logic.create_coach(ADMIN, CoachInput(name="百分_号教练", phone=None))
+    plain = course_logic.create_coach(ADMIN, CoachInput(name="百分号教练", phone=None))
+
+    hit_pct = course_logic.list_coaches(ADMIN, NamedQuery(keyword="百分%"))
+    assert [item.id for item in hit_pct.items] == [pct.id]
+    hit_line = course_logic.list_coaches(ADMIN, NamedQuery(keyword="百分_"))
+    assert [item.id for item in hit_line.items] == [line.id]
+    # 不含通配符的关键词只匹配字面相同的名称。
+    hit_plain = course_logic.list_coaches(ADMIN, NamedQuery(keyword="百分号"))
+    assert [item.id for item in hit_plain.items] == [plain.id]
+
+
+def test_catalog_tables_reject_rows_violating_checks(initialized_mysql_database):
+    """服务层校验之外，数据库 CHECK 约束是最终防线：非法行被拒绝且未写入。"""
+    engine = initialized_mysql_database
+    violations = [
+        # 教练姓名为空串违反 ck_coaches_name（1～100 字）。
+        "INSERT INTO coaches (name, phone) VALUES ('', NULL)",
+        # 时长 151 违反 ck_courses_duration（1～150）。
+        "INSERT INTO courses (name, description, kind, duration_minutes) VALUES ('越界课', NULL, 'private', 151)",
+        # 位置 201 个字符违反 ck_rooms_location（1～200 字）。
+        "INSERT INTO rooms (name, location) VALUES ('越界房', '%s')" % ("长" * 201),
+    ]
+    for statement in violations:
+        with pytest.raises((IntegrityError, OperationalError)):
+            with engine.begin() as connection:
+                connection.execute(text(statement))
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT COUNT(*) FROM coaches")).scalar_one() == 0
+        assert connection.execute(text("SELECT COUNT(*) FROM courses")).scalar_one() == 0
+        assert connection.execute(text("SELECT COUNT(*) FROM rooms")).scalar_one() == 0
