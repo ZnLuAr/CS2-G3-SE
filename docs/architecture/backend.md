@@ -130,7 +130,7 @@ Logic 持有会话工厂，每次调用创建独立 Session，并在成功或失
 
 后端合同集中维护在本分册，总览入口为 `docs/architecture.md`，参与步骤维护在 `docs/README.md`，工程规范维护在 `docs/project-standards.md`。开发进度、设计决策和测试发现分别记录到 `docs/dev-materials-for-report/development-log.md`、`design-decisions.md` 和 `testing-notes.md`。
 
-日志公共名称由 `src/logging/__init__.py` 导出。生命周期接口在 `lifecycle.py`，操作枚举、脱敏事件与日志失败提示在 `events.py`，固定快照读取和查询在 `snapshots.py`。密码工具由 `src/security/passwords.py` 提供。日志生命周期、操作事件和日志快照已按第 11 章合同实现，CLI 与账号用例已接入；Web 入口的结构化错误日志和日志查询路由待 Web/API 负责人接入。
+日志公共名称由 `src/logging/__init__.py` 导出。生命周期接口在 `lifecycle.py`，操作枚举、脱敏事件与日志失败提示在 `events.py`，固定快照读取和查询在 `snapshots.py`。密码工具由 `src/security/passwords.py` 提供。日志生命周期、操作事件和日志快照已按第 11 章合同实现，CLI 与账号用例已接入；Web 入口的结构化错误日志待 Web/API 负责人接入。
 
 ## 4. 公共接口约定
 
