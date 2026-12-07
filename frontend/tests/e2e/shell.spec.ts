@@ -92,6 +92,10 @@ test('mock：退出返回exit时清理身份并保留服务不可用反馈', asy
     status: 503,
     json: { message: '服务正在恢复，请稍后重试。', action: 'exit', errorType: 'StorageError', requestId: null, recordId: null },
   }))
+  // 打开的 /sessions 是课表页，会请求 /api/sessions，拦下返回空页，避免真实请求打到本机代理。
+  await page.route(/\/api\/sessions(\?|$)/, route => route.fulfill({ json: {
+    items: [], total: 0, page: 1, pageSize: 20,
+  } }))
   await page.goto('/sessions')
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page).toHaveURL('/service-unavailable')

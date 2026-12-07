@@ -98,9 +98,12 @@ test('mock：日期筛选写入地址栏，请求携带前含后不含的日期�
 
 test('mock：筛选无结果提供清除筛选，空课表与它区分', async ({ page }) => {
   await signIn(page, MEMBER)
+  // 同一 URL 只注册一次拦截：前半段带 start 的请求回空页（筛选无结果），清空筛选后 reload
+  // 的不带 start 的请求也回空页（真正的空课表）。
+  let cleared = false
   await page.route(LIST_URL, async route => {
     const url = new URL(route.request().url())
-    if (url.searchParams.has('start')) await route.fulfill({ json: pageOf([], 0) })
+    if (cleared || url.searchParams.has('start')) await route.fulfill({ json: pageOf([], 0) })
     else await route.fulfill({ json: pageOf([session(), session({ id: '9002', courseName: '力量训练入门', coach: { id: '5', name: '王教练', isActive: true, createdAt: STAMP, updatedAt: STAMP }, startsAt: '2099-01-06T06:00:00Z', endsAt: '2099-01-06T07:00:00Z', availableCount: 3 })], 2) })
   })
   await page.goto('/sessions')
@@ -114,7 +117,7 @@ test('mock：筛选无结果提供清除筛选，空课表与它区分', async (
   await expect(page.locator('tbody tr')).toHaveCount(2)
 
   // 清空筛选后再让接口一律返回空页：这是真正的空课表，没有清除筛选按钮。
-  await page.route(LIST_URL, route => route.fulfill({ json: pageOf([], 0) }))
+  cleared = true
   await page.reload()
   await expect(page.getByRole('heading', { level: 2, name: '现在没有可约的课次' })).toBeVisible()
   await expect(page.getByRole('button', { name: '清除筛选' })).toHaveCount(0)
@@ -122,11 +125,18 @@ test('mock：筛选无结果提供清除筛选，空课表与它区分', async (
 
 test('mock：课表加载失败显示替换式错误并可重试，已有结果后的失败保留表格', async ({ page }) => {
   await signIn(page, MEMBER)
+  // 同一 URL 只注册一次拦截，按请求次序与页码分支：首载（第 1 次）与点「下一页」（第 3 次）
+  // 回 500，重试（第 2 次第 1 页、第 4 次第 2 页）回成功数据。
   let attempts = 0
   await page.route(LIST_URL, async route => {
     attempts += 1
-    if (attempts === 1) await route.fulfill({ status: 500, json: errorPayload('数据库暂时不可用。', 'continue', 'StorageError') })
-    else await route.fulfill({ json: pageOf([session(), session({ id: '9002', courseName: '力量训练入门', coach: { id: '5', name: '王教练', isActive: true, createdAt: STAMP, updatedAt: STAMP }, startsAt: '2099-01-06T06:00:00Z', endsAt: '2099-01-06T07:00:00Z', availableCount: 3 })], 40) })
+    const pageNum = Number(new URL(route.request().url()).searchParams.get('page') ?? 1)
+    const items = pageNum === 2 ? [session({ id: '9003', courseName: '拉伸放松' })] : [
+      session(),
+      session({ id: '9002', courseName: '力量训练入门', coach: { id: '5', name: '王教练', isActive: true, createdAt: STAMP, updatedAt: STAMP }, startsAt: '2099-01-06T06:00:00Z', endsAt: '2099-01-06T07:00:00Z', availableCount: 3 }),
+    ]
+    if (attempts === 1 || attempts === 3) await route.fulfill({ status: 500, json: errorPayload('数据库暂时不可用。', 'continue', 'StorageError') })
+    else await route.fulfill({ json: pageOf(items, 40) })
   })
   await page.goto('/sessions')
   const alert = page.getByRole('alert')
@@ -137,23 +147,12 @@ test('mock：课表加载失败显示替换式错误并可重试，已有结果�
 
   // 首页 total 40、每页 20 条，有第二页；点「下一页」时让这次请求失败：失败的查询不带占位数据，
   // 与首载失败同样整页替换成「课程安排加载失败」（与会员列表页行为一致）。
-  await page.route(LIST_URL, async route => {
-    attempts += 1
-    const pageNum = Number(new URL(route.request().url()).searchParams.get('page') ?? 1)
-    if (pageNum === 2) await route.fulfill({ status: 500, json: errorPayload('数据库暂时不可用。', 'continue', 'StorageError') })
-    else await route.fulfill({ json: pageOf([session(), session({ id: '9002', courseName: '力量训练入门', coach: { id: '5', name: '第 5 位教练', isActive: true, createdAt: STAMP, updatedAt: STAMP }, startsAt: '2099-01-06T06:00:00Z', endsAt: '2099-01-06T07:00:00Z', availableCount: 3 })], 40) })
-  })
   await page.getByRole('button', { name: '下一页' }).click()
   const alertTwo = page.getByRole('alert')
   await expect(alertTwo.getByRole('heading', { name: '课程安排加载失败' })).toBeVisible()
   await expect(alertTwo).toContainText('数据库暂时不可用。')
 
-  // 改回成功：重试后出现第二页。
-  await page.route(LIST_URL, async route => {
-    const pageNum = Number(new URL(route.request().url()).searchParams.get('page') ?? 1)
-    const items = pageNum === 2 ? [session({ id: '9003', courseName: '拉伸放松' })] : [session(), session({ id: '9002', courseName: '力量训练入门' })]
-    await route.fulfill({ json: pageOf(items, 40) })
-  })
+  // 重试后出现第二页。
   await alertTwo.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('tbody tr')).toHaveCount(1)
   await expect(page.getByText('拉伸放松')).toBeVisible()
@@ -191,6 +190,8 @@ test('mock：从课表点行进入课次详情，按课次视图渲染并可返�
 test('mock：课次详情 404 显示没有找到这个课次，非法编号不发请求', async ({ page }) => {
   await signIn(page, MEMBER)
   let detailRequests = 0
+  // 点「返回课程安排」会请求列表接口，拦下返回空页，避免真实请求打到本机代理。
+  await page.route(LIST_URL, route => route.fulfill({ json: pageOf([], 0) }))
   await page.route(DETAIL_URL, async route => {
     detailRequests += 1
     await route.fulfill({ status: 404, json: errorPayload('课次不存在', 'continue', 'NotFound') })
@@ -288,9 +289,9 @@ test('mock：教练首页进入我的课表，按状态与日期筛选本人课�
   await expect(page).toHaveURL(/start=2099-01-05&end=2099-01-06/)
   await expect.poll(() => searches.at(-1)).toContain('end=2099-01-07')
 
-  // 教练课表的行不可点：点行后地址栏不变。
+  // 教练课表的行不可点：点行后地址栏不变。query 键序跟随 toSessionLocationQuery：start、end、status。
   await page.locator('tbody tr').first().click()
-  await expect(page).toHaveURL(/status=all&start=2099-01-05&end=2099-01-06$/)
+  await expect(page).toHaveURL(/start=2099-01-05&end=2099-01-06&status=all$/)
   // 带 ?coachId=99 进入：请求仍不带 coachId。
   await page.goto('/coach/sessions?coachId=99')
   await expect.poll(() => searches.at(-1)).toBe('?page=1&pageSize=20&status=scheduled')

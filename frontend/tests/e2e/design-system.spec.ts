@@ -618,7 +618,10 @@ for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]]
     const rows = await heights(page, 'tbody tr')
     expect(rows).toHaveLength(20)
     if (width >= 720) {
-      expect(rows).toEqual(rows.map(() => 48))
+      // 数据里 index 1～3 是长课名、长教练名与长场地名：固定列宽下它们折行变高，
+      // 折行由「课表长名称」用例单独核对，这里只断言短名称行恰好 48px。
+      const shortRows = rows.filter((_, index) => ![1, 2, 3].includes(index))
+      expect(shortRows).toEqual(shortRows.map(() => 48))
       expect(await heights(page, 'thead th')).toEqual([40, 40, 40, 40, 40, 40])
     } else {
       for (const row of rows) expect(row).toBeGreaterThanOrEqual(48)
@@ -748,12 +751,14 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
     ['tbody tr td.c-room', '.sheet'],
     ['tbody tr .badge-ok', '.sheet'],
     ['tbody tr .badge-muted', '.sheet'],
-    ['.session-scope', '.session-scope'],
-    ['.session-coach-tag', '.session-coach-tag'],
     ['.btn-secondary', '.btn-secondary'],
     ['.footnote', 'body'],
   ]
-  const coachOnly: ReadonlyArray<[foreground: string, background: string]> = [['tbody tr .badge-off', '.sheet']]
+  // .session-scope 只在教练课表渲染，且自身没有背景：底色就是页面背景。
+  const coachOnly: ReadonlyArray<[foreground: string, background: string]> = [
+    ['tbody tr .badge-off', '.sheet'],
+    ['.session-scope', 'body'],
+  ]
   const detailPairs: ReadonlyArray<[foreground: string, background: string]> = [
     ['dl.kv dt', '.sheet.detail'],
     ['dl.kv dd', '.sheet.detail'],
@@ -771,6 +776,14 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
   for (const [foreground, background] of listPairs) {
     expect(await contrast(page, foreground, background), `会员课表深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
   }
+
+  // 教练筛选标签只在带 coachId 的会员课表出现（默认数据 20 条的教练编号都是 13），
+  // 它自带背景色，单独打开一页量这一对。
+  await openSchedule(page, MEMBER, '/sessions?coachId=13')
+  await expect(page.locator('.session-coach-tag')).toBeVisible()
+  expect(await contrast(page, '.session-coach-tag', '.session-coach-tag')).toBeGreaterThanOrEqual(4.5)
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  expect(await contrast(page, '.session-coach-tag', '.session-coach-tag')).toBeGreaterThanOrEqual(4.5)
 
   // 教练课表（三种状态徽标都在）。
   await openSchedule(page, COACH, '/coach/sessions', COACH_ROWS)
