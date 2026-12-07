@@ -4103,7 +4103,7 @@ def complete_session(self, session: Session, actor: Actor, session_id: int) -> S
 - **返回**：完成后的 `SessionView`；课次已经完成时返回当前 View。
 - **异常**：课次不存在或教练越权抛 `NotFoundError`；尚未到 `ends_at`、课次已取消或仍有 `reserved/checked_in` 预约抛 `InvalidState`。
 - **数据变更**：仅把 `course_sessions.status` 改为 `completed`。
-- **事务**：锁课次，锁后生成当前时刻，再以锁定当前读检查开放预约。仓储不提交事务。
+- **事务**：锁课次，锁后生成当前时刻，再以锁定当前读检查开放预约。仓储不提交事务。课次已完成时，返回视图的状态与更新时间取锁定行、占用数取开放预约的锁定当前读（`BookingRepository.count_open_for_session`），关联资料沿用事务快照；正常完成时占用数取锁内开放预约检查的结论，不沿用快照回读。
 
 实现状态：已按本节实现；开放预约检查使用 `BookingRepository.has_open_for_session`（统计 `reserved` 与 `checked_in`），结束课次不带请求编号，靠状态复核幂等。
 
