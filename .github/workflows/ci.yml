@@ -1,6 +1,9 @@
-# 持续集成：后端（契约/单元/API 适配）、前端（Vitest/类型检查构建）与 MySQL 集成。
-# MySQL 集成使用 runner 上的一次性 mysql:8.4 service container，与 labs 环境
-# （git push test 通道，真实 MySQL 8.4）互不影响；本工作流不依赖内网连通性。
+# 持续集成：后端（契约/单元/API 适配）、前端（Vitest/类型检查构建）、前端
+# Playwright 浏览器测试与 MySQL 集成。MySQL 集成使用 runner 上的一次性
+# mysql:8.4 service container，与 labs 环境（git push test 通道，真实 MySQL 8.4）
+# 互不影响；本工作流不依赖内网连通性。
+# 浏览器测试作业由前置的「前端变更检测」作业过滤：改动涉及 frontend/** 或本
+# 工作流文件时才运行，PR 与 dev/main 推送用同一条件；其余作业每个 PR 都运行。
 # MySQL 集成当前唯一已知失败：test_mysql_cli_reaches_login_and_exits 因周期任务
 # 回调占位（src/logic/reservation_logic.py 与 src/logic/recommendation_logic.py
 # 的 NotImplementedError）而失败；运行步骤仅容忍这一项已知失败，其余失败照常
@@ -20,6 +23,27 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: 前端变更检测
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # push 事件下 paths-filter 用 git diff 对比推送前的提交，需要完整
+          # 历史；PR 事件走 GitHub API 列出变更文件，不依赖检出深度。
+          fetch-depth: 0
+      - id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+              - '.github/workflows/ci.yml'
+
   backend:
     name: 后端（契约 + 单元 + API 适配）
     runs-on: ubuntu-latest
@@ -56,6 +80,43 @@ jobs:
         run: npm test
       - name: 类型检查与构建
         run: npm run build
+
+  frontend-e2e:
+    name: 前端（Playwright 浏览器测试）
+    # 固定 24.04：ubuntu-latest 已是 26.04，Playwright 1.57 的
+    # install --with-deps 尚不支持给它装系统依赖。
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 安装依赖
+        run: npm ci
+      - name: 安装 Chromium 与系统依赖
+        run: npx playwright install --with-deps chromium
+      # playwright.config.ts 的 reporter 是 list；这里追加 html，失败时产出
+      # 可直接打开的 playwright-report/，本地行为保持不变。
+      - name: 运行浏览器测试
+        run: npm run test:e2e -- --reporter=list,html
+      # 失败才上传；trace 由配置的 trace: retain-on-failure 留在 test-results/。
+      - name: 上传失败现场
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
 
   mysql:
     name: 数据库（MySQL 8.4 集成）
