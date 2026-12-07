@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-07] 教练管理页审计后修正
+
+- **变更内容**：详情面板的写操作（保存、启停）与自动核实改为在发请求前记下查询键，`await` 之后键或待核实目标变了就丢弃迟到的结果（不写缓存、不显示提示、不清新面板的在途标志；同一位教练的命令在核实在途时被「重新提交」换掉，旧核实返回时替新命令补发一次核实）；换目标教练时重置 `saving / setting / verifyChecking`，新面板的动作按钮不再被旧请求卡成禁用；写成功后只保留列表缓存失效这一条刷新路径，去掉 `refresh-list` 事件与父组件的 `refetch()` 接线（与建档路径一致）；新建面板把 `resubmitting` 的声明提到 `busy` 之前。浏览器用例两处修正：列表脱敏断言的期望值对齐夹具号码经 `maskPhone` 的实际结果；对比度用例的详情拦截从静态应答改为按流程返回当前状态（恢复成功后置为启用、停用回 503 时不改），停用待核实的自动核实因此拿到「仍启用」而停在待核实，用例才量得到警告条。文档与注释：测试笔记的 Vitest 分项数字更正为实际输出、动作响应的断言内容改写；`frontend.md` 与前端测试说明里三处措辞对齐代码；`coaches.py` 三条写路由的 docstring 补「由 Service 判定」。
+- **原因**：独立审计发现迟到的写结果会写进换目标后的缓存并把旧提示显示在新面板上，同一次写入触发两次列表请求，浏览器用例两处按代码推演必然失败；分项数字与实际输出不一致。
+- **测试**：`pytest tests/api` 106 项通过（仅改 docstring，项数不变）；Vitest 208 项通过（25 个文件，较上轮新增 3 项：在途切换目标的迟到结果丢弃与在途标志不被误清、同目标在核实在途时重新提交后新命令的自动核实被补发，`coach-list-page` 的 refresh-list 用例改写为真实保存路径的缓存失效用例）；`npm run build` 通过。浏览器用例仍只写未跑。
+
 ### [2026-12-07] 教练管理页（FE-COACH-01、03、04、05 前端）
 
 - **变更内容**：`src/web/routers/coaches.py` 新增教练路由族（列表、创建、详情、编辑与 `/{id}/active`），`schemas.py` 补 `CoachInputRequest` / `CoachActiveRequest` / `CoachResponse` / `CoachPageResponse`，`main.py` 注册；`frontend/src/features/courses/coaches/` 新增页面与组件（列表页、筛选条、表格、新建与详情两个面板、输入字段与状态徽标）、`api.ts`、`listQuery.ts`、`validation.ts`，`routes.ts` 挂 `/admin/coaches`，`createApplication.ts` 装配教练 API，`styles.css` 末尾追加教练分节（行焦点环画内侧、面板网格、窄屏动作行与长姓名折行）；`tests/api/test_coaches.py` 18 函数 54 项替身路由测试，Vitest 新增六个文件 37 项并更新 `navigation.test.ts`；`coaches.spec.ts` 13 条与 `design-system.spec.ts` 追加 8 条浏览器用例（已写、未运行）。

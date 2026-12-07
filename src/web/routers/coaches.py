@@ -41,7 +41,7 @@ def create_coach(
     actor: Actor = Depends(get_current_actor),
     logic: LogicBundle = Depends(get_logic_bundle),
 ) -> CoachResponse:
-    """建档：仅管理员；姓名与电话原样交给 Service 去空白并校验。"""
+    """建档：仅管理员，由 Service 判定；姓名与电话原样交给 Service 去空白并校验。"""
     data = CoachInput(name=payload.name, phone=payload.phone)
     return CoachResponse.from_view(logic.courses.create_coach(actor, data))
 
@@ -53,7 +53,7 @@ def set_coach_active(
     actor: Actor = Depends(get_current_actor),
     logic: LogicBundle = Depends(get_logic_bundle),
 ) -> CoachResponse:
-    """停用与恢复：仅管理员；目标状态与当前状态相同时 Service 返回当前档案。"""
+    """停用与恢复：仅管理员，由 Service 判定；目标状态与当前状态相同时 Service 返回当前档案。"""
     view = logic.courses.set_coach_active(actor, int(coach_id), payload.is_active)
     return CoachResponse.from_view(view)
 
@@ -65,7 +65,7 @@ def update_coach(
     actor: Actor = Depends(get_current_actor),
     logic: LogicBundle = Depends(get_logic_bundle),
 ) -> CoachResponse:
-    """编辑：仅管理员；完整提交姓名与电话。"""
+    """编辑：仅管理员，由 Service 判定；完整提交姓名与电话。"""
     data = CoachInput(name=payload.name, phone=payload.phone)
     return CoachResponse.from_view(logic.courses.update_coach(actor, int(coach_id), data))
 

@@ -10,13 +10,14 @@
 ### [2026-12-07] 教练管理页验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-coaches`，基于 `3402b40`）；前端测试用工作树内已安装依赖的虚拟环境与 node_modules 运行；后端替身路由测试用主检出虚拟环境。浏览器用例只写未运行，待放行时隙执行。
-- **命令与结果**：`pytest tests/api` 106 项通过（基线 52 + 本单元新增 54：`tests/api/test_coaches.py` 18 函数，参数化展开后 54 项，覆盖五条路由的权限、编号校验、请求体形状、204 外的动作响应与 409 / 422 / 403 拒绝路径）；`npx vitest run` 205 项通过（25 个文件 = 基线 168 项 19 个文件 + 新增 37 项 6 个文件：coaches-api 5、coach-list-query 3、coach-validation 4、coach-list-page 10、coach-create-panel 6、coach-detail-panel 9）；`npm run build` 通过（含 `vue-tsc --noEmit`，测试文件同受类型检查）。`coaches.spec.ts` 13 条与 `design-system.spec.ts` 追加 8 条已写、未运行。
+- **命令与结果**：`pytest tests/api` 106 项通过（基线 52 + 本单元新增 54：`tests/api/test_coaches.py` 18 函数，参数化展开后 54 项，覆盖五条路由的权限、编号校验、请求体形状、动作接口返回 200 并带 View 与 409 / 422 / 403 拒绝路径）；`npx vitest run` 208 项通过（25 个文件 = 基线 168 项 19 个文件 + 新增 40 项 6 个文件：coaches-api 6、coach-list-query 3、coach-validation 4、coach-list-page 9、coach-create-panel 6、coach-detail-panel 12）；`npm run build` 通过（含 `vue-tsc --noEmit`，测试文件同受类型检查）。`coaches.spec.ts` 13 条与 `design-system.spec.ts` 追加 8 条已写、未运行。
 - **发现与修正**：
   1. 详情 404 的核实会毁掉已有资料的面板：notFound 原来只看 isError + 404，已有资料后档案被删的核实 404 会把面板整个替换成「没有找到」。改为加 `data === undefined` 条件——已有资料保留，由待核实提示说明。
   2. 409 拒绝停用的后端消息不带句号时拼接突兀：拼接前按句号边界补齐。
   3. 面板输入用 v-model 绑 const reactive 的草稿对象，整体赋值丢响应性：改为 `:model-value` + 逐字段落值的 `patchDraft`，新建与详情两个面板同改。
   4. jsdom 27 没有 `scrollIntoView` 与 `dialog.showModal`：测试打桩空操作 / 属性加事件派发；mount 不附到 document 时 `document.activeElement` 不变，焦点断言的用例加 `attachTo: document.body`；provide 应用上下文用 `{ actor: ref(ADMIN) }` 时 ref 不解包、owner 落 'anonymous'，改 `reactive({ actor: ADMIN })`。
   5. 建档成功落地详情的成功提示初版漏做（设计第 560 行）：补 `initialNotice` 传递与「点行打开详情不带提示」的用例。
+  6. 审计修正轮（同日）：写操作与自动核实改为发请求前记查询键、`await` 后键或目标变了就丢弃迟到结果，换目标时重置在途标志、`finally` 只在键没变时清标志，配套新增三个在途单元用例（迟到结果不写新目标缓存不显示提示；新面板按钮不被禁用、旧请求返回不误清新面板在途标志；同目标在核实在途时重新提交，新命令的自动核实不被丢在「正在查询」）；`coach-list-page` 的 refresh-list 用例改写为真实保存路径断言列表经缓存失效重新请求；浏览器用例脱敏期望值对齐夹具实际输出、对比度用例的详情应答按流程返回当前状态。验证：pytest 106、Vitest 208 项（25 个文件）、`npm run build` 均通过。
 - **待真实联调项**：权限、错误与结果核实的真实后端行为（替身路由只验证请求形状与映射）、教练编号在大列表下的分页表现、按编号查询（后端查询条件不支持，未实现）。
 
 
