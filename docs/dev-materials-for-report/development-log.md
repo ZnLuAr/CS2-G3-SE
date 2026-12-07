@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-08] 并入 dev 后的全量用例核对
+
+- **变更内容**：把 dev（`345f98a`，含会员资料修改页 PR #31 的全部改动）并入本分支，合并提交 `201f4b8`。冲突在三份开发记录与 `frontend/tests/README.md`：开发记录两边条目都保留（按条目时间降序取并集，dev 侧内容原样），测试说明的浏览器段以本分支版为基并入会员资料修改页一句，`design-system.spec.ts` 自动合并无冲突。本条目只补记合并后的全量数字，不重复写两边已记录的页面功能。
+- **原因**：共享外壳与样式的行为修正在并线前并入 dev 的最新进度，核对合并结果并把全量数字落进记录。
+- **测试**：全量浏览器测试 60 项通过 / 0 失败（Edge 通道，按文件：`design-system.spec.ts` 25、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 8、`members-list.spec.ts` 6、`shell.spec.ts` 7；dev `345f98a` 为 55 项，本分支新增 5 项：页面网格两条、破坏性按钮两档对比度、表格行手形光标、外壳 Esc 跳过模态对话框）；Vitest 全量 299 项通过另 3 条 `it.todo`（20 个文件）；生产构建通过；`pytest tests/api` 52 项通过（dev 侧带入的接口测试，本分支不含 Python 改动）。
+
 ### [2026-12-08] 外壳的 Esc 处理跳过打开的模态对话框
 
 - **变更内容**：`App.vue` 的 `onKeydown` 开头先查页面上有没有打开的模态对话框（`dialog[open]`），有则整段返回，Esc 与 Tab 两段都不处理；`shell.spec.ts` 新增一条用例，覆盖「对话框打开时 Esc 只关对话框、抽屉不动，再按一次 Esc 才关抽屉」。
