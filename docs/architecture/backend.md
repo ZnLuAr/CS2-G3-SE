@@ -3069,6 +3069,8 @@ class OperationRepository(Protocol):
 
     def get_by_request(self, request_id: str) -> OperationRecord | None: ...
 
+    def get_by_request_for_update(self, request_id: str) -> OperationRecord | None: ...
+
     def create(
         self,
         *,
@@ -3080,7 +3082,7 @@ class OperationRepository(Protocol):
     ) -> OperationRecord: ...
 ```
 
-`get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
+`get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`get_by_request_for_update` 取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务回放其结果且不再取得其他业务锁。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
 
 ### 12.6 SQL 表、字段、约束和索引
 
