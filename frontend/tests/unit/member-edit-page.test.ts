@@ -190,6 +190,13 @@ async function save(page: VueWrapper): Promise<void> {
 
 const noticeBody = (page: VueWrapper) => page.get('.notice .notice__body').text()
 
+/** 派发一次可取消的 beforeunload 事件并返回它：jsdom 没有实现这个事件的默认行为，监听器照常触发，断言看 defaultPrevented。 */
+function fireBeforeUnload(): Event {
+  const event = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(event)
+  return event
+}
+
 /** 按编号返回档案：换到另一名会员的修改页（1044）后，查询带回周明远的档案。 */
 const getMemberById = () => vi.fn().mockImplementation((id: string) => Promise.resolve(id === '1044' ? BOB : ALICE))
 
@@ -572,8 +579,6 @@ describe('会员资料修改页（模拟响应）', () => {
       takeMemberSaved('1043')
     })
 
-    it.todo('未修改任何字段时「保存修改」为 disabled，点击不调用 updateMember（待确认 Q1）')
-
     it('页面里没有 h1，`.btn-primary` 只有一个且文字为「保存修改」', async () => {
       const { page } = await mountEdit()
       expect(page.findAll('h1')).toHaveLength(0)
@@ -856,8 +861,6 @@ describe('会员资料修改页（模拟响应）', () => {
       await flushPromises()
       takeMemberSaved('1043')
     })
-
-    it.todo('PUT 网络失败后 getMember 本身也失败（网络错误）：留在表单，显示 warn 提示「暂时无法确认保存结果，请稍后再试。」与次按钮「重新确认」，不发第二次 PUT；点「重新确认」只再调 getMember（待确认 Q2）')
 
     it('PUT 返回 503、action=exit 或 500：交给全局 onError，页面不弹提示、不发 GET（与建档页一致）', async () => {
       const errors = [
@@ -2941,8 +2944,6 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(input(page, '#member-name')).toBe('林晓棠（已更新）')
     })
 
-    it.todo('保存中（PUT 未返回）点「返回详情」：弹同一对话框（待确认 Q4）')
-
     it('保存中（PUT 未返回）点「返回详情」：对话框正文改为「这次修改已经发出，返回后页面不再跟进保存结果。」（不再承诺不会保存）；「继续修改」留在页面，PUT 返回后照常回详情', async () => {
       const pending = deferred<MemberView>()
       const { page, router } = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
@@ -3125,6 +3126,61 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(h.page.get('.form__context .plate').text()).toBe('1044')
       expect(h.page.find('form').exists()).toBe(true)
       expect(h.getMember).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('刷新与关闭标签页（beforeunload）', () => {
+    it('表单脏时刷新或关闭标签页被拦：派发可取消的 beforeunload 后 defaultPrevented 为真', async () => {
+      const { page } = await mountEdit()
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+    })
+
+    it('表单干净且空闲时不拦；点「返回详情」离开页面后再派发也不拦（监听随卸载移除）', async () => {
+      const { page, router } = await mountEdit()
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+      await page.get('.back').trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe(DETAIL)
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+    })
+
+    it('保存在途（PUT 未返回）刷新或关闭标签页被拦', async () => {
+      const pending = deferred<MemberView>()
+      const { page } = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+      pending.resolve(RENAMED)
+      await flushPromises()
+      takeMemberSaved('1043')
+    })
+
+    it('核实未得出结论时刷新或关闭标签页被拦', async () => {
+      const getMember = vi.fn()
+        .mockResolvedValueOnce(ALICE)
+        .mockRejectedValueOnce(networkFailure())
+      const { page } = await mountEdit({ getMember, updateMember: vi.fn().mockRejectedValue(networkFailure()) })
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(page)
+      expect(noticeBody(page)).toBe(UNRESOLVED_MESSAGE)
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+    })
+
+    it('用户已在离开确认里选「放弃」（导航在途）时不拦', async () => {
+      const { page, router } = await mountEdit()
+      const hold = holdNavigation(router, DETAIL)
+      await page.get('#member-name').setValue('林晓棠（已更新）')
+      await page.get('.back').trigger('click')
+      await flushPromises()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      // 已确认的离开在途（导航扣在 beforeResolve，页面还没卸载）：刷新与关闭不再拦。
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+      hold.release()
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe(DETAIL)
+      hold.remove()
     })
   })
 })

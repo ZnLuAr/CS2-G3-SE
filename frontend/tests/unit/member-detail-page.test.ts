@@ -148,6 +148,26 @@ describe('会员详情页（模拟响应）', () => {
     expect(getMember).toHaveBeenCalledTimes(3)
   })
 
+  it('首次加载返回缺 name 的 2xx 响应体（{ id: "1043" }）：按「会员资料加载失败」处理而不是「没有找到这名会员」，畸形对象不进查询缓存，重试拿到合法档案后正常显示', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce({ id: '1043' })
+      .mockResolvedValueOnce(ALICE)
+    const { wrapper, queryClient } = await mountDetail('/front/members/1043', RECEPTIONIST, getMember)
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('会员资料加载失败')
+    expect(alert.text()).not.toContain('没有找到这名会员')
+    expect(alert.text()).toContain('服务返回的会员资料格式不正确。')
+    expect(alert.get('button').text()).toBe('重试')
+    // 修改资料页共用这个查询键载入原值，缺 name 的畸形对象不能写进缓存流进表单。
+    expect(queryClient.getQueryData(['member', '3', '1043'])).toBeUndefined()
+
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(getMember).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
+  })
+
   it('首次加载成功后后台刷新失败：保留会员卡与键值，上方显示刷新失败与重试，重试成功后撤掉', async () => {
     const getMember = vi.fn()
       .mockResolvedValueOnce(ALICE)
