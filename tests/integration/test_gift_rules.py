@@ -568,3 +568,161 @@ def test_gift_disable_vs_activate_from_disabled_concurrent(product_logic, initia
     # 不变量：不允许「产品停赠且仍有启用规则以它为奖励」。
     if not bool(gift_enabled):
         assert active_rule == 0
+
+
+def _lock_after_snapshot_window(monkeypatch, release: Event, gate):
+    """固定竞态窗口：后到者首次普通读（快照建立）后等待，先到者提交后才取锁。
+
+    monkeypatch 规则仓储的 get：带 gate.hold 标记的线程在首次普通读之后等待
+    release 事件，等待发生在取得任何业务行锁之前；先到者取齐锁写入提交后
+    set release，后到者才继续取锁。后续回读不再等待。
+    """
+    from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
+
+    original_get = LessonPackageGiftRuleRepository.get
+
+    def get_then_wait(self, rule_id):
+        found = original_get(self, rule_id)
+        if getattr(gate, "hold", False) and not getattr(gate, "waited", False):
+            gate.waited = True
+            if not release.wait(60):
+                raise AssertionError("先到事务未在 60 秒内提交，固定窗口失败")
+        return found
+
+    monkeypatch.setattr(LessonPackageGiftRuleRepository, "get", get_then_wait)
+
+
+def test_replace_after_concurrent_deactivate_inherits_disabled(
+    product_logic, initialized_mysql_database, monkeypatch,
+):
+    """并发停用先提交，之后的替换以锁定读继承停用状态：新版本为停用。
+
+    替换线程的快照里原版本仍启用；停用线程（另一管理员）在替换取锁前提交。
+    替换若用快照行继承启用状态，新版本会复活被停用的规则。
+    """
+    original = product_logic.create_gift_rule(ADMIN, _rule_input())
+    engine = initialized_mysql_database
+
+    start = Barrier(2)
+    deactivate_done = Event()
+    gate = local()
+    _lock_after_snapshot_window(monkeypatch, deactivate_done, gate)
+
+    def deactivate():
+        start.wait(timeout=60)
+        try:
+            return product_logic.set_gift_rule_active(OTHER_ADMIN, original.id, False)
+        finally:
+            deactivate_done.set()
+
+    def replace():
+        gate.hold = True
+        start.wait(timeout=60)
+        return product_logic.replace_gift_rule(
+            ADMIN, original.id, GiftRuleRevisionInput(
+                reward_gym_card_product_id=8, reward_quantity=1,
+                activation_policy="immediate",
+            )
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(replace)
+        second = workers.submit(deactivate)
+        replaced = first.result(timeout=60)
+        deactivated = second.result(timeout=60)
+
+    assert deactivated.is_active is False
+    assert replaced.version == 2
+    assert replaced.is_active is False
+    with engine.connect() as connection:
+        is_active = connection.execute(text(
+            "SELECT is_active FROM lesson_package_gift_rules WHERE id = :id"
+        ), {"id": replaced.id}).scalar_one()
+    assert bool(is_active) is False
+
+
+def test_deactivate_after_concurrent_activate_writes_disabled(
+    product_logic, initialized_mysql_database, monkeypatch,
+):
+    """并发启用先提交，之后的停用以锁定读判断为启用：照常写入，最终数据库为停用。
+
+    停用线程的快照里规则仍停用；启用线程（另一管理员）在停用取锁前提交。
+    停用若按快照行判为「已停用」走幂等分支不写入，启用状态会静默留在数据库。
+    """
+    rule = product_logic.create_gift_rule(ADMIN, _rule_input())
+    product_logic.set_gift_rule_active(ADMIN, rule.id, False)
+    engine = initialized_mysql_database
+
+    start = Barrier(2)
+    activate_done = Event()
+    gate = local()
+    _lock_after_snapshot_window(monkeypatch, activate_done, gate)
+
+    def activate():
+        start.wait(timeout=60)
+        try:
+            return product_logic.set_gift_rule_active(OTHER_ADMIN, rule.id, True)
+        finally:
+            activate_done.set()
+
+    def deactivate():
+        gate.hold = True
+        start.wait(timeout=60)
+        return product_logic.set_gift_rule_active(ADMIN, rule.id, False)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(deactivate)
+        second = workers.submit(activate)
+        deactivated = first.result(timeout=60)
+        activated = second.result(timeout=60)
+
+    assert activated.is_active is True
+    assert deactivated.is_active is False
+    with engine.connect() as connection:
+        is_active = connection.execute(text(
+            "SELECT is_active FROM lesson_package_gift_rules WHERE id = :id"
+        ), {"id": rule.id}).scalar_one()
+    assert bool(is_active) is False
+
+
+def test_activate_after_concurrent_deactivate_writes_enabled(
+    product_logic, initialized_mysql_database, monkeypatch,
+):
+    """并发停用先提交，之后的启用以锁定读判断为停用：照常写入，最终数据库为启用。
+
+    启用线程的快照里规则仍启用；停用线程（另一管理员）在启用取锁前提交。
+    启用若按快照行判为「已启用」走幂等分支不写入，停用状态会静默留在数据库。
+    """
+    rule = product_logic.create_gift_rule(ADMIN, _rule_input())
+    engine = initialized_mysql_database
+
+    start = Barrier(2)
+    deactivate_done = Event()
+    gate = local()
+    _lock_after_snapshot_window(monkeypatch, deactivate_done, gate)
+
+    def deactivate():
+        start.wait(timeout=60)
+        try:
+            return product_logic.set_gift_rule_active(OTHER_ADMIN, rule.id, False)
+        finally:
+            deactivate_done.set()
+
+    def activate():
+        gate.hold = True
+        start.wait(timeout=60)
+        return product_logic.set_gift_rule_active(ADMIN, rule.id, True)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(activate)
+        second = workers.submit(deactivate)
+        activated = first.result(timeout=60)
+        deactivated = second.result(timeout=60)
+
+    assert deactivated.is_active is False
+    assert activated.is_active is True
+    with engine.connect() as connection:
+        is_active = connection.execute(text(
+            "SELECT is_active FROM lesson_package_gift_rules WHERE id = :id"
+        ), {"id": rule.id}).scalar_one()
+    assert bool(is_active) is True
