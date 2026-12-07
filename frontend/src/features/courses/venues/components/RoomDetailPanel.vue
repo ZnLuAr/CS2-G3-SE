@@ -59,9 +59,12 @@
         <dd class="num">{{ formatDateTime(data.updatedAt) || '—' }}</dd>
       </dl>
       <div v-if="!pendingVerify" class="room-panel__actions">
-        <!-- 「恢复场地」是停用场地详情里唯一的正向动作，做主按钮；「停用场地」按样式表约定用次按钮，不用实色红 -->
-        <button v-if="data.isActive" type="button" class="btn btn-secondary" :disabled="busy" @click="askDeactivate">停用场地</button>
-        <button v-else type="button" class="btn btn-primary" :disabled="busy" @click="askActivate">恢复场地</button>
+        <!-- 「恢复场地」是停用场地详情里唯一的正向动作，做主按钮；「停用场地」按样式表约定用次按钮，不用实色红。
+             停用与恢复用同一个 <button> 元素，只按状态切换文案与类名：确认对话框关闭时焦点还给这个按钮，
+             请求返回后元素没有被替换，焦点仍然留在它上面（两个 v-if/v-else 按钮会互相卸载、焦点丢回 body） -->
+        <button type="button" class="btn" :class="data.isActive ? 'btn-secondary' : 'btn-primary'" :disabled="busy" @click="askToggleActive">
+          {{ data.isActive ? '停用场地' : '恢复场地' }}
+        </button>
         <button ref="editButton" type="button" class="btn btn-secondary" :disabled="busy" @click="startEdit">修改资料</button>
         <button type="button" class="btn btn-quiet" @click="requestClose">收起</button>
       </div>
@@ -186,7 +189,8 @@ function applied(view: RoomView, entry: { title: string; message?: string }, opt
   verifyNote.value = 'unchecked'
   mode.value = 'view'
   // 编辑保存成功回到查看态后焦点回到「修改资料」按钮：它刚随查看态一起重新出现。
-  // 启停成功不主动移焦点：焦点留在原地，状态按钮的文字已经变化，再跳到「修改资料」会打断操作者对自己位置的感觉。
+  // 启停成功不主动移焦点：停用与恢复是同一个按钮元素（只换文案与类名），请求返回后元素没有被替换，
+  // 确认对话框关闭时还给它的焦点仍然留在按钮上，只是文字变成了另一个方向的动作。
   if (options.focusEdit) void nextTick(() => editButton.value?.focus())
 }
 
@@ -282,6 +286,12 @@ function rejectEdit(writeError: ApiError): void {
 }
 
 // ===== 停用与恢复 =====
+
+/** 状态按钮的统一入口：按钮元素只有一个，按当前状态选择弹哪个确认对话框。 */
+function askToggleActive(): void {
+  if (data.value?.isActive) askDeactivate()
+  else askActivate()
+}
 
 function askDeactivate(): void {
   const room = data.value

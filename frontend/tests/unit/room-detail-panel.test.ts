@@ -201,6 +201,8 @@ describe('场地详情面板（模拟响应）', () => {
     // 启用场地的详情里「停用场地」是次按钮；「恢复场地」只在停用场地的详情里出现且是主按钮。
     const stop = active.panel.findAll('.room-panel__actions button').find(button => button.text() === '停用场地')!
     expect(stop.classes()).toContain('btn-secondary')
+    // 真实点击会把焦点移到按钮上（对话框关闭时浏览器把焦点还给它）；jsdom 的合成点击不移动焦点，手动补上。
+    stop.element.focus()
     await stop.trigger('click')
     await flushPromises()
     const dialog = active.panel.get('dialog')
@@ -219,9 +221,12 @@ describe('场地详情面板（模拟响应）', () => {
     expect(active.panel.get('.notice--ok').text()).toContain('场地已停用')
     expect(active.panel.get('.notice--ok').text()).toContain('「操房 A」已停用')
     expect(active.panel.get('dl.kv').text()).toContain('停用')
-    // 启停成功后焦点留在原地，不主动跳到「修改资料」。
-    const editButton = active.panel.findAll('button').find(button => button.text() === '修改资料')!
-    expect(document.activeElement).not.toBe(editButton.element)
+    // 启停成功后焦点留在原来的按钮上：停用与恢复是同一个按钮元素（只换文案与类名），没有元素被替换，焦点不丢。
+    // jsdom 的合成点击不移动焦点，这里手动把焦点放到按钮上，模拟真实点击后的状态。
+    const toggle = active.panel.findAll('.room-panel__actions button').find(button => button.text() === '恢复场地')!
+    expect(toggle.classes()).toContain('btn-primary')
+    expect(toggle.element).toBe(stop.element)
+    expect(document.activeElement).toBe(stop.element)
 
     const inactive = await mountDetail({ roomId: ROOM2.id, setRoomActive: vi.fn().mockResolvedValue({ ...ROOM2, isActive: true }) })
     // 停用场地的详情里「恢复场地」是主按钮。
