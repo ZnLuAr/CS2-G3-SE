@@ -328,9 +328,9 @@ svg { display: block; }
 .login-intro::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 16px; background: repeating-linear-gradient(45deg, var(--signal) 0 3px, transparent 3px 9px); }
 /* h1 自身作为 flex 容器：品牌链接是唯一条目，高度由一行行高决定，不被行框基线叠加额外撑高 */
 .login-intro h1 { display: flex; font-size: 32px; line-height: 1.35; font-weight: 900; letter-spacing: .01em; color: var(--text-rail-strong); }
-.login-brand { display: inline-flex; align-items: center; gap: var(--s-2); }
+.login-brand { display: inline-flex; align-items: center; gap: var(--s-2); min-height: var(--ctl-h); }
 .login-brand::before { content: ""; width: 20px; height: 20px; background: var(--signal); border-radius: var(--r-s); }
-.login-intro p { margin-top: var(--s-3); font-size: 16px; color: var(--text-rail-heading); }
+.login-intro p { margin-top: var(--s-3); font-size: 16px; color: var(--text-rail-heading); text-wrap: balance; }
 .login-form-panel { width: 100%; max-width: 30rem; padding: 3rem 2.25rem; align-self: center; justify-self: center; background: var(--bg-surface); border: 1px solid var(--line); border-radius: var(--r-m); }
 .login-form-panel h2 { font-size: 24px; font-weight: 700; }
 .login-form-panel > p { color: var(--text-2); margin-top: var(--s-1); }
@@ -355,6 +355,7 @@ svg { display: block; }
    炭黑面在深色画布上失去对比，号牌、分段控件选中项与当前页码反转为「浅底深字」；
    悬停与表头改用略亮的炭黑档，轨道与记分牌补一圈分隔线。 */
 [data-theme="dark"] .rail { border-right: 1px solid var(--line); }
+[data-theme="dark"] .login-intro { border-right: 1px solid var(--line); }
 [data-theme="dark"] .board { border: 1px solid var(--line); }
 [data-theme="dark"] .member-card { border-color: var(--line); }
 [data-theme="dark"] .plate { background: var(--text); color: var(--bg); box-shadow: none; }
@@ -401,6 +402,12 @@ svg { display: block; }
   .sheet.related { grid-template-columns: minmax(0, 1fr); }
   .related__row:nth-last-child(-n+2) { border-bottom: 1px solid var(--line); }
   .related__row:last-child { border-bottom: 0; }
+  /* 登录页与外壳窄屏同断点折成单列：说明在上、只留第一句；表单面板保留限宽并居中，
+     上下留出 32px 空隙；深色说明栏的分隔线从右缘移到下沿 */
+  .login-page { grid-template-columns: minmax(0, 1fr); }
+  .login-intro-more { display: none; }
+  .login-form-panel { margin: var(--s-4) auto; }
+  [data-theme="dark"] .login-intro { border-right: 0; border-bottom: 1px solid var(--line); }
 }
 
 /* 触屏没有回车键：768px 以下不显示搜索框里的「回车」键帽，窄屏靠右侧的「搜索」按钮 */
@@ -459,8 +466,6 @@ svg { display: block; }
   .topbar { flex-wrap: wrap; height: auto; padding: var(--s-1) var(--s-2); row-gap: var(--s-1); }
   .topbar h1, .topbar-name { font-size: 20px; }
   .who { width: 100%; justify-content: flex-end; }
-  .login-page { grid-template-columns: 1fr; }
   .login-intro { padding: 2rem 1.5rem 2rem 2.5rem; }
-  .login-intro-more { display: none; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
