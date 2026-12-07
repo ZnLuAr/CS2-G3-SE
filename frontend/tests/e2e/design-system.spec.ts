@@ -754,12 +754,14 @@ test('场地管理页焦点环：表格行画墨黑 2px 实线且落在行内，
 })
 
 /**
- * 依次摆出场地页的六种界面状态，返回每段状态说明与该状态下可以量测的对比度配对：
- * 详情面板的键值与徽标、保存成功的提示条、待核实的警告条、新建面板的帮助与错误。
+ * 依次摆出场地页的六种界面状态；每个状态断言可见之后立刻回调量测：
+ * 状态元素在后续步骤里会被换掉，收集到最后统一量测时元素已经不在页面上。
  * 启停返回 503 verify 让「恢复结果待核实」出现；422 分两步，字段对不上时才出顶部错误条。
  */
-async function roomContrastStates(page: Page): Promise<Array<[string, ReadonlyArray<[string, string]>]>> {
-  const states: Array<[string, ReadonlyArray<[string, string]>]> = []
+async function roomContrastStates(
+  page: Page,
+  measure: (label: string, pairs: ReadonlyArray<[string, string]>) => Promise<void>,
+): Promise<void> {
   // PUT（修改资料）固定返回第 1 行；GET 按编号应答：第二段状态切到第 3 行（瑜伽室），详情必须真的换目标。
   await page.route(ROOM_DETAIL_URL, async route => {
     if (route.request().method() === 'PUT') return route.fulfill({ json: ROOMS[0] })
@@ -778,60 +780,41 @@ async function roomContrastStates(page: Page): Promise<Array<[string, ReadonlyAr
   })
   await page.locator('tbody tr').first().click()
   await expect(page.locator('.room-panel')).toBeVisible()
-  states.push([
+  await measure(
     '启用场地的详情面板：键值、启用徽标与次按钮',
     ROOM_CONTRAST_PAIRS.filter(([foreground]) => foreground.startsWith('.room-panel .kv')
       || foreground === '.room-panel .badge-ok' || foreground === '.room-panel .btn-secondary'),
-  ])
+  )
 
   await page.getByRole('button', { name: '修改资料', exact: true }).click()
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.locator('.room-panel .notice--ok')).toContainText('场地资料已保存')
-  states.push([
-    '保存成功后的提示条',
-    [['.room-panel .notice--ok', '.room-panel .notice--ok'] as [string, string]],
-  ])
+  await measure('保存成功后的提示条', [['.room-panel .notice--ok', '.room-panel .notice--ok']])
 
   await page.getByRole('button', { name: '收起', exact: true }).click()
   await page.locator('tbody tr').nth(2).click()
   await expect(page.locator('.room-panel')).toContainText('瑜伽室')
-  states.push([
-    '停用场地的详情面板：停用徽标',
-    [['.room-panel .badge-muted', '.room-panel'] as [string, string]],
-  ])
+  await measure('停用场地的详情面板：停用徽标', [['.room-panel .badge-muted', '.room-panel']])
 
   await page.getByRole('button', { name: '恢复场地', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: '确认恢复', exact: true }).click()
   await expect(page.locator('.room-panel .notice--warn')).toBeVisible()
-  states.push([
-    '启停结果待核实的警告条',
-    [['.room-panel .notice--warn', '.room-panel .notice--warn'] as [string, string]],
-  ])
+  await measure('启停结果待核实的警告条', [['.room-panel .notice--warn', '.room-panel .notice--warn']])
 
   await page.getByRole('button', { name: '收起', exact: true }).click()
   await page.locator('.filters').getByRole('button', { name: '新建场地', exact: true }).click()
   await expect(page.locator('form.room-create')).toBeVisible()
-  states.push([
-    '新建面板：字段帮助',
-    [['.room-create .field__hint', '.room-create'] as [string, string]],
-  ])
+  await measure('新建面板：字段帮助', [['.room-create .field__hint', '.room-create']])
 
   await page.getByRole('button', { name: '创建场地', exact: true }).click()
   await expect(page.locator('form.room-create .field__error').first()).toBeVisible()
-  states.push([
-    '新建面板空提交：字段错误',
-    [['.room-create .field__error', '.room-create'] as [string, string]],
-  ])
+  await measure('新建面板空提交：字段错误', [['.room-create .field__error', '.room-create']])
 
   // 第二次提交带名称，422 且字段对不上：错误挪到表单顶部，与字段错误不同时出现。
   await page.locator('form.room-create input[name="name"]').fill('壁球馆')
   await page.getByRole('button', { name: '创建场地', exact: true }).click()
   await expect(page.locator('.room-create .notice--err')).toBeVisible()
-  states.push([
-    '新建面板提交被拒：顶部错误条',
-    [['.room-create .notice--err', '.room-create .notice--err'] as [string, string]],
-  ])
-  return states
+  await measure('新建面板提交被拒：顶部错误条', [['.room-create .notice--err', '.room-create .notice--err']])
 }
 
 test('场地管理页对比度：浅色主题下详情面板、徽标、提示条与表单错误达到 4.5:1', async ({ page }) => {
@@ -839,11 +822,11 @@ test('场地管理页对比度：浅色主题下详情面板、徽标、提示�
   // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await openRooms(page)
-  for (const [label, pairs] of await roomContrastStates(page)) {
+  await roomContrastStates(page, async (label, pairs) => {
     for (const [foreground, background] of pairs) {
       expect(await contrast(page, foreground, background), `浅色：${label}——${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
     }
-  }
+  })
 })
 
 test('场地管理页对比度：深色主题下详情面板、徽标、提示条与表单错误达到 4.5:1', async ({ page }) => {
@@ -853,11 +836,11 @@ test('场地管理页对比度：深色主题下详情面板、徽标、提示�
   await openRooms(page)
   // 在导航之后设置主题（不用 addInitScript）：应用自己不写 data-theme，令牌切换靠这里补上。
   await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
-  for (const [label, pairs] of await roomContrastStates(page)) {
+  await roomContrastStates(page, async (label, pairs) => {
     for (const [foreground, background] of pairs) {
       expect(await contrast(page, foreground, background), `深色：${label}——${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
     }
-  }
+  })
 })
 
 test('场地管理页 390 宽：长名称与长位置折行不裁切，停用场地的动作行每个按钮 ≥ 44px', async ({ page }) => {
