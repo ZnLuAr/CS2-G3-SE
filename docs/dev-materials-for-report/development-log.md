@@ -23,6 +23,12 @@
 - **原因**：共享外壳与样式的行为修正在并线前并入 dev 的最新进度，核对合并结果并把全量数字落进记录。
 - **测试**：全量浏览器测试 60 项通过 / 0 失败（Edge 通道，按文件：`design-system.spec.ts` 25、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 8、`members-list.spec.ts` 6、`shell.spec.ts` 7；dev `345f98a` 为 55 项，本分支新增 5 项：页面网格两条、破坏性按钮两档对比度、表格行手形光标、外壳 Esc 跳过模态对话框）；Vitest 全量 299 项通过另 3 条 `it.todo`（20 个文件）；生产构建通过；`pytest tests/api` 52 项通过（dev 侧带入的接口测试，本分支不含 Python 改动）。
 
+### [2026-12-08] 再并入 dev 后的全量用例核对
+
+- **变更内容**：dev 前进到 `8922a99`（共享样式修正合入），再次并入，合并提交 `f206490`。冲突五个文件：`styles.css` 的 `.btn-danger` 区块保留本分支两档形态，并带上共享样式修正给 `.btn-quiet` 加的透明底；`design-system.spec.ts` 文末 dev 两条用例在前、本分支四条在后；架构分册第 8 节以 dev 段为主体接本分支的追加句；两份开发记录取条目并集。本条目只补记合并后的全量数字，不重复写两边已记录的功能。
+- **原因**：本分支并线前吸收 dev 的共享样式修正，核对合并结果并把全量数字落进记录。
+- **测试**：全量浏览器测试 62 项通过 / 0 失败（Edge 通道，按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 8、`members-list.spec.ts` 6、`shell.spec.ts` 7；dev `8922a99` 为 57 项，本分支新增 5 项与上次并入时相同）；Vitest 全量 299 项通过另 3 条 `it.todo`（20 个文件）；生产构建通过；`pytest tests/api` 52 项通过（dev 侧带入的接口测试，本分支不含 Python 改动）。
+
 ### [2026-12-08] 外壳的 Esc 处理跳过打开的模态对话框
 
 - **变更内容**：`App.vue` 的 `onKeydown` 开头先查页面上有没有打开的模态对话框（`dialog[open]`），有则整段返回，Esc 与 Tab 两段都不处理；`shell.spec.ts` 新增一条用例，覆盖「对话框打开时 Esc 只关对话框、抽屉不动，再按一次 Esc 才关抽屉」。
