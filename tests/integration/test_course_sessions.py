@@ -304,6 +304,11 @@ def test_concurrent_create_session_disjoint_resources_both_succeed(
     双方都持间隙锁、都未写入时在第二个 Barrier 会合，此后插入互挡，其中一个
     事务收到 1213 由 Logic 内重试成功。去掉 Logic._create_session_once 里
     1213 的重试条件后，该事务转成 StorageError("排课失败")，用例失败。
+    第二次 1213 是用例自己造出来的竞态：屏障让双方都持有很宽的间隙锁，败者
+    回滚后立刻重试时，胜者可能还停在二级索引的插入阶段，败者重试的锁定读
+    又在相邻间隙上加锁，双方再次互挡；因此同一线程第二次及以后取会话前先
+    等对方线程结束，让重试不与对方事务重叠。被测的仍是不同资源的并发排课
+    经 1213 重试一次后都成功，合同的重试次数不变。
     """
     engine = initialized_mysql_database
     # 教练用种子的 20/21；模板与场地各建独立的一套——共用模板会先被模板行锁
@@ -331,13 +336,40 @@ def test_concurrent_create_session_disjoint_resources_both_succeed(
 
     monkeypatch.setattr(SessionRepository, "has_conflict", has_conflict_then_wait)
 
+    # 给重试加节拍：任一线程的工作结束（返回或抛出）时置位；同一线程第二次
+    # 及以后取会话前等对方线程结束，败者的 1213 重试便不与胜者的事务重叠。
+    finished = threading.Event()
+    attempts = threading.local()
+
+    def gated_logic() -> CourseLogic:
+        factory = sessionmaker(bind=engine)
+
+        def gated():
+            if getattr(attempts, "count", 0) >= 1 and not finished.wait(timeout=60):
+                raise AssertionError("另一线程未在限时内结束")
+            attempts.count = getattr(attempts, "count", 0) + 1
+            return factory()
+
+        return CourseLogic(
+            gated,
+            CoachService(AuthService(log_config=LogConfig())),
+            CourseService(AuthService(log_config=LogConfig())),
+            RoomService(AuthService(log_config=LogConfig())),
+        )
+
     def schedule_a():
-        return _logic(engine).create_session(
-            ADMIN, _session_data(course_a.id, 20, room_a.id), request_id_a)
+        try:
+            return gated_logic().create_session(
+                ADMIN, _session_data(course_a.id, 20, room_a.id), request_id_a)
+        finally:
+            finished.set()
 
     def schedule_b():
-        return _logic(engine).create_session(
-            ADMIN2, _session_data(course_b.id, 21, room_b.id), request_id_b)
+        try:
+            return gated_logic().create_session(
+                ADMIN2, _session_data(course_b.id, 21, room_b.id), request_id_b)
+        finally:
+            finished.set()
 
     outcomes = _run_concurrent(schedule_a, schedule_b)
     assert [status for status, _ in outcomes] == ["ok", "ok"]  # 无异常外溢
