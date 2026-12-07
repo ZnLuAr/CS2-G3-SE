@@ -191,7 +191,7 @@ test('mock：从列表进入详情，管理员看到资料、维修记录与动�
   await expect(page).toHaveURL(/\/equipment\/6$/)
   await expect(page.locator('.asset-card__num')).toHaveText('6')
   await expect(page.locator('.asset-card__name')).toHaveText('可调哑铃架')
-  await expect(page.locator('.detail-block .badge')).toHaveText('维修中')
+  await expect(page.locator('dl.kv .badge')).toHaveText('维修中')
   await expect(page.locator('dl.kv')).toContainText('DB-02')
   await expect(rows(page)).toHaveCount(2)
   await expect(rows(page).nth(0)).toContainText('未完成')
@@ -231,7 +231,8 @@ test('mock：详情 404 显示没有找到并按角色返回', async ({ page }) 
   await expect(alert.getByRole('link', { name: '返回器械列表' })).toHaveAttribute('href', '/equipment')
 
   await signIn(page, ADMIN)
-  await page.goto('/admin/equipment/999')
+  // 器械详情页对全部角色都在 /equipment/:id；管理员的 404 返回链接回器械管理。
+  await page.goto('/equipment/999')
   await expect(page.getByRole('alert').getByRole('link', { name: '返回器械管理' })).toHaveAttribute('href', '/admin/equipment')
 })
 
@@ -355,7 +356,8 @@ test('mock：修改资料回填、失败保留输入、成功显示已保存', a
   })
   await page.goto('/admin/equipment/9007199254740993/edit')
   await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01')
-  await expect(page.locator('#equipment-asset-code')).toHaveAttribute('readonly')
+  // 资产编号在修改页是只读文本，不是输入框。
+  await expect(page.locator('.field__value')).toHaveText('TM-01')
   await page.locator('#equipment-name').fill('跑步机 01（东）')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.locator('#equipment-name-error')).toBeVisible()
@@ -389,7 +391,8 @@ test('mock：会员提交报修后显示维修记录与状态', async ({ page })
 
 test('mock：维修中的器械提交报修返回 409 并保留描述', async ({ page }) => {
   await signIn(page, MEMBER)
-  await page.route(DETAIL_URL, route => route.fulfill({ json: DUMBBELL }))
+  // 详情还是可用（表单才显示）；提交时服务端按已有未完成维修拒绝。
+  await page.route(DETAIL_URL, route => route.fulfill({ json: { ...DUMBBELL, status: 'available' } }))
   await page.route(FAULTS_URL, route => route.fulfill({ status: 409, json: errorPayload('这件器械已有未完成的维修，不能重复报修', 'continue', 'InvalidState') }))
   await page.goto('/equipment/6/fault-report')
   await page.locator('#equipment-description').fill('托架又松了')
@@ -415,13 +418,14 @@ test('mock：完成维修确认后记录完成且器械恢复可用', async ({ p
     await route.fulfill({ json: finished })
     finishedCount += 1
   })
-  await page.goto('/admin/equipment/6')
+  // 器械详情页对全部角色都在 /equipment/:id。
+  await page.goto('/equipment/6')
   await page.getByRole('button', { name: '完成维修', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: '完成维修？' })
   await expect(dialog).toContainText('将把维修记录 35 标记为已完成')
   await dialog.getByRole('button', { name: '完成维修', exact: true }).click()
   await expect(page.locator('.notice--ok')).toContainText('已完成维修')
-  await expect(page.locator('.detail-block .badge')).toHaveText('可用')
+  await expect(page.locator('dl.kv .badge')).toHaveText('可用')
 })
 
 test('mock：报废确认后详情与列表显示已报废且维修记录仍可查', async ({ page }) => {
@@ -437,13 +441,13 @@ test('mock：报废确认后详情与列表显示已报废且维修记录仍可�
   })
   await page.route(MAINTENANCE_URL, route => route.fulfill({ json: listPage([DONE_RECORD]) }))
   await mockEquipmentList(page, () => (retiredCount > 0 ? [{ ...retired }, DUMBBELL, BENCH] : EQUIPMENT))
-  await page.goto('/admin/equipment/9007199254740993')
+  await page.goto('/equipment/9007199254740993')
   await page.getByRole('button', { name: '报废', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '报废这件器械？' })
   await expect(dialog).toContainText('将报废「跑步机 01」（资产编号 TM-01）')
   await dialog.getByRole('button', { name: '确认报废' }).click()
   await expect(page.locator('.notice--info')).toContainText('器械已报废')
-  await expect(page.locator('.detail-block .badge')).toHaveText('已报废')
+  await expect(page.locator('dl.kv .badge')).toHaveText('已报废')
   // 维修记录一节仍然在；回列表后第一行显示已报废。
   await expect(page.getByText('维修记录')).toBeVisible()
   await page.getByRole('link', { name: '返回器械管理' }).click()
@@ -463,11 +467,11 @@ test('mock：报废结果未知按详情核对后显示已报废', async ({ page
     await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
     detail = retired
   })
-  await page.goto('/admin/equipment/9007199254740993')
+  await page.goto('/equipment/9007199254740993')
   await page.getByRole('button', { name: '报废', exact: true }).click()
   await page.getByRole('dialog', { name: '报废这件器械？' }).getByRole('button', { name: '确认报废' }).click()
   await expect(page.locator('.notice--info')).toContainText('器械已报废')
-  await expect(page.locator('.detail-block .badge')).toHaveText('已报废')
+  await expect(page.locator('dl.kv .badge')).toHaveText('已报废')
 })
 
 test('mock：表单有内容时离开先确认', async ({ page }) => {

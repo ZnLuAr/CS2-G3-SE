@@ -617,7 +617,8 @@ test('器械详情页布局（管理员）1440 / 390 宽：资产卡与键值面
   await signIn(page, EQ_ADMIN)
   await page.route(EQ_DETAIL_URL, route => route.fulfill({ json: EQ_REPAIRING }))
   await page.route(EQ_MAINTENANCE_URL, route => route.fulfill({ json: { items: EQ_RECORDS, total: 2, page: 1, pageSize: 20 } }))
-  await page.goto('/admin/equipment/31')
+  // 器械详情页对全部角色都在 /equipment/:id（管理员多渲染维修记录与动作）。
+  await page.goto('/equipment/31')
   await expect(page.locator('dl.kv')).toBeVisible()
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
@@ -664,7 +665,7 @@ test('器械详情页（维修中，管理员）：报修与报废禁用、禁�
   await signIn(page, EQ_ADMIN)
   await page.route(EQ_DETAIL_URL, route => route.fulfill({ json: EQ_REPAIRING }))
   await page.route(EQ_MAINTENANCE_URL, route => route.fulfill({ json: { items: EQ_RECORDS, total: 2, page: 1, pageSize: 20 } }))
-  await page.goto('/admin/equipment/31')
+  await page.goto('/equipment/31')
   await expect(page.getByRole('button', { name: '报修', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '报废', exact: true })).toBeDisabled()
   await expect(page.getByText('维修中：这件器械已有未完成的维修，完成后再报修。')).toBeVisible()
@@ -735,6 +736,7 @@ test('器械建档页布局 1440 / 390 宽：三字段上下排布、错误行�
 
   await page.locator('#equipment-asset-code').fill('EQ-101')
   await page.locator('#equipment-name').fill('划船机')
+  await page.locator('#equipment-location').fill('一楼有氧区')
   await page.getByRole('button', { name: '录入器械', exact: true }).click()
   await expect(page.locator('#equipment-name-error')).toBeVisible()
   await expect(page.locator('#equipment-name')).toHaveCSS('border-top-width', '2px')
