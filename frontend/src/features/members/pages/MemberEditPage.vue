@@ -709,6 +709,13 @@ onBeforeRouteLeave((to) => {
   // Q4 默认值：保存中与核实中也弹确认（修改资料没有待核实记录，放行会丢掉核实机会）；核实未得出结论时同样确认。
   // 改为直接放行时在这里加 `if (busy.value || unresolved.value) return true`。
   if (!dirty.value && phase.value === 'idle') return true
+  // 已确认的离开被全局守卫改向（如首页按角色改向）：改向后的这次导航是它的延续，用户已经确认过离开，
+  // 不再问第二遍，直接放行并把目标换成它——之后这次导航的失败复位按新目标（连同其 redirectedFrom）识别。
+  if (departing.value && to.redirectedFrom === departureTarget) {
+    departureTarget = to
+    departurePath.value = to.fullPath
+    return true
+  }
   // 上一次还没回答的离开请求按「继续修改」处理，只保留最新的一次；已确认的那次离开也随之作废（新导航开始）。
   departing.value = false
   resolveLeave(false)
@@ -724,7 +731,13 @@ onBeforeRouteLeave((to) => {
 onBeforeRouteUpdate((to, from) => {
   if (to.params.memberId === from.params.memberId) return true
   if (leaving || memberGone.value || (!dirty.value && phase.value === 'idle')) return true
-  // 同离开守卫：上一次还没回答的确认按「继续修改」收掉，已确认的那次离开作废，只保留最新的一次。
+  // 同离开守卫：已确认的离开被守卫改向后的那次导航沿用确认、不问第二遍，目标换成改向后的路由。
+  if (departing.value && to.redirectedFrom === departureTarget) {
+    departureTarget = to
+    departurePath.value = to.fullPath
+    return true
+  }
+  // 上一次还没回答的确认按「继续修改」收掉，已确认的那次离开作废，只保留最新的一次。
   departing.value = false
   resolveLeave(false)
   pendingDeparture = to.fullPath
@@ -762,20 +775,31 @@ function endDeparture(): void {
 }
 
 /**
- * 已确认的离开以失败收场而页面还在时的复位：导航被中止、被别的导航取代或被守卫改向走 afterEach；导航抛错
- * （守卫或路由组件加载抛出异常）不经过 afterEach，由 router.onError 复位。两处都只认已确认的那一次导航：
- * 离开守卫收到的目标路由对象与 afterEach / onError 回调里的是同一个对象，按它识别——同一路径先后两次
- * 确认离开时，较早那次被取代后的失败上报不能误清最新一次；from 一侧仍比路径，守卫改向时目标会出现在
- * from 里。导航成功不进这两个回调，随页面卸载清理。
+ * 这次导航是不是已确认的那次离开：直接目标就是它，或者它是被守卫改向后的那次——改向后的导航从离开守卫
+ * 重新跑一遍、可能以失败或抛错收场，而它自己的 `redirectedFrom` 指向原目标（Vue Router 4.6.4 的
+ * `pushWithRedirect` 递归时把原目标传给改向后的导航）。原目标自己因改向产生的失败不上报给这两个回调，
+ * 需要复位的是改向后的那次。
+ */
+function isConfirmedDeparture(to: RouteLocationNormalized): boolean {
+  return to === departureTarget || to.redirectedFrom === departureTarget
+}
+
+/**
+ * 已确认的离开以失败收场而页面还在时的复位：导航被中止、被别的导航取代走 afterEach；导航抛错
+ * （守卫或路由组件加载抛出异常）不经过 afterEach，由 router.onError 复位。两处都只认已确认的那一次导航
+ * （isConfirmedDeparture）：离开守卫收到的目标路由对象与 afterEach / onError 回调里的是同一个对象，按它
+ * 识别——同一路径先后两次确认离开时，较早那次被取代后的失败上报不能误清最新一次；被守卫改向走的那次
+ * 导航按 `redirectedFrom` 同样算它；from 一侧仍比路径，守卫改向时目标会出现在 from 里。
+ * 导航成功不进这两个回调，随页面卸载清理。
  */
 const removeAfterEach = router.afterEach((to, from, failure) => {
   if (!failure || !departing.value) return
-  if (to !== departureTarget && from.fullPath !== departurePath.value) return
+  if (!isConfirmedDeparture(to) && from.fullPath !== departurePath.value) return
   endDeparture()
 })
 
 const removeOnError = router.onError((_error, to) => {
-  if (!departing.value || to !== departureTarget) return
+  if (!departing.value || !isConfirmedDeparture(to)) return
   endDeparture()
 })
 

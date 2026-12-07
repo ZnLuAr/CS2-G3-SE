@@ -118,6 +118,8 @@ async function mountEdit(options: MountOptions = {}): Promise<Harness> {
       { path: '/front/members/:memberId', component: { template: '<div>详情 {{ $route.params.memberId }}</div>' } },
       { path: '/front/members', component: { template: '<div>会员列表</div>' } },
       { path: '/admin/members', component: { template: '<div>会员管理</div>' } },
+      // 首页：应用的全局守卫把它按角色改向（如前台改向会员列表），「已确认的离开被守卫改向」的用例直接 push 到这里。
+      { path: '/', name: 'home', component: { template: '<div>首页</div>' } },
       // 全局处理器在登录失效 / 服务不可用时跳去的两页，带路由名，用来核对草稿守卫对它们放行。
       { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
       { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务暂时不可用</div>' } },
@@ -250,6 +252,17 @@ function gateNavigations(router: ReturnType<typeof createRouter>, path: string, 
   let seen = 0
   const remove = router.beforeResolve(to => (to.path === path ? gates[seen++]!.promise : true))
   return { settle: (index: number, allow: boolean) => gates[index]!.resolve(allow), remove }
+}
+
+/**
+ * 全局守卫对首页 `/` 的角色改向（应用的 `router.beforeEach` 把 `/` 改向到各自首页，前台即会员列表）：
+ * 去首页的导航被 deferred 扣在全局守卫里，release 前不发生改向——改向后的导航要重新跑一遍离开守卫，
+ * 用它复现「改向后的导航才跑到守卫时，保存已经返回、表单已干净」或「保存还在途、表单仍脏」两个窗口。
+ */
+function redirectHome(h: Harness) {
+  const release = deferred<void>()
+  const remove = h.router.beforeEach(async to => { await release.promise; return to.path === '/' ? LIST : true })
+  return { release: () => release.resolve(), remove }
 }
 
 const CONFLICT_MESSAGE = '保存结果未能确认，这份档案刚被其他人修改。'
@@ -2399,6 +2412,21 @@ describe('会员资料修改页（模拟响应）', () => {
       return listing
     }
 
+    /**
+     * 发起去首页 `/` 的导航（测试路由表里没有指向它的链接，直接调用 push，改向或抛错导致的 rejection 自己吞掉），
+     * 并在离开确认里选「放弃」；全局守卫随后会把这次导航改向到会员列表。返回的 going 是这次导航的 promise：
+     * 不能直接 return 它（async 函数会把它展平，await 本助手就等于等导航结束，而改向闸还没放行，会把自己锁死），
+     * 包在对象里返回。
+     */
+    const departHome = async (h: Harness) => {
+      const going = h.router.push('/').catch(() => {})
+      await flushPromises()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      await h.page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      return { going }
+    }
+
     it('PUT 成功后不再发起回详情去取代它：没有以详情路径调用 push，表单显示保存后的值、不脏、输入只读，绿条是「资料已保存。」；列表页加载完成后页面随导航卸载', async () => {
       const pending = deferred<MemberView>()
       const h = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
@@ -2637,6 +2665,121 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(h.router.currentRoute.value.path).toBe(LIST)
       expect(h.page.exists()).toBe(false)
       expect(takeMemberSaved('1043')).toBe(false)
+    })
+
+    it('已确认的离开被全局守卫改向、保存已返回：改向后的导航抛错时凭 redirectedFrom 认出这次离开（onError），页面留下、只读解除、绿条换成没能返回详情页的措辞', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
+      const homeRedirect = redirectHome(h)
+      const crash = crashNavigation(h.router, LIST)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      const { going } = await departHome(h)
+
+      // 保存先返回：表单已是保存后的值、不再脏（输入仍只读——已确认的离开还没结束），绿条「资料已保存。」。
+      pending.resolve(RENAMED)
+      await flushPromises()
+      expect(input(h.page, '#member-name')).toBe('林晓棠（已更新）')
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe('资料已保存。')
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+
+      // 放行改向：改向后的导航重新跑离开守卫（表单干净直接放行），到列表页之前抛错。
+      homeRedirect.release()
+      await flushPromises()
+      crash.fail(new Error('列表页代码块加载失败'))
+      await going
+      await settle()
+      homeRedirect.remove()
+      crash.remove()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(h.page.exists()).toBe(true)
+      expect(h.page.get('#member-name').attributes('disabled')).toBeUndefined()
+      expect(h.page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe(SAVED_STAYED_MESSAGE)
+    })
+
+    it('已确认的离开被全局守卫改向、保存已返回：改向后的导航以中止结束时凭 redirectedFrom 认出这次离开（afterEach），页面留下、只读解除、绿条换措辞', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
+      const homeRedirect = redirectHome(h)
+      const gate = gateNavigation(h.router, LIST)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      const { going } = await departHome(h)
+      pending.resolve(RENAMED)
+      await flushPromises()
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe('资料已保存。')
+
+      homeRedirect.release()
+      await settle()
+      // 改向后的导航（离开守卫对干净的表单直接放行）被扣在路由提交之前，期间输入保持只读。
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+
+      gate.settle(false)
+      await going
+      await settle()
+      homeRedirect.remove()
+      gate.remove()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(h.page.exists()).toBe(true)
+      expect(h.page.get('#member-name').attributes('disabled')).toBeUndefined()
+      expect(h.page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe(SAVED_STAYED_MESSAGE)
+    })
+
+    it('已确认的离开被全局守卫改向、保存还没返回：离开守卫沿用这次确认不问第二遍并把目标换成改向后的路由，导航以中止结束后只读解除', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
+      const homeRedirect = redirectHome(h)
+      const gate = gateNavigation(h.router, LIST)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      const { going } = await departHome(h)
+
+      // 保存仍在途时放行改向：改向后的导航重新跑离开守卫，用户已确认过这次离开，不再弹出第二个确认框。
+      homeRedirect.release()
+      await settle()
+      expect(h.page.find('dialog').exists()).toBe(false)
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      // 这次导航被扣在路由提交之前，期间输入保持只读。
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+
+      // 保存返回：页面留在原地等这次导航结束，不发起回详情去取代它。
+      pending.resolve(RENAMED)
+      await flushPromises()
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe('资料已保存。')
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+
+      gate.settle(false)
+      await going
+      await settle()
+      homeRedirect.remove()
+      gate.remove()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(h.page.exists()).toBe(true)
+      expect(h.page.get('#member-name').attributes('disabled')).toBeUndefined()
+      expect(h.page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe(SAVED_STAYED_MESSAGE)
+    })
+
+    it('已确认的离开被全局守卫改向后放行成功：页面随改向后的导航卸载，路由落在改向目标（会员列表）', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
+      const homeRedirect = redirectHome(h)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      const { going } = await departHome(h)
+      pending.resolve(RENAMED)
+      await flushPromises()
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe('资料已保存。')
+
+      homeRedirect.release()
+      await going
+      await settle()
+      homeRedirect.remove()
+      expect(h.router.currentRoute.value.path).toBe(LIST)
+      expect(h.page.exists()).toBe(false)
     })
   })
 
