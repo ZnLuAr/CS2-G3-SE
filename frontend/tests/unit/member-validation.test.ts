@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { isMemberInput, normalizeMemberInput } from '../../src/features/members/validation'
+import { canonicalMemberInput, isMemberInput, normalizeMemberInput, sameMemberInput } from '../../src/features/members/validation'
 
-describe('建档输入的前端校验（合同 12.3.1）', () => {
+describe('会员资料输入的前端校验（合同 12.3.1，建档与修改资料共用）', () => {
+  it('canonicalMemberInput 是修改资料比较原值、提交值与最新值的口径：去首尾空白、留空为 null，不做长度校验', () => {
+    expect(canonicalMemberInput({ name: ' 林晓棠 ', phone: ' 13900000002 ' })).toEqual({ name: '林晓棠', phone: '13900000002' })
+    expect(canonicalMemberInput({ name: '林晓棠', phone: null })).toEqual({ name: '林晓棠', phone: null })
+    expect(canonicalMemberInput({ name: '林晓棠', phone: '   ' })).toEqual({ name: '林晓棠', phone: null })
+    // 超长输入原样保留：脏标记只看内容有没有变，长度由 normalizeMemberInput 在提交时判断。
+    expect(canonicalMemberInput({ name: 'x'.repeat(101), phone: 'y'.repeat(33) })).toEqual({ name: 'x'.repeat(101), phone: 'y'.repeat(33) })
+  })
+
+  it('sameMemberInput 比较规范化后的两项：档案里带空白的原值或 null 联系方式，与去空白后相同的输入视为相同', () => {
+    const original = canonicalMemberInput({ name: ' 林晓棠 ', phone: null })
+    expect(sameMemberInput(original, canonicalMemberInput({ name: '林晓棠', phone: '' }))).toBe(true)
+    expect(sameMemberInput(original, canonicalMemberInput({ name: '林晓棠二', phone: '' }))).toBe(false)
+    expect(sameMemberInput(original, canonicalMemberInput({ name: '林晓棠', phone: '13900000002' }))).toBe(false)
+    // 只差首尾空白不算改动；只差中间的空白算改动。
+    expect(sameMemberInput({ name: '林 晓棠', phone: null }, { name: '林晓棠', phone: null })).toBe(false)
+  })
   it('通过时返回去掉首尾空白的输入，留空的联系方式变成 null', () => {
     expect(normalizeMemberInput({ name: '  顾清言 ', phone: ' 13800000001 ' })).toEqual({
       input: { name: '顾清言', phone: '13800000001' }, errors: {},
