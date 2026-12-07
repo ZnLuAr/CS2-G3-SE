@@ -440,8 +440,24 @@ svg { display: block; }
 /* ===== 场地管理 ===== */
 /* 场地表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
 .room-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
-/* 场地位置是自由文本（最长 200 个字符）：任何宽度下都允许折行，长位置不会把状态与时间两列挤出面板 */
+/* 场地位置是自由文本（最长 200 个字符）：任何宽度下都允许折行，配合 .clamp-2 最多显示两行，长位置不会把状态与时间两列挤出面板 */
 .room-table td.c-location { white-space: normal; overflow-wrap: anywhere; }
+/* 表格态（≥720）名称列限宽 280，放不下时单行省略，完整名称在悬停提示与详情面板里；位置列吃满剩余宽，两行截断由 .clamp-2 承担。
+   三条要一起用：只限名称列时位置列仍被自动布局压扁，名称、位置各改各的改不动行高 */
+@media (min-width: 720px) {
+  .room-table th.c-name, .room-table td.c-name { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+  .room-table th.c-location, .room-table td.c-location { width: 100%; }
+}
+/* 位置文本的两行截断在所有宽度生效：表格态与 390 折卡片后的长位置都最多两行，完整内容在悬停提示与详情面板里 */
+.room-table .clamp-2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* 当前行（详情面板正打开的那一行）：行内左缘一条 3px 信号条叠在斑马纹上，不改变行高与布局，两主题都随 --signal 取色 */
+.room-table tbody tr[aria-expanded="true"] { box-shadow: inset 3px 0 0 0 var(--signal); }
+/* ≥1280 的新建与编辑表单收窄到内容区的 61.8%，与列表宽度约成黄金比（1440 下列表 : 表单 ≈ 1128 : 697）；1024 的内容区窄，输入框要保持可用，不收窄 */
+@media (min-width: 1280px) {
+  .room-create.form, .room-edit.form { max-width: 61.8%; }
+}
+/* 待核实提示条的正文给足基准宽：右侧「刷新核对 / 重新提交」放不下时按钮折行，正文不再被挤成窄条（限定新建面板，不动共享 .notice） */
+.room-create .notice__text { flex: 1 1 320px; }
 /* 场地详情面板：键值与动作纵向排布；复用 .sheet、.kv、.footnote，只补面板自身的网格、内边距与间距 */
 .room-panel { display: grid; gap: var(--s-3); padding: var(--s-4); }
 .room-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }

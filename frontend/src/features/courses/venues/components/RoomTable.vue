@@ -10,10 +10,20 @@
       </tr>
     </thead>
     <tbody>
-      <tr v-for="room in rows" :key="room.id" tabindex="0" @click="rowOpen(room, $event)" @keydown.enter.prevent="rowOpen(room, $event)">
+      <tr
+        v-for="room in rows"
+        :key="room.id"
+        tabindex="0"
+        :aria-expanded="openId !== null && openId === room.id ? 'true' : undefined"
+        @click="rowOpen(room, $event)"
+        @keydown.enter.prevent="rowOpen(room, $event)"
+      >
         <td class="c-id"><span class="plate num">{{ room.id }}</span></td>
-        <td class="c-name">{{ room.name }}</td>
-        <td class="c-location" :class="{ 'empty-cell': !room.location }">{{ room.location ?? '—' }}</td>
+        <td class="c-name" :title="room.name">{{ room.name }}</td>
+        <td class="c-location" :class="{ 'empty-cell': !room.location }">
+          <!-- 位置最多两行截断，完整内容在悬停提示与详情面板里；空值显示占位符，不给悬停提示 -->
+          <span class="clamp-2" :title="room.location || undefined">{{ room.location ?? '—' }}</span>
+        </td>
         <td class="c-status"><RoomStatusBadge :active="room.isActive" /></td>
         <td class="c-created num">{{ formatDateTime(room.createdAt) }}</td>
       </tr>
@@ -23,10 +33,15 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { formatDateTime } from '../../../../shared/format'
+import type { EntityId } from '../../../../shared/api/types'
 import type { RoomView } from '../api'
 import RoomStatusBadge from './RoomStatusBadge.vue'
 
-defineProps<{ rows: RoomView[] }>()
+/**
+ * rows 是当前页的场地；openId 是页面里正打开详情的场地编号，没有打开的面板时为 null。
+ * 行的 aria-expanded 只在等于 openId 时输出 true：aria-expanded 的语义是「这个控件能展开」，不能展开的行不输出该属性。
+ */
+defineProps<{ rows: RoomView[]; openId?: EntityId | null }>()
 const emit = defineEmits<{ open: [roomId: RoomView['id'], row: HTMLTableRowElement] }>()
 
 /** 行本身可聚焦：点击或在这一行按回车都打开详情面板；触发行的元素随事件带给页面，收起面板后焦点回到它。 */

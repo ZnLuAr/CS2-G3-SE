@@ -535,17 +535,15 @@ test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加
 // ===== 场地管理页：列表、新建面板与详情面板在真实渲染结果上的核对 =====
 
 const ROOM_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
-// 形状按合同 RoomView。id 4 是长文本场地，只给 390 宽的折行用例用；它会把表格最小宽度与行高撑开（60 字位置在窄列里折几十行），
-// 所以断言行高 48 与无横向滚动的布局用例改用 ROOMS_LAYOUT（只有短文本行，设计 9.4：位置用短文本，≥ 720 时行高恰为 48）。
+// 形状按合同 RoomView。id 4 是合同上限文本（名称 100 字、位置 200 字）：名称列限宽省略、位置两行截断生效后，
+// 行高 48 与无横向滚动的布局断言直接用这份数据，不再换短文本夹具绕开。
 const ROOMS = [
   { id: '1', name: '操房 A', location: '3 层东侧', isActive: true, createdAt: CREATED, updatedAt: CREATED },
   { id: '2', name: '泳池', location: null, isActive: true, createdAt: CREATED, updatedAt: CREATED },
   { id: '3', name: '瑜伽室', location: '2 层西侧', isActive: false, createdAt: CREATED, updatedAt: CREATED },
-  { id: '4', name: '龙'.repeat(40), location: '海'.repeat(60), isActive: true, createdAt: CREATED, updatedAt: CREATED },
+  { id: '4', name: '龙'.repeat(100), location: '海'.repeat(200), isActive: true, createdAt: CREATED, updatedAt: CREATED },
 ]
 const ROOM_PAGE = { items: ROOMS, total: 4, page: 1, pageSize: 20 }
-const ROOMS_LAYOUT = ROOMS.slice(0, 3)
-const ROOM_PAGE_LAYOUT = { items: ROOMS_LAYOUT, total: 3, page: 1, pageSize: 20 }
 const ROOM_LIST_URL = /\/api\/rooms(\?|$)/
 // 详情接口：/api/rooms/ 后面跟编号；与列表的 ROOM_LIST_URL 互不匹配。
 const ROOM_DETAIL_URL = /\/api\/rooms\/\d+$/
@@ -576,12 +574,12 @@ const ROOM_CONTRAST_PAIRS: ReadonlyArray<[foreground: string, background: string
 
 test('场地列表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1、筛选条控件 ≥ 44px', async ({ page }) => {
   // 登录与拦截只做一次，三个宽度共用同一个页面状态，循环里只改视口并核对。
-  // 行高 48 与无横向滚动的断言用短文本数据：长文本场地会把表格最小宽度撑过 1024、把位置列挤到折行。
+  // 数据含合同上限文本（名称 100 字、位置 200 字）：名称列限宽省略、位置两行截断后，三个宽度的行高都是 48、无横向滚动。
   await signIn(page, ROOM_ADMIN)
-  await page.route(ROOM_LIST_URL, route => route.fulfill({ json: ROOM_PAGE_LAYOUT }))
+  await page.route(ROOM_LIST_URL, route => route.fulfill({ json: ROOM_PAGE }))
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/admin/venues')
-  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await expect(page.locator('tbody tr')).toHaveCount(4)
   for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
     await page.setViewportSize({ width, height })
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
@@ -604,6 +602,15 @@ test('场地列表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一�
       // 表头只是视觉隐藏：读屏软件仍能按列名读值，按角色还能找到列标题。
       await expect(page.locator('thead')).toBeHidden()
       await expect(page.getByRole('columnheader', { name: '位置' })).toHaveCount(1)
+      // 卡片态长位置最多两行截断：每个位置格的截断元素高度不超过两行。
+      const clamps = await page.evaluate(() =>
+        [...document.querySelectorAll('.room-table td.c-location .clamp-2')].map(span => ({
+          height: span.getBoundingClientRect().height,
+          lineHeight: Number(getComputedStyle(span).lineHeight.replace('px', '')) || Number(getComputedStyle(span).fontSize.replace('px', '')) * 1.5,
+        })),
+      )
+      expect(clamps.length).toBeGreaterThanOrEqual(1)
+      for (const clamp of clamps) expect(clamp.height, '390 位置两行截断').toBeLessThanOrEqual(clamp.lineHeight * 2 + 1)
     }
   }
 })
@@ -613,15 +620,15 @@ test('场地新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
   let rejectWithFields = true
   await signIn(page, ROOM_ADMIN)
   // 列表 GET 与建档 POST 共用一条拦截，按请求方法区分应答，不在同一地址注册两次。
-  // 列表用短文本数据：1024 宽断言无横向滚动，长文本场地会把表格最小宽度撑过视口。
+  // 列表含合同上限文本：名称限宽省略、位置两行截断后，1024 宽断言无横向滚动直接用这份数据。
   await page.route(ROOM_LIST_URL, async route => {
-    if (route.request().method() !== 'POST') return route.fulfill({ json: ROOM_PAGE_LAYOUT })
+    if (route.request().method() !== 'POST') return route.fulfill({ json: ROOM_PAGE })
     return rejectWithFields
       ? route.fulfill({ status: 422, json: errorPayload('请求字段格式不正确', 'continue', 'ValidationError', ['unknownField']) })
       : route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
   })
   await page.goto('/admin/venues')
-  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await expect(page.locator('tbody tr')).toHaveCount(4)
   await page.locator('.filters').getByRole('button', { name: '新建场地', exact: true }).click()
   await expect(page.locator('form.room-create')).toBeVisible()
 
@@ -679,11 +686,11 @@ test('场地新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
 })
 
 test('场地详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、动作按钮 ≥ 44px', async ({ page }) => {
-  // 不用 openRooms：1024 宽断言无横向滚动，长文本场地会把表格最小宽度撑过视口，这里用短文本数据。
+  // 不用 openRooms：列表拦截直接用完整数据（含合同上限文本），1024 宽断言无横向滚动。
   await signIn(page, ROOM_ADMIN)
-  await page.route(ROOM_LIST_URL, route => route.fulfill({ json: ROOM_PAGE_LAYOUT }))
+  await page.route(ROOM_LIST_URL, route => route.fulfill({ json: ROOM_PAGE }))
   await page.goto('/admin/venues')
-  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await expect(page.locator('tbody tr')).toHaveCount(4)
   // 详情按编号区分应答：同一条拦截回答两个场地的详情，不在同一地址注册两次。
   await page.route(ROOM_DETAIL_URL, async route => {
     const id = route.request().url().match(/\/api\/rooms\/(\d+)$/)![1]!
