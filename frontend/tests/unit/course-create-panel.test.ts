@@ -226,7 +226,7 @@ describe('新建课程模板面板（模拟响应）', () => {
 
     expect(wrapper.emitted('created')).toBeUndefined()
     expect(wrapper.get('.notice--warn').text())
-      .toContain('按模板编号查到的模板与提交的内容不一致，请在列表里核对这个模板后再决定是否重新提交。')
+      .toContain('按模板编号 9 查到的模板与提交的内容不一致。可以刷新核对，或取消后在列表里按名称搜索这个模板。')
 
     await clickButton(wrapper, '刷新核对')
     expect(getCourse).toHaveBeenCalledTimes(2)
@@ -243,9 +243,51 @@ describe('新建课程模板面板（模拟响应）', () => {
 
     expect(wrapper.emitted('created')).toBeUndefined()
     expect(wrapper.get('.notice--warn').text())
-      .toContain('按模板编号没有查到这份模板，这次提交大概率没有生效。确认后可用「重新提交」按原内容再试。')
+      .toContain('按模板编号 9 没有查到记录。可以刷新核对，或取消后在列表里按名称搜索这个模板。')
     // 编号查不到时重新提交仍是出路：按钮没有被隐藏。
     expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['取消', '重新提交'])
+  })
+
+  it('带编号核实查询本身失败（非 404）：停在待核实并提示「暂时无法查询」，不发出 created', async () => {
+    const createCourse = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify', undefined, '9'))
+    const getCourse = vi.fn().mockRejectedValue(failure(503, '课程模板详情暂时无法读取', 'StorageError'))
+    const { wrapper } = await mountPanel({ createCourse, getCourse })
+    await fillAndSubmit(wrapper)
+
+    expect(getCourse).toHaveBeenCalledWith('9', expect.any(AbortSignal))
+    expect(wrapper.emitted('created')).toBeUndefined()
+    expect(wrapper.get('.notice--warn').text()).toContain('创建结果待核实')
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再点「刷新核对」。')
+    // 查询失败不是结论：三条出路按钮都保留。
+    expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['取消', '重新提交'])
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+  })
+
+  it('带编号核实查询在途：三条按钮禁用，点行与路由离开被拦下且不弹对话框；放行后核实结果落定', async () => {
+    let resolve!: (value: CourseView) => void
+    const pending = new Promise<CourseView>(done => { resolve = done })
+    const createCourse = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify', undefined, '9'))
+    const getCourse = vi.fn().mockReturnValue(pending)
+    const { wrapper } = await mountPanel({ createCourse, getCourse })
+    await fillAndSubmit(wrapper)
+
+    // 核实在途：三条出路按钮全部禁用（「刷新核对」在途时文字变成「正在查询…」）。
+    expect(getCourse).toHaveBeenCalledWith('9', expect.any(AbortSignal))
+    const buttonByLabel = (label: string) =>
+      wrapper.findAll('button').find(button => [label, '正在查询…'].includes(button.text()))
+    for (const label of ['取消', '重新提交', '刷新核对']) {
+      expect(buttonByLabel(label)!.attributes('disabled')).toBeDefined()
+    }
+    // 点行与路由离开被拦下，不弹确认对话框（迟到的核实结果不丢失）。
+    await expect(asVm(wrapper).openRow()).resolves.toBe(false)
+    await expect(asVm(wrapper).confirmLeave()).resolves.toBe(false)
+    expect(wrapper.find('dialog').exists()).toBe(false)
+
+    // 放行后核实结果落定：查到的模板与提交内容一致，按成功处理。
+    resolve(RECORD_COURSE)
+    await flushPromises()
+    expect(wrapper.emitted('created')).toEqual([[RECORD_COURSE]])
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
   })
 
   it('「重新提交」用同一份输入再发一次，结果未知继续核实、成功转 created', async () => {

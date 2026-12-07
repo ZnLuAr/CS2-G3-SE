@@ -2,11 +2,10 @@
   <form class="sheet form course-create" novalidate aria-labelledby="course-create-title" @submit.prevent="submit">
     <h2 id="course-create-title" class="sr-only" tabindex="-1">新建课程模板</h2>
     <NoticeBar v-if="phase === 'unknown'" variant="warn" title="创建结果待核实">
-      <p v-if="verifyNote === 'unchecked' && pendingRecordId !== null">提交没有收到明确结果，模板可能已经建立（模板编号 {{ pendingRecordId }}）。请先「刷新核对」按编号查询，确认没有创建再「重新提交」；重复提交会建出两份同名模板。</p>
-      <p v-else-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，模板可能已经建立。请先「刷新核对」把列表按名称筛选，人工核对后再决定；重复提交会建出两份同名模板。</p>
+      <p v-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，模板可能已经建立。请先「刷新核对」把列表按名称筛选，人工核对后再决定；重复提交会建出两份同名模板。</p>
       <p v-else-if="verifyNote === 'querying'">正在按模板编号核对…</p>
-      <p v-else-if="verifyNote === 'not-found'">按模板编号没有查到这份模板，这次提交大概率没有生效。确认后可用「重新提交」按原内容再试。</p>
-      <p v-else-if="verifyNote === 'mismatch'">按模板编号查到的模板与提交的内容不一致，请在列表里核对这个模板后再决定是否重新提交。</p>
+      <p v-else-if="verifyNote === 'not-found'">按模板编号 {{ pendingRecordId }} 没有查到记录。可以刷新核对，或取消后在列表里按名称搜索这个模板。</p>
+      <p v-else-if="verifyNote === 'mismatch'">按模板编号 {{ pendingRecordId }} 查到的模板与提交的内容不一致。可以刷新核对，或取消后在列表里按名称搜索这个模板。</p>
       <p v-else-if="verifyNote === 'failed'">暂时无法查询，请稍后再点「刷新核对」。</p>
       <p v-else-if="verifyNote === 'filtered'">下方列表已按名称「{{ submittedName }}」筛选。列表里有这个模板就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
     </NoticeBar>
@@ -199,11 +198,13 @@ async function verifyByRecord(recordId: EntityId, input: CourseInput): Promise<v
   verifyNote.value = 'querying'
   try {
     // 核实查询用独立的键：查不到（404）不能写进详情缓存，详情键里没有这条记录（与详情面板同一口径）。
+    // 核实是一次性的主动查询，离线时不挂起等联网，直接落到「暂时无法查询」。
     const course = await queryClient.fetchQuery({
       queryKey: ['course', owner, recordId, 'verify'],
       queryFn: ({ signal }) => api.getCourse(recordId, signal),
       staleTime: 0,
       retry: false,
+      networkMode: 'always',
     })
     // 2xx 但响应体不是课程模板：这次查询不算数，按查询失败处理，停在待核实。
     if (!isCourseView(course)) {

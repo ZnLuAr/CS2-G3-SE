@@ -244,11 +244,13 @@ async function verifyTarget(): Promise<void> {
   try {
     // 核实查询用独立的键：复用详情键的话，查不到（404）会把错误写进同一条缓存，
     // 正在观察详情的 useQuery 会被连带打成 404 错误态，整个面板被替换，停不到待核实。
+    // 核实是一次性的主动查询，离线时不挂起等联网，直接落到「暂时无法查询」。
     const course = await queryClient.fetchQuery({
       queryKey: ['course', owner, props.courseId, 'verify'],
       queryFn: ({ signal }) => api.getCourse(props.courseId, signal),
       staleTime: 0,
       retry: false,
+      networkMode: 'always',
     })
     // 2xx 但响应体不是课程模板：这次查询不算数，按查询失败处理，停在待核实。
     if (!isCourseView(course)) {
