@@ -89,12 +89,15 @@ export function hasSessionFilters(query: SessionListQuery, role: 'member' | 'coa
   return Boolean(query.start && query.end) || (role === 'member' && Boolean(query.coachId))
 }
 
-/** 转为列表接口参数：日期窗口前含后不含（结束日期加一天），已排课发送 scheduled，「全部」不带。 */
+/**
+ * 转为列表接口参数：日期窗口前含后不含（结束日期加一天），已排课发送 scheduled，「全部」不带。
+ * 结束日期是最大日期 9999-12-31 时加一天会溢出，改为原样发送：界面显示的筛选与请求一致，只是最后一天不含在内。
+ */
 export function toSessionListParams(query: SessionListQuery, role: 'member' | 'coach'): CourseSessionListParams {
   const params: CourseSessionListParams = { page: query.page, pageSize: query.pageSize }
-  if (query.start && query.end && query.end !== '9999-12-31') {
+  if (query.start && query.end) {
     params.start = query.start
-    params.end = addOneDay(query.end)
+    params.end = query.end === '9999-12-31' ? query.end : addOneDay(query.end)
   }
   if (query.status !== 'all') params.status = query.status
   if (role === 'member' && query.coachId) params.coachId = query.coachId

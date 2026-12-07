@@ -62,9 +62,9 @@ describe('课表查询参数', () => {
     expect(addOneDay('2099-12-31')).toBe('2100-01-01')
   })
 
-  it('结束日期是 9999-12-31 时不发送日期', () => {
+  it('结束日期是 9999-12-31 时原样发送：界面与请求一致，只是最后一天不含在内', () => {
     const params = toSessionListParams(parseSessionListQuery({ start: '9999-12-30', end: '9999-12-31' }, 'member'), 'member')
-    expect(params).toEqual({ page: 1, pageSize: 20, status: 'scheduled' })
+    expect(params).toEqual({ page: 1, pageSize: 20, status: 'scheduled', start: '9999-12-30', end: '9999-12-31' })
   })
 
   it('hasSessionFilters：会员页看日期或教练，教练页只看日期', () => {
