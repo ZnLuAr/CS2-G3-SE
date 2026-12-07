@@ -165,7 +165,7 @@ describe('场地详情面板（模拟响应）', () => {
 
     await panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
     await flushPromises()
-    await panel.get('dialog').get('.btn-danger').trigger('click')
+    await panel.get('dialog').get('.btn-danger--solid').trigger('click')
     await flushPromises()
     // 放弃修改后回查看态，显示服务端的值。
     expect(panel.find('form').exists()).toBe(false)
@@ -200,9 +200,10 @@ describe('场地详情面板（模拟响应）', () => {
 
   it('停用与恢复都经确认对话框；取消不发请求；确认后请求体是目标状态，提示分别到位', async () => {
     const active = await mountDetail({ setRoomActive: vi.fn().mockResolvedValue({ ...ROOM1, isActive: false }) })
-    // 启用场地的详情里「停用场地」是次按钮；「恢复场地」只在停用场地的详情里出现且是主按钮。
+    // 启用场地的详情里「停用场地」是红字次按钮（破坏性动作，实色红只出现在确认对话框里）；「恢复场地」只在停用场地的详情里出现且是主按钮。
     const stop = active.panel.findAll('.room-panel__actions button').find(button => button.text() === '停用场地')!
-    expect(stop.classes()).toContain('btn-secondary')
+    expect(stop.classes()).toContain('btn-danger')
+    expect(stop.classes()).not.toContain('btn-danger--solid')
     await stop.trigger('click')
     await flushPromises()
     const dialog = active.panel.get('dialog')
@@ -215,7 +216,7 @@ describe('场地详情面板（模拟响应）', () => {
 
     await active.panel.findAll('button').find(button => button.text() === '停用场地')!.trigger('click')
     await flushPromises()
-    await active.panel.get('dialog').get('.btn-danger').trigger('click')
+    await active.panel.get('dialog').get('.btn-danger--solid').trigger('click')
     await flushPromises()
     expect(active.setRoomActive).toHaveBeenCalledWith('13', false)
     expect(active.panel.get('.notice--ok').text()).toContain('场地已停用')
@@ -225,6 +226,7 @@ describe('场地详情面板（模拟响应）', () => {
     // 停用与恢复是同一个按钮元素（只换文案与类名），焦点回到它上面，文案已换成另一个方向的动作。
     const toggle = active.panel.findAll('.room-panel__actions button').find(button => button.text() === '恢复场地')!
     expect(toggle.classes()).toContain('btn-primary')
+    expect(toggle.classes()).not.toContain('btn-danger--solid')
     expect(toggle.element).toBe(stop.element)
     expect(document.activeElement).toBe(stop.element)
 
@@ -238,7 +240,7 @@ describe('场地详情面板（模拟响应）', () => {
     expect(inactive.panel.get('.notice--ok').text()).toContain('「泳池」已恢复')
     expect(inactive.panel.get('dl.kv').text()).toContain('启用')
 
-    // 启用场地的查看态里没有主按钮（没有「恢复场地」，「停用场地」与「修改资料」都是次按钮）。
+    // 启用场地的查看态里没有主按钮（没有「恢复场地」，「停用场地」是红字次按钮，「修改资料」是次按钮）。
     const enabled = await mountDetail()
     expect(enabled.panel.findAll('.room-panel__actions .btn-primary')).toHaveLength(0)
   })
@@ -247,7 +249,7 @@ describe('场地详情面板（模拟响应）', () => {
     const { panel, setRoomActive } = await mountDetail({
       setRoomActive: vi.fn().mockRejectedValue(failure(409, '该场地仍有未结束课次，不能停用')),
     })
-    await confirmActive(panel, '停用场地', '.btn-danger')
+    await confirmActive(panel, '停用场地', '.btn-danger--solid')
     const alert = panel.get('.notice--err')
     expect(alert.text()).toContain('不能停用这个场地')
     expect(alert.text()).toContain('该场地仍有未结束课次，不能停用。请先到排课管理取消或结束这些课次，再回来停用。')
@@ -262,7 +264,7 @@ describe('场地详情面板（模拟响应）', () => {
       setRoomActive: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')),
       getRoom: vi.fn().mockResolvedValueOnce(ROOM1).mockResolvedValueOnce({ ...ROOM1, isActive: false }),
     })
-    await confirmActive(panel, '停用场地', '.btn-danger')
+    await confirmActive(panel, '停用场地', '.btn-danger--solid')
     // 自动核实：GET 走同一个编号；查到的 isActive 等于目标 false，按成功处理。
     expect(getRoom).toHaveBeenLastCalledWith('13', expect.any(AbortSignal))
     expect(getRoom).toHaveBeenCalledTimes(2)
@@ -275,7 +277,7 @@ describe('场地详情面板（模拟响应）', () => {
       setRoomActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
       getRoom: vi.fn().mockResolvedValue(ROOM1),
     })
-    await confirmActive(panel, '停用场地', '.btn-danger')
+    await confirmActive(panel, '停用场地', '.btn-danger--solid')
     const warn = panel.get('.notice--warn')
     expect(warn.text()).toContain('停用结果待核实')
     expect(warn.text()).toContain('仍是启用状态')
@@ -290,7 +292,7 @@ describe('场地详情面板（模拟响应）', () => {
       setRoomActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
       getRoom: vi.fn().mockResolvedValueOnce(ROOM1).mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。')),
     })
-    await confirmActive(failed.panel, '停用场地', '.btn-danger')
+    await confirmActive(failed.panel, '停用场地', '.btn-danger--solid')
     expect(failed.panel.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再点「重新确认」')
     // 查询失败还没有结论：先重新确认一次再决定，主按钮「重新确认」。
     expect(failed.panel.get('.notice--warn .btn-primary').text()).toBe('重新确认')
@@ -299,7 +301,7 @@ describe('场地详情面板（模拟响应）', () => {
       setRoomActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
       getRoom: vi.fn().mockResolvedValueOnce(ROOM1).mockRejectedValue(failure(404, '场地不存在')),
     })
-    await confirmActive(gone.panel, '停用场地', '.btn-danger')
+    await confirmActive(gone.panel, '停用场地', '.btn-danger--solid')
     expect(gone.panel.get('.notice--warn').text()).toContain('没有查到这个场地的档案，请返回列表核对')
     // 查不到时「重新提交」按钮仍在（DOM 顺序固定，不随结论重建）但禁用：对不存在的档案重新提交没有意义。
     const goneResubmit = gone.panel.findAll('button').find(button => button.text() === '重新提交')

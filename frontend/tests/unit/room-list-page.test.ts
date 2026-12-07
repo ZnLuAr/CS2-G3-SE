@@ -90,6 +90,8 @@ describe('场地列表页（模拟响应）', () => {
     expect(rows[0]).toMatch(/^13操房 A3 层东侧启用/)
     // 位置未填写的场地在列表里显示占位符。
     expect(rows[1]).toMatch(/^7泳池—停用/)
+    // 整行可点开详情：表格带 data--row-click 修饰类，行的手形光标在浏览器测试里核对。
+    expect(page.get('table.room-table').classes()).toContain('data--row-click')
     expect(page.text()).toContain('共 41 间场地')
     expect(page.text()).toContain('时间按浏览器时区显示。')
   })

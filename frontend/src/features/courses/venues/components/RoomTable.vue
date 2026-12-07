@@ -1,5 +1,5 @@
 <template>
-  <table ref="root" class="data room-table" tabindex="-1">
+  <table ref="root" class="data room-table data--row-click" tabindex="-1">
     <thead>
       <tr>
         <th class="c-id" scope="col">场地编号</th>
@@ -41,7 +41,8 @@ import RoomStatusBadge from './RoomStatusBadge.vue'
 /**
  * rows 是当前页的场地；openId 是页面里正打开详情的场地编号，没有打开的面板时为 null。
  * 每一行都能打开详情面板，面板的固定编号是 room-detail-panel；只有打开的那一行输出 aria-expanded 与
- * aria-controls，没打开的行不输出这两个属性。
+ * aria-controls，没打开的行不输出这两个属性。表格带 data--row-click 修饰类：整行都能点开详情，
+ * 行才显示手形光标。
  */
 const props = defineProps<{ rows: RoomView[]; openId?: EntityId | null }>()
 const emit = defineEmits<{ open: [roomId: RoomView['id'], row: HTMLTableRowElement] }>()

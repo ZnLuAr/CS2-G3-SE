@@ -79,10 +79,11 @@
         <dd class="num">{{ formatDateTime(data.updatedAt) || '—' }}</dd>
       </dl>
       <div v-if="!pendingVerify" class="room-panel__actions">
-        <!-- 「恢复场地」是停用场地详情里唯一的正向动作，做主按钮；「停用场地」按样式表约定用次按钮，不用实色红。
+        <!-- 「恢复场地」是停用场地详情里唯一的正向动作，做主按钮；「停用场地」是破坏性动作，用红字次按钮；
+             实色红只出现在确认对话框里。
              停用与恢复用同一个 <button> 元素，只按状态切换文案与类名（两个 v-if/v-else 按钮会互相卸载）；
              请求在途时按钮禁用，浏览器会把聚焦中的禁用元素的焦点交回 body，成功后由 applied() 把焦点放回它 -->
-        <button ref="toggleButton" type="button" class="btn" :class="data.isActive ? 'btn-secondary' : 'btn-primary'" :disabled="busy" @click="askToggleActive">
+        <button ref="toggleButton" type="button" class="btn" :class="data.isActive ? 'btn-danger' : 'btn-primary'" :disabled="busy" @click="askToggleActive">
           {{ data.isActive ? '停用场地' : '恢复场地' }}
         </button>
         <button ref="editButton" type="button" class="btn btn-secondary" :disabled="busy" @click="startEdit">修改资料</button>
