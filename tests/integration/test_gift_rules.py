@@ -1,7 +1,7 @@
 """GIFT-01/02/03 与 CARD-07 衔接：在 MySQL 上验证赠卡规则约束、SQL、锁序与并发。"""
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event, local
 
 import pytest
 from sqlalchemy import text
@@ -316,37 +316,70 @@ def test_concurrent_create_version1_single_winner(product_logic, initialized_mys
     assert bool(rows[0]["is_active"]) is True
 
 
-def test_replace_and_toggle_concurrency_max_one_active(product_logic, initialized_mysql_database):
+def test_replace_and_toggle_concurrency_max_one_active(
+    product_logic, initialized_mysql_database, monkeypatch,
+):
+    """替换与启用并发：替换以锁定读继承启用事务提交后的状态，仍只有一个启用版本。
+
+    窗口固定在 replace_gift_rule 的普通读之后、锁定版本行之前：启用事务（另一
+    管理员）在此窗口内提交，替换必须用锁定当前读继承启用状态，并先停用原版本
+    再插入新版本，避免生成列唯一约束在并发中拒绝插入。
+    """
     original = product_logic.create_gift_rule(ADMIN, _rule_input())
     product_logic.set_gift_rule_active(ADMIN, original.id, False)
+    engine = initialized_mysql_database
 
     start = Barrier(2)
+    toggle_done = Event()
+    gate = local()
+
+    from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
+
+    original_get = LessonPackageGiftRuleRepository.get
+
+    def get_then_wait(self, rule_id):
+        found = original_get(self, rule_id)
+        if getattr(gate, "hold", False) and not getattr(gate, "waited", False):
+            # 只在替换线程首次普通读后等待一次；后续 set_active 与 create_version
+            # 的回读不再等。等待发生在取得任何业务行锁之前，启用事务可正常提交。
+            gate.waited = True
+            if not toggle_done.wait(60):
+                raise AssertionError("启用事务未在 60 秒内提交，固定窗口失败")
+        return found
+
+    monkeypatch.setattr(LessonPackageGiftRuleRepository, "get", get_then_wait)
 
     def replace():
-        start.wait(timeout=10)
-        try:
-            return product_logic.replace_gift_rule(
-                ADMIN, original.id, GiftRuleRevisionInput(
-                    reward_gym_card_product_id=8, reward_quantity=1,
-                    activation_policy="immediate",
-                )
+        gate.hold = True
+        start.wait(timeout=60)
+        return product_logic.replace_gift_rule(
+            ADMIN, original.id, GiftRuleRevisionInput(
+                reward_gym_card_product_id=8, reward_quantity=1,
+                activation_policy="immediate",
             )
-        except (ConflictError, NotFoundError):
-            return None
+        )
 
     def toggle():
-        start.wait(timeout=10)
+        start.wait(timeout=60)
         try:
-            return product_logic.set_gift_rule_active(ADMIN, original.id, True)
-        except (ConflictError, NotFoundError):
-            return None
+            # 与替换线程用不同账号：身份复核先锁操作者自己的账号行并持有到事务
+            # 结束，同一账号的两个事务在账号行锁上排队，走不到课包产品的行锁交错。
+            return product_logic.set_gift_rule_active(OTHER_ADMIN, original.id, True)
+        finally:
+            toggle_done.set()
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         first = workers.submit(replace)
         second = workers.submit(toggle)
-        results = [first.result(timeout=30), second.result(timeout=30)]
+        replaced = first.result(timeout=60)
+        toggled = second.result(timeout=60)
 
-    with initialized_mysql_database.connect() as connection:
+    # 启用事务先提交：替换的锁定读看到启用中的原版本，新版本继承启用状态，
+    # 原版本被同一事务停用，同触发产品仍只有一个启用版本。
+    assert toggled.is_active is True
+    assert replaced.version == 2
+    assert replaced.is_active is True
+    with engine.connect() as connection:
         active_rows = connection.execute(text(
             "SELECT id FROM lesson_package_gift_rules "
             "WHERE trigger_product_id = 3 AND is_active = TRUE"
@@ -354,41 +387,67 @@ def test_replace_and_toggle_concurrency_max_one_active(product_logic, initialize
         total = connection.execute(text(
             "SELECT COUNT(*) FROM lesson_package_gift_rules WHERE trigger_product_id = 3"
         )).scalar_one()
-    # 无论哪一方胜出：并发结束时同触发产品最多一个启用版本，版本可追溯。
-    assert len(active_rows) <= 1
-    assert total >= 2
-    assert any(view is not None for view in results)
+    assert total == 2
+    assert [row["id"] for row in active_rows] == [replaced.id]
 
 
-def test_gift_disable_vs_activate_concurrency(product_logic, initialized_mysql_database):
+def test_gift_disable_vs_activate_concurrency(
+    product_logic, initialized_mysql_database, monkeypatch,
+):
+    """停赠资格与启用规则并发：停赠先提交时，启用被锁定复核出的「产品已停赠」拒绝。
+
+    窗口固定在 set_gift_rule_active 的普通读之后、锁定奖励产品行之前：停赠事务
+    （另一管理员）在此窗口内提交，启用规则必须在锁内复核奖励产品仍在赠送资格
+    内，否则出现「产品停赠且规则启用」。
+    """
     # 建立启用规则（奖励产品 7）后先停用，再并发执行「停用产品赠送资格」与「启用规则」。
     rule = product_logic.create_gift_rule(ADMIN, _rule_input())
     product_logic.set_gift_rule_active(ADMIN, rule.id, False)
     engine = initialized_mysql_database
 
     start = Barrier(2)
+    disable_done = Event()
+    gate = local()
+
+    from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
+
+    original_get = LessonPackageGiftRuleRepository.get
+
+    def get_then_wait(self, rule_id):
+        found = original_get(self, rule_id)
+        if getattr(gate, "hold", False) and not getattr(gate, "waited", False):
+            # 只在启用线程首次普通读后等待一次；后续 set_active 的回读不再等。
+            # 等待发生在取得任何业务行锁之前，停赠事务可正常提交。
+            gate.waited = True
+            if not disable_done.wait(60):
+                raise AssertionError("停赠事务未在 60 秒内提交，固定窗口失败")
+        return found
+
+    monkeypatch.setattr(LessonPackageGiftRuleRepository, "get", get_then_wait)
 
     def disable_gift():
-        start.wait(timeout=10)
+        start.wait(timeout=60)
         try:
             return product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
-        except (InvalidState, ConflictError, NotFoundError):
-            return None
+        finally:
+            disable_done.set()
 
     def activate_rule():
-        start.wait(timeout=10)
-        try:
-            return product_logic.set_gift_rule_active(ADMIN, rule.id, True)
-        except (ConflictError, InvalidState, NotFoundError):
-            return None
+        gate.hold = True
+        start.wait(timeout=60)
+        # 与停用线程用不同账号：身份复核先锁操作者自己的账号行并持有到事务
+        # 结束，同一账号的两个事务在账号行锁上排队，走不到被测的锁交错。
+        return product_logic.set_gift_rule_active(OTHER_ADMIN, rule.id, True)
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         first = workers.submit(disable_gift)
         second = workers.submit(activate_rule)
-        first.result(timeout=30)
-        second.result(timeout=30)
+        disabled = first.result(timeout=60)
+        with pytest.raises(InvalidState, match="奖励产品未启用赠送资格"):
+            second.result(timeout=60)
 
-    # 事务结束时一致性检查：产品已停赠时，不存在仍启用的引用规则。
+    # 停赠成功提交，启用被拒绝：不出现「产品停赠且规则启用」。
+    assert disabled.is_gift_enabled is False
     with engine.connect() as connection:
         gift_enabled = connection.execute(text(
             "SELECT is_gift_enabled FROM duration_gym_card_products WHERE product_id = 7"
@@ -397,8 +456,8 @@ def test_gift_disable_vs_activate_concurrency(product_logic, initialized_mysql_d
             "SELECT COUNT(*) FROM lesson_package_gift_rules "
             "WHERE reward_gym_card_product_id = 7 AND is_active = TRUE"
         )).scalar_one()
-    if not bool(gift_enabled):
-        assert active_rule == 0
+    assert bool(gift_enabled) is False
+    assert active_rule == 0
 
 
 def test_gift_disable_without_reference_rejects_reference_added_before_lock(
@@ -457,6 +516,10 @@ def test_gift_disable_vs_activate_from_disabled_concurrent(product_logic, initia
 
     允许结局：一方成功另一方 InvalidState；或一方死锁失败（StorageError，
     根因 1213）另一方成功。两个调用不能都成功，且不变量必须成立。
+
+    两个线程用不同管理员账号：停赠事务的规则表锁定读在空结果上留间隙锁，会
+    挡住启用事务更新规则行直到本事务提交；交错时构成间隙锁与卡产品行锁的环，
+    1213 死锁由允许集合接住。同一账号时两个事务在身份锁上排队，这些面都走不到。
     """
     rule = product_logic.create_gift_rule(ADMIN, _rule_input())
     product_logic.set_gift_rule_active(ADMIN, rule.id, False)
@@ -479,7 +542,7 @@ def test_gift_disable_vs_activate_from_disabled_concurrent(product_logic, initia
     def activate_rule():
         start.wait(timeout=60)
         try:
-            return product_logic.set_gift_rule_active(ADMIN, rule.id, True)
+            return product_logic.set_gift_rule_active(OTHER_ADMIN, rule.id, True)
         except (InvalidState, ConflictError, NotFoundError):
             return None
         except StorageError as error:
