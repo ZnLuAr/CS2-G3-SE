@@ -1,111 +1,287 @@
-"""课程模板与课次服务接口。构造函数已实现，业务操作仍为占位。"""
+"""课程模板与课次服务：模板增改查启停与课次只读查询。
+
+权限在服务层校验；写操作不提交：数据变更由调用方 Logic 在本次事务中提交或回滚。
+排课、结束课次与取消课次由后续单元实现。
+"""
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from src.db.course_repo import CourseRepository, SessionRepository
+from src.errors import InvalidInputError, NotFoundError, PermissionDenied
 from src.models.contracts import (
     Actor,
     CourseInput,
+    CourseKind,
     CourseView,
     NamedQuery,
     Page,
+    PageRequest,
     SessionInput,
     SessionQuery,
+    SessionStatus,
     SessionView,
 )
 from src.services.auth_service import AuthService
+from src.services.validation import require_positive_id, require_timestamp
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
+
+_SESSION_STATUSES: tuple[SessionStatus, ...] = ("scheduled", "completed", "cancelled")
 
 
 class CourseService:
     """课程模板与课次服务。
 
-    actor 来自可信登录会话，方法仍须检查权限与数据归属。
-    输入字段见 models/contracts.py；实现后遵守 docs/architecture/backend.md 的返回、异常、权限和事务约定。
+    actor 来自可信登录会话，每个方法先复核身份再检查权限与数据范围。
     """
 
     def __init__(self, auth: AuthService) -> None:
         """接收共用身份校验服务。"""
         self._auth = auth
 
-    # ========== 课程模板 ==========
+    # ===== 课程模板 =====
     def create_course(self, session: Session, actor: Actor, data: CourseInput) -> CourseView:
-        """管理员输入完整课程名称、可空说明、private 类型与 1～150 分钟时长，创建后返回 CourseView。字段非法抛 InvalidInputError，写入由 Logic 统一提交。
+        """管理员输入完整课程名称、可空说明、private 类型与 1～150 分钟时长，创建后返回 CourseView。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        权限：管理员。异常：PermissionDenied；InvalidInputError 字段非法。
         """
-        raise NotImplementedError("CourseService.create_course 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        if current.role != "admin":
+            raise PermissionDenied("只有管理员可以维护课程模板")
+        normalized = _normalize_course_input(data)
+        return CourseRepository(session).create(normalized)
 
     def update_course(self, session: Session, actor: Actor, course_id: int, data: CourseInput) -> CourseView:
-        """管理员输入模板编号与完整条款，锁内更新后返回 CourseView。已发课次保留名称、类型、时长快照；字段非法或不存在抛项目异常。
+        """管理员输入模板编号与完整条款，锁内更新后返回 CourseView。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        先校验输入再锁定模板：校验失败不触达仓储、无写入，原值不变。
+        只更新模板行；已发课次的名称、类型、时长快照独立保存，不联动。
+        异常：PermissionDenied、InvalidInputError、NotFoundError。
         """
-        raise NotImplementedError("CourseService.update_course 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        if current.role != "admin":
+            raise PermissionDenied("只有管理员可以维护课程模板")
+        target_id = require_positive_id(course_id, "课程模板编号")
+        normalized = _normalize_course_input(data)
+
+        repository = CourseRepository(session)
+        if repository.lock(target_id) is None:
+            raise NotFoundError("课程模板不存在")
+        return repository.update(target_id, normalized)
 
     def get_course(self, session: Session, actor: Actor, course_id: int) -> CourseView:
-        """输入模板编号，返回 CourseView。管理员可查全部，允许浏览课次的其他角色限启用模板；不存在或不可见抛 NotFoundError，查询保持业务数据。
+        """输入模板编号，返回 CourseView。不修改数据。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        管理员可查全部，允许浏览课次的其他角色限启用模板；
+        归档模板对非管理员返回与不存在相同的错误，隐藏存在性。
+        异常：InvalidInputError 编号不合法；NotFoundError 不存在或不可见。
         """
-        raise NotImplementedError("CourseService.get_course 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        target_id = require_positive_id(course_id, "课程模板编号")
+        view = CourseRepository(session).get(target_id)
+        if view is None or (current.role != "admin" and not view.is_active):
+            raise NotFoundError("课程模板不存在")
+        return view
 
     def list_courses(self, session: Session, actor: Actor, query: NamedQuery) -> Page[CourseView]:
-        """输入名称、启用与分页条件，返回 Page[CourseView]。管理员可查全部，其他允许角色限启用模板；非法条件抛 InvalidInputError，查询保持业务数据。
+        """输入名称、启用与分页条件，返回按 id 升序的 Page[CourseView]。不修改数据。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        管理员可查全部，其他允许角色限启用模板：非管理员时把启用筛选强制为 True。
+        异常：InvalidInputError 查询条件不合法。
         """
-        raise NotImplementedError("CourseService.list_courses 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        paging = _normalize_paging(query)
+        keyword = _normalize_keyword(query)
+        if query.is_active is not None and type(query.is_active) is not bool:
+            raise InvalidInputError("启用筛选不合法")
+        is_active = True if current.role != "admin" else query.is_active
+        scoped = NamedQuery(keyword=keyword, is_active=is_active, paging=paging)
+        return CourseRepository(session).list(scoped)
 
     def set_course_active(self, session: Session, actor: Actor, course_id: int, is_active: bool) -> CourseView:
-        """管理员输入模板编号与布尔状态，锁内更新后返回 CourseView。重复目标状态复用当前结果，启用状态控制后续排课；不存在或字段非法抛项目异常。
+        """管理员输入模板编号与布尔状态，锁内更新后返回 CourseView。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        归档模板不做 scheduled 课次检查：已有课次及预约仍可处理和查询，
+        「归档后不能据此新排课」由创建课次的入口在锁内重查模板启用状态承接。
+        同目标状态重复启停直接以锁定行构造 View 返回，不写数据。
+        异常：PermissionDenied、InvalidInputError、NotFoundError。
         """
-        raise NotImplementedError("CourseService.set_course_active 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        if current.role != "admin":
+            raise PermissionDenied("只有管理员可以归档或恢复课程模板")
+        target_id = require_positive_id(course_id, "课程模板编号")
+        if type(is_active) is not bool:
+            raise InvalidInputError("目标状态不合法")
 
-    # ========== 课次 ==========
+        repository = CourseRepository(session)
+        course = repository.lock(target_id)
+        if course is None:
+            raise NotFoundError("课程模板不存在")
+        if course.is_active == is_active:
+            # 一致性读沿用事务先前快照可能返回旧状态，锁定行才是本次观察到的事实。
+            return CourseView(
+                id=course.id, name=course.name, description=course.description,
+                kind=course.kind, duration_minutes=course.duration_minutes,
+                is_active=course.is_active, created_at=course.created_at,
+                updated_at=course.updated_at,
+            )
+        return repository.set_active(target_id, is_active)
+
+    # ===== 课次 =====
     def create_session(self, session: Session, actor: Actor, data: SessionInput, request_id: str) -> SessionView:
-        """管理员输入模板、教练、场地、带时区起止时间与 UUID 请求编号，返回 SessionView。按全局顺序锁资源，复核时长、启用和撞期，创建固定容量 1 的课次与操作记录；重复请求复用原结果，输入、时段或状态冲突抛项目异常。
-
-        当前业务方法为占位，调用抛 NotImplementedError。
-        """
+        """管理员排课；由后续单元实现。"""
         raise NotImplementedError("CourseService.create_session 尚未实现")
 
     def get_session(self, session: Session, actor: Actor, session_id: int) -> SessionView:
-        """输入课次编号，返回 SessionView。会员限未开课 scheduled 课次，教练限本人，前台和管理员可查全部；不存在或不可见抛 NotFoundError，查询保持业务数据。
+        """输入课次编号，返回 SessionView。不修改数据。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        会员限未开课的 scheduled 课次，教练限本人课次，前台和管理员可查全部；
+        越出数据范围与不存在统一抛 NotFoundError，不泄露停用或他人课次的存在性。
+        异常：InvalidInputError 编号不合法；NotFoundError 不存在或不可见。
         """
-        raise NotImplementedError("CourseService.get_session 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        target_id = require_positive_id(session_id, "课次编号")
+        view = SessionRepository(session).get(target_id)
+        if view is None:
+            raise NotFoundError("课次不存在")
+        if current.role == "member":
+            if view.status != "scheduled" or view.starts_at <= datetime.now(timezone.utc):
+                raise NotFoundError("课次不存在")
+        elif current.role == "coach":
+            if actor.coach_id is None or view.coach.id != actor.coach_id:
+                raise NotFoundError("课次不存在")
+        return view
 
     def list_sessions(self, session: Session, actor: Actor, query: SessionQuery) -> Page[SessionView]:
-        """输入日期窗口、教练、场地、类型、状态与分页条件，按 starts_at ASC, id ASC 返回 Page[SessionView]。SQL 计数和当前页先应用角色范围，余位按开放预约计算；非法条件抛 InvalidInputError。
+        """输入日期窗口、教练、场地、类型、状态与分页条件，按 starts_at ASC, id ASC
+        返回 Page[SessionView]。不修改数据。
 
-        当前业务方法为占位，调用抛 NotImplementedError。
+        角色范围在 SQL 计数与分页前应用：会员只看尚未开始的 scheduled 课次
+        （当前时刻在进入事务快照前生成一次）；教练恒为本人课表，传入的教练编号
+        被覆盖为本人编号，结果不附带任何会员资料；前台和管理员看全部。
+        异常：InvalidInputError 查询条件不合法。
         """
-        raise NotImplementedError("CourseService.list_sessions 尚未实现")
+        current = self._auth.verify_actor(session, actor)
+        paging = _validate_session_query(query)
+
+        scope_coach_id: int | None = None
+        bookable_after: datetime | None = None
+        if current.role == "member":
+            bookable_after = datetime.now(timezone.utc)
+        elif current.role == "coach":
+            scope_coach_id = actor.coach_id
+        # 教练恒为本人课表：查询条件里的教练编号覆盖为本人编号，与范围一致，
+        # 传入他人编号既不报错也不返回他人课次。
+        coach_id = scope_coach_id if scope_coach_id is not None else query.coach_id
+        return SessionRepository(session).list(
+            SessionQuery(
+                kind=query.kind, coach_id=coach_id, room_id=query.room_id,
+                window=query.window, status=query.status, paging=paging,
+            ),
+            scope_coach_id=scope_coach_id, bookable_after=bookable_after,
+        )
 
     def get_session_by_request(self, session: Session, actor: Actor, request_id: str) -> SessionView:
-        """输入创建或取消课次的原请求编号，按原操作者范围返回当前 SessionView。不存在或不可见抛 NotFoundError，类型不匹配抛 ConflictError，查询保持业务数据。
-
-        当前业务方法为占位，调用抛 NotImplementedError。
-        """
+        """输入创建或取消课次的原请求编号；由后续单元实现。"""
         raise NotImplementedError("CourseService.get_session_by_request 尚未实现")
 
     def complete_session(self, session: Session, actor: Actor, session_id: int) -> SessionView:
-        """本课教练或管理员输入课次编号，锁内确认已结束且开放预约全部结算，返回 completed 的 SessionView。已完成时返回当前结果，边界或状态不符抛 InvalidState；更新课次状态由 Logic 提交。
-
-        当前业务方法为占位，调用抛 NotImplementedError。
-        """
+        """本课教练或管理员结束课次；由后续单元实现。"""
         raise NotImplementedError("CourseService.complete_session 尚未实现")
 
     def cancel_session(self, session: Session, actor: Actor, session_id: int, request_id: str) -> SessionView:
-        """管理员输入课次编号与 UUID 请求编号，返回 cancelled 的 SessionView。本方法维护课程状态和操作记录；ReservationLogic 统筹同事务内的预约占用释放、候补关闭与通知。已开课、已完成或重复新请求取消抛 InvalidState，候选持续变化抛 ConflictError。
-
-        当前业务方法为占位，调用抛 NotImplementedError。
-        """
+        """管理员取消课次；由后续单元实现。"""
         raise NotImplementedError("CourseService.cancel_session 尚未实现")
+
+
+def _normalize_course_input(data: CourseInput) -> CourseInput:
+    """校验课程模板输入：名称 1～100 字、说明 None 或 1～1000 字、类型 private、
+    时长 1～150 的整数分钟。
+
+    说明去空白后为空按 None 处理（清空说明是合法提交）。
+    """
+    if not isinstance(data, CourseInput):
+        raise InvalidInputError("课程模板格式不正确")
+    name = data.name.strip() if isinstance(data.name, str) else ""
+    if not 1 <= len(name) <= 100:
+        raise InvalidInputError("课程名称须为 1 至 100 字")
+
+    description: str | None
+    if data.description is None:
+        description = None
+    elif not isinstance(data.description, str):
+        raise InvalidInputError("课程说明须为空或 1 至 1000 字")
+    else:
+        stripped = data.description.strip()
+        if stripped == "":
+            description = None
+        elif 1 <= len(stripped) <= 1000:
+            description = stripped
+        else:
+            raise InvalidInputError("课程说明须为空或 1 至 1000 字")
+
+    if data.kind != "private":
+        raise InvalidInputError("课程类型当前只支持私教")
+    if type(data.duration_minutes) is not int or not 1 <= data.duration_minutes <= 150:
+        raise InvalidInputError("默认时长须为 1 至 150 的整数分钟")
+    return replace(data, name=name, description=description)
+
+
+def _validate_session_query(query: SessionQuery) -> PageRequest:
+    """校验课次查询条件，返回规范化后的分页。
+
+    教练、场地与类型编号须为正整数；时间窗口两端须带时区，按换算后的
+    UTC 值比较开始早于结束；状态与类型只接受合同允许的字面量。
+    """
+    if not isinstance(query, SessionQuery):
+        raise InvalidInputError("课次查询格式不正确")
+    if query.coach_id is not None:
+        require_positive_id(query.coach_id, "教练编号")
+    if query.room_id is not None:
+        require_positive_id(query.room_id, "场地编号")
+    if query.window is not None:
+        window_start = require_timestamp(query.window.start)
+        window_end = require_timestamp(query.window.end)
+        # 带同一 tzinfo 的两个时刻按墙上时间比较，夏令时回拨的重复小时内会误判，
+        # 因此比较换算后的 UTC 值。
+        if window_start >= window_end:
+            raise InvalidInputError("时间窗口须满足开始早于结束")
+    if query.status is not None and query.status not in _SESSION_STATUSES:
+        raise InvalidInputError("状态筛选不合法")
+    if query.kind is not None and query.kind != "private":
+        raise InvalidInputError("类型筛选不合法")
+
+    paging = query.paging
+    if not isinstance(paging, PageRequest):
+        raise InvalidInputError("查询条件不正确")
+    if type(paging.page) is not int or paging.page < 1 or type(paging.page_size) is not int \
+            or not 1 <= paging.page_size <= 100:
+        raise InvalidInputError("页码须为有效正整数，每页条数须为 1 至 100")
+    return PageRequest(page=paging.page, page_size=paging.page_size)
+
+
+def _normalize_paging(query: NamedQuery) -> PageRequest:
+    """校验目录查询的分页：页码为正整数，每页条数 1 到 100。"""
+    if not isinstance(query, NamedQuery) or not isinstance(query.paging, PageRequest):
+        raise InvalidInputError("查询条件不正确")
+    paging = query.paging
+    if type(paging.page) is not int or paging.page < 1 or type(paging.page_size) is not int \
+            or not 1 <= paging.page_size <= 100:
+        raise InvalidInputError("页码须为有效正整数，每页条数须为 1 至 100")
+    return PageRequest(page=paging.page, page_size=paging.page_size)
+
+
+def _normalize_keyword(query: NamedQuery) -> str:
+    """校验目录查询的关键词：去空白后不超过 100 字，空串表示不过滤。"""
+    keyword = query.keyword
+    if not isinstance(keyword, str):
+        raise InvalidInputError("搜索关键词不合法")
+    stripped = keyword.strip()
+    if len(stripped) > 100:
+        raise InvalidInputError("搜索关键词最多 100 字")
+    return stripped
