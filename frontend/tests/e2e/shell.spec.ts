@@ -135,3 +135,44 @@ test('mock：窄屏抽屉打开期间背景不可聚焦，Tab 与 Shift+Tab 只�
   await expect(menu).toBeFocused()
   expect(await main.evaluate(element => element.hasAttribute('inert'))).toBe(false)
 })
+
+test('mock：抽屉打开期间弹出离开确认对话框时，Esc 只关对话框、抽屉不动，再按 Esc 才关抽屉', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, { accountId: '1', role: 'receptionist', memberId: null, coachId: null })
+  const created = '2026-10-19T02:00:00Z'
+  await page.route(/\/api\/members(\?|$)/, route => route.fulfill({
+    json: { items: [{ id: '12', name: 'Alice', phone: '18212340014', status: 'active', archivedAt: null, createdAt: created, updatedAt: created }], total: 1, page: 1, pageSize: 20 },
+  }))
+  // 建档页填了内容后离开会弹「放弃已填写的内容？」确认对话框（原生 <dialog> 的模态模式）。
+  await page.goto('/front/members/new')
+  await page.locator('#member-name').fill('林晓棠')
+
+  const menu = page.locator('#menu-button')
+  const main = page.locator('.app__main')
+  const app = page.locator('.app')
+  const isOpen = () => app.evaluate(element => element.classList.contains('is-open'))
+  const isInert = () => main.evaluate(element => element.hasAttribute('inert'))
+  const link = page.locator('#app-sidebar a[href]').nth(1)
+
+  // 抽屉打开后点一条离开建档页的侧栏链接：离开确认对话框弹出，路由没变，抽屉还开着。
+  await menu.click()
+  expect(await isInert()).toBe(true)
+  await link.click()
+  const dialog = page.getByRole('dialog', { name: '放弃已填写的内容？' })
+  await expect(dialog).toBeVisible()
+  expect(await isOpen()).toBe(true)
+
+  // 第一次 Esc 只关对话框：焦点回到点开它的那条侧栏链接，抽屉与主区 inert 都不动。
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(await isOpen(), '对话框关闭后抽屉仍打开').toBe(true)
+  expect(await isInert(), '对话框关闭后主区仍 inert').toBe(true)
+  expect(await page.evaluate(() => document.activeElement === document.body), '焦点不在 BODY').toBe(false)
+  await expect(link).toBeFocused()
+
+  // 对话框不在时原行为不变：再按一次 Esc 关抽屉，焦点还给菜单按钮。
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  expect(await isInert()).toBe(false)
+  expect(await isOpen()).toBe(false)
+})
