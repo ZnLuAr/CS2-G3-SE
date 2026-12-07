@@ -21,6 +21,22 @@
       @clear="clearFilters"
       @create="toggleCreate"
     />
+    <!-- 面板区在列表区上方（合同：在表格上方展开详情面板）：列表滚到一半再点靠下的行，面板也不会落到视口外。
+         新建与详情同一时刻只开一个：两个面板的标题都是 sr-only 标题，叠开会读乱 -->
+    <CoachCreatePanel
+      v-if="showCreate"
+      ref="createPanel"
+      @close="closeCreate"
+      @created="openCreated"
+      @verify="searchForVerify"
+    />
+    <CoachDetailPanel
+      v-else-if="openCoachId"
+      ref="detailPanel"
+      :coach-id="openCoachId"
+      :initial-notice="createdNotice"
+      @close="closeDetail"
+    />
     <LoadingState v-if="isPending" message="正在加载教练列表…" />
     <!-- 当前查询还没有自己的结果（首次加载、翻页或改条件）就失败：用替换式的错误态 -->
     <ErrorState
@@ -71,21 +87,6 @@
         />
       </template>
     </template>
-    <!-- 新建与详情同一时刻只开一个：两个面板的标题都是 sr-only 标题，叠开会读乱 -->
-    <CoachCreatePanel
-      v-if="showCreate"
-      ref="createPanel"
-      @close="closeCreate"
-      @created="openCreated"
-      @verify="searchForVerify"
-    />
-    <CoachDetailPanel
-      v-else-if="openCoachId"
-      ref="detailPanel"
-      :coach-id="openCoachId"
-      :initial-notice="createdNotice"
-      @close="closeDetail"
-    />
     <p class="footnote">时间按浏览器时区显示。</p>
   </div>
 </template>

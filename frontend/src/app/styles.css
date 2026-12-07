@@ -455,9 +455,26 @@ svg { display: block; }
   /* 同一区间放开姓名省略：窄屏姓名折行显示，不做单行截断 */
   .coach-table .c-name .name-clip { max-width: none; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 }
+/* 新建与编辑面板的表单区与说明区：宽屏两列（字段 : 说明 ≈ 1 : 0.618），中窄屏单列。
+   两列挂在面板自己的分节里，不改 .form 的共享宽度（640px 上限是整页单表单页面的宽度）。 */
+.coach-form__main, .coach-form__aside { display: grid; gap: var(--s-4); align-content: start; min-width: 0; }
+/* 1024～1279：面板放开共享的 640px 上限，与列表（表格、分页条）同宽同右缘 */
+@media (min-width: 720px) and (max-width: 1279px) {
+  .coach-create, .coach-edit { max-width: none; }
+}
+/* 1280 以上：面板分两列；提示条（待核实 NoticeBar、包在 .coach-form__notice 里的顶部错误）横跨两列，文字列不再被按钮挤窄 */
+@media (min-width: 1280px) {
+  .coach-create, .coach-edit { max-width: none; grid-template-columns: minmax(0, 1fr) minmax(0, 0.618fr); column-gap: var(--s-3); }
+  .coach-create > .notice, .coach-edit > .notice, .coach-create > .coach-form__notice, .coach-edit > .coach-form__notice { grid-column: 1 / -1; }
+}
 /* 姓名单行省略：表格在共享规则下不折行，40 个汉字的姓名会把表格撑出内容区（1024 宽整页横向滚动、1440 宽建档时间列被裁）；
-   限 280px 内截断并显示省略号，完整姓名放 title 悬停可见。 */
-.coach-table .c-name .name-clip { display: block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+   完整姓名放 title 悬停可见。省略宽度按断点取：720～1279 取 256px（本档姓名列 312px，省略宽度加上两侧内边距后
+   表格最小内容宽度约 699.58px，不超出 1024 宽的内容盒 712px，各区块右缘与筛选态一致）；1280 以上取 394px
+   （本档姓名列 426px，扣除两侧内边距后正好用满）。 */
+.coach-table .c-name .name-clip { display: block; max-width: 256px; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 1280px) {
+  .coach-table .c-name .name-clip { max-width: 394px; }
+}
 /* 720～1279 宽内容区约 728px：收窄教练表格的固定列宽，姓名列保留剩余空间（不小于 120px），建档时间列完整可见 */
 @media (min-width: 720px) and (max-width: 1279px) {
   .coach-table .c-id { width: 120px; }
