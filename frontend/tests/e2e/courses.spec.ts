@@ -27,6 +27,8 @@ function errorPayload(message: string, action: string, errorType: string, record
 /** 列表拦截按地址栏参数过滤，让关键词与状态分段在页面上真实生效。 */
 async function mockList(page: Page, options: { searches?: string[] } = {}): Promise<void> {
   await page.route(LIST_URL, async route => {
+    // 创建模板与读取共用地址：写请求让给先注册的用例替身（Playwright 后注册的拦截先匹配），这里只应答读取。
+    if (route.request().method() !== 'GET') return route.fallback()
     const url = new URL(route.request().url())
     options.searches?.push(url.search)
     const keyword = url.searchParams.get('keyword') ?? ''
@@ -119,29 +121,32 @@ test('mock：列表加载失败显示替换式错误，重试恢复；已有结�
   let attempts = 0
   await page.route(LIST_URL, async route => {
     attempts += 1
-    if (attempts === 1) await route.abort()
-    else await route.fulfill({ json: { items: COURSES, total: 3, page: 1, pageSize: 20 } })
+    // 第 1 次：首次加载失败 → 替换式错误态；第 2 次：点「重试」恢复。
+    // 第 3 次：打开详情后点「新建模板」让列表缓存失效的重新验证失败 → 保留表格的刷新失败态；第 4 次：点「重试」恢复。
+    if (attempts === 1 || attempts === 3) return route.abort()
+    await route.fulfill({ json: { items: COURSES, total: 3, page: 1, pageSize: 20 } })
   })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ACTIVE }))
   await page.goto('/admin/courses')
+  // 错误态的标题是 <h2>，按标题层级取。
   const alert = page.getByRole('alert')
-  await expect(alert.getByRole('heading', { name: '课程模板加载失败' })).toBeVisible()
+  await expect(alert.locator('h2', { hasText: '课程模板加载失败' })).toBeVisible()
   await expect(alert).toContainText('暂时无法连接服务。请检查网络后重试。')
   await expect(page.locator('tbody')).toHaveCount(0)
   await alert.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('tbody tr')).toHaveCount(3)
 
-  // 已有结果后的后台刷新失败：切分段触发带 isActive 的请求，让它失败，表格与分页保留并在上方提示。
-  await page.route(LIST_URL, async route => {
-    if (new URL(route.request().url()).searchParams.has('isActive')) return route.abort()
-    await route.fulfill({ json: { items: COURSES, total: 3, page: 1, pageSize: 20 } })
-  })
-  await page.getByRole('button', { name: '启用', exact: true }).click()
+  // 已有结果后的后台刷新失败：换面板动作（详情开着点「新建模板」）让列表缓存失效重新验证，这次让它失败，
+  // 表格与分页保留并在上方提示。（切分段是换查询键，占位数据下失败走的是替换式加载失败分支，到不了这一分支。）
+  await page.locator('tbody tr').nth(0).click()
+  await expect(page.locator('.course-panel')).toBeVisible()
+  await page.getByRole('button', { name: '新建模板', exact: true }).click()
   const refresh = page.getByRole('alert')
-  await expect(refresh.getByRole('heading', { name: '课程模板刷新失败' })).toBeVisible()
+  await expect(refresh.locator('h2', { hasText: '课程模板刷新失败' })).toBeVisible()
   await expect(page.locator('tbody tr')).toHaveCount(3)
   await expect(page.getByText('共 3 个模板')).toBeVisible()
   await refresh.getByRole('button', { name: '重试', exact: true }).click()
-  await expect(page.locator('tbody tr')).toHaveCount(2)
+  await expect(page.locator('tbody tr')).toHaveCount(3)
 })
 
 test('mock：空库时主按钮在空状态卡，筛选无结果时给「清除筛选」', async ({ page }) => {
@@ -212,6 +217,7 @@ test('mock：创建 422 字段错误显示行内说明，输入保留；修正�
       ? route.fulfill({ status: 422, json: errorPayload('默认时长须为 1 至 150 的整数分钟', 'continue', 'ValidationError', null, ['durationMinutes']) })
       : route.fulfill({ json: { ...ACTIVE, id: '22', name: '拉伸放松私教课' } })
   })
+  // 新建成功后面板按编号 22 拉详情：替身返回与服务端一致的资料，面板能渲染出来。
   await page.route(DETAIL_URL, route => route.fulfill({ json: { ...ACTIVE, id: '22', name: '拉伸放松私教课' } }))
   await openCourses(page)
   await page.getByRole('button', { name: '新建模板', exact: true }).click()
@@ -362,15 +368,22 @@ test('mock：修改模板：保存后回到查看态并刷新详情与列表；�
   const puts: Record<string, unknown>[] = []
   let listFetches = 0
   await page.route(LIST_URL, async route => {
-    if (route.request().method() !== 'PUT') {
-      listFetches += 1
-      await route.fulfill({ json: { items: COURSES, total: COURSES.length, page: 1, pageSize: 20 } })
+    listFetches += 1
+    await route.fulfill({ json: { items: COURSES, total: COURSES.length, page: 1, pageSize: 20 } })
+  })
+  // 详情与保存共用地址（保存是 PUT /courses/7）：服务端保存后返回自己的 View（用例里时长被服务端改写为 90），
+  // 面板渲染的是服务端返回的资料而不是本地输入；详情缓存由面板自己写入这份返回。
+  const detail = { ...ACTIVE }
+  await page.route(DETAIL_URL, async route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      puts.push(body)
+      Object.assign(detail, body, { durationMinutes: 90, updatedAt: '2026-11-02T02:00:00Z' })
+      await route.fulfill({ json: detail })
       return
     }
-    puts.push(route.request().postDataJSON())
-    await route.fulfill({ json: { ...ACTIVE, name: '体态纠正强化课', durationMinutes: 90, updatedAt: '2026-11-02T02:00:00Z' } })
+    await route.fulfill({ json: detail })
   })
-  await page.route(DETAIL_URL, route => route.fulfill({ json: ACTIVE }))
   await page.goto('/admin/courses')
   await page.locator('tbody tr').nth(0).click()
   const panel = page.locator('.course-panel')
@@ -514,8 +527,9 @@ test('mock：标签分区翻页留在面板内，换目标模板回到第 1 页'
   await expect(tags.locator('tbody tr')).toHaveCount(5)
   expect(tagSearches.at(-1)).toContain('page=2')
 
-  // 换目标模板：分区回到第 1 页重新请求，不显示上一模板的第 2 页。
-  await page.locator('tbody tr').nth(2).click()
+  // 换目标模板：面板按编号整建重建，模板 15 的标签查询直接成功；分区回到第 1 页重新请求，显示空列表。
+  // 行选择限定在课程表格：面板里的标签表格也有 tbody，不限定会点进标签行。
+  await page.locator('.course-table tbody tr').nth(2).click()
   await expect(panel).toContainText('产后修复私教课')
   await expect(tags.locator('tbody tr')).toHaveCount(0)
   expect(tagSearches.at(-1)).toContain('page=1')
@@ -611,7 +625,9 @@ test('mock：添加结果待核实：自动按全量列表比对，一致按成�
     const url = new URL(request.url())
     if (request.method() === 'POST') {
       adds.push((request.postDataJSON() as { tag: string }).tag)
-      return route.fulfill({ status: 503, json: { message: '提交结果未知，请核实', action: 'verify', errorType: 'OutcomeUnknownError', requestId: null, recordId: null } })
+      // 两次「添加标签」都提交结果未知（503 verify）分别走向一致与不一致；「重新提交」是第三次，返回 409（上一次已生效）。
+      if (adds.length < 3) return route.fulfill({ status: 503, json: { message: '提交结果未知，请核实', action: 'verify', errorType: 'OutcomeUnknownError', requestId: null, recordId: null } })
+      return route.fulfill({ status: 409, json: { message: '该课程已存在相同标签。', action: 'continue', errorType: 'ConflictError', requestId: null, recordId: null } })
     }
     // 自动核实走全量（pageSize=100）：第一次查到目标标签（比对一致），第二次查不到（停在待核实）。
     if (url.searchParams.get('pageSize') === '100') {
@@ -636,7 +652,8 @@ test('mock：添加结果待核实：自动按全量列表比对，一致按成�
   // 第二次添加：503 → 待核实 → 全量比对不一致 → 停在待核实，主按钮让渡给「刷新核对」。
   await page.getByLabel('新标签', { exact: true }).fill('missing-tag')
   await tags.getByRole('button', { name: '添加标签', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '添加结果待核实' })).toBeVisible()
+  // 待核实提示条的标题是 <p class="notice__title">，不是 heading。
+  await expect(page.locator('.course-tags .notice--warn .notice__title')).toHaveText('添加结果待核实')
   await expect(page.getByText('刚刚查询过，这个模板上还没有标签「missing-tag」。要添加就点「重新提交」。')).toBeVisible()
   const refresh = tags.getByRole('button', { name: '刷新核对', exact: true })
   await expect(refresh).toBeVisible()
