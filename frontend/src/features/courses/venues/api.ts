@@ -48,7 +48,7 @@ export function createRoomApi(client: ApiClient) {
       client.request<Page<RoomView>>({ method: 'GET', url: '/rooms', params, signal }),
     getRoom: (roomId: EntityId, signal?: AbortSignal) =>
       client.request<RoomView>({ method: 'GET', url: `/rooms/${roomId}`, signal }),
-    /** 场地的写操作不带请求编号：结果未知时，修改与启停按场地编号核实，建档按名称查列表核对。命令不接取消信号。 */
+    /** 场地的写操作不带请求编号：结果未知时，修改与启停按场地编号核实；建档在错误体带回编号时按编号查详情比对，没有编号时按名称查列表核对。命令不接取消信号。 */
     createRoom: (input: RoomInput) =>
       client.request<RoomView>({ method: 'POST', url: '/rooms', data: input }),
     updateRoom: (roomId: EntityId, input: RoomInput) =>
