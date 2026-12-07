@@ -181,4 +181,4 @@ TypeScript 类型按后端合同建立：有限状态映射为联合字面量，
 
 浏览器应用部署于站点根路径，生产静态服务托管 `frontend/dist/`。Vue Router 使用 History 路由；静态服务将 `/profile`、`/orders/:orderId` 等页面地址回退到 `index.html`，`/api/` 请求反向代理至后端并保留该前缀。前端构建时默认采用同源 `/api`，开发代理由 Vite 配置提供。
 
-跨域直连时，在构建环境配置包含 `/api` 的 `VITE_API_BASE_URL`，后端允许相应浏览器来源并接收 Bearer 身份头。CSV 下载接入时，响应以 `Content-Disposition` 提供安全文件名，跨域配置暴露该响应头供客户端读取。生产静态服务及反向代理示例见[前端说明](../../frontend/README.md#生产部署)，部署验证按该环境单独记录。
+跨域直连时，在构建环境配置包含 `/api` 的 `VITE_API_BASE_URL`，后端允许相应浏览器来源并接收 Bearer 身份头。CSV 下载接入时，响应以 `Content-Disposition` 提供安全文件名，跨域配置暴露该响应头供客户端读取。生产静态服务与反向代理的接入方式见[前端说明](../../frontend/README.md#生产部署)，部署验证按该环境单独记录。容器部署（`frontend/Dockerfile` 多阶段构建并由根目录 `compose.yml` 编排，镜像内 Caddy 反向代理目标为 `backend:8000`，生产经既有 Caddy 网关接入）见[容器部署](../deployment.md)。

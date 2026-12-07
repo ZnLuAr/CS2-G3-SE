@@ -94,6 +94,8 @@ python -m src.web.main
 
 启动时在 `config.json` 的 `log.directory`（默认 `logs/`，相对路径以 `config.json` 所在目录为基准）生成操作日志 `app.log` 与锁文件 `app.log.lock`；日志超过 `log.max_bytes` 时轮转为 `app.log.1` 至 `app.log.<backup_count>`。`logs/` 不进入版本库，CLI 与 Web API 共用同一份日志。管理员在本机用 `python -m src.cmd.logs --config config.json` 按文件权限读取并查询日志。
 
+改用容器部署（MySQL、Web API 与前端站点一起由 Docker Compose 拉起）时，步骤见[容器部署](./deployment.md)。
+
 测试至少说明“准备了什么数据、做了什么、希望结果是什么”。例如：“姓名为空时建档被拒绝，数据库会员数量不变。”不要只写“测试通过”。把未运行的检查如实标出来。
 
 ### 启动浏览器应用
@@ -208,6 +210,7 @@ python -B -X utf8 main.py --config config.json
 | [`architecture.md`](./architecture.md) | 系统架构总览、公共约定和前后端分册入口 | 技术报告 / PoC |
 | [`architecture/backend.md`](./architecture/backend.md) | Logic、Service、DB、类型、SQL、权限、事务、后台任务和后端验证 | 技术报告 / PoC |
 | [`architecture/frontend.md`](./architecture/frontend.md) | Web 页面、路由、角色入口、状态、API 使用和前端验收 | 技术报告 / PoC |
+| [`deployment.md`](./deployment.md) | Docker Compose 容器部署：镜像、编排、初始化与常见失败 | 开发与测试 |
 
 系统总览集中在 `architecture.md`；后端和前端详细设计分别集中在两个架构分册。
 

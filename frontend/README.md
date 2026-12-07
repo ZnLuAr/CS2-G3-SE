@@ -93,34 +93,14 @@ npx playwright install chromium
 
 ## 生产部署
 
-生产静态服务托管 `dist/`，浏览器应用使用站点根路径。先准备支持静态文件与反向代理的服务器、后端 API 和域名，再在 `frontend/` 执行已经验证的 `npm run build`。将构建产物上传到静态目录，并把 `/api/` 原路径转发至后端。页面路由使用 History 模式，静态服务器应将页面地址回退到 `index.html`。
+部署采用容器方案：`frontend/Dockerfile` 多阶段构建（Node 22 执行 `npm ci && npm run build`，产物交给以非 root 用户运行的 Caddy 托管），由根目录的 `compose.yml` 与后端、MySQL 一起拉起。镜像内的 `frontend/Caddyfile` 负责：托管站点根路径的静态资源、页面地址回退 `index.html`（页面路由使用 History 模式）、把 `/api/` 原路径反向代理到 `backend:8000`、响应压缩。
 
-以下 Nginx 配置是待部署验证的示例；`root` 和 API 地址需替换为实际环境：
+两种接入方式（前提、步骤、预期结果与常见失败都写在[容器部署](../docs/deployment.md)）：
 
-```nginx
-server {
-    listen 80;
-    server_name localhost;
-    root /srv/gym/frontend/dist;
+- 独立运行（干净机器演示）：compose 直接发布站点端口，纯 HTTP，`docker compose up -d` 后浏览器打开 `/login` 用演示账号登录验收。
+- 接入既有 Caddy 网关（生产环境）：前端容器以固定别名加入网关所在的 Docker 网络并撤销端口发布，网关侧为站点加一段 `reverse_proxy gym-frontend:8080`，TLS 由网关终结（公网域名自动签发证书，内网演示用 `tls internal`）。
 
-    location /api/ {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-
-    location /assets/ {
-        try_files $uri =404;
-    }
-
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-}
-```
-
-配置完成后，在部署环境执行 `nginx -t` 检查配置，再由服务器管理流程加载配置；该命令尚待部署环境验证。验收时应能打开 `/login`，直接刷新 `/profile` 或 `/orders/17` 应进入身份复核与对应页面，`/api/auth/me` 应由后端返回 JSON。真实登录验收需要已完成的认证 Logic 和数据库配置。
+验收时应能打开 `/login`，直接刷新 `/profile` 或 `/orders/17` 应进入身份复核与对应页面，`/api/auth/me` 应由后端返回 JSON。真实登录验收需要已完成的认证 Logic 和数据库配置。
 
 跨域直连 API 时，在构建前设置公开的 `VITE_API_BASE_URL` 并重新构建，后端配置准确的浏览器来源。下载功能接入时按 `Content-Disposition` 读取后端文件名，跨域响应头暴露配置随后端 API 合同执行。
 
