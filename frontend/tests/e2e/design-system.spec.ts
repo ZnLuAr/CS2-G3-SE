@@ -703,3 +703,40 @@ test('页面网格：短数据下各区块宽度与修正前一致', async ({ pa
     }
   }
 })
+
+// 破坏性按钮分两档：页面上的破坏性动作（报废、归档、停用）是红字次按钮（红字红边、纸白底，
+// 层级与 .btn-secondary 相同）；实色红只用于确认对话框里的确认按钮。两档文字对底色都要达到 4.5:1。
+test('对比度：破坏性动作红字次按钮与确认对话框实色红确认按钮都达到 4.5:1', async ({ page }) => {
+  await openList(page)
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+  // 页面上暂时没有破坏性动作入口，插入一枚不带修饰符的红字按钮量完即移除。
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(theme)
+    await page.evaluate(() => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'btn btn-danger'
+      button.textContent = '停用'
+      document.querySelector('.filters')!.after(button)
+    })
+    expect(await contrast(page, '.btn-danger', '.btn-danger'), `${theme}：红字次按钮`).toBeGreaterThanOrEqual(4.5)
+    await page.evaluate(() => document.querySelector('.btn-danger')?.remove())
+  }
+  await setTheme('light')
+
+  // 确认对话框里的实色红：建档页填了内容后点「返回会员列表」弹出的「放弃」对话框。
+  await page.goto('/front/members/new')
+  await page.locator('#member-name').fill('林晓棠')
+  await page.getByRole('link', { name: '返回会员列表' }).click()
+  const dialog = page.getByRole('dialog', { name: '放弃已填写的内容？' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '放弃' })).toHaveClass(/btn-danger--solid/)
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(theme)
+    expect(await contrast(page, '.dialog .btn-danger--solid', '.dialog .btn-danger--solid'), `${theme}：实色红确认按钮`).toBeGreaterThanOrEqual(4.5)
+  }
+  await setTheme('light')
+})

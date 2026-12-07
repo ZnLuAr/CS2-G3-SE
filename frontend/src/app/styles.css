@@ -130,9 +130,13 @@ svg { display: block; }
 .btn-secondary { background: var(--bg-surface); color: var(--text); border-color: var(--line-control); }
 .btn-secondary:hover { border-color: var(--text); background: var(--bg); }
 .btn-secondary:active { background: var(--line); }
-/* 实色红的破坏性确认（放弃、删除）：只出现在确认对话框里，页面上不单独使用 */
-.btn-danger { background: var(--err); color: var(--bg-surface); border-color: var(--err); }
-.btn-danger:hover { filter: brightness(.92); }
+/* 页面上的破坏性动作（报废、归档、停用）：红字次按钮，层级与 .btn-secondary 相同，红字红边提示后果 */
+.btn-danger { background: var(--bg-surface); color: var(--err); border-color: var(--err); }
+.btn-danger:hover { background: var(--bg); }
+.btn-danger:active { background: var(--line); }
+/* 实色红只用于确认对话框里的确认按钮（放弃、删除的二次确认） */
+.btn-danger--solid { background: var(--err); color: var(--bg-surface); border-color: var(--err); }
+.btn-danger--solid:hover { filter: brightness(.92); }
 .btn-quiet { min-height: var(--ctl-h-sm); padding: 0 var(--s-2); color: var(--text-2); }
 .btn-quiet:hover { color: var(--text); background: var(--bg-surface); border-color: var(--line); }
 .btn:disabled { background: var(--line); border-color: var(--line); color: var(--text-3); cursor: not-allowed; }
