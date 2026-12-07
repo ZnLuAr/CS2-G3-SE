@@ -5,6 +5,10 @@
         {{ exporting ? '正在导出…' : '导出课次统计' }}
       </button>
     </SectionHead>
+    <!-- 导出反馈条放在触发它的分区内：点「导出课次统计」后不用回页面顶部找提示 -->
+    <NoticeBar v-if="notice" :variant="notice.variant" :title="notice.title">
+      {{ notice.text }}
+    </NoticeBar>
     <SessionStatsFilters
       :status="query.status"
       :coach-id="query.coachId"
@@ -67,15 +71,17 @@ import { keepPreviousData, useQuery } from '@tanstack/vue-query'
 import EmptyState from '../../../shared/components/EmptyState.vue'
 import ErrorState from '../../../shared/components/ErrorState.vue'
 import LoadingState from '../../../shared/components/LoadingState.vue'
+import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import PaginationBar from '../../../shared/components/PaginationBar.vue'
 import { loadFailureMessage } from '../../../shared/api/errors'
 import { useReportsApi, type SessionStatsParams } from '../api'
+import type { ExportNotice } from '../download'
 import { PAGE_SIZES, hasSessionFilters, toSessionParams, type ReportsQuery } from '../query'
 import SectionHead from './SectionHead.vue'
 import SessionStatsFilters, { type SessionFilterDraft } from './SessionStatsFilters.vue'
 import SessionStatsTable from './SessionStatsTable.vue'
 
-const props = defineProps<{ query: ReportsQuery; owner: string; exporting: boolean }>()
+const props = defineProps<{ query: ReportsQuery; owner: string; exporting: boolean; notice: ExportNotice | null }>()
 const emit = defineEmits<{ 'update-query': [patch: Partial<ReportsQuery>]; export: [] }>()
 
 const api = useReportsApi()

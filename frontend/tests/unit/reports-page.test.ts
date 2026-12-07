@@ -318,15 +318,19 @@ describe('经营统计页（模拟响应）', () => {
     const exportingButtons = wrapper.findAll('button').filter(b => b.text() === '正在导出…')
     expect(exportingButtons).toHaveLength(5)
     expect(exportingButtons.every(b => b.attributes('disabled') !== undefined)).toBe(true)
-    expect(wrapper.get('.notice').text()).toContain('正在导出收款明细，请稍候…')
+    // 进行中的提示显示在触发的分区内（收款明细属于实收汇总区），页面其他位置没有提示
+    expect(wrapper.get('section[aria-labelledby="report-revenue-title"] .notice').text()).toContain('正在导出收款明细，请稍候…')
+    expect(wrapper.findAll('.notice')).toHaveLength(1)
 
     await exportingButtons[1]!.trigger('click')
     expect(api.exportCsv).toHaveBeenCalledTimes(1)
 
     resolve({ blob: new Blob(['a,b']), filename: 'payments.csv' })
     await flushPromises()
-    expect(wrapper.get('.notice').text()).toContain('已导出')
-    expect(wrapper.get('.notice').text()).toContain('payments.csv')
+    // 提示出现在触发导出的分区内：实收区有 .notice，其余分区没有
+    expect(wrapper.get('section[aria-labelledby="report-revenue-title"] .notice').text()).toContain('已导出')
+    expect(wrapper.get('section[aria-labelledby="report-revenue-title"] .notice').text()).toContain('payments.csv')
+    expect(wrapper.findAll('.notice')).toHaveLength(1)
     expect(exportButtons().every(b => b.attributes('disabled') === undefined)).toBe(true)
   })
 
@@ -336,8 +340,9 @@ describe('经营统计页（模拟响应）', () => {
     const { wrapper } = await mountReports('/admin/reports', api)
     await wrapper.findAll('button').filter(b => b.text().startsWith('导出'))[0]!.trigger('click')
     await flushPromises()
-    const notice = wrapper.get('.notice')
+    const notice = wrapper.get('section[aria-labelledby="report-revenue-title"] .notice')
     expect(notice.classes()).toContain('notice--warn')
+    expect(notice.get('.notice__title').text()).toBe('导出收款明细失败')
     expect(notice.text()).toContain('导出超过 10000 行，请缩小筛选范围')
   })
 
@@ -350,11 +355,14 @@ describe('经营统计页（模拟响应）', () => {
 
     await exportButtons()[0]!.trigger('click')
     await flushPromises()
-    expect(wrapper.get('.notice').text()).toContain('导出超时，请缩小日期范围后重试。')
+    // 失败提示带标题写明是哪一种导出失败，正文是原因与下一步
+    const notice = wrapper.get('section[aria-labelledby="report-revenue-title"] .notice')
+    expect(notice.get('.notice__title').text()).toBe('导出收款明细失败')
+    expect(notice.text()).toContain('导出超时，请缩小日期范围后重试。')
 
     await exportButtons()[0]!.trigger('click')
     await flushPromises()
-    expect(wrapper.get('.notice').text()).toContain('暂时无法连接服务，请检查网络后重试。')
+    expect(wrapper.get('section[aria-labelledby="report-revenue-title"] .notice').text()).toContain('暂时无法连接服务，请检查网络后重试。')
   })
 
   it('2xx 但文件为空：err 提示条，不调用保存', async () => {
@@ -365,8 +373,9 @@ describe('经营统计页（模拟响应）', () => {
       const { wrapper } = await mountReports('/admin/reports', api)
       await wrapper.findAll('button').filter(b => b.text().startsWith('导出'))[0]!.trigger('click')
       await flushPromises()
-      const notice = wrapper.get('.notice')
+      const notice = wrapper.get('section[aria-labelledby="report-revenue-title"] .notice')
       expect(notice.classes()).toContain('notice--err')
+      expect(notice.get('.notice__title').text()).toBe('导出收款明细失败')
       expect(notice.text()).toContain('下载失败：收到的文件是空的，请重试。')
       expect(saveBlob).not.toHaveBeenCalled()
     } finally {
@@ -396,7 +405,33 @@ describe('经营统计页（模拟响应）', () => {
     await entitlementsExport.trigger('click')
     await flushPromises()
     expect(api.exportCsv).toHaveBeenCalledWith('memberships', {})
-    expect(wrapper.get('.notice').text()).toContain('已导出当前快照的会员与权益统计，文件 memberships.csv。')
+    expect(wrapper.get('section[aria-labelledby="report-entitlements-title"] .notice').text()).toContain('已导出当前快照的会员与权益统计，文件 memberships.csv。')
+    expect(wrapper.findAll('.notice')).toHaveLength(1)
+  })
+
+  it('教练统计导出的提示显示在教练分区内，页面其他位置没有提示', async () => {
+    const api = stubApi()
+    api.exportCsv.mockResolvedValue({ blob: new Blob(['x']), filename: 'coaches.csv' })
+    const { wrapper } = await mountReports('/admin/reports', api)
+    const coachExport = wrapper.findAll('button').filter(b => b.text() === '导出教练统计')[0]!
+    await coachExport.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('section[aria-labelledby="report-coaches-title"] .notice').text()).toContain('已导出')
+    expect(wrapper.findAll('.notice')).toHaveLength(1)
+  })
+
+  it('课次统计导出失败的提示标题是「导出课次统计失败」', async () => {
+    const api = stubApi()
+    api.exportCsv.mockRejectedValue(failure(500, '服务暂时不可用，请稍后重试。', 'ServerError'))
+    const { wrapper } = await mountReports('/admin/reports', api)
+    const sessionExport = wrapper.findAll('button').filter(b => b.text() === '导出课次统计')[0]!
+    await sessionExport.trigger('click')
+    await flushPromises()
+    const notice = wrapper.get('section[aria-labelledby="report-sessions-title"] .notice')
+    expect(notice.classes()).toContain('notice--err')
+    expect(notice.get('.notice__title').text()).toBe('导出课次统计失败')
+    expect(notice.text()).toContain('服务暂时不可用，请稍后重试。')
+    expect(wrapper.findAll('.notice')).toHaveLength(1)
   })
 
   it('查询键带当前账号：不同账号挂载后请求互不串缓存', async () => {

@@ -5,6 +5,10 @@
         {{ exporting ? '正在导出…' : '导出教练统计' }}
       </button>
     </SectionHead>
+    <!-- 导出反馈条放在触发它的分区内：点「导出教练统计」后不用回页面顶部找提示 -->
+    <NoticeBar v-if="notice" :variant="notice.variant" :title="notice.title">
+      {{ notice.text }}
+    </NoticeBar>
     <LoadingState v-if="isPending" message="正在加载教练授课统计…" />
     <ErrorState
       v-else-if="isError && !settled"
@@ -54,14 +58,16 @@ import { keepPreviousData, useQuery } from '@tanstack/vue-query'
 import EmptyState from '../../../shared/components/EmptyState.vue'
 import ErrorState from '../../../shared/components/ErrorState.vue'
 import LoadingState from '../../../shared/components/LoadingState.vue'
+import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import PaginationBar from '../../../shared/components/PaginationBar.vue'
 import { loadFailureMessage } from '../../../shared/api/errors'
 import { useReportsApi, type CoachStatsParams } from '../api'
+import type { ExportNotice } from '../download'
 import { PAGE_SIZES, toCoachParams, type ReportsQuery } from '../query'
 import CoachStatsTable from './CoachStatsTable.vue'
 import SectionHead from './SectionHead.vue'
 
-const props = defineProps<{ query: ReportsQuery; owner: string; exporting: boolean }>()
+const props = defineProps<{ query: ReportsQuery; owner: string; exporting: boolean; notice: ExportNotice | null }>()
 const emit = defineEmits<{ 'update-query': [patch: Partial<ReportsQuery>]; export: [] }>()
 
 const api = useReportsApi()

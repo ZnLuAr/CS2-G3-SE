@@ -8,6 +8,10 @@
         {{ exporting ? '正在导出…' : '导出实收汇总' }}
       </button>
     </SectionHead>
+    <!-- 导出反馈条放在触发它的分区内：点「导出收款明细 / 导出实收汇总」后不用回页面顶部找提示 -->
+    <NoticeBar v-if="notice" :variant="notice.variant" :title="notice.title">
+      {{ notice.text }}
+    </NoticeBar>
     <LoadingState v-if="isPending" message="正在加载实收汇总…" />
     <ErrorState
       v-else-if="isError && !settled"
@@ -28,7 +32,6 @@
       />
       <!-- 空数据保持固定口径：总额 0.00、笔数 0、分类表固定两行，不出空状态块 -->
       <RevenueBoard
-        :label="settled ? '实收汇总' : '正在加载'"
         :total="settled ? data.totalAmount : null"
         :count="settled ? data.totalPaymentCount : null"
         :from="from"
@@ -63,13 +66,15 @@ import { computed } from 'vue'
 import { keepPreviousData, useQuery } from '@tanstack/vue-query'
 import ErrorState from '../../../shared/components/ErrorState.vue'
 import LoadingState from '../../../shared/components/LoadingState.vue'
+import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import { loadFailureMessage } from '../../../shared/api/errors'
 import { useReportsApi, type ExportKind, type RevenueParams } from '../api'
 import { formatAmount, formatCount, SALE_KIND_LABELS } from '../format'
+import type { ExportNotice } from '../download'
 import RevenueBoard from './RevenueBoard.vue'
 import SectionHead from './SectionHead.vue'
 
-const props = defineProps<{ params: RevenueParams; from: string; to: string; owner: string; exporting: boolean }>()
+const props = defineProps<{ params: RevenueParams; from: string; to: string; owner: string; exporting: boolean; notice: ExportNotice | null }>()
 const emit = defineEmits<{ export: [kind: ExportKind] }>()
 
 const api = useReportsApi()

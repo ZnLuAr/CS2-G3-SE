@@ -204,6 +204,8 @@ test('mock：导出超过上限提示缩小范围，按钮恢复可点后可重�
   await page.getByRole('button', { name: '导出收款明细' }).click()
   const notice = page.locator('.notice--warn')
   await expect(notice).toContainText('导出超过 10000 行，请缩小筛选范围')
+  // 失败提示带标题写明是哪一种导出失败。
+  await expect(page.locator('.notice__title')).toHaveText('导出收款明细失败')
   await expect(page.getByRole('button', { name: '导出收款明细' })).toBeEnabled()
 })
 
@@ -241,6 +243,26 @@ test('mock：导出无权访问只影响提示条，已加载的四张报表保�
   await expect(page.locator('section[aria-labelledby="report-entitlements-title"] .stat-grid .sheet.stat')).toHaveCount(3)
   await expect(page.locator('section[aria-labelledby="report-sessions-title"] tbody tr')).toHaveCount(2)
   await expect(page.locator('section[aria-labelledby="report-coaches-title"] tbody tr')).toHaveCount(1)
+})
+
+test('mock：导出教练统计的成功提示显示在教练分区内，页面其他位置没有提示条', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await mockReportsApi(page)
+  await page.route(/\/api\/export\/coaches/, route =>
+    route.fulfill({ status: 200, body: '教练编号,教练,完成课次,到课人次\n7,林教练,12,30\n', headers: {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': 'attachment; filename="coaches.csv"',
+    } }))
+  await openReports(page)
+
+  const downloadPromise = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出教练统计' }).click()
+  // 提示出现在触发导出的教练分区内：分区里有一条，整页也只这一条。
+  await expect(page.locator('section[aria-labelledby="report-coaches-title"] .notice--ok')).toContainText('已导出')
+  await expect(page.locator('section[aria-labelledby="report-coaches-title"] .notice--ok')).toContainText('coaches.csv')
+  await expect(page.locator('.notice--ok')).toHaveCount(1)
+  const download = await downloadPromise
+  await download.cancel()
 })
 
 test('mock：首次加载失败显示替换式错误态并可重试，其他分区不受影响', async ({ page }) => {
