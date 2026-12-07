@@ -7,6 +7,13 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 容器部署演练（issue #27）
+
+- **环境**：GitHub Actions 一次性 ubuntu runner（自带 Docker 与 Compose v2），`.github/workflows/deploy-rehearsal.yml`；用只含占位值的 `.env`（演练里显式把 `SEED_DEMO_DATA` 改为 1，模板默认关闭）与容器版 `config.json` 模拟干净机器部署。对提交 `f82cbf7`（其后的提交只改本笔记）以 `workflow_dispatch` 手动触发（当时 PR #50 与 dev 在三份开发记录上有合并冲突，GitHub 在 PR 有合并冲突时不运行 `pull_request` 事件的工作流，所以推送分支不会自动触发演练；手动触发不影响验证内容）；运行 47759953881，全部通过，总耗时约 77 秒。
+- **各项结论**：`docker compose config` 校验、`docker compose build`、`docker compose up -d` 通过；启动后轮询 `POST /api/auth/login` 第 3 次探测成功（站点就绪，`up -d` 已按健康检查等到 MySQL 就绪）；`GET /login` 返回 200 且含应用挂载点（Caddy 托管页面）；未登录 `GET /api/members` 返回 401；直接刷新 `GET /profile` 返回 200 且为 `index.html` 回退；演示账号 `demo_member` 登录返回 `accessToken`；`docker compose restart` 后第 3 次探测仍可登录（数据卷保留）；`docker compose down -v` 后重新 `up -d`，第 3 次探测登录成功（引导脚本重新建表与生成演示数据）。
+- **发现与修复（三次失败，均在演练工作流上定位）**：第一次（运行 47751357714，44 秒失败）backend 容器 `exec: "/app/deploy/entrypoint.sh": permission denied`——Windows 检出不保留 git 可执行位，脚本以 0644 进入镜像，Dockerfile 增加 `chmod +x`。第二次（47751658781，取 compose 日志产物定位）backend 循环重启、每轮输出 `数据库错误：无法读取数据库初始化脚本`——Dockerfile 的 `COPY main.py sql/ ./` 对目录只复制内容，初始化脚本被铺到 `/app` 根而 `db init` 在 `/app/sql/` 下找不到，改为 `COPY main.py ./` 与 `COPY sql/ ./sql/` 两行。第三次（47756486935，51 秒失败）frontend 容器 `unable to find user caddy`——`caddy:2-alpine` 官方镜像默认以 root 运行、没有创建 caddy 用户，容器启动时 Docker 在镜像 `/etc/passwd` 里解析 `USER caddy` 失败，改为按数值 `USER 1000:1000` 运行（不依赖镜像用户表；`/srv` 产物与 Caddyfile 只读即可，数据目录已在 `/tmp`）。
+- **覆盖范围**：演练只验证独立运行方式（compose 直接发布站点端口、纯 HTTP）；接入既有 Caddy 网关（外部网络、网关侧站点片段、TLS 证书签发）与真实服务器部署未在目标环境执行。
+
 ### [2026-12-07] 测试连接池的会话级设置泄漏修复与验证
 
 - **环境**：Windows 11，独立工作树（分支 `fix/test-pool-session-settings`，基于 `e1e38a0`）；解释器为项目虚拟环境；MySQL 集成用例在专用测试环境（labs）的 MySQL 8.4 上运行。
