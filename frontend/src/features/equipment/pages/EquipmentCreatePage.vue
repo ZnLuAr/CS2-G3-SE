@@ -278,8 +278,8 @@ async function rejected(error: ApiError, mine: number): Promise<void> {
     if (input) {
       try {
         const found = await findByAssetCode(input.assetCode)
-        // 核对在途期间用户又发起了新的提交：这次 409 的链接不再写页面。
-        if (found && mine === attempt && !unmounted) conflict.value = { assetCode: input.assetCode, equipmentId: found.id }
+        // 核对在途期间用户又发起了新的提交、或改动了资产编号（针对旧编号的链接不再适用）：这次 409 的结果不写页面。
+        if (found && mine === attempt && !unmounted && assetCode.value.trim() === input.assetCode) conflict.value = { assetCode: input.assetCode, equipmentId: found.id }
       } catch {
         // 核对失败不影响 409 提示本身。
       }
@@ -298,6 +298,10 @@ async function findByAssetCode(code: string): Promise<EquipmentView | null> {
   let page = 1
   for (;;) {
     const result = await api.listEquipment({ page, pageSize: 100, keyword: code })
+    // total 缺失或不是有限非负整数时无法判断还有没有下一页：停止翻页，按核对失败交给上层处理。
+    if (typeof result.total !== 'number' || !Number.isFinite(result.total) || result.total < 0) {
+      throw new Error('malformed page total')
+    }
     const hit = result.items.find(item => item.assetCode === code)
     if (hit) return hit
     if (page * 100 >= result.total) return null

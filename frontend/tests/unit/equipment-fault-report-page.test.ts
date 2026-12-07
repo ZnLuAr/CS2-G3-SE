@@ -255,7 +255,7 @@ describe('器械报修页（模拟响应）', () => {
     expect(page.findAll('dt').map(dt => dt.text())).toEqual(['故障描述', '器械状态'])
   })
 
-  it('核对请求失败：说明暂时无法查询，停面板；「重新提交」遇 409「不能重复报修」按已登记处理', async () => {
+  it('核对请求失败：说明暂时无法查询，停面板；「重新提交」遇 409 ConflictError 按已登记处理', async () => {
     const reportFault = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
       .mockRejectedValueOnce(failure(409, '这件器械已有未完成的维修，不能重复报修'))
@@ -274,6 +274,44 @@ describe('器械报修页（模拟响应）', () => {
     const result = page.get('.result-block')
     expect(result.findAll('dt').map(dt => dt.text())).toEqual(['故障描述', '器械状态'])
     expect(result.get('.footnote').text()).toContain('已按器械当前状态核对为已登记')
+  })
+
+  it('「重新提交」遇 409 InvalidState（状态不允许）：按当前不能报修拒绝，不按已登记处理', async () => {
+    const reportFault = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+      .mockRejectedValueOnce(new ApiError({ message: '器械处于维修中，不能报修', action: 'continue', errorType: 'InvalidState', requestId: null, recordId: null }, 409))
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockRejectedValueOnce(new TypeError('adapter crashed'))
+      .mockResolvedValue(TREADMILL)
+    const { page } = await mountFault({ getEquipment, reportFault })
+    await submit(page, '跑带打滑')
+    expect(page.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再试。')
+
+    await page.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    // InvalidState 不是重复报修：走 rejectConflict，显示后端原句并禁用提交，不进结果面板。
+    expect(page.find('.result-block').exists()).toBe(false)
+    const notice = page.get('.notice--err')
+    expect(notice.text()).toContain('器械处于维修中，不能报修')
+    expect(notice.get('a').text()).toBe('查看器械详情')
+    expect(page.get('#equipment-description-error').text()).toBe('这件器械当前不能报修。')
+  })
+
+  it('409 且 errorType 缺失时退回按消息文案识别已登记（兜底分支）', async () => {
+    const reportFault = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+      .mockRejectedValueOnce(failure(409, '这件器械已有未完成的维修，不能重复报修'))
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockRejectedValueOnce(new TypeError('adapter crashed'))
+      .mockResolvedValue(IN_REPAIR)
+    const { page } = await mountFault({ getEquipment, reportFault })
+    await submit(page, '跑带打滑')
+    await page.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    // failure() 造的 errorType 是 'HttpError'，不在识别集合里，由消息文案兜底命中。
+    expect(page.get('.result-block .notice--ok').text()).toContain('报修已登记')
   })
 
   it('提交在途时切到另一件器械：迟到的成功不写新页面，只让器械查询缓存失效', async () => {

@@ -282,6 +282,47 @@ describe('器械建档页（模拟响应）', () => {
     expect(router.currentRoute.value.path).toBe('/equipment/9007199254740993')
   })
 
+  it('409 核对在途时用户改了资产编号：核对结果不写页面，不复活提示与链接', async () => {
+    const pendingList = deferred<{ items: EquipmentView[]; total: number; page: number; pageSize: number }>()
+    const createEquipment = vi.fn().mockRejectedValue(failure(409, '资产编号已存在'))
+    const listEquipment = vi.fn().mockReturnValue(pendingList.promise)
+    const { page } = await mountCreate({ createEquipment, listEquipment })
+    await Promise.all(fill(page, 'TM-01', '跑步机 01', '一楼有氧区'))
+    await submit(page)
+    expect(page.get('.notice--err').text()).toContain('资产编号已存在')
+
+    // 核对还在途时改编号：提示与链接被 watch 撤下，迟到的核对结果针对的是旧编号，不再写回。
+    await page.get('#equipment-asset-code').setValue('TM-02')
+    expect(page.find('.notice').exists()).toBe(false)
+    pendingList.resolve({ items: [EXISTING], total: 1, page: 1, pageSize: 100 })
+    await flushPromises()
+    expect(page.find('.notice').exists()).toBe(false)
+    expect(page.text()).not.toContain('查看编号 TM-01 的已有器械')
+  })
+
+  it('核对响应的 total 形状不对：停止翻页，按核对失败处理', async () => {
+    // 409 的核对失败：不影响 409 提示本身，不给链接，也不继续翻页。
+    const conflict = await mountCreate({
+      createEquipment: vi.fn().mockRejectedValue(failure(409, '资产编号已存在')),
+      listEquipment: vi.fn().mockResolvedValue({ items: [EXISTING], total: 'many' as unknown as number, page: 1, pageSize: 100 }),
+    })
+    await Promise.all(fill(conflict.page, 'TM-01', '跑步机 01', '一楼有氧区'))
+    await submit(conflict.page)
+    expect(conflict.listEquipment).toHaveBeenCalledTimes(1)
+    expect(conflict.page.get('.notice--err').text()).toContain('资产编号已存在')
+    expect(conflict.page.get('.notice--err').find('a').exists()).toBe(false)
+
+    // 结果未知的核对：停在待核实面板，说明暂时无法查询，同样不翻页。
+    const verifying = await mountCreate({
+      createEquipment: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')),
+      listEquipment: vi.fn().mockResolvedValue({ items: [], total: undefined as unknown as number, page: 1, pageSize: 100 }),
+    })
+    await Promise.all(fill(verifying.page, 'TM-01', '跑步机 01', '一楼有氧区'))
+    await submit(verifying.page)
+    expect(verifying.listEquipment).toHaveBeenCalledTimes(1)
+    expect(verifying.page.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再试。')
+  })
+
   it('离开确认：表单有内容时弹出对话框，继续填写留在页面，放弃后才离开；空表单与待核实直接离开', async () => {
     const { page, router } = await mountCreate()
     await Promise.all(fill(page, 'TM-01', '跑步机 01', '一楼有氧区'))

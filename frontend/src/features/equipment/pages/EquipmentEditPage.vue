@@ -371,6 +371,8 @@ watch(equipmentId, () => {
   name.value = ''
   location.value = ''
   clearErrors()
+  // 上一件器械保存期的 404 标志不随详情查询成功清除，这里一并撤下，避免对实际存在的器械误显「没有找到」。
+  saveNotFound.value = false
   panel.value = false
   note.value = 'unchecked'
   frozenInput.value = null

@@ -267,6 +267,27 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(invalid.page.get('[role="alert"]').text()).toContain('器械编号应是不以 0 开头的正整数')
   })
 
+  it('保存 404 后同路由直跳另一件器械：重置页面状态，「没有找到」不再显示', async () => {
+    const dumbbell: EquipmentView = { id: '6', assetCode: 'DB-02', name: '哑铃架 02', location: '二楼力量区', status: 'available', createdAt: CREATED, updatedAt: UPDATED }
+    const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValue(dumbbell)
+    const { page, router } = await mountEdit(undefined, {
+      getEquipment,
+      updateEquipment: vi.fn().mockRejectedValue(failure(404, '器械不存在', 'continue')),
+    })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    expect(page.get('[role="alert"]').text()).toContain('没有找到这件器械')
+    expect(page.find('form').exists()).toBe(false)
+
+    // 同一条路由记录上手改地址栏直跳器械 6：组件不重挂载，页面应整体重置。
+    await router.push('/admin/equipment/6/edit')
+    await flushPromises()
+    expect(page.find('[role="alert"]').exists()).toBe(false)
+    expect(page.get('form').attributes('aria-label')).toBe('修改器械资料')
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('哑铃架 02')
+    expect((page.get('#equipment-location').element as HTMLInputElement).value).toBe('二楼力量区')
+  })
+
   it('保存在途时离开页面，请求在卸载后才成功：不再写页面，器械缓存照样失效', async () => {
     const pending = deferred<EquipmentView>()
     const updateEquipment = vi.fn().mockReturnValue(pending.promise)

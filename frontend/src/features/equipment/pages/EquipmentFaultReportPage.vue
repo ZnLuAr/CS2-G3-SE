@@ -151,7 +151,13 @@ import { useLeaveGuard } from '../leaveGuard'
 import EquipmentStatusBadge from '../components/EquipmentStatusBadge.vue'
 
 const FROZEN_HINT = '核实期间这项不能修改。'
-/** Service 对「已有未完成的维修」的拒绝句；「重新提交」遇到它按已登记处理。 */
+/**
+ * 409 的两种来源按错误类型区分：ConflictError（errorType 为 'ConflictError'）表示已有未完成的维修，
+ * 即上次提交其实已生效；InvalidState 表示器械状态不允许报修（如维修中、已报废）。
+ * errorType 缺失或取值不明时退回按消息文案匹配的兜底。
+ */
+const DUPLICATE_FAULT_TYPES = new Set(['ConflictError'])
+/** Service 对「已有未完成的维修」的拒绝句；兜底分支按它识别已登记。 */
 const DUPLICATE_FAULT_MESSAGE = '这件器械已有未完成的维修，不能重复报修'
 
 /** 报修结果面板：record 为空表示按器械状态核对为已登记、记录编号未取回。 */
@@ -293,8 +299,8 @@ async function send(id: EntityId, input: string, mine: number, isResubmit: boole
       return
     }
     if (error.status === 409) {
-      // 「重新提交」遇到「不能重复报修」说明上次其实已生效：核对状态后按已登记处理，不声称这次提交成功。
-      if (isResubmit && error.payload.message.includes(DUPLICATE_FAULT_MESSAGE)) {
+      // 「重新提交」遇到「不能重复报修」（后端 ConflictError）说明上次其实已生效：核对状态后按已登记处理，不声称这次提交成功。
+      if (isResubmit && (DUPLICATE_FAULT_TYPES.has(error.payload.errorType) || error.payload.message.includes(DUPLICATE_FAULT_MESSAGE))) {
         await verifyAsRegistered(id, mine)
         return
       }
