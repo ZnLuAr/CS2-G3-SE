@@ -174,8 +174,10 @@ describe('课表页（会员，模拟响应）', () => {
   it('会员页忽略地址栏里的 status；合法的 coachId 写进请求，点教练名筛选并可通过标签移除', async () => {
     const scoped = await mountMember('/sessions?status=completed&coachId=99', vi.fn().mockResolvedValue(reply([], 0)))
     expect(scoped.listSessions).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, status: 'scheduled', coachId: '99' }, expect.any(AbortSignal))
-    // 筛选的教练没有可约课次时，标签写不出教练名，用编号兜底。
+    // 筛选的教练没有可约课次时，标签写不出教练名，用编号兜底；记分牌摘要写「教练：编号 99」，不出现「教练：教练 99」。
     expect(scoped.wrapper.get('.session-coach-tag').text()).toContain('99')
+    expect(scoped.wrapper.text()).toContain('教练：编号 99')
+    expect(scoped.wrapper.text()).not.toContain('教练：教练 99')
 
     const filtered = await mountMember('/sessions', vi.fn().mockResolvedValue(reply([session()], 1)))
     await filtered.wrapper.get('tbody .session-coach-button').trigger('click')

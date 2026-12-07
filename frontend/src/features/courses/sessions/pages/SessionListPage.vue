@@ -153,7 +153,8 @@ const activeFilters = computed(() => {
       : list.value.status === 'all' ? '状态：全部'
         : `状态：${SESSION_STATUS_LABELS[list.value.status]}`)
   }
-  if (props.mode === 'member' && list.value.coachId) parts.push(`教练：${coachTagName.value ?? `教练 ${list.value.coachId}`}`)
+  // 教练名未知（筛选无结果拿不到记录）时写「教练：编号 <编号>」，避免读作「教练：教练 13」。
+  if (props.mode === 'member' && list.value.coachId) parts.push(`教练：${coachTagName.value ?? `编号 ${list.value.coachId}`}`)
   return parts
 })
 

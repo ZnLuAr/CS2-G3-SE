@@ -240,6 +240,24 @@ test('mock：点教练名只看这位教练的课次，移除标签后恢复', a
   await expect(page).toHaveURL(/\/sessions$/)
 })
 
+test('mock：教练筛选无结果时，摘要与标签用教练编号兜底且不叠字', async ({ page }) => {
+  await signIn(page, MEMBER)
+  await page.route(LIST_URL, async route => {
+    const url = new URL(route.request().url())
+    const coachId = url.searchParams.get('coachId')
+    await route.fulfill({ json: coachId ? pageOf([], 0) : pageOf([session()], 1) })
+  })
+  await page.goto('/sessions')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+
+  await page.getByRole('button', { name: '只看 李教练 的课次' }).click()
+  await expect(page).toHaveURL(/coachId=13$/)
+  // 无结果拿不到教练名：标签写「教练 13」（设计定案固定的写法），摘要写「教练：编号 13」。
+  await expect(page.locator('.session-coach-tag')).toContainText('教练 13')
+  await expect(page.getByLabel('列表概览').locator('.board__cell--filter')).toContainText('教练：编号 13')
+  await expect(page.getByLabel('列表概览').locator('.board__cell--filter')).not.toContainText('教练：教练')
+})
+
 test('mock：教练首页进入我的课表，按状态与日期筛选本人课次，请求不带教练编号', async ({ page }) => {
   await signIn(page, COACH)
   const searches: string[] = []
