@@ -444,3 +444,203 @@ test('mock：非管理员直接访问转到无权访问页，不发课程接口�
   await expect(page.getByText('当前账号无法进入此页面，请从菜单选择可用功能。')).toBeVisible()
   expect(courseRequests).toEqual([])
 })
+
+// ===== 课程标签分区（详情面板内） =====
+
+const tagOf = (tag: string) => ({ courseId: '7', tag, createdAt: CREATED })
+
+/** 标签分页拦截：模板 7 给 25 个标签（两页），其他模板给空页；全量核实（pageSize=100）同样走这里。 */
+async function mockTags(page: Page, options: { addReplies?: Array<unknown>; removeReplies?: Array<unknown> } = {}): Promise<{ adds: string[]; removes: string[]; tagSearches: string[] }> {
+  const adds: string[] = []
+  const removes: string[] = []
+  const tagSearches: string[] = []
+  let addIndex = 0
+  let removeIndex = 0
+  await page.route(TAGS_URL, async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const courseId = url.pathname.match(/\/api\/courses\/(\d+)\/tags/)![1]!
+    if (request.method() === 'POST') {
+      const body = request.postDataJSON() as { tag: string }
+      adds.push(body.tag)
+      const reply = options.addReplies?.[addIndex]
+      addIndex += 1
+      // Response 只用来表达「带状态的失败」，错误体给一份通用说明。
+      if (reply instanceof Response) return route.fulfill({ status: reply.status, json: { message: '请求被拒绝。', action: 'continue', errorType: 'RequestRejectedError', requestId: null, recordId: null } })
+      if (reply) return route.fulfill({ json: reply })
+      return route.fulfill({ json: { courseId, tag: body.tag, createdAt: CREATED } })
+    }
+    tagSearches.push(url.search)
+    const pageNumber = Number(url.searchParams.get('page') ?? 1)
+    const pageSize = Number(url.searchParams.get('pageSize') ?? 20)
+    if (courseId !== '7') return route.fulfill({ json: { items: [], total: 0, page: pageNumber, pageSize } })
+    const all = Array.from({ length: 25 }, (_, index) => tagOf(`tag-${String(index).padStart(2, '0')}`))
+    const items = all.slice((pageNumber - 1) * pageSize, pageNumber * pageSize)
+    return route.fulfill({ json: { items, total: all.length, page: pageNumber, pageSize } })
+  })
+  await page.route(TAG_REMOVE_URL, async route => {
+    const body = route.request().postDataJSON() as { tag: string }
+    removes.push(body.tag)
+    const reply = options.removeReplies?.[removeIndex]
+    removeIndex += 1
+    if (reply instanceof Response) return route.fulfill({ status: reply.status, json: { message: '只有管理员可以维护课程标签。', action: 'continue', errorType: 'PermissionDeniedError', requestId: null, recordId: null } })
+    if (reply) return route.fulfill({ json: reply })
+    return route.fulfill({ json: { courseId: '7', tag: body.tag, removed: true } })
+  })
+  return { adds, removes, tagSearches }
+}
+
+test('mock：标签分区翻页留在面板内，换目标模板回到第 1 页', async ({ page }) => {
+  await page.route(DETAIL_URL, async route => {
+    const id = route.request().url().match(/\/api\/courses\/(\d+)$/)![1]!
+    await route.fulfill({ json: id === '7' ? ACTIVE : { ...ACTIVE, id: '15', name: '产后修复私教课' } })
+  })
+  const { tagSearches } = await mockTags(page)
+  await openCourses(page)
+
+  await page.locator('tbody tr').nth(0).click()
+  const panel = page.locator('.course-panel')
+  const tags = panel.locator('.course-tags')
+  await expect(tags).toBeVisible()
+  await expect(page.getByRole('heading', { level: 3, name: '课程标签' })).toBeVisible()
+  await expect(tags.locator('tbody tr')).toHaveCount(20)
+  await expect(tags).toContainText('共 25 个标签')
+
+  // 翻到第 2 页：请求带 page=2，面板内渲染 5 行。
+  await tags.getByRole('button', { name: '下一页', exact: true }).click()
+  await expect(tags.locator('tbody tr')).toHaveCount(5)
+  expect(tagSearches.at(-1)).toContain('page=2')
+
+  // 换目标模板：分区回到第 1 页重新请求，不显示上一模板的第 2 页。
+  await page.locator('tbody tr').nth(2).click()
+  await expect(panel).toContainText('产后修复私教课')
+  await expect(tags.locator('tbody tr')).toHaveCount(0)
+  expect(tagSearches.at(-1)).toContain('page=1')
+})
+
+test('mock：添加标签：格式不合法不发请求；成功后清空输入、显示提示并刷新列表', async ({ page }) => {
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ACTIVE }))
+  const { adds } = await mockTags(page)
+  await openCourses(page)
+  await page.locator('tbody tr').nth(0).click()
+  const tags = page.locator('.course-tags')
+  await expect(tags).toBeVisible()
+
+  const input = page.getByLabel('新标签', { exact: true })
+  await input.fill('Bad Tag')
+  await tags.getByRole('button', { name: '添加标签', exact: true }).click()
+  await expect(page.getByText('标签须为 1～32 位小写字母、数字、下划线或短横线，并以字母开头。')).toBeVisible()
+  expect(adds).toEqual([])
+
+  await input.fill('core-strength')
+  await tags.getByRole('button', { name: '添加标签', exact: true }).click()
+  expect(adds).toEqual(['core-strength'])
+  await expect(page.locator('.course-tags .notice--ok')).toContainText('「core-strength」已添加到「体态纠正私教课」。')
+  await expect(input).toHaveValue('')
+  // 列表缓存失效后重取：新标签出现在表格里。
+  await expect(tags.locator('tbody tr').first()).toContainText('tag-00')
+})
+
+test('mock：添加标签 409：提示重复并刷新列表，输入保留方便对照', async ({ page }) => {
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ACTIVE }))
+  const { adds, tagSearches } = await mockTags(page, {
+    addReplies: [new Response(null, { status: 409 }), { message: '该课程已存在相同标签。', action: 'continue', errorType: 'ConflictError', requestId: null, recordId: null } as never],
+  })
+  await openCourses(page)
+  await page.locator('tbody tr').nth(0).click()
+  const tags = page.locator('.course-tags')
+  await expect(tags).toBeVisible()
+  const searchesBefore = tagSearches.length
+
+  await page.getByLabel('新标签', { exact: true }).fill('tag-00')
+  await tags.getByRole('button', { name: '添加标签', exact: true }).click()
+  expect(adds).toEqual(['tag-00'])
+  await expect(page.locator('.course-tags .notice--err')).toContainText('该课程已存在相同标签。列表已刷新，可以直接使用已有标签。')
+  await expect(page.getByLabel('新标签', { exact: true })).toHaveValue('tag-00')
+  // 失效重取：标签请求比打开面板时多。
+  expect(tagSearches.length).toBeGreaterThan(searchesBefore)
+})
+
+test('mock：移除标签：确认对话框写明后果；removed=false 按信息提示；失败保留列表', async ({ page }) => {
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ACTIVE }))
+  const { removes } = await mockTags(page, {
+    removeReplies: [
+      { courseId: '7', tag: 'tag-00', removed: true } as never,
+      { courseId: '7', tag: 'tag-01', removed: false } as never,
+      new Response(null, { status: 403 }),
+    ],
+  })
+  await openCourses(page)
+  await page.locator('tbody tr').nth(0).click()
+  const tags = page.locator('.course-tags')
+  await expect(tags).toBeVisible()
+
+  const removeButtonOf = (tag: string) =>
+    tags.locator('tbody tr').filter({ hasText: tag }).getByRole('button', { name: '移除', exact: true })
+
+  // 移除成功：对话框写明标签与后果。
+  await removeButtonOf('tag-00').click()
+  const dialog = page.locator('dialog')
+  await expect(dialog.getByRole('heading', { name: '移除标签？' })).toBeVisible()
+  await expect(dialog).toContainText('将从「体态纠正私教课」移除标签「tag-00」。移除后推荐课程时不再按这个标签匹配；之后可以重新添加。')
+  await dialog.getByRole('button', { name: '确认移除', exact: true }).click()
+  await expect(page.locator('.course-tags .notice--ok')).toContainText('「tag-00」已从「体态纠正私教课」移除。')
+
+  // 标签已经不在（removed=false）：按信息提示条说明并刷新。
+  await removeButtonOf('tag-01').click()
+  await dialog.getByRole('button', { name: '确认移除', exact: true }).click()
+  await expect(page.locator('.course-tags .notice--info')).toContainText('标签「tag-01」已经不在这个模板上，列表已刷新。')
+
+  // 403：分区提示条显示后端说明原文，列表保留。
+  await removeButtonOf('tag-02').click()
+  await dialog.getByRole('button', { name: '确认移除', exact: true }).click()
+  await expect(page.locator('.course-tags .notice--err')).toBeVisible()
+  await expect(tags.locator('tbody tr')).toHaveCount(20)
+  expect(removes).toEqual(['tag-00', 'tag-01', 'tag-02'])
+})
+
+test('mock：添加结果待核实：自动按全量列表比对，一致按成功；不一致停在待核实，重新提交遇 409 退出', async ({ page }) => {
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ACTIVE }))
+  const adds: string[] = []
+  let verifyCalls = 0
+  await page.route(TAGS_URL, async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() === 'POST') {
+      adds.push((request.postDataJSON() as { tag: string }).tag)
+      return route.fulfill({ status: 503, json: { message: '提交结果未知，请核实', action: 'verify', errorType: 'OutcomeUnknownError', requestId: null, recordId: null } })
+    }
+    // 自动核实走全量（pageSize=100）：第一次查到目标标签（比对一致），第二次查不到（停在待核实）。
+    if (url.searchParams.get('pageSize') === '100') {
+      verifyCalls += 1
+      const present = verifyCalls === 1
+      return route.fulfill({ json: { items: present ? [tagOf('fresh-tag')] : [], total: present ? 1 : 0, page: 1, pageSize: 100 } })
+    }
+    return route.fulfill({ json: { items: [], total: 0, page: Number(url.searchParams.get('page') ?? 1), pageSize: 20 } })
+  })
+  await openCourses(page)
+  await page.locator('tbody tr').nth(0).click()
+  const tags = page.locator('.course-tags')
+  await expect(tags).toBeVisible()
+
+  // 第一次添加：503 → 待核实 → 全量比对一致 → 按成功处理并提示经核实确认。
+  await page.getByLabel('新标签', { exact: true }).fill('fresh-tag')
+  await tags.getByRole('button', { name: '添加标签', exact: true }).click()
+  await expect(page.locator('.course-tags .notice--ok')).toContainText('结果经刷新核对确认')
+  await expect(page.locator('.course-tags .notice--warn')).toHaveCount(0)
+  expect(adds).toEqual(['fresh-tag'])
+
+  // 第二次添加：503 → 待核实 → 全量比对不一致 → 停在待核实，主按钮让渡给「刷新核对」。
+  await page.getByLabel('新标签', { exact: true }).fill('missing-tag')
+  await tags.getByRole('button', { name: '添加标签', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '添加结果待核实' })).toBeVisible()
+  await expect(page.getByText('刚刚查询过，这个模板上还没有标签「missing-tag」。要添加就点「重新提交」。')).toBeVisible()
+  const refresh = tags.getByRole('button', { name: '刷新核对', exact: true })
+  await expect(refresh).toBeVisible()
+  await expect(refresh).toHaveClass(/btn-primary/)
+
+  // 重新提交：409（上一次已生效）→ 退出待核实，显示重复提示。
+  await tags.getByRole('button', { name: '重新提交', exact: true }).click()
+  await expect(page.locator('.course-tags .notice--err')).toContainText('该课程已存在相同标签。列表已刷新，可以直接使用已有标签。')
+  await expect(page.locator('.course-tags .notice--warn')).toHaveCount(0)
+})

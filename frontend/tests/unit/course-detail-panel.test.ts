@@ -56,6 +56,11 @@ async function mountPanel(options: { getCourse?: ReturnType<typeof vi.fn>; cours
           getCourse,
           updateCourse: vi.fn().mockResolvedValue(UPDATED_COURSE),
           setCourseActive: vi.fn().mockResolvedValue(ARCHIVED),
+          // 查看态会挂出课程标签分区：给它一个空页替身，标签行为在 course-tag-section.test.ts 里专门覆盖。
+          listCourseTags: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
+          addCourseTag: vi.fn(),
+          removeCourseTag: vi.fn(),
+          listAllCourseTags: vi.fn().mockResolvedValue([]),
         } as unknown as CourseApi,
         [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
       },

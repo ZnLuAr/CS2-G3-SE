@@ -806,3 +806,92 @@ test('课程管理页 390 宽：长名称折行不裁切，已归档模板的动
   await expect(page.locator('.course-panel__actions .btn')).toHaveCount(3)
   for (const value of await heights(page, '.course-panel__actions .btn')) expect(value).toBeGreaterThanOrEqual(44)
 })
+
+// ===== 课程标签分区（详情面板内） =====
+
+const COURSE_TAGS_URL = /\/api\/courses\/\d+\/tags(\?|$)/
+const COURSE_TAG_REMOVE_URL = /\/api\/courses\/\d+\/tags\/remove$/
+const COURSE_TAGS = [
+  { courseId: '7', tag: 'fat-loss', createdAt: COURSE_CREATED },
+  { courseId: '7', tag: 'hiit_45', createdAt: COURSE_CREATED },
+]
+// 分区自己的两对：添加表单的帮助文字（对分区卡片底）与移除时「标签已经不在」的信息提示条（自底对自色）。
+// 帮助文字与信息提示条可以同屏出现，分两次量测与分区状态的推进保持一致。
+const COURSE_TAG_CONTRAST_PAIRS: ReadonlyArray<[foreground: string, background: string]> = [
+  ['.course-tags .field__hint', '.course-tags'],
+  ['.course-tags .notice--info', '.course-tags .notice--info'],
+]
+
+/** 打开启用模板的详情面板，标签分区返回两行数据。 */
+async function openTagSection(page: Page): Promise<void> {
+  await openCourses(page)
+  await page.route(COURSE_DETAIL_URL, route => route.fulfill({ json: COURSES[0] }))
+  await page.route(COURSE_TAGS_URL, route => route.fulfill({ json: { items: COURSE_TAGS, total: 2, page: 1, pageSize: 20 } }))
+  await page.locator('tbody tr').nth(0).click()
+  await expect(page.locator('.course-tags')).toBeVisible()
+}
+
+/** 量测分区配对里当前真实存在的元素：不在当前状态的配对跳过。 */
+async function measurePresentTagContrast(page: Page, theme: string): Promise<void> {
+  for (const [foreground, background] of COURSE_TAG_CONTRAST_PAIRS) {
+    if (!await page.locator(foreground).first().isVisible().catch(() => false)) continue
+    expect(await contrast(page, foreground, background), `${theme}：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+  }
+}
+
+/** 对比度测试的全流程：分区初始状态（帮助文字）→ 移除一个已不存在的标签（信息提示条）。 */
+async function runTagContrastStages(page: Page, theme: string): Promise<void> {
+  await openTagSection(page)
+  // 深色主题在导航完成之后设置（照深色主题用例的写法），之后的量测都在深色令牌下进行。
+  if (theme !== '浅色') await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  await expect(page.locator('.course-tags .field__hint')).toBeVisible()
+  await measurePresentTagContrast(page, theme)
+
+  // 移除返回 removed=false：标签已经不在这个模板上，信息提示条出现。
+  await page.route(COURSE_TAG_REMOVE_URL, route => route.fulfill({ json: { courseId: '7', tag: 'fat-loss', removed: false } }))
+  await page.locator('.course-tag-table tbody tr').first().getByRole('button', { name: '移除', exact: true }).click()
+  await page.locator('dialog').getByRole('button', { name: '确认移除', exact: true }).click()
+  await expect(page.locator('.course-tags .notice--info')).toBeVisible()
+  await measurePresentTagContrast(page, theme)
+}
+
+test('课程标签分区布局 1440 / 1024 / 390 宽：添加控件 ≥ 44px、表格行 48、分区标题是页面唯一 h3', async ({ page }) => {
+  await openTagSection(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 详情面板的标题是视觉隐藏的 h2；分区标题是页面上唯一的 h3。
+    await expect(page.locator('h3')).toHaveCount(1)
+    await expect(page.locator('#course-tags-title')).toHaveText('课程标签')
+    // 添加表单的输入与按钮 ≥ 44；表格里的「移除」是共享弱按钮（32px，跨单元已知问题），不在量测内。
+    for (const value of await heights(page, '.course-tags__add .input')) expect(value, `${width} 输入`).toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.course-tags__add .btn')) expect(value, `${width} 添加按钮`).toBeGreaterThanOrEqual(44)
+    const rows = await heights(page, '.course-tag-table tbody tr')
+    expect(rows).toHaveLength(2)
+    if (width >= 720) {
+      expect(rows).toEqual(rows.map(() => 48))
+    } else {
+      for (const row of rows) expect(row, `${width} 标签行`).toBeGreaterThanOrEqual(48)
+      await expect(page.locator('.course-tag-table thead')).toBeHidden()
+      // 表头只是视觉隐藏：读屏软件仍能按列名读值。
+      await expect(page.getByRole('columnheader', { name: '标签', exact: true })).toHaveCount(1)
+    }
+  }
+})
+
+test('课程标签分区对比度：浅色主题下帮助文字与信息提示条达到 4.5:1', async ({ page }) => {
+  // .btn 基类的颜色有 0.12 秒过渡：减弱动效下过渡时长为 0，量到的才是稳定后的色值。
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await runTagContrastStages(page, '浅色')
+})
+
+test('课程标签分区对比度：深色主题下帮助文字与信息提示条达到 4.5:1', async ({ page }) => {
+  // .btn 基类的颜色有 0.12 秒过渡：减弱动效下过渡时长为 0，量到的才是稳定后的色值。
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await runTagContrastStages(page, '深色')
+})

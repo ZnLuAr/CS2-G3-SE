@@ -65,7 +65,15 @@ async function mountPage(url = '/admin/courses', options: { listCourses?: Return
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
-        [courseApiKey as symbol]: { listCourses, getCourse } as unknown as CourseApi,
+        // 详情面板的查看态会挂出课程标签分区：给它一个空页替身，标签行为在 course-tag-section.test.ts 里专门覆盖。
+        [courseApiKey as symbol]: {
+          listCourses,
+          getCourse,
+          listCourseTags: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
+          addCourseTag: vi.fn(),
+          removeCourseTag: vi.fn(),
+          listAllCourseTags: vi.fn().mockResolvedValue([]),
+        } as unknown as CourseApi,
         [appContextKey as symbol]: { auth: { actor: ref(ADMIN) }, fatalMessage: ref<string | null>(null) },
       },
     },
