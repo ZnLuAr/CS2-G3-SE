@@ -161,7 +161,11 @@ test('mock：390 宽展开长调用帧的条目，调用帧折行不撑出表格
   const [tableScrollWidth, tableClientWidth] = await page.locator('table').evaluate(
     table => [table.scrollWidth, table.clientWidth] as const)
   expect(tableScrollWidth).toBeLessThanOrEqual(tableClientWidth)
-  // 每个调用帧的右缘不超出展开块（.log-detail td）内容盒的右缘。
+  // 展开块自身也不产生横向溢出：帧放不下时折行，不允许内部出现被裁掉或可滚动的区域。
+  const [tdScrollWidth, tdClientWidth] = await page.locator('.log-detail td').evaluate(
+    td => [td.scrollWidth, td.clientWidth] as const)
+  expect(tdScrollWidth).toBeLessThanOrEqual(tdClientWidth)
+  // 回归锁：块级帧的右缘按定义不超包含块，这条只在调用帧改回 nowrap 或行内显示时失败。
   const [frameRights, tdContentRight] = await page.evaluate(() => {
     const td = document.querySelector('.log-detail td')!
     const tdStyle = getComputedStyle(td)

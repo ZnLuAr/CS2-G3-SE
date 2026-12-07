@@ -562,14 +562,13 @@ test('日志页布局 1440 / 390 宽：无横向滚动、一个 h1、行高与�
         const kv = document.querySelector('.log-snapshot .kv')!
         const columns = getComputedStyle(kv).gridTemplateColumns.split(' ').length
         const labels = [...kv.querySelectorAll('dt')].map(dt => dt.getBoundingClientRect().left)
-        const values = [...kv.querySelectorAll('dd')].map(dd =>
-          [dd.getBoundingClientRect().height, dd.getClientRects().length] as const)
+        const values = [...kv.querySelectorAll('dd')].map(dd => dd.getBoundingClientRect().height)
         return { columns, labels, values } as const
       })
       expect(snapshotMetrics.columns, '390 下快照键值应为单列').toBe(1)
-      for (const [height, lines] of snapshotMetrics.values) {
+      for (const height of snapshotMetrics.values) {
+        // dd 是块级元素，折行与否看高度：一行 24px，折成两行是 48px，会被阈值检出。
         expect(height, '值应与宽屏同样约一行高').toBeLessThan(40)
-        expect(lines, '值不应折行').toBe(1)
       }
       expect(new Set(snapshotMetrics.labels).size, '标签左缘对齐').toBe(1)
     }
@@ -586,7 +585,7 @@ test('日志页布局 1440 / 390 宽：无横向滚动、一个 h1、行高与�
   // 展开行的底色在 .log-detail td 上，.log-detail 行自身背景透明，量测配对取单元格做背景。
   const pairs: ReadonlyArray<[string, string]> = [
     ['tbody tr td', '.sheet'], ['.badge-err', '.sheet'], ['.badge-warn', '.sheet'],
-    ['.log-detail td', '.sheet'], ['.log-detail__row .num', '.log-detail td'], ['.footnote', 'body'],
+    ['.log-detail td', '.log-detail td'], ['.log-detail__row dt', '.log-detail td'], ['.log-detail__row .num', '.log-detail td'], ['.footnote', 'body'],
   ]
   const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
     if (value === 'dark') document.documentElement.dataset.theme = 'dark'
