@@ -95,7 +95,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
@@ -106,7 +106,7 @@ import LoadingState from '../../../shared/components/LoadingState.vue'
 import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import { ApiError, invalidFields, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
-import { isMemberView, useMemberApi, type MemberInput, type MemberView } from '../api'
+import { isMemberView, malformedMemberView, useMemberApi, type MemberInput, type MemberView } from '../api'
 import MemberPlate from '../components/MemberPlate.vue'
 import { memberDetailPath } from '../listQuery'
 import { clearMemberSaved, markMemberSaved } from '../savedNotice'
@@ -129,17 +129,6 @@ const SAVED_MESSAGE = '资料已保存。'
 const SAVED_STAYED_MESSAGE = '资料已保存，但没能返回详情页，可以点顶部“返回详情”。'
 /** 保存已确认、按编号重读最新资料却没能取回（请求失败或响应体不是会员对象）：确认前不能再保存。 */
 const RELOAD_FAILED_MESSAGE = '资料已保存，但没能取回最新资料，请稍后点“重新确认”；确认前不能再次保存。'
-
-/** 详情查询的 2xx 响应体不是合同形状的会员对象时抛出的错误：查询进入错误态，页面显示加载失败与重试。 */
-function malformedMemberView(): ApiError {
-  return new ApiError({
-    message: '服务返回的会员资料格式不正确。',
-    action: 'continue',
-    errorType: 'HttpError',
-    requestId: null,
-    recordId: null,
-  }, 502)
-}
 
 /**
  * 页面阶段：idle 可编辑（含被拒绝、核实后留在表单）；saving 正在发 PUT；verifying 正在按会员编号核实；
@@ -696,6 +685,14 @@ function loadLatest(): void {
   fill(isMemberView(cached) ? cached : snapshot)
 }
 
+/**
+ * 站内导航与刷新 / 关闭共用的「不需要拦截」判定：保存已确认回详情（leaving）、档案已不存在（memberGone）
+ * 或表单干净且空闲（不脏且阶段为 idle）时，离开守卫直接放行，卸载不拦。
+ */
+function noLeaveGuard(): boolean {
+  return leaving || memberGone.value || (!dirty.value && phase.value === 'idle')
+}
+
 // 离开确认：有未保存修改时用对话框询问；保存成功后的跳转与档案不存在时的返回不询问。
 const confirming = ref(false)
 let leaveResolver: ((leave: boolean) => void) | null = null
@@ -703,12 +700,11 @@ let leaveResolver: ((leave: boolean) => void) | null = null
 let pendingTarget: RouteLocationNormalized | null = null
 
 onBeforeRouteLeave((to) => {
-  if (leaving || memberGone.value) return true
+  if (noLeaveGuard()) return true
   // 全局的登录失效跳转与服务不可用页直接放行：页面已经把这类错误交给全局处理，草稿守卫不能把跳转拦下来。
   if (to.name === 'login' || to.name === 'unavailable') return true
   // Q4 默认值：保存中与核实中也弹确认（修改资料没有待核实记录，放行会丢掉核实机会）；核实未得出结论时同样确认。
   // 改为直接放行时在这里加 `if (busy.value || unresolved.value) return true`。
-  if (!dirty.value && phase.value === 'idle') return true
   // 已确认的离开被全局守卫改向（如首页按角色改向）：改向后的这次导航是它的延续，用户已经确认过离开，
   // 不再问第二遍，直接放行。目标对象保持为最初确认的那次离开的目标——改向链上每一跳的 redirectedFrom
   // 都指向它（不是上一跳），isConfirmedDeparture 靠它认出整条链；换成改向后的路由反而会让第二跳对不上。
@@ -728,7 +724,7 @@ onBeforeRouteLeave((to) => {
 // 放行或确认「放弃」后由 watch(memberId) 重置表单。
 onBeforeRouteUpdate((to, from) => {
   if (to.params.memberId === from.params.memberId) return true
-  if (leaving || memberGone.value || (!dirty.value && phase.value === 'idle')) return true
+  if (noLeaveGuard()) return true
   // 同离开守卫：已确认的离开被守卫改向后的那次导航沿用确认、不问第二遍，目标对象保持为最初确认的目标。
   if (departing.value && to.redirectedFrom === departureTarget) {
     return true
@@ -796,9 +792,29 @@ const removeOnError = router.onError((_error, to) => {
   endDeparture()
 })
 
+/**
+ * 刷新或关闭标签页（beforeunload）要不要拦：判定与站内离开守卫同源（noLeaveGuard），另加一条——
+ * 用户已在离开确认里选「放弃」（departing）后导航在途时不再拦。与站内守卫的差别：守卫在 departing
+ * 为真时还要认这次导航是不是已确认的那次（改向链上的延续放行，别的新导航先作废旧确认再重新问），
+ * 刷新与关闭没有导航对象可认，一律不拦。
+ */
+function needsUnloadGuard(): boolean {
+  return !noLeaveGuard() && !departing.value
+}
+
+/** beforeunload 的监听：需要拦时取消事件并给 returnValue 赋值（Chromium 与 Firefox 的既有写法都要），确认框由浏览器自己显示，页面不加自定义文案。 */
+function handleBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!needsUnloadGuard()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(() => window.addEventListener('beforeunload', handleBeforeUnload))
+
 onBeforeUnmount(() => {
   removeAfterEach()
   removeOnError()
+  window.removeEventListener('beforeunload', handleBeforeUnload)
   disposed = true
   departing.value = false
   if (leaveResolver) resolveLeave(true)
