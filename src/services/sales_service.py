@@ -262,7 +262,7 @@ class SalesService:
         if rule is not None:
             # 锁内复核奖励产品仍允许赠送：这是「赠送停用先普通查询再锁定复核」
             # 留下的并发窗口的兜底（合同 12.3.2）。奖励产品的两个启用状态互相
-            # 独立（合同 12.2.2）：is_sale_enabled=False 只阻止直接销售，这里
+            # 独立（合同 12.3.2）：is_sale_enabled=False 只阻止直接销售，这里
             # 不检查它，只要求是允许赠送的期限卡产品。
             products = GymCardProductRepository(session)
             reward_root = products.lock(rule.reward_gym_card_product_id)

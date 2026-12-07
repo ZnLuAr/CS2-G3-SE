@@ -833,7 +833,7 @@ class SellLessonPackageServiceTests(SalesServiceTestBase):
         from src.models.gym_card_product import GymCardProduct
 
         self._with_gift_rule(_gift_rule())
-        # 可销售与可赠送是两个独立的启用状态（合同 12.2.2）：只赠不卖的
+        # 可销售与可赠送是两个独立的启用状态（合同 12.3.2）：只赠不卖的
         # 奖励产品不阻止赠送，整笔销售成功且照常发卡。
         _FakeGymCardProductRepo.root = GymCardProduct(
             id=8, kind="duration", name="赠卡", price=Decimal("299.00"),
