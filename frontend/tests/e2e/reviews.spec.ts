@@ -37,6 +37,10 @@ test('mock：会员提交评价成功，表单校验与结果面板', async ({ p
   const post = page.waitForRequest(request =>
     request.method() === 'POST' && request.url().endsWith('/api/reviews'))
 
+  // 未选评分时不显示「0 星」：五颗灰星右侧没有值文本。
+  await expect(page.locator('.rating__value')).toHaveCount(0)
+  await expect(page.getByText('0 星')).toHaveCount(0)
+
   // 空提交：字段错误，不请求。
   await page.getByRole('button', { name: '提交评价', exact: true }).click()
   await expect(page.locator('#review-booking-error')).toBeVisible()
@@ -45,6 +49,7 @@ test('mock：会员提交评价成功，表单校验与结果面板', async ({ p
   // 填编号、选 4 星、留言；再次点击提交，请求体无 requestId。
   await page.locator('#review-booking').fill('8')
   await page.locator('input[name="rating"]').nth(3).check()
+  await expect(page.locator('.rating__value')).toHaveText('4 星')
   await page.locator('#review-comment').fill('教练很专业')
   await page.getByRole('button', { name: '提交评价', exact: true }).click()
   await post
@@ -83,6 +88,7 @@ test('mock：会员本人评价列表分页与空态', async ({ page }) => {
   await fresh.route(LIST_URL, route => route.fulfill({ json: EMPTY_PAGE }))
   await fresh.goto('/reviews')
   await expect(fresh.locator('.state')).toContainText('还没有提交过评价')
+  await expect(fresh.locator('.state')).toContainText('完成并结课的预约可以在这里评价。')
 
   await fresh.close()
 })
@@ -125,6 +131,12 @@ test('mock：核实 404 停在待核实面板，重试用原内容成功', async
 
   await expect(page.locator('.notice--warn')).toContainText('评价结果待核实')
   await expect(page.getByRole('button', { name: '再查一次', exact: true })).toBeVisible()
+  // 面板显示将要重发的原内容：预约编号、评分、留言原文。
+  const kv = page.locator('.result-block .kv')
+  await expect(kv).toContainText('预约编号')
+  await expect(kv).toContainText('8')
+  await expect(kv).toContainText('4 星')
+  await expect(kv).toContainText('教练很专业')
 
   // 按原内容重试：第二次 POST 同请求体，成功。
   first = false

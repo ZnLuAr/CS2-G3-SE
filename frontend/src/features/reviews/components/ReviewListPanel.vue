@@ -96,7 +96,7 @@
         />
       </template>
     </template>
-    <p class="footnote">时间按浏览器时区显示。</p>
+    <p v-if="data" class="footnote">时间按浏览器时区显示。</p>
   </div>
 </template>
 <script setup lang="ts">
@@ -221,6 +221,8 @@ const emptyTitle = computed(() => {
 const emptyMessage = computed(() => {
   if (filtered.value) return '换个编号再查，或清除筛选查看全部。'
   if (list.value.page > 1) return '页码超出了范围，正在回到第 1 页。'
-  return props.variant === 'coach' ? '会员完成并结课后可以评价这节课。' : '会员完成预约后可以提交评价。'
+  if (props.variant === 'coach') return '会员完成并结课后可以评价这节课。'
+  if (props.variant === 'admin') return '会员完成预约后可以提交评价。'
+  return '完成并结课的预约可以在这里评价。'
 })
 </script>

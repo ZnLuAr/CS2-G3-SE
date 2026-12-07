@@ -1,8 +1,7 @@
 <template>
   <div class="page">
-    <section v-if="phase === 'success' && result" class="sheet" aria-label="评价结果区">
-      <ReviewResultPanel :review="result" @again="again" @browse="browse" />
-    </section>
+    <p class="section-title">提交评价</p>
+    <ReviewResultPanel v-if="phase === 'success' && result" :review="result" @again="again" @browse="browse" />
 
     <ReviewCreateForm
       v-else-if="phase !== 'pending'"
@@ -22,6 +21,11 @@
         </p>
         <p v-else>暂时无法查询这次提交的结果，可以直接重试；如果已经评价过，会提示已评价。</p>
       </NoticeBar>
+      <dl v-if="lastInput" class="kv">
+        <dt>预约编号</dt><dd class="num">{{ lastInput.bookingId }}</dd>
+        <dt>评分</dt><dd><span class="rating-badge" aria-hidden="true">★</span><span class="num">{{ lastInput.rating }}</span> 星</dd>
+        <dt>留言</dt><dd>{{ lastInput.comment || '（无留言）' }}</dd>
+      </dl>
       <div class="form__actions">
         <button v-if="recordId !== null" type="button" class="btn btn-primary" :disabled="busy" @click="verify">
           {{ verifying ? '正在查询…' : '再查一次' }}
@@ -33,7 +37,7 @@
     </section>
 
     <!-- 成功面板替换表单位置，下方的本人评价列表保留：失效缓存后刚提交的这条出现在面板下方，「查看我的评价」滚动到列表段。 -->
-    <p class="section-title">我的评价</p>
+    <p class="section-title">已提交的评价</p>
     <div ref="listAnchor">
       <ReviewListPanel variant="member" />
     </div>
@@ -51,9 +55,10 @@ import ReviewListPanel from '../components/ReviewListPanel.vue'
 import ReviewResultPanel from '../components/ReviewResultPanel.vue'
 
 /**
- * 会员页：上段提交评价表单，下段本人评价列表。
+ * 会员页：上段提交评价表单（成功后由结果面板替换），下段本人评价列表。
  * 提交结果未知时进待核实面板：评价不是请求编号操作，不走 sessionStorage 待核实记录与横幅，
  * 只按 503 verify 附带的 recordId 查详情核实；数据库 UNIQUE(booking_id) 保证重试不会重复写库。
+ * 待核实面板用只读键值显示上次提交的原内容——「按原内容重试」前用户看得到将要重发什么。
  */
 type Phase = 'form' | 'submitting' | 'verifying' | 'pending' | 'success'
 /** 待核实面板里的查询说明：unchecked 还没有查询结果，notFound 查到「不存在」，failed 查询本身失败。 */

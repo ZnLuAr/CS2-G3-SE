@@ -101,8 +101,12 @@ describe('评价提交表单（模拟响应）', () => {
     expect(page.get('#review-comment-count').text()).toBe('已输入 0 / 1000 字')
     expect(page.get('#review-comment-hint').text()).toBe('可留空，最多 1000 字。')
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['提交评价'])
-    expect(page.text()).toContain('我的评价')
+    // 未选评分不显示「0 星」（radio 的 aria-label 已提供可访问名称）。
+    expect(page.find('.rating__value').exists()).toBe(false)
+    // 表单段与列表段各有区块标题，列表段不与页面标题逐字重复。
+    expect(page.findAll('.section-title').map(title => title.text())).toEqual(['提交评价', '已提交的评价'])
     expect(page.text()).toContain('还没有提交过评价')
+    expect(page.text()).toContain('完成并结课的预约可以在这里评价。')
   })
 
   it('前端校验：空编号、未选评分、超长留言都在字段下提示且不发请求；修正后错误消失', async () => {
@@ -146,6 +150,9 @@ describe('评价提交表单（模拟响应）', () => {
     expect(page.get('.result-block').text()).toContain('已提交')
     expect(page.get('.result-block').text()).toContain('预约 8 的评价已提交，评价编号 1062。')
     expect(page.get('.kv').text()).toContain('4 星')
+    // 成功面板是单个 640px 卡片：列表为空时页面上的 .sheet 只有结果面板这一个，不再卡片套卡片。
+    expect(page.findAll('.sheet')).toHaveLength(1)
+    expect(page.find('.sheet .sheet').exists()).toBe(false)
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['再评价一条'])
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['reviews', '2'] })
 
@@ -166,7 +173,7 @@ describe('评价提交表单（模拟响应）', () => {
     await submit(page)
     expect(page.get('.result-block').text()).toContain('已提交')
     // 成功态下方的本人评价列表仍在渲染（未被卸载）。
-    expect(page.get('.section-title').text()).toBe('我的评价')
+    expect(page.findAll('.section-title').map(title => title.text())).toEqual(['提交评价', '已提交的评价'])
     expect(page.text()).toContain('还没有提交过评价')
 
     await page.findAll('button').find(button => button.text() === '查看我的评价')!.trigger('click')
@@ -240,6 +247,12 @@ describe('评价提交表单（模拟响应）', () => {
     expect(page.get('.notice--warn').text()).toContain('刚刚查询过')
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['再查一次'])
     expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['按原内容重试'])
+    // 面板显示将要重发的原内容：预约编号、评分、留言三项。
+    const kv = page.get('.result-block .kv')
+    expect(kv.text()).toContain('预约编号')
+    expect(kv.text()).toContain('8')
+    expect(kv.text()).toContain('4 星')
+    expect(kv.text()).toContain('教练很专业')
 
     await page.findAll('button').find(button => button.text() === '按原内容重试')!.trigger('click')
     await flushPromises()
@@ -257,6 +270,8 @@ describe('评价提交表单（模拟响应）', () => {
     await submit(page)
     expect(getReview).not.toHaveBeenCalled()
     expect(page.get('.notice--warn').text()).toContain('暂时无法查询这次提交的结果')
+    // 留言为空时原内容照常显示（占位「（无留言）」）。
+    expect(page.get('.result-block .kv').text()).toContain('（无留言）')
     expect(page.findAll('.btn-primary')).toHaveLength(0)
     expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['按原内容重试'])
 

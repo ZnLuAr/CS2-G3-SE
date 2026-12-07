@@ -14,7 +14,6 @@
       <button type="button" class="btn btn-primary" @click="emit('again')">再评价一条</button>
       <button type="button" class="btn btn-secondary" @click="emit('browse')">查看我的评价</button>
     </div>
-    <p class="footnote">时间按浏览器时区显示。</p>
   </section>
 </template>
 <script setup lang="ts">

@@ -12,7 +12,8 @@
       />
       <span class="rating__glyph" aria-hidden="true">★</span>
     </label>
-    <span class="rating__value num">{{ modelValue }} 星</span>
+    <!-- 未选不显示值：0 星像已选好的评分，radio 的 aria-label 已提供可访问名称 -->
+    <span v-if="modelValue > 0" class="rating__value num">{{ modelValue }} 星</span>
   </div>
 </template>
 <script setup lang="ts">

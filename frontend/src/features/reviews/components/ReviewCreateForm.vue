@@ -59,7 +59,7 @@
     <div class="form__actions">
       <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在提交…' : '提交评价' }}</button>
     </div>
-    <p class="footnote">每条预约只能评价一次。预约还没完成或已评价过时，会提示后端返回的原因。</p>
+    <p class="footnote">每条预约只能评价一次。预约还没完成或已评价过时，会提示具体原因。</p>
   </form>
 </template>
 <script setup lang="ts">
