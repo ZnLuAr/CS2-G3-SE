@@ -457,8 +457,9 @@ svg { display: block; }
 .cell-wrap { display: block; max-width: 480px; white-space: normal; overflow-wrap: anywhere; }
 /* 单元格里的小字说明（报修人账号、处理人账号） */
 .cell-note { display: block; font-size: 13px; color: var(--text-2); }
-/* 器械列表面板内滚动：三列超长文本撑开的表宽只在面板里滚动，不把页面顶出横向滚动条 */
-.equipment-list-sheet { overflow-x: auto; }
+/* 器械列表与维修记录的面板内滚动：超长文本撑开的表宽只在面板里滚动，不把页面顶出横向滚动条；
+   共享 .sheet 的 overflow:hidden 会让表被裁掉，两个面板各挂一个专用类，只作用于器械单元的页面 */
+.equipment-list-sheet, .equipment-maintenance-sheet { overflow-x: auto; }
 /* 只读表格（维修记录）：行不可点，也没有悬停高亮；深色主题的悬停色由既有的 [data-theme="dark"] 规则给出，这里一并覆盖 */
 .data--plain tbody tr { cursor: default; }
 .data--plain tbody tr:hover, [data-theme="dark"] .data--plain tbody tr:hover { background: transparent; }

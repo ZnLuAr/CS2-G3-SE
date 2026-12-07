@@ -81,21 +81,23 @@
                   class="btn"
                   :class="isAdmin ? 'btn-secondary' : 'btn-primary'"
                   :disabled="!canReport"
-                  :aria-describedby="!canReport ? 'equipment-report-note' : undefined"
+                  :aria-describedby="!canReport ? (actionsLocked ? 'equipment-actions-note' : 'equipment-report-note') : undefined"
                   @click="goFaultReport"
                 >报修</button>
-                <p v-if="!canReport" id="equipment-report-note" class="action-note">{{ reportNote }}</p>
+                <p v-if="!canReport && reportNote" id="equipment-report-note" class="action-note">{{ reportNote }}</p>
               </div>
               <div v-if="isAdmin" class="action">
                 <button
                   type="button"
                   class="btn btn-secondary"
                   :disabled="!canRetire"
-                  :aria-describedby="!canRetire ? 'equipment-retire-note' : undefined"
+                  :aria-describedby="!canRetire ? (actionsLocked ? 'equipment-actions-note' : 'equipment-retire-note') : undefined"
                   @click="confirmingRetire = true"
                 >报废</button>
-                <p v-if="!canRetire" id="equipment-retire-note" class="action-note">{{ retireNote }}</p>
+                <p v-if="!canRetire && retireNote" id="equipment-retire-note" class="action-note">{{ retireNote }}</p>
               </div>
+              <!-- 待核实期间两枚按钮都指这句说明；任何状态下都不渲染空的说明节点 -->
+              <p v-if="actionsLocked" id="equipment-actions-note" class="action-note">上次操作结果待核实，核实完成前不能报修或报废，请先刷新核对。</p>
             </div>
           </div>
         </div>
@@ -128,7 +130,7 @@
             message="这件器械还没有报修记录，报修后会显示在这里。"
           />
           <template v-else>
-            <div class="sheet">
+            <div class="sheet equipment-maintenance-sheet">
               <MaintenanceTable :rows="maintenanceData.items" :locked="actionsLocked" @finish="confirmingFinish = $event" />
             </div>
             <PaginationBar

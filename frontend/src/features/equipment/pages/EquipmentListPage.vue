@@ -119,7 +119,7 @@ const { data, isPending, isError, error, isFetching, isPlaceholderData, refetch 
 /** 当前查询已经拿到自己的结果；翻页或改条件期间 data 是上一页的占位数据，不能拿它下「空库」「越界」这类结论。 */
 const settled = computed(() => data.value !== undefined && !isPlaceholderData.value)
 /** 当前查询的完整结果里有记录（表格在渲染）：空态与错误态不显示时区页脚。 */
-const hasTable = computed(() => settled.value && data.value !== null && data.value.items.length > 0)
+const hasTable = computed(() => settled.value && (data.value?.items.length ?? 0) > 0)
 
 /**
  * 地址栏里的页码超出范围（收藏的链接在数据变少后打开、手改地址栏）时回到第 1 页，不停在一张空页上。
