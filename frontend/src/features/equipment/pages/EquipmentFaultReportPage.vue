@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page fault-page">
     <!-- 「没有找到这件器械」时状态卡自己带返回动作，顶部链接让位，避免同一页面出现两个同名链接 -->
     <RouterLink v-if="!notFound" class="back" :to="backToDetail">返回器械详情</RouterLink>
 
