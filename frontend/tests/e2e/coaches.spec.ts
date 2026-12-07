@@ -46,9 +46,11 @@ test('mock：列表渲染、联系方式脱敏，翻页写入地址栏', async (
   await expect(page.locator('.board__big')).toHaveText('41')
   const rows = page.locator('tbody tr')
   await expect(rows).toHaveCount(20)
-  // 列表里的电话只显示脱敏后的号码：前 3 位、四个星号、后 4 位。
-  await expect(rows.nth(0).locator('td.c-phone')).toHaveText('138****4173')
-  await expect(rows.nth(0)).not.toContainText('13812345344')
+  // 脱敏期望由固定数据推出：列表只显示前 3 位、四个星号、后 4 位；不手写号码，避免抄错位数。
+  const phone = COACHES[0].phone ?? ''
+  await expect(rows.nth(0).locator('td.c-phone')).toHaveText(`${phone.slice(0, 3)}****${phone.slice(7)}`)
+  await expect(rows.nth(0).locator('td.c-phone')).toHaveText(/^\d{3}\*{4}\d{4}$/)
+  await expect(rows.nth(0)).not.toContainText(phone)
   // 联系方式未填写显示占位符。
   await expect(rows.nth(1).locator('td.c-phone')).toHaveText('—')
   await expect(page.getByText('共 41 位教练')).toBeVisible()
@@ -115,7 +117,8 @@ test('mock：空库时主按钮在空状态卡，点它打开新建面板', asyn
   await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
   await expect(page.locator('.state--empty .btn-primary')).toHaveText('新建教练')
 
-  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  // 点击目标限定为空状态卡里的主按钮：筛选条里还有一个同名次按钮。
+  await page.locator('.state--empty .btn-primary').click()
   await expect(page.locator('form.coach-create')).toBeVisible()
   // 面板打开后焦点移到面板标题（标题只读屏可见，仍在文档里可聚焦）。
   await expect(page.locator('form.coach-create h2')).toBeFocused()
@@ -141,11 +144,12 @@ test('mock：新建的前端校验与提交成功进入详情', async ({ page })
   await expect(page.locator('form.coach-create .field__error').first()).toContainText('请填写姓名。')
   expect(posts).toEqual([])
 
-  // 填写后提交：请求体是 {name, phone}，成功直接落到这位教练的详情。
+  // 填写后提交：请求体是 {name, phone}，成功直接落到这位教练的详情；号码从固定数据取，不手抄。
+  const phone = COACHES[0].phone ?? ''
   await page.locator('form.coach-create input[name="name"]').fill('陈一')
-  await page.locator('form.coach-create input[name="phone"]').fill('13812345344')
+  await page.locator('form.coach-create input[name="phone"]').fill(phone)
   await page.getByRole('button', { name: '创建教练', exact: true }).click()
-  expect(posts).toEqual([{ name: '陈一', phone: '13812345344' }])
+  expect(posts).toEqual([{ name: '陈一', phone }])
   await expect(page.locator('.coach-panel')).toBeVisible()
   await expect(page.locator('.notice--ok')).toContainText('教练已建档')
   await expect(page.locator('.coach-panel')).toContainText('陈一的档案已建立，教练编号 5')
@@ -237,12 +241,13 @@ test('mock：停用需要确认，成功后详情与列表同步刷新', async (
   expect(activeBodies).toEqual([])
 
   // 点「确认停用」：请求体 {isActive: false}，徽标变「停用」，提示「教练已停用」，列表重新请求。
+  // 计数基线在点击确认之前取：等成功提示出现后列表的重取可能已经完成，之后再取基线就等不到增长。
+  const before = listRequests.length
   await page.getByRole('button', { name: '停用教练', exact: true }).click()
   await dialog.getByRole('button', { name: '确认停用', exact: true }).click()
   expect(activeBodies).toEqual([{ isActive: false }])
   await expect(page.locator('.coach-panel .badge')).toHaveText('停用')
   await expect(page.locator('.notice--ok')).toContainText('教练已停用')
-  const before = listRequests.length
   await expect.poll(() => listRequests.length).toBeGreaterThan(before)
 })
 
@@ -313,12 +318,13 @@ test('mock：修改资料保存后详情与列表同步刷新', async ({ page })
 
   await page.getByRole('button', { name: '修改资料', exact: true }).click()
   await page.locator('form.coach-edit input[name="name"]').fill('陈一一')
+  // 计数基线在点「保存」之前取：等成功提示出现后列表的重取可能已经完成，之后再取基线就等不到增长。
+  const before = listRequests.length
   await page.getByRole('button', { name: '保存', exact: true }).click()
   // PUT 请求体是新值；详情显示新姓名与「教练资料已保存」，列表重新请求。
-  expect(putBody).toEqual({ name: '陈一一', phone: '13812345344' })
+  expect(putBody).toEqual({ name: '陈一一', phone: COACHES[0].phone })
   await expect(page.locator('.coach-panel .kv')).toContainText('陈一一')
   await expect(page.locator('.notice--ok')).toContainText('教练资料已保存')
-  const before = listRequests.length
   await expect.poll(() => listRequests.length).toBeGreaterThan(before)
 })
 
@@ -342,6 +348,7 @@ test('mock：非管理员直接访问显示无权访问，不请求教练接口'
   await signIn(page, MEMBER)
   await page.goto('/admin/coaches')
   await expect(page).toHaveURL(/\/forbidden$/)
-  await expect(page.getByRole('heading', { name: '无权访问' })).toBeVisible()
+  // 页面有 h1「无权访问」与错误态的 h2「无权访问」两级标题，按基线 shell.spec.ts 的写法限定层级。
+  await expect(page.getByRole('heading', { level: 1, name: '无权访问' })).toBeVisible()
   expect(coachCalls).toEqual([])
 })
