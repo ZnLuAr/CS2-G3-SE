@@ -229,6 +229,8 @@ function handleAddError(cause: unknown, tag: string): void {
   }
   if (cause.status === 401) return
   if (cause.status === 404) {
+    // 分区已卸载时迟到的 404 不再通知父组件，避免把编辑表单或待核实提示整块换成「没有找到这个模板」。
+    if (unmounted) return
     emit('not-found')
     return
   }
@@ -313,6 +315,8 @@ function handleRemoveError(cause: unknown, tag: string): void {
   }
   if (cause.status === 401) return
   if (cause.status === 404) {
+    // 同上：分区卸载后迟到的 404 不再通知父组件。
+    if (unmounted) return
     emit('not-found')
     return
   }

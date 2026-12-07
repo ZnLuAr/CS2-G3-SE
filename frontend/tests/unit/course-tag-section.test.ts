@@ -15,8 +15,6 @@ beforeAll(() => {
     this.removeAttribute('open')
     this.dispatchEvent(new Event('close'))
   }
-  // jsdom 没有 scrollIntoView：补一个空实现，focusSection 里的滚动调用在测试里是空操作。
-  Element.prototype.scrollIntoView = function (): void {}
 })
 
 const CREATED = '2026-10-19T02:00:00Z'
@@ -59,7 +57,7 @@ async function mountSection(options: {
   const listAllCourseTags = options.listAllCourseTags ?? vi.fn().mockResolvedValue([])
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })
   const wrapper = mount(CourseTagSection, {
-    // 对话框与分页条的交互不依赖挂载点；焦点断言（focusSection 的标题）要求元素挂在 document 里。
+    // 对话框与分页条的交互不依赖挂载点；焦点断言要求元素挂在 document 里。
     attachTo: document.body,
     props: {
       courseId: options.courseId ?? '7',
@@ -389,5 +387,23 @@ describe('课程标签分区（模拟响应）', () => {
     reject(failure(null, '网络错误', { errorType: 'NetworkError' }))
     await flushPromises()
     expect(wrapper.emitted('pending-change')).toBeUndefined()
+  })
+
+  it('分区卸载后，迟到 404 的写请求不再发出 not-found', async () => {
+    let reject!: (cause: unknown) => void
+    // 添加请求一直挂在途：卸载后再让它以 404 失败。
+    const addCourseTag = vi.fn().mockReturnValue(new Promise<never>((_, rej) => { reject = rej }))
+    const { wrapper } = await mountSection({ addCourseTag, listAllCourseTags: vi.fn().mockResolvedValue([]) })
+
+    await wrapper.get('input').setValue('core-strength')
+    wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('not-found')).toBeUndefined()
+
+    // 卸载分区（对应详情面板进编辑态替换查看态），随后在途请求以 404 失败：分区已不在，不再通知父组件。
+    wrapper.unmount()
+    reject(failure(404, '课程模板不存在', { errorType: 'NotFoundError' }))
+    await flushPromises()
+    expect(wrapper.emitted('not-found')).toBeUndefined()
   })
 })
