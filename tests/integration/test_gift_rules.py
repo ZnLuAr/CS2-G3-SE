@@ -570,21 +570,27 @@ def test_gift_disable_vs_activate_from_disabled_concurrent(product_logic, initia
         assert active_rule == 0
 
 
-def _lock_after_snapshot_window(monkeypatch, snapshot_ready: Event, release: Event, gate):
+def _lock_after_snapshot_window(
+    monkeypatch, snapshot_ready: Event, release: Event, gate, repo_class=None,
+):
     """固定竞态窗口：后到者快照建立后宣布，先到者提交后才放行取锁。
 
-    monkeypatch 规则仓储的 get：带 gate.hold 标记的线程在首次普通读（REPEATABLE
+    monkeypatch 指定仓储类的 get：带 gate.hold 标记的线程在首次普通读（REPEATABLE
     READ 快照建立）之后 set snapshot_ready 并等待 release；等待发生在取得任何
     业务行锁之前。先到者等 snapshot_ready 再执行写入，提交后 set release，
     后到者才继续取锁。后续回读不再等待。两个 Event 缺一不可：只等提交不等
-    宣布时，先到者可能在后到者快照建立之前就提交，窗口失效。
+    宣布时，先到者可能在后到者快照建立之前就提交，窗口失效。repo_class 缺省
+    为赠卡规则仓储，卡产品根记录的窗口传 GymCardProductRepository。
     """
     from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
 
-    original_get = LessonPackageGiftRuleRepository.get
+    if repo_class is None:
+        repo_class = LessonPackageGiftRuleRepository
 
-    def get_then_wait(self, rule_id):
-        found = original_get(self, rule_id)
+    original_get = repo_class.get
+
+    def get_then_wait(self, record_id):
+        found = original_get(self, record_id)
         if getattr(gate, "hold", False) and not getattr(gate, "waited", False):
             gate.waited = True
             snapshot_ready.set()
@@ -592,7 +598,7 @@ def _lock_after_snapshot_window(monkeypatch, snapshot_ready: Event, release: Eve
                 raise AssertionError("先到事务未在 60 秒内提交，固定窗口失败")
         return found
 
-    monkeypatch.setattr(LessonPackageGiftRuleRepository, "get", get_then_wait)
+    monkeypatch.setattr(repo_class, "get", get_then_wait)
 
 
 def test_replace_after_concurrent_deactivate_inherits_disabled(
@@ -741,3 +747,62 @@ def test_activate_after_concurrent_deactivate_writes_enabled(
             "SELECT is_active FROM lesson_package_gift_rules WHERE id = :id"
         ), {"id": rule.id}).scalar_one()
     assert bool(is_active) is True
+
+
+def test_gift_disable_view_reflects_concurrent_sale_toggle(
+    product_logic, initialized_mysql_database, monkeypatch,
+):
+    """并发停售先提交，之后的停赠返回视图的根记录取锁定行：视图与数据库都是停售。
+
+    停赠线程的快照里产品 7 仍可销售（fixture 不覆盖两个默认值，销售与赠送都
+    开启）；停售线程（另一管理员）在停赠取得任何业务行锁之前提交停售。停赠
+    返回视图的根记录若取锁前快照，会带回可销售状态；根记录取锁定行时，视图
+    与数据库都反映停售。
+    """
+    from src.db.gym_card_product_repo import GymCardProductRepository
+
+    engine = initialized_mysql_database
+
+    start = Barrier(2)
+    snapshot_ready = Event()
+    sale_done = Event()
+    gate = local()
+    _lock_after_snapshot_window(
+        monkeypatch, snapshot_ready, sale_done, gate, GymCardProductRepository
+    )
+
+    def disable_sale():
+        start.wait(timeout=60)
+        # 等停赠线程宣布快照已建立后再执行停售，保证停售提交晚于快照建立。
+        if not snapshot_ready.wait(60):
+            raise AssertionError("停赠线程未在 60 秒内建立快照，固定窗口失败")
+        try:
+            return product_logic.set_gym_card_product_sale_enabled(OTHER_ADMIN, 7, False)
+        finally:
+            sale_done.set()
+
+    def disable_gift():
+        gate.hold = True
+        start.wait(timeout=60)
+        return product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(disable_gift)
+        second = workers.submit(disable_sale)
+        disabled = first.result(timeout=60)
+        sale_toggled = second.result(timeout=60)
+
+    # 停赠返回的视图：根记录取锁定行（停售已提交），赠送开关已停用。
+    assert sale_toggled.is_sale_enabled is False
+    assert disabled.is_sale_enabled is False
+    assert disabled.is_gift_enabled is False
+    with engine.connect() as connection:
+        row = connection.execute(text(
+            "SELECT root.is_sale_enabled AS is_sale_enabled, "
+            "child.is_gift_enabled AS is_gift_enabled "
+            "FROM gym_card_products AS root "
+            "JOIN duration_gym_card_products AS child ON child.product_id = root.id "
+            "WHERE root.id = 7"
+        )).mappings().one()
+    assert bool(row["is_sale_enabled"]) is False
+    assert bool(row["is_gift_enabled"]) is False
