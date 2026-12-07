@@ -493,3 +493,42 @@ test('mock：表单有内容时离开先确认', async ({ page }) => {
   await page.getByRole('link', { name: '返回器械详情' }).click()
   await expect(page).toHaveURL(/\/equipment\/9007199254740993$/)
 })
+
+test('mock：列表三列取合同上限时 1024～1280 宽不横向滚动，表格只在面板内滚动', async ({ page }) => {
+  await signIn(page, ADMIN)
+  // 资产编号、名称与位置都取合同上限（50 / 100 / 100 字符）：表格的最小内容宽约 1114px，
+  // 比 1280 宽的内容区还宽；列表所在的网格项收窄到 0 之后，这份宽度只在面板里滚动。
+  const longItems = [0, 1].map(index => ({
+    id: String(31 + index), assetCode: 'A'.repeat(50), name: '名'.repeat(100), location: '位'.repeat(100),
+    status: 'available', createdAt: CREATED, updatedAt: UPDATED,
+  }))
+  await page.route(LIST_URL, route => route.fulfill({ json: listPage(longItems, 45) }))
+  await page.goto('/admin/equipment')
+  await expect(rows(page)).toHaveCount(2)
+  for (const width of [1024, 1152, 1280]) {
+    await page.setViewportSize({ width, height: 768 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    // 超宽的表只在面板内滚动：面板内容比可见区宽。
+    const sheet = page.locator('.equipment-list-sheet')
+    const [sheetScroll, sheetClient] = await sheet.evaluate(el => [el.scrollWidth, el.clientWidth])
+    expect(sheetScroll, `${width} 宽面板内容`).toBeGreaterThan(sheetClient)
+    // 记分牌、筛选条与分页条保持内容区宽度，不被超宽的表一起撑开（1024 下 712）。
+    const blockWidths = await page.evaluate(() =>
+      ['.board', '.filters', '.pager'].map(selector => Math.round(document.querySelector(selector)!.getBoundingClientRect().width)))
+    expect(new Set(blockWidths).size, `${width} 宽三块同宽`).toBe(1)
+    expect(blockWidths[0], `${width} 宽不超过视口`).toBeLessThanOrEqual(clientWidth)
+    expect(blockWidths[0], `${width} 宽内容区`).toBe(width - 312)
+  }
+  // 短值数据：三列放得下，面板不再滚动，三块仍是内容区宽度。
+  await page.route(LIST_URL, route => route.fulfill({ json: listPage(EQUIPMENT) }))
+  await page.reload()
+  await expect(rows(page)).toHaveCount(3)
+  await page.setViewportSize({ width: 1024, height: 768 })
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(scrollWidth).toBe(clientWidth)
+  const [sheetScroll, sheetClient] = await page.locator('.equipment-list-sheet').evaluate(el => [el.scrollWidth, el.clientWidth])
+  expect(sheetScroll).toBe(sheetClient)
+})
