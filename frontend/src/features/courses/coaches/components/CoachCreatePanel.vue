@@ -11,10 +11,10 @@
       </template>
       <p v-else-if="!verifyAsked">上次提交没有收到明确结果，档案可能已经建立。请先点「重新确认」，确认没有建档再重新提交；重复提交会建出两份档案。</p>
       <p v-else>下方列表已按姓名「{{ submitted?.name }}」筛选。列表里有这位教练就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
-      <!-- 按钮的 DOM 顺序固定，主次只换类名；「重新提交」用 v-show 隐藏而不是移除，结论切换时键盘焦点不会因重建掉回页面 -->
+      <!-- 按钮的 DOM 顺序固定，主次只换类名；不适用的结论下「重新提交」禁用而不是移除，结论切换时键盘焦点不会因重建掉回页面 -->
       <template #actions>
         <button ref="verifyButton" type="button" class="btn" :class="verifyPrimary ? 'btn-primary' : 'btn-secondary'" @click="verify">重新确认</button>
-        <button v-show="resubmitShown" type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="resubmitting" @click="resubmit">{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
+        <button type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="resubmitting || resubmitBlocked" :title="resubmitBlocked ? '档案不一致，多半已建出另一份，不再提供重新提交' : undefined" @click="resubmit">{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
         <button v-if="verifyNote === 'mismatch'" type="button" class="btn btn-primary" @click="requestClose">到列表核对</button>
       </template>
     </NoticeBar>
@@ -109,8 +109,8 @@ const resubmitPrimary = computed(() => pendingRecordId.value !== null
   ? verifyNote.value === 'notFound'
   : verifyAsked.value)
 const verifyPrimary = computed(() => !resubmitPrimary.value && verifyNote.value !== 'mismatch')
-/** 「不一致」的结论下不提供「重新提交」：档案不一致多半已经建出另一份，再发一次只会多建一份。 */
-const resubmitShown = computed(() => !(pendingRecordId.value !== null && verifyNote.value === 'mismatch'))
+/** 「不一致」的结论下「重新提交」禁用：档案不一致多半已经建出另一份，再发一次只会多建一份；按钮保留，悬浮说明写明原因。 */
+const resubmitBlocked = computed(() => pendingRecordId.value !== null && verifyNote.value === 'mismatch')
 
 // 用户改动了某个字段，这个字段上的错误说明就不再对应输入内容，先清掉；表单顶部的说明留到下次提交时更新。
 watch(() => draft.name, () => { delete errors.name })

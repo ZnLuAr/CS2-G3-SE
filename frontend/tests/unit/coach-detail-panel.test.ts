@@ -320,10 +320,12 @@ describe('教练详情面板（模拟响应）', () => {
     })
     await confirmActive(gone.panel, '停用教练', '.btn-danger')
     expect(gone.panel.get('.notice--warn').text()).toContain('没有查到这位教练的档案，请返回列表核对')
-    // 查不到的结论：主按钮是「返回列表核对」，点它收起面板回列表（不弹确认）；「重新提交」不提供（隐藏而非移除）。
+    // 查不到的结论：主按钮是「返回列表核对」，点它收起面板回列表（不弹确认）；「重新提交」禁用并在悬浮说明里写明原因（保留而非移除）。
     const goneActions = gone.panel.get('.notice__actions')
     expect(goneActions.get('.btn-primary').text()).toBe('返回列表核对')
-    expect(goneActions.findAll('button').find(button => button.text() === '重新提交')!.isVisible()).toBe(false)
+    const goneResubmit = goneActions.findAll('button').find(button => button.text() === '重新提交')!
+    expect(goneResubmit.attributes('disabled')).toBeDefined()
+    expect(goneResubmit.attributes('title')).toBe('这次写入没有落地，没有可重新提交的内容')
     await goneActions.get('.btn-primary').trigger('click')
     await flushPromises()
     expect(gone.panel.emitted('close')).toBeTruthy()

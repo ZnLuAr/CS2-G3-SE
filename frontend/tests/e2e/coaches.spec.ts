@@ -422,10 +422,12 @@ test('mock：新建带编号核实不一致时到列表核对收起面板，列�
   await page.getByRole('button', { name: '创建教练', exact: true }).click()
   // 自动按错误体里的编号查详情，返回的档案与提交的姓名不一致：停在待核实并说明。
   await expect(page.locator('form.coach-create .notice--warn')).toContainText('与提交的内容不一致')
-  // 不一致的结论：主按钮是「到列表核对」，「重新确认」降为次按钮，「重新提交」不提供。
+  // 不一致的结论：主按钮是「到列表核对」，「重新确认」降为次按钮，「重新提交」禁用并写明原因。
   const actions = page.locator('form.coach-create .notice__actions')
   await expect(actions.locator('.btn-primary')).toHaveText('到列表核对')
-  await expect(actions.getByRole('button', { name: '重新提交', exact: true })).toBeHidden()
+  const mismatchedResubmit = actions.getByRole('button', { name: '重新提交', exact: true })
+  await expect(mismatchedResubmit).toBeDisabled()
+  await expect(mismatchedResubmit).toHaveAttribute('title', '档案不一致，多半已建出另一份，不再提供重新提交')
   // 不一致态已经核对过：点「到列表核对」不弹确认，收起前面板先让列表按提交的姓名筛选。
   await actions.locator('.btn-primary').click()
   await expect(page.locator('form.coach-create')).toHaveCount(0)

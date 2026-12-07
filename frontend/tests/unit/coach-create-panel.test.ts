@@ -212,11 +212,13 @@ describe('教练新建面板（模拟响应）', () => {
     expect(warn.text()).toContain('与提交的内容不一致')
     expect(panel.emitted('created')).toBeUndefined()
     expect(createCoach).toHaveBeenCalledTimes(1)
-    // 不一致的结论：主按钮是「到列表核对」，「重新确认」降为次按钮，「重新提交」不提供（隐藏而非移除）。
+    // 不一致的结论：主按钮是「到列表核对」，「重新确认」降为次按钮，「重新提交」禁用并在悬浮说明里写明原因（保留而非移除）。
     const actions = panel.get('.notice__actions')
     expect(actions.get('.btn-primary').text()).toBe('到列表核对')
     expect(actions.findAll('button').find(button => button.text() === '重新确认')!.classes()).toContain('btn-secondary')
-    expect(actions.findAll('button').find(button => button.text() === '重新提交')!.isVisible()).toBe(false)
+    const resubmitButton = actions.findAll('button').find(button => button.text() === '重新提交')!
+    expect(resubmitButton.attributes('disabled')).toBeDefined()
+    expect(resubmitButton.attributes('title')).toBe('档案不一致，多半已建出另一份，不再提供重新提交')
     // 结论落在按钮上时焦点仍在「重新确认」上（按钮没有因结论变化重建）。
     expect(document.activeElement).toBe(actions.findAll('button').find(button => button.text() === '重新确认')!.element)
     // 点「到列表核对」走收起路径：已经核对过不弹确认，先让列表按提交的姓名筛选再收起。
@@ -335,22 +337,22 @@ describe('教练新建面板（模拟响应）', () => {
     expect(plain.panel.emitted('verify')).toBeUndefined()
   })
 
-  it('不一致态点「重新提交」：POST 在途期间提示不落到「下方列表已按姓名筛选」', async () => {
+  it('查不到的点「重新提交」：POST 在途期间提示不落到「下方列表已按姓名筛选」', async () => {
     const createCoach = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
       .mockReturnValueOnce(new Promise<CoachView>(() => {}))
-    const getCoach = vi.fn().mockResolvedValue({ ...LIN1, name: '林二' })
+    const getCoach = vi.fn().mockRejectedValue(failure(404, '教练不存在'))
     const { panel } = await mountPanel({ createCoach, getCoach })
     await fill(panel, '林一', '13800000000')
     await submit(panel)
-    expect(panel.get('.notice--warn').text()).toContain('与提交的内容不一致')
+    expect(panel.get('.notice--warn').text()).toContain('这个编号还没有教练档案')
     // 「重新提交」不再先把编号置回 null：带编号的提示条在 POST 应答前保持原样，
     // 「下方列表已按姓名筛选」是没有编号且已核对过的分支，不应在这时出现。
     await panel.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
     await flushPromises()
     const warn = panel.get('.notice--warn')
     expect(warn.text()).not.toContain('下方列表已按姓名筛选')
-    expect(warn.text()).toContain('与提交的内容不一致')
+    expect(warn.text()).toContain('还没有教练档案')
     // 「重新提交」进入在途：按钮显示正在建档并被禁用。
     expect(panel.findAll('button').find(button => button.text() === '正在建档…')!.attributes('disabled')).toBeDefined()
   })
