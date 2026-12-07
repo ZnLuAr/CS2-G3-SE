@@ -7,6 +7,11 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 并入共享页面网格分支与 dev 后的全量用例核对
+
+- **环境**：工作树 `feat/web-equipment`（本轮从 `080a016` 起回填）；全量浏览器测试 Edge 通道、`--workers=1`。
+- **命令与结果**：全量浏览器测试 96 项通过 / 0 失败（约 1.8 分钟；按文件：`design-system.spec.ts` 38、`equipment.spec.ts` 22、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7）；Vitest 全量 390 项通过（27 个文件，无 `it.todo`）；生产构建通过；替身路由测试 `pytest tests/api` 111 项通过。器械单元过滤运行 `equipment.spec.ts` 22 项一次通过，开发记录结构检查通过。
+
 ### [2026-12-08] 器械分支并入 dev（345f98a）后的合并验证
 - **合并冲突解法**：三份开发记录两边条目取并集（同日本分支在前，各删一条孤立标题）；`frontend.md` 第 8 节两段全量基线句各自保留；`frontend/tests/README.md` 浏览器测试段取 dev 超集版、器械用例段保留、结尾段合并；`feature-list.csv`、`styles.css`、`design-system.spec.ts` 自动合并，dev 的样式改动（记分牌与会员修改页表单）与器械分节无交集。
 - **合并提交 `e2019dd` 的验证**：Vitest 384 项通过另有 3 条 `it.todo` 占位（27 个文件）、生产构建通过（均经重型命令闸串行运行）；全量浏览器测试 87 项通过 / 0 失败（约 1.8 分钟；按文件：design-system 32、equipment 21、member-create 8、member-detail 6、member-edit 8、members-list 6、shell 6，其中器械单元 32 项）、`tests/api` 111 项通过；开发记录结构检查与功能清单逐格比对（基线 `4ee3e27`：器械各行与 FE-MEM-03，FE-EQ-03 含第 8 列）通过。
