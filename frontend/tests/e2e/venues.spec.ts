@@ -230,10 +230,10 @@ test('mock：新建结果未知带编号，自动按编号核实一致后直接�
   await expect(page).toHaveURL(/\/admin\/venues$/)
 })
 
-test('mock：新建结果未知带编号但内容不一致，停在待核实；重新提交后核实一致进入详情', async ({ page }) => {
+test('mock：新建结果未知带编号但核实查不到，重新提交（主按钮）后核实一致进入详情', async ({ page }) => {
   await signIn(page, ADMIN)
   let posts = 0
-  let mismatch = true
+  let missing = true
   await page.route(LIST_URL, async route => {
     if (route.request().method() === 'POST') {
       posts += 1
@@ -243,27 +243,30 @@ test('mock：新建结果未知带编号但内容不一致，停在待核实；�
     await route.fulfill(LIST_RESPONSE)
   })
   await page.route(DETAIL_URL, async route => {
-    // 第一次核实查到别的档案（不一致）；重新提交后的第二次核实返回提交的内容（位置 null 与留空一致）。
-    await route.fulfill({ json: mismatch ? { ...ROOMS[1], id: '9' } : { ...ROOMS[1], id: '9', name: '壁球馆' } })
+    // 第一次核实查不到（提交没有落地）；重新提交后的核实返回提交的内容（位置 null 与留空一致）。
+    await route.fulfill(missing
+      ? { status: 404, json: errorPayload('场地不存在', 'continue', 'NotFoundError') }
+      : { json: { ...ROOMS[1], id: '9', name: '壁球馆' } })
   })
   await page.goto('/admin/venues')
   await expect(page.locator('tbody tr')).toHaveCount(20)
   await page.getByRole('button', { name: '新建场地', exact: true }).click()
   await page.locator('form.room-create input[name="name"]').fill('壁球馆')
   await page.getByRole('button', { name: '创建场地', exact: true }).click()
-  // 自动按编号核实查到的名称对不上：停在待核实，不重发。
-  await expect(page.locator('form.room-create .notice--warn')).toContainText('与提交的内容不一致')
+  // 自动按编号核实查不到：停在「还没有场地档案」，查不到说明提交没有落地，重新提交做主按钮。
+  await expect(page.locator('form.room-create .notice--warn')).toContainText('这个编号还没有场地档案')
+  await expect(page.locator('form.room-create .notice--warn .btn-primary')).toHaveText('重新提交')
   expect(posts).toBe(1)
 
   // 「重新提交」按原内容再发一次，之后再次按编号核实：这次一致，落到详情。
-  mismatch = false
+  missing = false
   await page.getByRole('button', { name: '重新提交', exact: true }).click()
   await expect(page.locator('.room-panel')).toBeVisible()
   expect(posts).toBe(2)
   await expect(page.locator('.notice--ok')).toContainText('场地已建档')
 })
 
-test('mock：新建结果未知带编号且不一致时点「取消」，面板收起且列表按提交的名称筛选', async ({ page }) => {
+test('mock：新建结果未知带编号且不一致时点「到列表核对」（主按钮），面板收起且列表按提交的名称筛选', async ({ page }) => {
   await signIn(page, ADMIN)
   const listSearches: string[] = []
   await page.route(LIST_URL, async route => {
@@ -274,7 +277,7 @@ test('mock：新建结果未知带编号且不一致时点「取消」，面板�
     listSearches.push(new URL(route.request().url()).search)
     await route.fulfill(LIST_RESPONSE)
   })
-  // 编号 9 查到的是别的场地：核实不一致，停在待核实。
+  // 编号 9 查到的是别的场地：核实不一致，停在待核实；这个结论下主按钮是「到列表核对」。
   await page.route(DETAIL_URL, route => route.fulfill({ json: { ...ROOMS[1], id: '9' } }))
   await page.goto('/admin/venues')
   await expect(page.locator('tbody tr')).toHaveCount(20)
@@ -282,9 +285,10 @@ test('mock：新建结果未知带编号且不一致时点「取消」，面板�
   await page.locator('form.room-create input[name="name"]').fill('壁球馆')
   await page.getByRole('button', { name: '创建场地', exact: true }).click()
   await expect(page.locator('form.room-create .notice--warn')).toContainText('与提交的内容不一致')
+  await expect(page.locator('form.room-create .notice--warn .btn-primary')).toHaveText('到列表核对')
 
-  // 核对已有结论后点「取消」：不弹确认对话框，面板收起，地址栏与列表都按提交的名称筛选。
-  await page.locator('form.room-create').getByRole('button', { name: '取消', exact: true }).click()
+  // 点「到列表核对」：面板自己的收起路径，不弹确认对话框，地址栏与列表都按提交的名称筛选。
+  await page.locator('form.room-create').getByRole('button', { name: '到列表核对', exact: true }).click()
   await expect(page.locator('form.room-create')).toHaveCount(0)
   await expect(page.locator('dialog')).toHaveCount(0)
   const query = new URL(page.url()).searchParams

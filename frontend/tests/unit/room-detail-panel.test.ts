@@ -282,6 +282,9 @@ describe('场地详情面板（模拟响应）', () => {
     expect(setRoomActive).toHaveBeenCalledTimes(1)
     // 操作按钮让位给待核实提示，不会误点出第二次启停。
     expect(panel.findAll('.room-panel__actions button').map(button => button.text())).toEqual(['收起'])
+    // 核实不一致：重新提交是幂等的（同一目标状态再发一次），做主按钮；「刷新核对」降为次按钮。
+    expect(panel.get('.notice--warn .btn-primary').text()).toBe('重新提交')
+    expect(panel.get('.notice--warn .btn-secondary').text()).toBe('刷新核对')
 
     const failed = await mountDetail({
       setRoomActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
@@ -289,6 +292,8 @@ describe('场地详情面板（模拟响应）', () => {
     })
     await confirmActive(failed.panel, '停用场地', '.btn-danger')
     expect(failed.panel.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再点「刷新核对」')
+    // 查询失败还没有结论：先重新确认一次再决定，主按钮「刷新核对」。
+    expect(failed.panel.get('.notice--warn .btn-primary').text()).toBe('刷新核对')
 
     const gone = await mountDetail({
       setRoomActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
@@ -296,7 +301,12 @@ describe('场地详情面板（模拟响应）', () => {
     })
     await confirmActive(gone.panel, '停用场地', '.btn-danger')
     expect(gone.panel.get('.notice--warn').text()).toContain('没有查到这个场地的档案，请返回列表核对')
-    expect(gone.panel.findAll('button').find(button => button.text() === '重新提交')).toBeUndefined()
+    // 查不到时「重新提交」按钮仍在（DOM 顺序固定，不随结论重建）但禁用：对不存在的档案重新提交没有意义。
+    const goneResubmit = gone.panel.findAll('button').find(button => button.text() === '重新提交')
+    expect(goneResubmit).toBeDefined()
+    expect(goneResubmit!.attributes('disabled')).toBeDefined()
+    // 主按钮让给「返回列表核对」。
+    expect(gone.panel.get('.notice--warn .btn-primary').text()).toBe('返回列表核对')
   })
 
   it('修改结果未知：查到的资料等于提交的输入按成功处理，否则停在待核实', async () => {

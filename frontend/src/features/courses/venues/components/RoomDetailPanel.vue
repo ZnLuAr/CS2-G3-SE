@@ -34,13 +34,33 @@
         <p v-if="notice.message">{{ notice.message }}</p>
       </NoticeBar>
       <!-- 写操作结果待核实：有场地编号可以核实，比对查到的资料与提交的目标 -->
-      <NoticeBar v-else-if="pendingVerify" variant="warn" :title="verifyTitle">
+      <NoticeBar v-else-if="pendingVerify" variant="warn" :title="verifyTitle" class="room-verify-notice">
         <p>{{ verifyMessage }}</p>
         <template #actions>
-          <button type="button" class="btn btn-primary" :disabled="verifyChecking" @click="verifyOnce()">
-            {{ verifyChecking ? '正在查询…' : '刷新核对' }}
-          </button>
-          <button v-if="verifyNote !== 'notFound'" type="button" class="btn btn-secondary" @click="resubmitPending">重新提交</button>
+          <!-- 三个按钮的 DOM 顺序固定（重新确认、重新提交、返回列表核对），主次只切换类名：按钮元素不随结论重建，键盘焦点不会掉回页面；
+               前两个按钮始终存在，第三个「返回列表核对」只在结论是查不到时出现；primaryKind 标出当前结论下的主按钮 -->
+          <button
+            ref="recheckButton"
+            type="button"
+            class="btn"
+            :class="primaryKind === 'recheck' ? 'btn-primary' : 'btn-secondary'"
+            :disabled="verifyChecking"
+            @click="verifyOnce()"
+          >{{ verifyChecking ? '正在查询…' : '刷新核对' }}</button>
+          <button
+            type="button"
+            class="btn"
+            :class="primaryKind === 'resubmit' ? 'btn-primary' : 'btn-secondary'"
+            :disabled="resubmitDisabled"
+            :title="resubmitDisabledTitle"
+            @click="resubmitPending()"
+          >重新提交</button>
+          <button
+            v-if="primaryKind === 'back-to-list'"
+            type="button"
+            class="btn btn-primary"
+            @click="requestClose"
+          >返回列表核对</button>
         </template>
       </NoticeBar>
 
@@ -397,6 +417,29 @@ const verifyMessage = computed(() => {
   }
 })
 
+/** 待核实提示条的主按钮：按核实结论切换，按钮的 DOM 顺序固定不变（见模板 actions 区的注释）。 */
+type PrimaryVerifyButton = 'recheck' | 'resubmit' | 'back-to-list'
+
+/**
+ * 每种结论下的主按钮（引导下一步的动作）：修改与启停都是幂等的（同一份输入或同一个目标状态再发一次），不一致时重新提交做主按钮；
+ * 查不到时引导回列表核对档案；没有结论与查询失败时先重新确认一次再决定。
+ */
+const primaryKind = computed<PrimaryVerifyButton>(() => {
+  switch (verifyNote.value) {
+    case 'mismatch':
+      return 'resubmit'
+    case 'notFound':
+      return 'back-to-list'
+    default:
+      return 'recheck'
+  }
+})
+
+/** 「重新提交」的禁用条件：核实在途，或结论是查不到——档案可能已经不存在，重新提交没有意义。 */
+const resubmitDisabled = computed(() => verifyChecking.value || primaryKind.value === 'back-to-list')
+const resubmitDisabledTitle = computed(() =>
+  primaryKind.value === 'back-to-list' ? '没有查到这个场地的档案，重新提交没有意义，请先返回列表核对。' : undefined)
+
 /**
  * 按场地编号核实：绕过 30 秒新鲜期，查到的数据直接落进详情缓存。
  * 核实是一次性的主动查询，离线时不挂起等联网，直接落到暂时无法查询（networkMode: 'always'）。
@@ -441,6 +484,10 @@ async function verifyOnce(): Promise<void> {
     verifyNote.value = 'failed'
   } finally {
     verifyChecking.value = false
+    // 核实停在待核实的结论（不一致、查不到、查询失败）后把焦点放回「重新确认」：
+    // checking 期间按钮禁用，浏览器会把聚焦中的禁用元素的焦点交回 body，解除禁用不会自动恢复；
+    // 核实一致时 applied() 已清掉待核实并另管焦点，这里不处理。
+    if (pendingVerify.value) void nextTick(() => recheckButton.value?.focus())
   }
 }
 
@@ -496,6 +543,8 @@ const root = ref<HTMLElement | null>(null)
 const heading = ref<HTMLHeadingElement | null>(null)
 const editButton = ref<HTMLButtonElement | null>(null)
 const toggleButton = ref<HTMLButtonElement | null>(null)
+/** 待核实提示条的「重新确认」按钮：核实结论落定后把焦点放回它（见 verifyOnce 的注释）。 */
+const recheckButton = ref<HTMLButtonElement | null>(null)
 const fields = ref<InstanceType<typeof RoomInputFields> | null>(null)
 
 /** 打开面板或换目标后把它滚进视口并把焦点移到面板标题。 */

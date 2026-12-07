@@ -1,17 +1,39 @@
 <template>
   <form ref="root" class="sheet form room-create" novalidate aria-labelledby="room-create-title" @submit.prevent="submit">
     <h2 id="room-create-title" ref="heading" class="sr-only" tabindex="-1">新建场地</h2>
-    <NoticeBar v-if="phase === 'unknown'" variant="warn" title="建档结果待核实">
+    <NoticeBar v-if="phase === 'unknown'" variant="warn" title="建档结果待核实" class="room-verify-notice">
       <p v-if="verifyNote === 'unchecked' && pendingRecordId !== null">提交没有收到明确结果，场地可能已经建立（场地编号 {{ pendingRecordId }}）。请先「刷新核对」按编号查询，确认没有建档再「重新提交」；重复提交会建出两条同名场地。</p>
       <p v-else-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，档案可能已经建立。请先「刷新核对」把列表按名称筛选，人工核对后再决定；重复提交会建出两条同名场地。</p>
       <p v-else-if="verifyNote === 'querying'">正在按场地编号核对…</p>
       <p v-else-if="verifyNote === 'not-found'">这个编号还没有场地档案，建档可能没有完成。稍后再点「刷新核对」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。</p>
-      <p v-else-if="verifyNote === 'mismatch'">刚刚查询过，这个编号的场地档案与提交的内容不一致。点「取消」会收起表单，列表按名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两条同名场地。</p>
+      <p v-else-if="verifyNote === 'mismatch'">刚刚查询过，这个编号的场地档案与提交的内容不一致。点「到列表核对」会收起表单，列表按名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两条同名场地。</p>
       <p v-else-if="verifyNote === 'failed'">暂时无法查询。网络恢复后点「刷新核对」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。</p>
       <p v-else-if="verifyNote === 'filtered'">下方列表已按名称「{{ submitted?.name }}」筛选。列表里有这个场地就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
       <template #actions>
-        <button type="button" class="btn btn-primary" :disabled="verifying" @click="verify">{{ verifying ? '正在查询…' : '刷新核对' }}</button>
-        <button type="button" class="btn btn-secondary" :disabled="resubmitting || verifying" @click="resubmit">{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
+        <!-- 三个按钮的 DOM 顺序固定（重新确认、重新提交、到列表核对），主次只切换类名：按钮元素不随结论重建，键盘焦点不会掉回页面；
+             前两个按钮始终存在，第三个「到列表核对」只在结论不一致时出现；primaryKind 标出当前结论下的主按钮 -->
+        <button
+          ref="recheckButton"
+          type="button"
+          class="btn"
+          :class="primaryKind === 'recheck' ? 'btn-primary' : 'btn-secondary'"
+          :disabled="verifying"
+          @click="verify()"
+        >{{ verifying ? '正在查询…' : '刷新核对' }}</button>
+        <button
+          type="button"
+          class="btn"
+          :class="primaryKind === 'resubmit' ? 'btn-primary' : 'btn-secondary'"
+          :disabled="resubmitDisabled"
+          :title="resubmitDisabledTitle"
+          @click="resubmit()"
+        >{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
+        <button
+          v-if="primaryKind === 'to-list'"
+          type="button"
+          class="btn btn-primary"
+          @click="closeAfterVerify"
+        >到列表核对</button>
       </template>
     </NoticeBar>
     <NoticeBar v-else-if="formError" variant="err">{{ formError }}</NoticeBar>
@@ -236,12 +258,39 @@ async function verify(): Promise<void> {
   const input = submitted.value
   if (recordId !== null && input) {
     await verifyByRecord(recordId, input)
+    // 核实停在待核实的结论（不一致、查不到、查询失败）后把焦点放回「重新确认」：
+    // querying 期间按钮禁用，浏览器会把聚焦中的禁用元素的焦点交回 body，解除禁用不会自动恢复。
+    if (phase.value === 'unknown') void nextTick(() => recheckButton.value?.focus())
     return
   }
   verifyAsked.value = true
   verifyNote.value = 'filtered'
   emit('verify', input?.name ?? '')
 }
+
+/** 待核实提示条的主按钮：按核实结论切换，按钮的 DOM 顺序固定不变（见模板 actions 区的注释）。 */
+type PrimaryVerifyButton = 'recheck' | 'resubmit' | 'to-list'
+
+/**
+ * 每种结论下的主按钮（引导下一步的动作）：查不到（提交没有落地）与列表已按名称筛选时重新提交是安全的，做主按钮；
+ * 不一致时引导到列表核对（面板自己的收起路径）；没有结论与查询失败时先重新确认一次再决定。
+ */
+const primaryKind = computed<PrimaryVerifyButton>(() => {
+  switch (verifyNote.value) {
+    case 'not-found':
+    case 'filtered':
+      return 'resubmit'
+    case 'mismatch':
+      return 'to-list'
+    default:
+      return 'recheck'
+  }
+})
+
+/** 「重新提交」的禁用条件：核实在途、重新提交在途，或结论不一致——重复提交会建出两条同名场地，正文已警告，按钮禁用兜底。 */
+const resubmitDisabled = computed(() => resubmitting.value || verifying.value || primaryKind.value === 'to-list')
+const resubmitDisabledTitle = computed(() =>
+  primaryKind.value === 'to-list' ? '档案与提交的内容不一致，重复提交会建出两条同名场地，请先到列表核对。' : undefined)
 
 /** 是否需要先确认才能关闭：结果待核实且管理员还没有核对过（没点过「刷新核对」、按编号核实也没有出结论）。 */
 function needsConfirm(): boolean {
@@ -301,6 +350,8 @@ watch(confirming, open => { if (!open) resolveConfirm(false) })
 
 const root = ref<HTMLFormElement | null>(null)
 const heading = ref<HTMLHeadingElement | null>(null)
+/** 待核实提示条的「重新确认」按钮：核实结论落定后把焦点放回它（见 verify 的注释）。 */
+const recheckButton = ref<HTMLButtonElement | null>(null)
 
 /** 打开面板后把它滚进视口并把焦点移到面板标题：列表滚到一半再打开面板时不会落在视口外。 */
 async function focusPanel(): Promise<void> {

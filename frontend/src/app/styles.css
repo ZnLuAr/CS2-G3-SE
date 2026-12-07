@@ -461,8 +461,11 @@ svg { display: block; }
 @media (min-width: 1280px) {
   .room-create.form, .room-edit.form { max-width: 61.8%; }
 }
-/* 待核实提示条的正文给足基准宽：右侧「刷新核对 / 重新提交」放不下时按钮折行，正文不再被挤成窄条（限定新建面板，不动共享 .notice） */
-.room-create .notice__text { flex: 1 1 320px; }
+/* 待核实提示条纵向排布（限定本页新建面板与详情面板的两个待核实提示条，不动共享 .notice）：
+   结论指引的正文较长，宽屏并排时正文列只剩两百多像素放不下；正文占满一行，按钮行在正文下面另起一行、允许折行，
+   1440 / 1024 / 390 三档宽度都用同一排布；页面上没有按钮的提示条（成功、错误）不带这个类，不受影响 */
+.notice.room-verify-notice { flex-direction: column; align-items: stretch; justify-content: flex-start; }
+.notice.room-verify-notice .notice__actions { flex-wrap: wrap; }
 /* 场地详情面板：键值与动作纵向排布；复用 .sheet、.kv、.footnote，只补面板自身的网格、内边距与间距 */
 .room-panel { display: grid; gap: var(--s-3); padding: var(--s-4); }
 .room-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }

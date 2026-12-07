@@ -53,6 +53,21 @@ async function heights(page: Page, selector: string): Promise<number[]> {
     elements.map(element => (element as HTMLElement).getBoundingClientRect().height))
 }
 
+/**
+ * 量场地待核实提示条的正文列与按钮行位置：纵向排布的验收线是按钮行上沿不低于正文下沿；
+ * 量到的数字打进测试输出，供开发记录按实际值引用。
+ */
+async function measureNotice(page: Page, label: string, scope: string): Promise<void> {
+  const measured = await page.locator(`${scope} .notice--warn`).evaluate(element => {
+    const root = element as HTMLElement
+    const text = root.querySelector('.notice__text')!.getBoundingClientRect()
+    const actions = root.querySelector('.notice__actions')!.getBoundingClientRect()
+    return { textWidth: text.width, textBottom: text.bottom, actionsTop: actions.top, actionsHeight: actions.height }
+  })
+  expect(measured.actionsTop, `${label} 按钮行在正文下方`).toBeGreaterThanOrEqual(measured.textBottom)
+  console.log(`[量测] ${label}：正文列宽 ${Math.round(measured.textWidth)}px，按钮行上沿 ${Math.round(measured.actionsTop)}px（正文下沿 ${Math.round(measured.textBottom)}px，间隔 ${Math.round(measured.actionsTop - measured.textBottom)}px，按钮行高 ${Math.round(measured.actionsHeight)}px）`)
+}
+
 /** 按 WCAG 2.x 公式算两个元素的计算样式颜色对比度；前后景可以是同一个元素。 */
 async function contrast(page: Page, foreground: string, background: string): Promise<number> {
   return page.evaluate(([fgSelector, bgSelector]) => {
@@ -720,6 +735,51 @@ test('场地详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、�
   for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 })
     for (const value of await heights(page, '.room-panel__actions .btn')) expect(value, `${width} 宽`).toBeGreaterThanOrEqual(44)
+  }
+})
+
+test('场地待核实提示条纵向排布 1440 / 1024 / 390 宽：按钮一行在正文下方，无横向滚动', async ({ page }) => {
+  await signIn(page, ROOM_ADMIN)
+  // 建档 POST 返回 503 verify（不带编号）：新建面板停在待核实；详情面板的待核实用启停 503 verify 摆出。
+  await page.route(ROOM_LIST_URL, async route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: ROOM_PAGE })
+    return route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
+  // 详情 GET 按编号回答固定档案；停用的目标状态与启用的档案对不上，核实停在「停用结果待核实」。
+  await page.route(ROOM_DETAIL_URL, route => route.fulfill({ json: ROOMS[0] }))
+  await page.route(ROOM_ACTIVE_URL, route => route.fulfill({
+    status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError'),
+  }))
+
+  // 新建面板待核实态：正文是结果未知的指引，按钮行固定排在正文下面。
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(4)
+  await page.locator('.filters').getByRole('button', { name: '新建场地', exact: true }).click()
+  await page.locator('form.room-create input[name="name"]').fill('壁球馆')
+  await page.getByRole('button', { name: '创建场地', exact: true }).click()
+  await expect(page.locator('.room-create .notice--warn')).toBeVisible()
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `新建面板待核实 ${width} 宽无横向滚动`).toBe(clientWidth)
+    await measureNotice(page, `新建面板待核实 ${width} 宽`, '.room-create')
+  }
+
+  // 详情面板待核实态：停用后核实不一致，正文换成长指引，同样纵向排布。
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(4)
+  await page.locator('tbody tr').first().click()
+  await expect(page.locator('.room-panel')).toBeVisible()
+  await page.getByRole('button', { name: '停用场地', exact: true }).click()
+  await page.locator('dialog').getByRole('button', { name: '确认停用', exact: true }).click()
+  await expect(page.locator('.room-panel .notice--warn')).toContainText('停用结果待核实')
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `详情面板待核实 ${width} 宽无横向滚动`).toBe(clientWidth)
+    await measureNotice(page, `详情面板待核实 ${width} 宽`, '.room-panel')
   }
 })
 
