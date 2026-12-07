@@ -57,7 +57,7 @@ API 详情使用固定对象类型，列表使用 `Page<T>` 分页结构，可�
 - 令牌：颜色、字体、字号、间距（8 的倍数）、圆角（4px / 8px）和固定尺寸（侧栏 248px、顶栏 72px、表格行 48px、控件 44px）都是 `:root` 里的 CSS 变量；`[data-theme="dark"]` 覆盖深色值并切换 `color-scheme`。组件里不写 hex、`rgb()`、`data-theme` 选择器或外链资源，单元测试 `tests/unit/design-tokens.test.ts` 逐个读取组件源码核对。
 - 深色主题：在 `<html>` 上设置 `data-theme="dark"` 即生效；号牌、分段控件选中项和分页当前页在深色下反转为浅底深字。切换界面与记住偏好尚未实现。
 - 字体：中文走系统无衬线；数字用 `@fontsource/barlow-condensed`（SIL Open Font License）随构建打包的 600 / 700 两个字重，`src/main.ts` 里的两行导入是字体包唯一的导入点（同一单元测试核对），删掉后数字回退到 Bahnschrift 或系统无衬线。页面不请求外部字体。
-- 窄屏：≤1023px 侧栏收进抽屉（打开期间内容区带 `inert`，Tab 与 Shift+Tab 只在抽屉的链接之间循环，Esc 或遮罩关闭并把焦点还给菜单按钮）；≤767px 隐藏搜索框里的「回车」键帽；≤719px 筛选条纵向堆叠、表格行变卡片、记分牌折成一行。
+- 窄屏：≤1023px 侧栏收进抽屉（打开期间内容区带 `inert`，Tab 与 Shift+Tab 只在抽屉的链接之间循环，Esc 或遮罩关闭并把焦点还给菜单按钮），记分牌折成两行（条纹跑道贯穿两行，成员格独占第一行，「每页」与「筛选」并排在第二行），加载与翻页期间整条高度不变（最小高度 192px）；≤767px 隐藏搜索框里的「回车」键帽；≤719px 筛选条纵向堆叠、表格行变卡片、记分牌改折成一行。
 - 无障碍：正文对比度 ≥ 4.5:1、图形 ≥ 3:1；可聚焦元素有 2px `:focus-visible` 环（浅色面墨黑；炭黑侧栏与登录页左栏用青柠，分段控件选中项取当前文字色；「跳转到内容」的落点 `#main-content` 也画环）；`prefers-reduced-motion: reduce` 时关闭全部过渡与动画；一页只有一个 `.btn-primary`（空库时“建档”在空状态块里，筛选条上的降为次按钮）；一页只有一个 `h1`，状态页（无权访问、服务暂时不可用、页面不存在）也带标题，没有外壳时给读屏软件渲染隐藏的 `h1`。
 
 新增页面时沿用 `styles.css` 里已有的类（`.sheet`、`.data`、`.btn*`、`.input`、`.select`、`.seg`、`.state`、`.loading`、`.field`（标签 / 必填标记 / 帮助 / 错误说明 `.field__label`、`.field__hint`、`.field__error`）、`.form`、`.form__legend`、`.form__context`（修改资料表单的号牌与姓名行）、`.form__actions`、`.form-state`（修改资料表单上方的刷新失败提示，与表单同宽）、`.result-block`、`.notice`（`--ok` / `--warn` / `--err` / `--info` 四种语义色）、`.dialog`、`.form-error`）；缺样式先加令牌和类，不在组件里补颜色。表单页用 `shared/components/` 的 `FormField`（标签、帮助、错误说明与 `aria-*` 的连接）、`NoticeBar`（提示条，错误变体是 `role=alert`）和 `ConfirmDialog`（原生 `<dialog>` 的确认框）拼装。`tests/e2e/design-system.spec.ts` 在真实渲染结果上核对这些数字，改令牌后要让它继续通过。
