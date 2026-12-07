@@ -608,9 +608,9 @@ test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加
   await expect(page.locator('.plate').first()).toHaveCSS('font-family', /Barlow Condensed/)
 })
 
-// 页面网格护栏：`.page` 是没有列模板的隐式单轨网格，网格项默认 `min-width: auto`，
+// 共享页面网格的列定义修正：`.page` 是没有列模板的隐式单轨网格，网格项默认 `min-width: auto`，
 // 不折行的表格会把最小内容宽抬进轨道，记分牌、筛选条、表格、分页条一起变宽，整页横向滚动。
-// 护栏是在容器上限宽（`grid-template-columns: minmax(0, 1fr)`），超宽的表格改为在列表面板内横向滚动。
+// 修正是给容器一条可收缩的列（`grid-template-columns: minmax(0, 1fr)`），超宽的表格改为在列表面板内横向滚动。
 // 姓名列不限宽、合同上限 100 个码点，这里用 93 个汉字逼近上限。
 const LONG_NAME = '姓名很长'.repeat(23) + '长'
 const LONG_PAGE = {
@@ -697,7 +697,7 @@ test('页面网格：短数据下各区块宽度与修正前一致', async ({ pa
       }
     })
     expect(metrics.scrollWidth, `${width} 宽页面 scrollWidth`).toBe(metrics.clientWidth)
-    // 短数据下护栏不改变各区块的宽度：都还等于页面网格的内容盒宽度（390 档卡片式同样）。
+    // 短数据下列定义修正不改变各区块的宽度：都还等于页面网格的内容盒宽度（390 档卡片式同样）。
     for (const [label, value] of [['记分牌', metrics.board], ['筛选条', metrics.filters], ['面板', metrics.sheet], ['分页条', metrics.pager]] as const) {
       expect(Math.abs(value! - metrics.pageContentWidth!), `${width} 宽${label}外宽`).toBeLessThan(1)
     }

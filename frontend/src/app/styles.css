@@ -237,7 +237,7 @@ svg { display: block; }
 
 /* 正在更新：浮在筛选条与表格之间间隙的右侧。.sheet 为了圆角裁切溢出，所以定位基准放在外层 .table-block 上 */
 .table-block { position: relative; }
-/* 护栏限宽后超宽的表格收进面板里滚动：横向可滚、纵向仍由 .sheet 裁切（圆角照旧），特异度高于 .sheet 的 overflow: hidden */
+/* 列定义限宽后超宽的表格收进面板里滚动：横向可滚、纵向仍由 .sheet 裁切（圆角照旧），特异度高于 .sheet 的 overflow: hidden */
 .table-block > .sheet { overflow-x: auto; }
 .updating { position: absolute; right: 0; top: -22px; display: inline-flex; align-items: center; gap: var(--s-1); font-size: 12px; color: var(--text-3); }
 .updating::before { content: ""; width: 10px; height: 10px; border: 2px solid var(--line-control); border-top-color: var(--text); border-radius: 50%; animation: spin .8s linear infinite; }
