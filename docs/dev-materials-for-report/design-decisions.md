@@ -29,6 +29,16 @@
 - **理由**：合同的完整性错误不依赖外键是否生效（数据可能被绕过应用直接改动），反向检查是按合同保留的防御，多出的一次查询按 product_id 命中主键、代价可忽略；方向性操作名与会员归档恢复记 `member.activate` / `member.deactivate` 的先例一致，日志读者直接看到业务效果，不需要结合参数反推方向。
 - **影响**：`src/db/gym_card_product_repo.py` 的 `get` / `lock` 路径、`src/logging/events.py`、`src/logic/product_logic.py`；后续 CLI 菜单如需与方向无关的菜单项操作名，由 CLI 单元自行新增，不占用这组日志名。
 
+
+### [2026-12-07] 测试连接池的会话级设置由 fixture 在归还时统一恢复
+
+- **背景**：并发用例需要把锁等待超时调短，才能在合理时间内观察 1205（锁等待超时）；会话级设置随连接留在连接池里，之后取到这条连接的用例会继承它。
+- **选项**：各用例在 `finally` 里恢复原值；用例结束时让连接失效（`invalidate`）使其不回池；由创建测试引擎的 fixture 在连接归还时统一恢复。
+- **决定**：`mysql_engine` fixture 注册 `checkin` 监听，连接归还时执行 `SET SESSION innodb_lock_wait_timeout = DEFAULT`。
+- **理由**：连接池的卫生由提供连接池的一方负责；分散到各用例要改 5 处，新增同类用例时还会漏。统一恢复只作用于测试引擎，`src/db/connection.py` 里生产引擎的行为不变（生产代码没有改会话级设置的路径）。`DEFAULT` 不依赖事先记住原值。
+- **影响**：`tests/support/mysql.py`、`tests/integration/test_session_settings.py`、`tests/README.md`；每次归还连接多一次 `SET` 往返。
+
+
 ### [2026-12-06] 会员同状态重复设置幂等返回、CLI 请求编号由界面生成并打印、会员菜单操作名
 
 - **背景**：实现 MEM-06（归档与恢复会员）时合同 12.3.1 没有写明「档案已是目标状态」的行为；CLI 建档没有请求编号的输入场景，但建档幂等键依赖它；菜单项的 `operation` 必须引用 `Operation` 枚举成员，而既有 `MEMBER_ACTIVATE` / `MEMBER_DEACTIVATE` 语义是提交成功后的方向性日志名。
