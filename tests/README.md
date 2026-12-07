@@ -51,7 +51,7 @@ python -m src.cmd.test all --config config.test.json
 
 `Read-Host -MaskInput` 需要 PowerShell 7.1 以上；其他终端可通过本地测试配置填写密码。测试会清理专用库的结构或业务数据，应选择仅用于测试的数据库。
 
-统一入口先持有数据库命名锁，再启动 pytest；fixture 复核测试库名、连接和锁归属。CLI 子进程停止后才清理数据库，测试结束释放连接。配置缺失、库名不符或锁被占用时命令返回失败；先检查配置和占用测试进程，再重新执行。直接 pytest 时 MySQL 用例显示显式跳过提示。
+统一入口先持有数据库命名锁，再启动 pytest；fixture 复核测试库名、连接和锁归属。CLI 子进程停止后才清理数据库，测试结束释放连接。用例在连接上把会话级锁等待超时（`innodb_lock_wait_timeout`）调短后，连接归还连接池时这一项恢复为服务器默认值，由 `integration/test_session_settings.py` 守护；其他会话级设置不在恢复范围内，用例改了要自行还原。配置缺失、库名不符或锁被占用时命令返回失败；先检查配置和占用测试进程，再重新执行。直接 pytest 时 MySQL 用例显示显式跳过提示。
 
 ## 推送前的数据库测试
 
@@ -78,10 +78,12 @@ git push test HEAD
 
 ## 补充业务用例
 
-Logic 和 Service 的正常、边界、权限拒绝测试放在 `unit/`，按领域命名文件，例如 `test_member_logic.py`；一次操作检查返回的 View、事务结果和失败后资源释放。仓储 SQL、原子写入与并发用例放在 `integration/`，该目录自动标记 `mysql`，使用 `initialized_mysql_database` fixture 准备结构。
+Logic 和 Service 的正常、边界、权限拒绝测试放在 `unit/`，按领域命名文件，例如 `test_member_logic.py`；一次操作检查返回的 View、事务结果和失败后资源释放。仓储 SQL、原子写入与并发用例放在 `integration/`，该目录自动标记 `mysql`，使用 `initialized_mysql_database` fixture 准备结构。需要观察锁等待超时的并发用例直接在取出的连接上执行 `SET SESSION innodb_lock_wait_timeout = 1`，用例里不必恢复。
 
 课程评价单元测试覆盖服务校验、用例重试和 CLI 交互。评价集成测试使用预置预约，在 MySQL 中验证持久化、授权分页、账号停用、行锁、写入回滚和并发防重。
 
 会员档案单元测试覆盖输入校验、权限、幂等命中与冲突、用例层事务和日志；CLI 交互用例见 `test_member_cli.py`（建档、详情、列表筛选、修改、归档恢复与按请求编号核实）；集成测试使用预置账号与档案，在 MySQL 中验证建档同一请求编号并发的唯一约束回放（已随 CI 通过）；列表筛选分页、角色可见范围与改资料的用例见 `test_member_profile.py`，已在专用测试环境（labs）通过；归档恢复的写入、权限、关联数据保留与并发用例同在该文件，运行结果记入测试笔记。
+
+器械单元测试覆盖输入校验、权限矩阵、状态机、锁序、用例层日志与 CLI 交互，仓储 SQL 用替身会话核对形状（`tests/unit/db/test_equipment_repo.py`）；集成测试 `tests/integration/test_equipment.py` 在 MySQL 中验证资产编号唯一与并发同编号恰一胜、报修记录与状态同事务及失败全回滚、完成维修成对写入与解决字段成对的 CHECK 约束、历史排序与报废终态、并发报修与报废竞争。
 
 例如办卡与收款的原子性测试，应在收款写入处注入故障，再检查订单、付款与卡记录一同回滚。API 用例检查 HTTP 字段与错误动作，并使用替身控制业务结果。真实登录、销售、预约、事务和并发的验收随领域实现补充，结果分别记入测试笔记。

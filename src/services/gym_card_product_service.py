@@ -122,8 +122,11 @@ class GymCardProductService:
         else:
             child = products.update_visit_terms(target_id, normalized)
 
-        updated = products.get(target_id)
-        return _to_view(updated or root, child)
+        # 回读用锁定读：更新时刻随本次写入变化，写入未改值时普通读会回到取锁前的快照。
+        updated = products.lock(target_id)
+        if updated is None:  # pragma: no cover - 本事务刚更新过该行
+            raise StorageError("更新健身房卡产品失败")
+        return _to_view(updated, child)
 
     def get_gym_card_product(
         self, session: Session, actor: Actor, product_id: int
@@ -167,17 +170,27 @@ class GymCardProductService:
         products = GymCardProductRepository(session)
         roots, total = products.list(normalized)
 
-        duration_ids = [root.id for root in roots if root.kind == "duration"]
-        visit_ids = [root.id for root in roots if root.kind == "visit"]
-        terms: dict[int, DurationGymCardProduct | VisitGymCardProduct] = {}
-        terms.update(products.durations(duration_ids))
-        terms.update(products.visits(visit_ids))
+        # 两张子表都按当页全部编号批量读取，查询次数与只读匹配子表相同。
+        # 相反种类的子表有行时，与详情路径一样视为持久化完整性错误（12.5.4）；
+        # 子表外键 (product_id, kind) 让这一状态在正常路径上不可达，这是按合同保留的防御。
+        all_ids = [root.id for root in roots]
+        duration_terms = products.durations(all_ids)
+        visit_terms = products.visits(all_ids)
 
         items: list[GymCardProductView] = []
         for root in roots:
-            child = terms.get(root.id)
+            child: DurationGymCardProduct | VisitGymCardProduct | None
+            opposite: DurationGymCardProduct | VisitGymCardProduct | None
+            if root.kind == "duration":
+                child = duration_terms.get(root.id)
+                opposite = visit_terms.get(root.id)
+            else:
+                child = visit_terms.get(root.id)
+                opposite = duration_terms.get(root.id)
             if child is None:  # pragma: no cover - 外键保证子表存在
                 raise StorageError("健身房卡产品条款缺失")
+            if opposite is not None:
+                raise StorageError("健身房卡产品同时存在两种条款")
             items.append(_to_view(root, child))
 
         return Page(
@@ -205,7 +218,7 @@ class GymCardProductService:
             raise NotFoundError("健身房卡产品不存在")
 
         updated = products.set_sale_enabled(target_id, flag)
-        child = _read_terms(products, updated)
+        child = _read_terms(products, updated, locked=True)
         return _to_view(updated, child)
 
     def set_gym_card_product_gift_enabled(
@@ -334,14 +347,27 @@ def _require_admin(current: Actor, action: str) -> None:
 
 
 def _read_terms(
-    products: GymCardProductRepository, root: GymCardProduct
+    products: GymCardProductRepository,
+    root: GymCardProduct,
+    *,
+    locked: bool = False,
 ) -> DurationGymCardProduct | VisitGymCardProduct:
-    """按产品种类读取子表条款；缺失视为数据不一致。"""
-    child = (
-        products.get_duration(root.id)
-        if root.kind == "duration"
-        else products.get_visit(root.id)
-    )
+    """按产品种类读取子表条款；缺失视为数据不一致。
+
+    写路径（启停、修改之后的回读）传 locked=True 用当前读：服务事务的快照在取锁之前
+    已经固定，普通读可能带回另一个管理员在本事务取锁前提交的旧条款。详情与列表不传，
+    只用普通读，不在只读事务里加行锁。
+    """
+    if root.kind == "duration":
+        child = (
+            products.lock_duration(root.id)
+            if locked
+            else products.get_duration(root.id)
+        )
+    else:
+        child = (
+            products.lock_visit(root.id) if locked else products.get_visit(root.id)
+        )
     if child is None:  # pragma: no cover - 外键保证子表存在
         raise StorageError("健身房卡产品条款缺失")
     return child
