@@ -106,7 +106,7 @@ import LoadingState from '../../../shared/components/LoadingState.vue'
 import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import { ApiError, invalidFields, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
-import { isMemberView, useMemberApi, type MemberInput, type MemberView } from '../api'
+import { isMemberView, malformedMemberView, useMemberApi, type MemberInput, type MemberView } from '../api'
 import MemberPlate from '../components/MemberPlate.vue'
 import { memberDetailPath } from '../listQuery'
 import { clearMemberSaved, markMemberSaved } from '../savedNotice'
@@ -129,17 +129,6 @@ const SAVED_MESSAGE = '资料已保存。'
 const SAVED_STAYED_MESSAGE = '资料已保存，但没能返回详情页，可以点顶部“返回详情”。'
 /** 保存已确认、按编号重读最新资料却没能取回（请求失败或响应体不是会员对象）：确认前不能再保存。 */
 const RELOAD_FAILED_MESSAGE = '资料已保存，但没能取回最新资料，请稍后点“重新确认”；确认前不能再次保存。'
-
-/** 详情查询的 2xx 响应体不是合同形状的会员对象时抛出的错误：查询进入错误态，页面显示加载失败与重试。 */
-function malformedMemberView(): ApiError {
-  return new ApiError({
-    message: '服务返回的会员资料格式不正确。',
-    action: 'continue',
-    errorType: 'HttpError',
-    requestId: null,
-    recordId: null,
-  }, 502)
-}
 
 /**
  * 页面阶段：idle 可编辑（含被拒绝、核实后留在表单）；saving 正在发 PUT；verifying 正在按会员编号核实；
