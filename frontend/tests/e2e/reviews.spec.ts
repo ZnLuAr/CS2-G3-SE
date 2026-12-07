@@ -235,7 +235,8 @@ test('mock：长留言在 1440 / 1024 / 390 宽无横向滚动，桌面留言格
   }
 })
 
-// 390 卡片：编号格带可见列名（伪元素文字，innerText 才含伪元素内容），留言折行显示全文且卡片无横向滚动。
+// 390 卡片：编号格带可见列名（data-label 伪元素文字；Chromium 的 innerText 不含生成内容，按计算样式核对），
+// 留言折行显示全文且卡片无横向滚动。
 test('mock：390 卡片带会员课次教练列名，留言折行完整显示', async ({ page }) => {
   const comment = '教练很专业，动作讲解细致。'.repeat(5)
   await signIn(page, COACH)
@@ -243,8 +244,14 @@ test('mock：390 卡片带会员课次教练列名，留言折行完整显示', 
   await page.goto('/coach/reviews')
   await page.setViewportSize({ width: 390, height: 844 })
   const row = page.locator('tbody tr').first()
-  const text = await row.innerText()
-  for (const label of ['会员', '课次', '教练']) expect(text, `卡片列名 ${label}`).toContain(label)
+  // evaluateAll 不等待元素出现：先等真实数据行（骨架行没有 .comment-clip）。
+  await expect(page.locator('tbody tr td.c-comment .comment-clip')).toHaveCount(1)
+  const cells = await row.locator('td').evaluateAll(tds =>
+    tds.map(td => ({ label: td.dataset.label ?? null, content: getComputedStyle(td, '::before').content })))
+  expect(cells.filter(cell => cell.label)).toHaveLength(3)
+  for (const cell of cells) {
+    if (cell.label) expect(cell.content, `卡片列名 ${cell.label}`).toContain(cell.label)
+  }
   await expect(page.locator('td.c-comment')).toHaveText(comment)
   const [rowScroll, rowClient] = await row.evaluate(el => [el.scrollWidth, el.clientWidth])
   expect(rowScroll, '卡片内无横向滚动').toBe(rowClient)
