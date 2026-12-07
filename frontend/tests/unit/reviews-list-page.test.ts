@@ -75,6 +75,13 @@ describe('教练课次评价页（模拟响应）', () => {
     expect(rows[0]).toContain('★')
     expect(wrapper.text()).toContain('会员')
     expect(wrapper.text()).toContain('共 1 条评价')
+    // 三个编号格带窄屏卡片的可见列名（data-label）；会员列与课次、教练列都用号牌。
+    expect(wrapper.get('td.c-member').attributes('data-label')).toBe('会员')
+    expect(wrapper.get('td.c-session').attributes('data-label')).toBe('课次')
+    expect(wrapper.get('td.c-coach').attributes('data-label')).toBe('教练')
+    expect(wrapper.find('td.c-member .plate').exists()).toBe(true)
+    expect(wrapper.find('td.c-session .plate').exists()).toBe(true)
+    expect(wrapper.find('td.c-coach .plate').exists()).toBe(true)
   })
 
   it('空库与错误文案；后台刷新失败保留表格', async () => {

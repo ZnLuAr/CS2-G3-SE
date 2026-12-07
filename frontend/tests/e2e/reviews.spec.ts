@@ -201,3 +201,39 @@ test('mock：前台访问 /reviews被路由守卫拦到无权访问页', async (
   await page.goto('/reviews')
   await expect(page.locator('h1')).toContainText('无权访问')
 })
+
+// 60 字留言：三个宽度都不撑出整页横向滚动；桌面与平板下留言格单行省略。
+test('mock：长留言在 1440 / 1024 / 390 宽无横向滚动，桌面留言格省略', async ({ page }) => {
+  const comment = '教练很专业，动作讲解细致。'.repeat(5)
+  await signIn(page, COACH)
+  await page.route(LIST_URL, route => route.fulfill({ json: PAGE_OF([{ ...REVIEW, comment }]) }))
+  await page.goto('/coach/reviews')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  const clip = page.locator('td.c-comment .comment-clip')
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽整页`).toBe(clientWidth)
+    if (width > 719) {
+      // 留言被裁出省略号：省略承载层（格内 span）的内容宽度超过自身宽度。
+      const clipped = await clip.evaluate(el => el.scrollWidth > el.clientWidth)
+      expect(clipped, `${width} 宽留言省略`).toBe(true)
+    }
+  }
+})
+
+// 390 卡片：编号格带可见列名（伪元素文字，innerText 才含伪元素内容），留言折行显示全文且卡片无横向滚动。
+test('mock：390 卡片带会员课次教练列名，留言折行完整显示', async ({ page }) => {
+  const comment = '教练很专业，动作讲解细致。'.repeat(5)
+  await signIn(page, COACH)
+  await page.route(LIST_URL, route => route.fulfill({ json: PAGE_OF([{ ...REVIEW, comment }]) }))
+  await page.goto('/coach/reviews')
+  await page.setViewportSize({ width: 390, height: 844 })
+  const row = page.locator('tbody tr').first()
+  const text = await row.innerText()
+  for (const label of ['会员', '课次', '教练']) expect(text, `卡片列名 ${label}`).toContain(label)
+  await expect(page.locator('td.c-comment')).toHaveText(comment)
+  const [rowScroll, rowClient] = await row.evaluate(el => [el.scrollWidth, el.clientWidth])
+  expect(rowScroll, '卡片内无横向滚动').toBe(rowClient)
+})

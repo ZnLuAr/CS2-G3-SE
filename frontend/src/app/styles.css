@@ -344,7 +344,9 @@ svg { display: block; }
 /* 五个触控目标各 44px；radio 视觉隐藏但可聚焦，焦点环落在星形上（全局 2px 规则作用于 radio，星形随选中态着色） */
 .rating { display: flex; align-items: center; gap: var(--s-1); }
 .rating__star { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; cursor: pointer; }
-.rating__input { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; }
+/* appearance:none 去掉原生圆点（overflow 裁不掉控件的自身绘制，星心会漏出 1px 灰点）；
+   不用 clip-path：它会连命中区域一起裁掉，点击 radio 本身的自动化与辅助点击会落空 */
+.rating__input { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; appearance: none; }
 .rating__glyph { font-size: 24px; line-height: 1; color: var(--line-control); }
 .star--on .rating__glyph { color: var(--signal); text-shadow: 0 0 1px var(--text); }
 .star--off .rating__glyph { color: var(--line-control); }
@@ -355,7 +357,16 @@ svg { display: block; }
 .rating-badge { color: inherit; margin-right: 2px; }
 /* 留言多行框：复用 .input 的边框与底色变量，垂直可拉伸 */
 .textarea { height: auto; min-height: 96px; padding: var(--s-1) var(--s-2); resize: vertical; line-height: 1.5; }
-.comment-count { justify-self: end; margin-top: calc(var(--s-1) * -1); }
+.comment-count { justify-self: end; }
+
+/* 评价表格（限定 .review-table，不动 .data 的共享规则）：
+   行不可点击（评价没有详情页），悬停底色保留作阅读引导 */
+.review-table tbody tr { cursor: default; }
+/* 桌面与平板：留言限宽单行省略，title 提示全文。上限 340 按 1024 宽的六列表格估出：
+   内容区 712，会员 / 课次 / 教练 / 评分 / 时间五列约 366，留言 ≤ 340 才放得下；
+   更宽的视口（1440）由表格把 surplus 分给留言列，span 跟随格宽省略，不吃死 340 */
+.review-table td.c-comment { max-width: 340px; }
+.review-table .comment-clip { display: block; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- 深色主题的组件级覆盖 ----------
    炭黑面在深色画布上失去对比，号牌、分段控件选中项与当前页码反转为「浅底深字」；
@@ -452,4 +463,15 @@ svg { display: block; }
   .login-brand { margin-bottom: var(--s-3); }
   .login-intro h1 { font-size: 32px; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
+}
+
+/* ---------- 评价卡片（窄屏，沿用 .data 的 719px 折卡片规则） ----------
+   第一行会员 / 课次 / 教练三个编号，前面带列名；第二行评分加留言，留言折行显示全文
+   （评价没有详情页，截断就看不全了）；第三行提交时间通栏灰字（共享规则已定）。 */
+@media (max-width: 719px) {
+  .review-table td.c-member, .review-table td.c-session, .review-table td.c-coach { grid-row: 1; }
+  .review-table td.c-member::before, .review-table td.c-session::before, .review-table td.c-coach::before { content: attr(data-label) " "; color: var(--text-3); }
+  .review-table td.c-rating { grid-row: 2; }
+  .review-table td.c-comment { grid-column: 2 / -1; grid-row: 2; max-width: none; }
+  .review-table .comment-clip { max-width: none; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 }
