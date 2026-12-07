@@ -1,5 +1,6 @@
 <template>
-  <table class="data">
+  <!-- rows-plain 标记本表整行不可点，窄屏的行光标与展开行布局规则按它限定在本页表格 -->
+  <table class="data rows-plain">
     <thead>
       <tr>
         <th class="c-id" scope="col">记录编号</th>
