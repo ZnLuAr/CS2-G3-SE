@@ -2184,6 +2184,8 @@ class SalesService:
 - 不存在或不可见抛 NotFoundError；查不到不证明原提交一定失败。
 - 查询不写数据，不再次收款、发卡或发课包。
 
+实现状态：`SalesService` 六个方法、`SalesLogic` 同名入口与命令行的「销售产品」「按请求编号核实销售」入口已按本节实现（`src/services/sales_service.py`、`src/logic/sales_logic.py`）。售卡与售课包在同一事务写入订单、付费项目、卡或课包、付款与操作记录；接续销售先锁定影响接续的期限卡再读最大到期日，全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，唯一约束冲突换新事务重试一次，提交结果未知的错误携带请求编号与订单编号；赠卡不产生第二笔付款。查询入口不记成功日志。订单列表与详情等其余命令行入口未接入，Web 入口未接入。MySQL 集成用例见 `tests/integration/test_sales.py`。
+
 #### 12.3.6 BookingService 和 AttendanceService 对接
 
 预约和到课领域的全部读写方法接收 Logic 持有的 `Session`。预约、取消、候补和相关查询由 `ReservationLogic` 承接；签到、消课和缺席由 `AttendanceLogic` 承接。完整入口映射见第 4.5 节。
@@ -2944,6 +2946,8 @@ class SaleItemRepository(Protocol):
 
 `get_detail` 使用固定 JOIN 和有界批量查询装载，不在循环中逐项查询。
 
+实现状态：两个仓储已按本节实现（`src/db/sale_order_repo.py`、`src/db/sale_item_repo.py`）。`get_detail` 按固定顺序装载：项目按订单编号一次读取，付款经 `PaymentRepository.get_by_order` 单行读取，赠送记录按项目编号集合一次读取，赠卡与课包再按各自编号集合一次读取；每个集合各一条查询，不在循环中逐项查询。付款记录缺失抛 `StorageError`。
+
 #### 12.5.10 PaymentRepository
 
 ```python
@@ -3008,6 +3012,8 @@ class GiftGrantRepository(Protocol):
         self, grant_id: int
     ) -> GiftGrantAggregate | None: ...
 ```
+
+实现状态：本节方法已按合同实现（`src/db/gift_grant_repo.py`）。`create` 写入规则版本、激活策略与奖励产品快照，时间列由数据库维护；`list_for_sale_item` 按 sequence 与主键升序返回；`get_with_card` 复用健身卡聚合装载，赠送记录缺少对应赠卡抛 `StorageError`。方法实现与 MySQL 集成用例见 `tests/integration/test_sales.py`。
 
 #### 12.5.12 GymEntryRepository
 
