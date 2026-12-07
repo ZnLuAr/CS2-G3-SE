@@ -755,10 +755,15 @@ test('课程管理列表页布局 1440 / 1024 / 390 宽：无横向滚动、一�
 
 test('课程新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按钮、控件 ≥ 44px、提示条与输入框同宽', async ({ page }) => {
   await openCourses(page)
-  // 先让一次提交被不带字段说明的 422 拒绝，表单顶部的错误提示条出现后再量排布。
+  // 先让一次提交被不带字段说明的 422 拒绝，表单顶部的错误提示条出现后再量排布；之后同一接口改回 503 verify 供待核实提示条的量测用。
+  const rejectedOnce = { done: false }
   await page.route(COURSE_LIST_URL, async route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: COURSE_PAGE })
-    return route.fulfill({ status: 422, json: errorPayload('课程模板无法保存，请稍后再试。', 'continue', 'ValidationError') })
+    if (!rejectedOnce.done) {
+      rejectedOnce.done = true
+      return route.fulfill({ status: 422, json: errorPayload('课程模板无法保存，请稍后再试。', 'continue', 'ValidationError') })
+    }
+    return route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
   })
   await page.getByRole('button', { name: '新建模板', exact: true }).click()
   await expect(page.locator('form.course-create')).toBeVisible()
@@ -787,6 +792,27 @@ test('课程新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
     const notice = (await page.locator('.course-create .notice--err').boundingBox())!
     expect(Math.abs(notice.width - input.width)).toBeLessThan(1)
   }
+
+  // 待核实提示条（带动作按钮的那条）纵向排布：正文占满一行、按钮另起一行，三种宽度一致；正文列宽存进附件供开发记录引用。
+  await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
+  await expect(page.locator('.course-create .notice--warn')).toBeVisible()
+  const textWidths: Record<string, number> = {}
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const boxes = await page.evaluate(() => {
+      const box = (selector: string) => (document.querySelector(selector) as HTMLElement).getBoundingClientRect().toJSON()
+      return {
+        notice: box('.course-create .notice--warn'),
+        text: box('.course-create .notice--warn .notice__text'),
+        actions: box('.course-create .notice--warn .notice__actions'),
+      }
+    })
+    expect(boxes.actions.top, `${width} 宽按钮行在正文之下`).toBeGreaterThanOrEqual(boxes.text.bottom - 0.5)
+    // 提示条左右内边距 32px（--s-4）加 4px 边条：正文列与提示条整体宽只差这一圈（68px）。
+    expect(boxes.notice.width - boxes.text.width, `${width} 宽正文占满提示条内容宽`).toBeLessThan(72)
+    textWidths[String(width)] = Math.round(boxes.text.width)
+  }
+  await test.info().attach('待核实提示条正文列宽', { body: JSON.stringify(textWidths, null, 2), contentType: 'application/json' })
 })
 
 test('课程详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、动作按钮 ≥ 44px', async ({ page }) => {
