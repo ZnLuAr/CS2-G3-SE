@@ -137,7 +137,7 @@ svg { display: block; }
 /* 实色红只用于确认对话框里的确认按钮（放弃、删除的二次确认） */
 .btn-danger--solid { background: var(--err); color: var(--bg-surface); border-color: var(--err); }
 .btn-danger--solid:hover { filter: brightness(.92); }
-.btn-quiet { min-height: var(--ctl-h-sm); padding: 0 var(--s-2); color: var(--text-2); }
+.btn-quiet { min-height: var(--ctl-h-sm); padding: 0 var(--s-2); color: var(--text-2); background: transparent; }
 .btn-quiet:hover { color: var(--text); background: var(--bg-surface); border-color: var(--line); }
 .btn:disabled { background: var(--line); border-color: var(--line); color: var(--text-3); cursor: not-allowed; }
 
@@ -443,7 +443,7 @@ svg { display: block; }
      格内垂直居中，两条骨架条回到同一水平线上。 */
   .board__cell--page .board__row { align-self: center; }
   .board__cell--filter { flex-basis: 100%; border-top: 1px solid var(--bg-rail-line); padding-top: var(--s-1); margin-top: var(--s-1); }
-  .board__cell--filter .board__label { display: inline; font-size: 12px; }
+  .board__cell--filter .board__label { display: inline; font-size: 12px; flex: none; white-space: nowrap; }
   .board__cell--filter.is-empty { display: none; }
   .board__text { font-size: 16px; }
   /* 卡片式布局不显示表头，但表头留在无障碍树里（视觉隐藏，不用 display: none）：读屏软件仍按列名读出每个值 */
