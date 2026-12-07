@@ -7,6 +7,13 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 随课次取消幂等分支锁定读回读的验证
+
+- **单元**：`pytest tests/unit/test_booking_service.py` 85 项通过（新增 3 项）。`test_cancel_for_session_replays_with_locking_read` 用 `get` 替身返回过时的 `reserved`（模拟旧快照），断言幂等分支返回 `cancelled` 且课包占用不变；另两条调用顺序断言用包装方法记录调用序列，钉住 `book` 与 `cancel` 的请求编号锁定复核恰好调用一次、排在全部业务行锁与业务检查之后、`reserve_one` / `release_one` 写入之前（合同 12.4.2 的锁序）。收尾提交上契约 12 项 + 9 项、`tests/api` 52 项、`test_menu_operations` 17 项通过。
+- **变异核对**（本地，临时改跑完还原）：① 幂等分支换回普通读 `repo.get` → 锁定读用例失败在 `AssertionError: assert 'reserved' == 'cancelled'`；② 把 `book` / `cancel` 的请求编号锁定复核挪到取齐业务锁之后、业务检查之前（旧快照读位置）→ 两条顺序用例分别失败在 `AssertionError: assert 3 > 7` 与 `assert 4 > 5`（复核先于业务检查命中）。四处失败全部落在被守护路径，守护有效。
+- **MySQL（labs）**：预约与取消课次两个集成文件子集，结果见下方补记。
+
+
 ### [2026-12-07] 预约、取消预约与取消课次验证（BOOK-01～05、COURSE-03）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/booking`，基于排课分支的首个提交 `3de6651`，排课的仓储、服务与用例入口）；解释器用主检出虚拟环境；MySQL 用例在专用测试环境（labs）按子集运行：预约与取消课次两个集成文件共 27 条；取消课次用例的最终版本一轮 9 条；变异核对每条单独运行。

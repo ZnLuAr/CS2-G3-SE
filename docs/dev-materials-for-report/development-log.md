@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-07] 随课次取消幂等分支的回读改用锁定当前读
+
+- **变更内容**：`src/db/booking_repo.py` 新增 `lock_view`（预约自身字段用 FOR UPDATE 锁定当前读，会员姓名与课次视图沿用事务快照的普通读）；`booking_service.cancel_for_session` 的幂等分支由普通一致性读改用 `lock_view` 回读已取消的预约。
+- **原因**：REPEATABLE READ 下该事务的读快照建立在身份复核、早于预约行锁；等锁期间预约被并发事务单独取消后，幂等分支的普通读仍是旧快照里的 reserved，调用方拿到过时视图。
+- **测试**：单元新增 `test_cancel_for_session_replays_with_locking_read`（get 替身返回过时 reserved，断言返回 cancelled）与两条调用顺序断言（钉住 book / cancel 的请求编号锁定复核恰好一次且排在全部业务检查之后、写入之前）；变异核对两条（幂等分支换回普通读、复核挪到业务检查之前）均按预期失败在被守护路径。
+
 ### [2026-12-07] 预约、取消预约与取消课次三层及命令行入口（BOOK-01～05、COURSE-03）
 
 - **变更内容**：`src/db/booking_repo.py` 补齐预约仓储（按会员/课次/课包的锁定读、开课候选列表、容量与撞期的锁定当前读、创建与状态写入、`has_open_for_package`）；`waitlist_repo.py` 补两个只读方法（候补互斥检查与队列列表）；`lesson_package_repo.py::reserve_one`、`gym_entry_repo.py::get_by_booking / lock_by_booking` 按跨线共享文档逐字落地（预约、候补与入场单元共用）；`booking_service` 六方法按合同 13.3 实现（锁序 member → course_session → lesson_package，锁内幂等复核、日期资格、容量、撞期、候补互斥）；`reservation_logic` 六入口承接事务与幂等（1062 换事务回放、1213 死锁原编号重试一次、提交未知带记录编号上报）；`course_service.cancel_session` 按 13.2.5 实现整体取消；`reservation_logic.cancel_session` 编排候选快照、漂移重开（最多三次）与死锁独立重开；空课次的并发同编号取消在课次锁内先以锁定读复核操作记录再查状态，命中即回放当前 View（见设计决策）；CLI `BookingHandler` 六个交互入口与 `booking_menu` 角色过滤（取消课次仅管理员），写操作提交前打印请求编号与核实提示。

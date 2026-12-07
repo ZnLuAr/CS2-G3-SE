@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -15,7 +16,12 @@ import pytest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session
 
+from src.db.booking_repo import BookingRepository
+from src.db.course_repo import SessionRepository
+from src.db.gym_entry_repo import GymEntryRepository
 from src.db.lesson_package_repo import LessonPackageRepository
+from src.db.member_repo import MemberRepository
+from src.db.operation_repo import OperationRepository
 from src.errors import (
     CapacityExceeded,
     ConflictError,
@@ -598,6 +604,97 @@ class TestCancelBooking:
                 booking_env.service.cancel(session, MEMBER, 0, RID)
 
 
+# ===== 请求编号复核的调用顺序（合同 12.4.2 锁序） =====
+
+
+class TestRequestRecheckOrder:
+    """钉住合同 12.4.2 的锁序：operation_records 的锁定读必须排在全部业务检查
+    之后、写入之前，未命中时留下的间隙锁不得挡在并发事务取业务锁之前。"""
+
+    def test_book_recheck_after_all_business_checks_and_before_write(self, booking_env, monkeypatch):
+        calls: list[str] = []
+
+        def wrap(name, cls, method):
+            original = getattr(cls, method)
+
+            def wrapper(self_repo, *args, **kwargs):
+                calls.append(name)
+                return original(self_repo, *args, **kwargs)
+
+            return wrapper
+
+        monkeypatch.setattr(MemberRepository, "lock", wrap("member_lock", MemberRepository, "lock"))
+        monkeypatch.setattr(SessionRepository, "lock", wrap("session_lock", SessionRepository, "lock"))
+        monkeypatch.setattr(LessonPackageRepository, "lock", wrap("package_lock", LessonPackageRepository, "lock"))
+        monkeypatch.setattr(BookingRepository, "find_for_member_session",
+                            wrap("find_for_member_session", BookingRepository, "find_for_member_session"))
+        monkeypatch.setattr(BookingRepository, "count_occupied",
+                            wrap("count_occupied", BookingRepository, "count_occupied"))
+        monkeypatch.setattr(BookingRepository, "has_member_conflict",
+                            wrap("has_member_conflict", BookingRepository, "has_member_conflict"))
+        monkeypatch.setattr(WaitlistService, "has_waiting_for_member_session",
+                            wrap("waitlist_check", WaitlistService, "has_waiting_for_member_session"))
+        monkeypatch.setattr(LessonPackageRepository, "reserve_one",
+                            wrap("reserve_one", LessonPackageRepository, "reserve_one"))
+        original_recheck = OperationRepository.get_by_request_for_update
+
+        def recheck(self_repo, request_id):
+            calls.append("recheck")
+            return original_recheck(self_repo, request_id)
+
+        monkeypatch.setattr(OperationRepository, "get_by_request_for_update", recheck)
+        _add_package(booking_env, 16)
+        with Session(booking_env.engine) as session, session.begin():
+            booking_env.service.book(session, DESK, _book_data(), RID)
+        assert calls.count("recheck") == 1
+        assert calls.index("recheck") > max(
+            calls.index(n) for n in (
+                "member_lock", "session_lock", "package_lock",
+                "find_for_member_session", "count_occupied", "has_member_conflict", "waitlist_check",
+            )
+        )
+        assert calls.index("reserve_one") > calls.index("recheck")
+
+    def test_cancel_recheck_after_all_business_checks_and_before_write(self, booking_env, monkeypatch):
+        calls: list[str] = []
+
+        def wrap(name, cls, method):
+            original = getattr(cls, method)
+
+            def wrapper(self_repo, *args, **kwargs):
+                calls.append(name)
+                return original(self_repo, *args, **kwargs)
+
+            return wrapper
+
+        monkeypatch.setattr(MemberRepository, "lock", wrap("member_lock", MemberRepository, "lock"))
+        monkeypatch.setattr(SessionRepository, "lock", wrap("session_lock", SessionRepository, "lock"))
+        monkeypatch.setattr(LessonPackageRepository, "lock", wrap("package_lock", LessonPackageRepository, "lock"))
+        monkeypatch.setattr(BookingRepository, "lock", wrap("booking_lock", BookingRepository, "lock"))
+        monkeypatch.setattr(GymEntryRepository, "lock_by_booking",
+                            wrap("entry_check", GymEntryRepository, "lock_by_booking"))
+        monkeypatch.setattr(LessonPackageRepository, "release_one",
+                            wrap("release_one", LessonPackageRepository, "release_one"))
+        original_recheck = OperationRepository.get_by_request_for_update
+
+        def recheck(self_repo, request_id):
+            calls.append("recheck")
+            return original_recheck(self_repo, request_id)
+
+        monkeypatch.setattr(OperationRepository, "get_by_request_for_update", recheck)
+        _add_package(booking_env, 16, reserved=1)
+        _add_booking(booking_env, 1, member_id=1, session_id=1, package_id=16)
+        with Session(booking_env.engine) as session, session.begin():
+            booking_env.service.cancel(session, MEMBER, 1, RID)
+        assert calls.count("recheck") == 1
+        assert calls.index("recheck") > max(
+            calls.index(n) for n in (
+                "member_lock", "session_lock", "package_lock", "booking_lock", "entry_check",
+            )
+        )
+        assert calls.index("release_one") > calls.index("recheck")
+
+
 # ===== 预约详情与核实 =====
 
 
@@ -809,6 +906,29 @@ class TestCancelForSession:
                 booking_env.service.cancel_for_session(
                     session, 1, closed_at=datetime(2026, 11, 8, 8),
                 )
+
+    def test_cancel_for_session_replays_with_locking_read(self, booking_env, monkeypatch):
+        # 幂等分支的回读用锁定当前读：get 替身故意返回过时的 reserved（模拟
+        # REPEATABLE READ 旧快照），正确实现必须读到数据库里的 cancelled。
+        _add_package(booking_env, 16, reserved=1)
+        _add_booking(booking_env, 1, member_id=1, session_id=1, package_id=16,
+                     status="cancelled", closed_at="2026-11-06 12:00:00")
+        original_get = BookingRepository.get
+
+        def stale_get(self, booking_id):
+            view = original_get(self, booking_id)
+            return replace(view, status="reserved")
+
+        monkeypatch.setattr(BookingRepository, "get", stale_get)
+        with Session(booking_env.engine) as session, session.begin():
+            view = booking_env.service.cancel_for_session(session, 1, closed_at=NOW)
+        assert view.status == "cancelled"
+        assert view.closed_at == datetime(2026, 11, 6, 12, tzinfo=timezone.utc)
+        row = _row(
+            booking_env,
+            "SELECT remaining_lessons, reserved_lessons FROM lesson_packages WHERE id = 16",
+        )
+        assert (row["remaining_lessons"], row["reserved_lessons"]) == (5, 1)
 
 
 # ===== 课程服务的取消课次 =====
