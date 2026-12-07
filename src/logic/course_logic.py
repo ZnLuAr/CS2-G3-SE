@@ -3,7 +3,8 @@
 Logic 负责创建与关闭 Session、决定事务边界，并在提交成功后写操作日志。
 权限与业务规则在服务内校验；本层不直接操作 SQL。
 本单元写操作不带 request_id（操作记录表只覆盖九个幂等操作名），
-修改与启停把 record_id 传入事务供提交结果未知时核实。
+修改与启停把 record_id 传入事务供提交结果未知时核实；
+创建在提交结果未知时把服务返回的新记录编号回填到异常。
 """
 
 from __future__ import annotations
@@ -61,7 +62,10 @@ class CourseLogic:
                 with self._session_factory() as session, transaction(session):
                     result = self._coach_service.create_coach(session, actor, data)
                 break
-            except OutcomeUnknownError:
+            except OutcomeUnknownError as exc:
+                # 新记录编号在服务返回后才知道，无法先传给事务；回填到异常供核实。
+                if result is not None:
+                    exc.record_id = result.id
                 raise
             except SQLAlchemyError as exc:
                 # MySQL 1213 表示事务已回滚，可用新会话重试一次。
@@ -137,7 +141,10 @@ class CourseLogic:
                 with self._session_factory() as session, transaction(session):
                     result = self._course_service.create_course(session, actor, data)
                 break
-            except OutcomeUnknownError:
+            except OutcomeUnknownError as exc:
+                # 新记录编号在服务返回后才知道，无法先传给事务；回填到异常供核实。
+                if result is not None:
+                    exc.record_id = result.id
                 raise
             except SQLAlchemyError as exc:
                 if not (retry_deadlock and isinstance(exc, OperationalError)
@@ -241,7 +248,10 @@ class CourseLogic:
                 with self._session_factory() as session, transaction(session):
                     result = self._room_service.create_room(session, actor, data)
                 break
-            except OutcomeUnknownError:
+            except OutcomeUnknownError as exc:
+                # 新记录编号在服务返回后才知道，无法先传给事务；回填到异常供核实。
+                if result is not None:
+                    exc.record_id = result.id
                 raise
             except SQLAlchemyError as exc:
                 if not (retry_deadlock and isinstance(exc, OperationalError)
