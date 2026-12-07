@@ -1,0 +1,347 @@
+import { expect, test } from '@playwright/test'
+import { signIn } from './support'
+
+const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const MEMBER = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+const CREATED = '2026-10-19T02:00:00Z'
+// 形状按合同 CoachView；电话未填写时为 null。三位固定教练：启用、停用、40 个汉字的姓名。
+const LONG_NAME = '龙'.repeat(40)
+const COACHES = [
+  { id: '5', name: '陈一', phone: '13812345344', isActive: true, createdAt: CREATED, updatedAt: CREATED },
+  { id: '7', name: '陈二', phone: null, isActive: false, createdAt: CREATED, updatedAt: CREATED },
+  { id: '9', name: LONG_NAME, phone: null, isActive: true, createdAt: CREATED, updatedAt: CREATED },
+]
+// 第一页 20 行、total 41：前三位是固定教练，其余补足到 20 行。
+const FIRST_PAGE = [
+  ...COACHES,
+  ...Array.from({ length: 17 }, (_, index) => ({
+    id: String(20 + index),
+    name: `教练${index}`,
+    phone: index % 3 === 1 ? null : `1390000${String(1000 + index)}`,
+    isActive: index % 4 !== 3,
+    createdAt: CREATED,
+    updatedAt: CREATED,
+  })),
+]
+// 大多数用例的列表响应：第一页 20 行、total 41。route.fulfill 的参数是普通对象，可以复用。
+const LIST_RESPONSE = { json: { items: FIRST_PAGE, total: 41, page: 1, pageSize: 20 } }
+const LIST_URL = /\/api\/coaches(\?|$)/
+const DETAIL_URL = /\/api\/coaches\//
+// 启停 POST 的地址；处理器要注册在通用的列表与详情拦截之后（后注册的先匹配）。
+const ACTIVE_URL = /\/api\/coaches\/\d+\/active$/
+
+function errorPayload(message: string, action: string, errorType: string, fields?: string[]) {
+  return { message, action, errorType, requestId: null, recordId: null, ...(fields ? { fields } : {}) }
+}
+
+test('mock：列表渲染、联系方式脱敏，翻页写入地址栏', async ({ page }) => {
+  const searches: string[] = []
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    searches.push(new URL(route.request().url()).search)
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.goto('/admin/coaches')
+  await expect(page.getByRole('heading', { level: 1, name: '教练管理' })).toBeVisible()
+  await expect(page.locator('.board__big')).toHaveText('41')
+  const rows = page.locator('tbody tr')
+  await expect(rows).toHaveCount(20)
+  // 列表里的电话只显示脱敏后的号码：前 3 位、四个星号、后 4 位。
+  await expect(rows.nth(0).locator('td.c-phone')).toHaveText('138****5344')
+  await expect(rows.nth(0)).not.toContainText('13812345344')
+  // 联系方式未填写显示占位符。
+  await expect(rows.nth(1).locator('td.c-phone')).toHaveText('—')
+  await expect(page.getByText('共 41 位教练')).toBeVisible()
+
+  // 翻页写入地址栏，接口请求带上新页码。
+  await page.getByRole('navigation', { name: '分页' }).getByRole('button', { name: '2', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/coaches\?page=2$/)
+  expect(searches.at(-1)).toBe('?page=2&pageSize=20')
+})
+
+test('mock：筛选与分页写入地址栏，刷新后还原', async ({ page }) => {
+  const searches: string[] = []
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    searches.push(new URL(route.request().url()).search)
+    const keyword = new URL(route.request().url()).searchParams.get('keyword') ?? ''
+    const items = keyword === '陈一' ? [COACHES[0]] : FIRST_PAGE
+    await route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20 } })
+  })
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+
+  await page.getByLabel('姓名', { exact: true }).fill('陈一')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/admin\/coaches\?keyword=%E9%99%88%E4%B8%80$/)
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  expect(searches.at(-1)).toBe('?page=1&pageSize=20&keyword=%E9%99%88%E4%B8%80')
+
+  // 「停用」只指分段按钮，与徽标、「停用教练」按钮和提示文字都不同名，用 exact 限定。
+  await page.getByRole('button', { name: '停用', exact: true }).click()
+  await expect(page).toHaveURL(/isActive=false$/)
+  expect(searches.at(-1)).toBe('?page=1&pageSize=20&keyword=%E9%99%88%E4%B8%80&isActive=false')
+
+  // 刷新后地址栏还原筛选条的值与请求参数。
+  await page.reload()
+  await expect(page.getByLabel('姓名', { exact: true })).toHaveValue('陈一')
+  await expect(page.getByRole('button', { name: '停用', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  expect(searches.at(-1)).toBe('?page=1&pageSize=20&keyword=%E9%99%88%E4%B8%80&isActive=false')
+})
+
+test('mock：列表加载失败时显示错误，重试后恢复', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let attempts = 0
+  await page.route(LIST_URL, async route => {
+    attempts += 1
+    if (attempts === 1) await route.abort()
+    else await route.fulfill(LIST_RESPONSE)
+  })
+  await page.goto('/admin/coaches')
+  const alert = page.getByRole('alert')
+  await expect(alert.getByRole('heading', { name: '教练列表加载失败' })).toBeVisible()
+  await expect(alert).toContainText('暂时无法连接服务。请检查网络后重试。')
+  await alert.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  expect(attempts).toBe(2)
+})
+
+test('mock：空库时主按钮在空状态卡，点它打开新建面板', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }))
+  await page.goto('/admin/coaches')
+  await expect(page.getByText('还没有教练档案')).toBeVisible()
+  // 一页只有一个主按钮：空库时它在空状态卡里，文字是「新建教练」。
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.state--empty .btn-primary')).toHaveText('新建教练')
+
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create')).toBeVisible()
+  // 面板打开后焦点移到面板标题（标题只读屏可见，仍在文档里可聚焦）。
+  await expect(page.locator('form.coach-create h2')).toBeFocused()
+})
+
+test('mock：新建的前端校验与提交成功进入详情', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const posts: unknown[] = []
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') {
+      await route.fulfill(LIST_RESPONSE)
+      return
+    }
+    posts.push(route.request().postDataJSON())
+    await route.fulfill({ json: COACHES[0] })
+  })
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+
+  // 空提交：前端校验拦下，姓名下出现「请填写姓名。」，没有发出 POST。
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .field__error').first()).toContainText('请填写姓名。')
+  expect(posts).toEqual([])
+
+  // 填写后提交：请求体是 {name, phone}，成功直接落到这位教练的详情。
+  await page.locator('form.coach-create input[name="name"]').fill('陈一')
+  await page.locator('form.coach-create input[name="phone"]').fill('13812345344')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  expect(posts).toEqual([{ name: '陈一', phone: '13812345344' }])
+  await expect(page.locator('.coach-panel')).toBeVisible()
+  await expect(page.locator('.notice--ok')).toContainText('教练已建档')
+  await expect(page.locator('.coach-panel')).toContainText('陈一的档案已建立，教练编号 5')
+  // 面板是页内的：地址栏不变。
+  await expect(page).toHaveURL(/\/admin\/coaches$/)
+})
+
+test('mock：新建结果未知停在待核实，刷新核对后从列表进入详情', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let posts = 0
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      posts += 1
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+      return
+    }
+    const keyword = new URL(route.request().url()).searchParams.get('keyword') ?? ''
+    const items = keyword === '陈一' ? [COACHES[0]] : FIRST_PAGE
+    await route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20 } })
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: COACHES[0] }))
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await page.locator('form.coach-create input[name="name"]').fill('陈一')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  // 结果未知：停在待核实，不自动重发第二个 POST。
+  await expect(page.locator('form.coach-create .notice--warn')).toContainText('建档结果待核实')
+  expect(posts).toBe(1)
+
+  // 点「刷新核对」：地址栏换成按姓名筛选，列表按新条件返回这位教练。
+  await page.getByRole('button', { name: '刷新核对', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/coaches\?keyword=%E9%99%88%E4%B8%80$/)
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+
+  // 点行打开详情面板。
+  await page.locator('tbody tr').first().click()
+  await expect(page.locator('.coach-panel')).toBeVisible()
+})
+
+test('mock：点行打开详情并滚入视口，收起后焦点回到那一行', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, route => route.fulfill(LIST_RESPONSE))
+  await page.route(DETAIL_URL, route => route.fulfill({ json: COACHES[0] }))
+  await page.goto('/admin/coaches')
+  // 点最后一行：它在首屏之外，面板打开后要把它滚进视口。
+  const row = page.locator('tbody tr').last()
+  await row.click()
+  await expect(page.locator('.coach-panel')).toBeVisible()
+  await expect(page.locator('.coach-panel h2')).toBeFocused()
+  // 面板顶边不低于顶栏底边（getBoundingClientRect，不用 boundingBox）。
+  const edges = await page.evaluate(() => {
+    const panel = (document.querySelector('.coach-panel') as HTMLElement).getBoundingClientRect()
+    const bar = (document.querySelector('.topbar') as HTMLElement).getBoundingClientRect()
+    return { panelTop: panel.top, barBottom: bar.bottom }
+  })
+  expect(edges.panelTop).toBeGreaterThanOrEqual(edges.barBottom - 1)
+
+  await page.getByRole('button', { name: '收起', exact: true }).click()
+  await expect(page.locator('.coach-panel')).toHaveCount(0)
+  await expect(row).toBeFocused()
+})
+
+test('mock：停用需要确认，成功后详情与列表同步刷新', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const listRequests: string[] = []
+  const activeBodies: unknown[] = []
+  await page.route(LIST_URL, async route => {
+    listRequests.push(new URL(route.request().url()).search)
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: COACHES[0] }))
+  // 后注册的拦截先匹配：启停 POST 的处理器放在通用拦截之后注册。
+  await page.route(ACTIVE_URL, async route => {
+    activeBodies.push(route.request().postDataJSON())
+    await route.fulfill({ json: { ...COACHES[0], isActive: false } })
+  })
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.locator('tbody tr').first().click()
+  await expect(page.locator('.coach-panel')).toBeVisible()
+
+  // 点「停用教练」先弹确认：正文含姓名与编号；点「取消」不发请求。
+  await page.getByRole('button', { name: '停用教练', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('heading', { name: '停用教练？' })).toBeVisible()
+  await expect(dialog).toContainText('将停用陈一（教练编号 5）')
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  expect(activeBodies).toEqual([])
+
+  // 点「确认停用」：请求体 {isActive: false}，徽标变「停用」，提示「教练已停用」，列表重新请求。
+  await page.getByRole('button', { name: '停用教练', exact: true }).click()
+  await dialog.getByRole('button', { name: '确认停用', exact: true }).click()
+  expect(activeBodies).toEqual([{ isActive: false }])
+  await expect(page.locator('.coach-panel .badge')).toHaveText('停用')
+  await expect(page.locator('.notice--ok')).toContainText('教练已停用')
+  const before = listRequests.length
+  await expect.poll(() => listRequests.length).toBeGreaterThan(before)
+})
+
+test('mock：有未结束课次时停用被拒并说明处理要求', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, route => route.fulfill(LIST_RESPONSE))
+  await page.route(DETAIL_URL, route => route.fulfill({ json: COACHES[0] }))
+  await page.route(ACTIVE_URL, route => route.fulfill({
+    status: 409, json: errorPayload('该教练仍有未结束课次，不能停用', 'continue', 'InvalidState'),
+  }))
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.locator('tbody tr').first().click()
+  await expect(page.locator('.coach-panel')).toBeVisible()
+  await page.getByRole('button', { name: '停用教练', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '确认停用', exact: true }).click()
+  // 409：提示说明处理要求，徽标仍是「启用」，确认对话框已经关掉不再出现。
+  await expect(page.locator('.coach-panel .notice--err')).toContainText('该教练仍有未结束课次，不能停用。请先到排课管理取消或结束这些课次，再回来停用。')
+  await expect(page.locator('.coach-panel .badge')).toHaveText('启用')
+  await expect(page.locator('dialog')).toHaveCount(0)
+})
+
+test('mock：恢复需要确认', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const activeBodies: unknown[] = []
+  await page.route(LIST_URL, route => route.fulfill(LIST_RESPONSE))
+  await page.route(DETAIL_URL, route => route.fulfill({ json: COACHES[1] }))
+  await page.route(ACTIVE_URL, async route => {
+    activeBodies.push(route.request().postDataJSON())
+    await route.fulfill({ json: { ...COACHES[1], isActive: true } })
+  })
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  // 停用教练的详情里主按钮是「恢复教练」。
+  await page.locator('tbody tr').nth(1).click()
+  await expect(page.locator('.coach-panel')).toBeVisible()
+  await expect(page.locator('.coach-panel .btn-primary')).toHaveText('恢复教练')
+
+  await page.getByRole('button', { name: '恢复教练', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('heading', { name: '恢复教练？' })).toBeVisible()
+  await expect(dialog).toContainText('将恢复陈二（教练编号 7）')
+  await dialog.getByRole('button', { name: '确认恢复', exact: true }).click()
+  expect(activeBodies).toEqual([{ isActive: true }])
+  await expect(page.locator('.notice--ok')).toContainText('教练已恢复')
+})
+
+test('mock：修改资料保存后详情与列表同步刷新', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const listRequests: string[] = []
+  let putBody: unknown
+  await page.route(LIST_URL, async route => {
+    listRequests.push(new URL(route.request().url()).search)
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.route(DETAIL_URL, async route => {
+    if (route.request().method() === 'PUT') {
+      putBody = route.request().postDataJSON()
+      await route.fulfill({ json: { ...COACHES[0], name: '陈一一', updatedAt: '2026-12-07T12:00:00Z' } })
+      return
+    }
+    await route.fulfill({ json: COACHES[0] })
+  })
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.locator('tbody tr').first().click()
+  await expect(page.locator('.coach-panel')).toBeVisible()
+
+  await page.getByRole('button', { name: '修改资料', exact: true }).click()
+  await page.locator('form.coach-edit input[name="name"]').fill('陈一一')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  // PUT 请求体是新值；详情显示新姓名与「教练资料已保存」，列表重新请求。
+  expect(putBody).toEqual({ name: '陈一一', phone: '13812345344' })
+  await expect(page.locator('.coach-panel .kv')).toContainText('陈一一')
+  await expect(page.locator('.notice--ok')).toContainText('教练资料已保存')
+  const before = listRequests.length
+  await expect.poll(() => listRequests.length).toBeGreaterThan(before)
+})
+
+test('mock：详情不存在时提示并返回列表', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, route => route.fulfill(LIST_RESPONSE))
+  await page.route(DETAIL_URL, route => route.fulfill({ status: 404, json: errorPayload('教练不存在', 'continue', 'NotFoundError') }))
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.locator('tbody tr').first().click()
+  await expect(page.getByRole('heading', { name: '没有找到这位教练' })).toBeVisible()
+  await page.getByRole('button', { name: '返回列表', exact: true }).click()
+  await expect(page.locator('.coach-panel')).toHaveCount(0)
+})
+
+test('mock：非管理员直接访问显示无权访问，不请求教练接口', async ({ page }) => {
+  const coachCalls: string[] = []
+  page.on('request', request => {
+    if (request.url().includes('/api/coaches')) coachCalls.push(request.url())
+  })
+  await signIn(page, MEMBER)
+  await page.goto('/admin/coaches')
+  await expect(page).toHaveURL(/\/forbidden$/)
+  await expect(page.getByRole('heading', { name: '无权访问' })).toBeVisible()
+  expect(coachCalls).toEqual([])
+})

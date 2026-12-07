@@ -531,3 +531,299 @@ test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加
   await expect(page.locator('.board__big')).toHaveCSS('font-family', /Barlow Condensed/)
   await expect(page.locator('.plate').first()).toHaveCSS('font-family', /Barlow Condensed/)
 })
+
+// ===== 教练管理页（/admin/coaches，只对管理员开放） =====
+const COACH_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const COACH_CREATED = '2026-10-19T02:00:00Z'
+// 形状按合同 CoachView；前三位固定：启用、停用、40 个汉字的姓名，其余补足 20 行（total 41）。
+const COACH_ROWS = [
+  { id: '5', name: '陈一', phone: '13812345344', isActive: true, createdAt: COACH_CREATED, updatedAt: COACH_CREATED },
+  { id: '7', name: '陈二', phone: null, isActive: false, createdAt: COACH_CREATED, updatedAt: COACH_CREATED },
+  { id: '9', name: '龙'.repeat(40), phone: null, isActive: true, createdAt: COACH_CREATED, updatedAt: COACH_CREATED },
+  ...Array.from({ length: 17 }, (_, index) => ({
+    id: String(20 + index),
+    name: `教练${index}`,
+    phone: index % 3 === 1 ? null : `1390000${String(1000 + index)}`,
+    isActive: index % 4 !== 3,
+    createdAt: COACH_CREATED,
+    updatedAt: COACH_CREATED,
+  })),
+]
+const COACH_PAGE = { items: COACH_ROWS, total: 41, page: 1, pageSize: 20 }
+const COACH_LIST_URL = /\/api\/coaches(\?|$)/
+const COACH_DETAIL_URL = /\/api\/coaches\//
+// 启停 POST 的地址；它的处理器要注册在通用的列表与详情拦截之后（后注册的先匹配）。
+const COACH_ACTIVE_URL = /\/api\/coaches\/\d+\/active$/
+
+/** 登录管理员、拦截列表返回第一页 20 行（total 41），进入教练管理页。 */
+async function openCoachList(page: Page): Promise<void> {
+  await signIn(page, COACH_ADMIN)
+  await page.route(COACH_LIST_URL, route => route.fulfill({ json: COACH_PAGE }))
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+}
+
+/** 点表格第 index 行打开详情面板，等键值区出现。 */
+async function openCoachDetail(page: Page, index: number): Promise<void> {
+  await page.locator('tbody tr').nth(index).click()
+  await expect(page.locator('.coach-panel .kv')).toBeVisible()
+}
+
+test('教练列表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1、筛选条控件 ≥ 44px', async ({ page }) => {
+  for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await openCoachList(page)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+
+    const rows = await heights(page, 'tbody tr')
+    expect(rows).toHaveLength(20)
+    if (width >= 720) {
+      expect(rows).toEqual(rows.map(() => 48))
+      expect(await heights(page, 'thead th')).toEqual([40, 40, 40, 40, 40])
+    } else {
+      for (const row of rows) expect(row).toBeGreaterThanOrEqual(48)
+      // 表头只是视觉隐藏：读屏软件仍能按列名读值，按角色还能找到列标题。
+      await expect(page.locator('thead')).toBeHidden()
+      await expect(page.getByRole('columnheader', { name: '姓名' })).toHaveCount(1)
+    }
+
+    // 筛选条触控目标：输入与按钮 44px；分段项 42px 加 1px 外框（与会员列表同一口径）。
+    for (const selector of ['.filters .input', '.filters .btn:not(.btn-quiet)']) {
+      for (const value of await heights(page, selector)) expect(value, selector).toBeGreaterThanOrEqual(44)
+    }
+    for (const value of await heights(page, '.filters .seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    expect((await heights(page, '.filters .seg'))[0]).toBeGreaterThanOrEqual(44)
+  }
+})
+
+test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按钮、控件 ≥ 44px、提示条与输入框同宽', async ({ page }) => {
+  await signIn(page, COACH_ADMIN)
+  await page.route(COACH_LIST_URL, route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: COACH_PAGE })
+    return route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create')).toBeVisible()
+
+  /** primary 是当前唯一主按钮的文字：表单态是「创建教练」，待核实态换成提示条里的「刷新核对」。 */
+  const checkLayout = async (width: number, primary: string) => {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveText(primary)
+    for (const value of await heights(page, 'form.coach-create .btn:not(.btn-quiet)')) expect(value).toBeGreaterThanOrEqual(44)
+    expect(await heights(page, 'form.coach-create .input')).toEqual([44, 44])
+    // 两个字段上下排布；字段内按「标签 → 帮助 → 输入」，有错误时帮助让位。
+    const fields = page.locator('form.coach-create .field')
+    await expect(fields).toHaveCount(2)
+    const boxes = await fields.evaluateAll(elements => elements.map(element => (element as HTMLElement).getBoundingClientRect().toJSON()))
+    expect(boxes[0]!.bottom).toBeLessThanOrEqual(boxes[1]!.top)
+    for (const field of [fields.nth(0), fields.nth(1)]) {
+      const label = (await field.locator('.field__label').boundingBox())!
+      const input = (await field.locator('.input').boundingBox())!
+      const hint = await field.locator('.field__hint').count() ? await field.locator('.field__hint').boundingBox() : null
+      expect(label.y + label.height).toBeLessThanOrEqual(hint ? hint.y : input.y)
+      if (hint) expect(hint.y + hint.height).toBeLessThanOrEqual(input.y)
+      expect(label.x).toBe(input.x)
+    }
+    // 必填说明在第一个字段上方，按钮区在最后一个字段下方。
+    const legend = (await page.locator('form.coach-create .form__legend').boundingBox())!
+    expect(legend.y + legend.height).toBeLessThanOrEqual(boxes[0]!.top)
+    const actions = (await page.locator('form.coach-create .form__actions').boundingBox())!
+    expect(actions.y).toBeGreaterThanOrEqual(boxes[1]!.bottom)
+  }
+
+  // 空提交：姓名字段出现错误说明，帮助让位。
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .field__error')).toHaveCount(1)
+  for (const width of [1440, 1024, 390]) await checkLayout(width, '创建教练')
+
+  // 结果未知停在待核实：主按钮换成提示条里的「刷新核对」，提示条与输入框同宽。
+  await page.locator('form.coach-create input[name="name"]').fill('陈一')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .notice--warn')).toBeVisible()
+  for (const width of [1440, 1024, 390]) {
+    await checkLayout(width, '刷新核对')
+    // 提示条与输入框同宽（都在卡片的内边距里），不会被动作按钮挤窄。
+    const notice = (await page.locator('form.coach-create .notice').boundingBox())!
+    const input = (await page.locator('form.coach-create input[name="name"]').boundingBox())!
+    expect(Math.abs(notice.width - input.width)).toBeLessThan(1)
+  }
+})
+
+test('教练详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、动作按钮 ≥ 44px', async ({ page }) => {
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[1] }))
+  await openCoachList(page)
+  await openCoachDetail(page, 1)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 键值两列（与会员详情同一个 .kv 类，断点行为一致）：各键左缘对齐，值在键的右侧。
+    expect(new Set(await edges(page, '.coach-panel .kv dt', 'left')).size).toBe(1)
+    const firstDt = (await page.locator('.coach-panel .kv dt').first().boundingBox())!
+    const firstDd = (await page.locator('.coach-panel .kv dd').first().boundingBox())!
+    expect(firstDd.x).toBeGreaterThan(firstDt.x)
+    // 动作按钮三个宽度下都 ≥ 44px；≤719 时「收起」由窄屏规则补足到触控高度。
+    for (const value of await heights(page, '.coach-panel__actions .btn')) expect(value, '.coach-panel__actions .btn').toBeGreaterThanOrEqual(44)
+  }
+  // 停用教练的详情里主按钮是「恢复教练」。
+  await expect(page.locator('.coach-panel .btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.coach-panel .btn-primary:visible')).toHaveText('恢复教练')
+  // 启用教练的详情里没有主按钮：「停用教练」按样式表约定用次按钮，不用实色红。
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[0] }))
+  await page.getByRole('button', { name: '收起', exact: true }).click()
+  await openCoachDetail(page, 0)
+  await expect(page.locator('.coach-panel .badge')).toHaveText('启用')
+  await expect(page.locator('.coach-panel .btn-primary')).toHaveCount(0)
+})
+
+test('教练管理页一页只有一个主按钮：列表在筛选条、新建面板在表单、编辑态是保存', async ({ page }) => {
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[0] }))
+  await openCoachList(page)
+  // 有数据的列表：主按钮是筛选条上的「新建教练」。
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.filters .btn-primary')).toHaveText('新建教练')
+
+  // 新建面板：主按钮是表单的「创建教练」。
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('form.coach-create .btn-primary')).toHaveText('创建教练')
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.locator('form.coach-create')).toHaveCount(0)
+
+  // 编辑态：主按钮是「保存」。
+  await openCoachDetail(page, 0)
+  await page.getByRole('button', { name: '修改资料', exact: true }).click()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('form.coach-edit .btn-primary')).toHaveText('保存')
+  // 恢复的确认对话框打开时不计数：对话框的「取消」也是主按钮（模态期间页面其余部分不可达）。
+})
+
+test('教练管理页焦点环：表格行画墨黑 2px 实线且落在行内，面板标题可聚焦', async ({ page }) => {
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[0] }))
+  await openCoachList(page)
+  const row = page.locator('.coach-table tbody tr').first()
+  await row.focus()
+  await expect(row).toBeFocused()
+  expect(await outline(page, '.coach-table tbody tr')).toEqual(['solid', '2px', 'rgb(0, 0, 0)'])
+  // 焦点环画在行内侧：外层 .sheet 为了圆角裁切溢出，画在外面会被裁掉左右两侧。
+  expect(await row.evaluate(element => getComputedStyle(element).outlineOffset)).toBe('-2px')
+
+  await row.click()
+  await expect(page.locator('.coach-panel')).toBeVisible()
+  await expect(page.locator('.coach-panel h2')).toBeFocused()
+})
+
+// 教练详情面板（.sheet 底）上的键值、徽标、次按钮与提示条，以及新建面板的帮助、字段错误与顶部错误。
+const COACH_CONTRAST_PAIRS: ReadonlyArray<[foreground: string, background: string]> = [
+  ['.coach-panel .kv dt', '.coach-panel'],
+  ['.coach-panel .kv dd', '.coach-panel'],
+  ['.coach-panel .badge-ok', '.coach-panel'],
+  ['.coach-panel .badge-muted', '.coach-panel'],
+  ['.coach-panel .btn-secondary', '.coach-panel .btn-secondary'],
+  ['.coach-panel .notice--ok', '.coach-panel .notice--ok'],
+  ['.coach-panel .notice--warn', '.coach-panel .notice--warn'],
+  ['.coach-create .field__hint', '.coach-create'],
+  ['.coach-create .field__error', '.coach-create'],
+  ['.coach-create .notice--err', '.coach-create .notice--err'],
+]
+
+/** 从配对表里挑出当前这一步要量的选择器。 */
+function pickPairs(selectors: string[]): ReadonlyArray<[string, string]> {
+  return COACH_CONTRAST_PAIRS.filter(([foreground]) => selectors.includes(foreground))
+}
+
+/**
+ * 把教练页的对比度配对分步摆出来，每摆出一组就交给 check 量：
+ * 停用教练详情（键值、停用徽标、次按钮）→ 恢复成功（成功提示、启用徽标）→ 再停用遇到结果未知停在待核实（警告条）
+ * → 新建面板（帮助 → 字段错误 → 顶部错误；后两者不同时出现，分两步量）。
+ */
+async function walkCoachContrastTargets(
+  page: Page,
+  check: (pairs: ReadonlyArray<[string, string]>) => Promise<void>,
+  options: { dark?: boolean } = {},
+): Promise<void> {
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[1] }))
+  await page.route(COACH_ACTIVE_URL, route => {
+    const body = route.request().postDataJSON() as { isActive: boolean }
+    return body.isActive
+      ? route.fulfill({ json: { ...COACH_ROWS[1], isActive: true } })
+      : route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
+  await openCoachList(page)
+  if (options.dark) await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  await openCoachDetail(page, 1)
+  await check(pickPairs(['.coach-panel .kv dt', '.coach-panel .kv dd', '.coach-panel .badge-muted', '.coach-panel .btn-secondary']))
+
+  await page.getByRole('button', { name: '恢复教练', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '确认恢复', exact: true }).click()
+  await expect(page.locator('.coach-panel .notice--ok')).toBeVisible()
+  await check(pickPairs(['.coach-panel .badge-ok', '.coach-panel .notice--ok']))
+
+  // 再停用遇到结果未知：自动核实后仍是启用状态，停在待核实，警告条出现。
+  await page.getByRole('button', { name: '停用教练', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '确认停用', exact: true }).click()
+  await expect(page.locator('.coach-panel .notice--warn')).toBeVisible()
+  await check(pickPairs(['.coach-panel .notice--warn']))
+
+  // 新建面板：打开就有帮助文字；空提交出字段错误；填写后再提交被 422 拒绝出顶部错误。
+  await page.route(COACH_LIST_URL, route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: COACH_PAGE })
+    return route.fulfill({ status: 422, json: errorPayload('请求字段格式不正确', 'continue', 'ValidationError', ['requestId']) })
+  })
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create')).toBeVisible()
+  await check(pickPairs(['.coach-create .field__hint']))
+
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .field__error')).toHaveCount(1)
+  await check(pickPairs(['.coach-create .field__error']))
+
+  await page.locator('form.coach-create input[name="name"]').fill('陈二')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .notice--err')).toBeVisible()
+  await check(pickPairs(['.coach-create .notice--err']))
+}
+
+/** 量一组教练页配对：正文类要求 ≥ 4.5:1。 */
+async function checkCoachContrast(page: Page, pairs: ReadonlyArray<[string, string]>): Promise<void> {
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+  }
+}
+
+test('教练管理页对比度：浅色主题下详情面板、徽标、提示条与表单错误达到 4.5:1', async ({ page }) => {
+  // .btn 基类的颜色有 0.12 秒过渡：减弱动效下过渡时长为 0，量到的才是稳定后的色值。
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await walkCoachContrastTargets(page, pairs => checkCoachContrast(page, pairs))
+})
+
+test('教练管理页对比度：深色主题下详情面板、徽标、提示条与表单错误达到 4.5:1', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await walkCoachContrastTargets(page, pairs => checkCoachContrast(page, pairs), { dark: true })
+})
+
+test('教练管理页 390 宽：长姓名折行不裁切，停用教练的动作行每个按钮 ≥ 44px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[1] }))
+  await openCoachList(page)
+  // 长姓名在姓名格里折行（overflow-wrap: anywhere），不撑破也不裁切。
+  const cell = page.locator('tbody tr td.c-name').nth(2)
+  expect(await cell.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  // 停用教练的详情动作行：恢复、修改资料、收起三个按钮都是触控高度（收起由窄屏规则抬到 44px）。
+  await openCoachDetail(page, 1)
+  await expect(page.locator('.coach-panel__actions .btn')).toHaveCount(3)
+  for (const value of await heights(page, '.coach-panel__actions .btn')) expect(value).toBeGreaterThanOrEqual(44)
+})
