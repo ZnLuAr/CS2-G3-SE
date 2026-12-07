@@ -393,7 +393,6 @@ describe('课程列表页（模拟响应）', () => {
     void pending.router.push('/sessions')
     await flushPromises()
     const confirm = pending.wrapper.get('dialog')
-    expect(confirm.exists()).toBe(true)
 
     // 「仍然离开」：正常跳转，面板不做筛选与收起——守卫等待期间改地址栏会另起一次导航，把这次跳转取消掉。
     await confirm.findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
