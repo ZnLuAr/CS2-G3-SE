@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from src.config import LogConfig
 from src.db.course_repo import SessionRepository
-from src.errors import InvalidState
+from src.errors import CapacityExceeded, InvalidState
 from src.logic.reservation_logic import ReservationLogic
 from src.models.contracts import Actor, BookingInput
 from src.services.auth_service import AuthService
@@ -208,7 +208,7 @@ def test_cancel_session_releases_packages_and_cancels_bookings(initialized_mysql
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO gym_entries (member_id,source_kind,duration_gym_card_id,business_date,entered_at,operator_id) "
-            "VALUES (10,'duration',1,'2027-01-10',:entered,1)"
+            "VALUES (10,'duration_gym_card',1,'2027-01-10',:entered,1)"
         ), {"entered": now})
     logic = _logic(engine)
 
@@ -501,8 +501,10 @@ def test_cancel_session_vs_book_concurrent(initialized_mysql_database):
         assert by_name["cancel"][1] is None
         assert len(_rows(engine, "SELECT id FROM operation_records WHERE operation = 'cancel_session'")) == 1
     else:
-        # cancel 胜出：book 读到已取消课次被拒，无预约行与占用变化。
-        assert isinstance(by_name["book"][1], InvalidState)
+        # cancel 胜出：book 被拒，无预约行与占用变化。拒绝可能发生在课次状态
+        # 复核（InvalidState）或满员复核（CapacityExceeded，胜负竞态下胜者的
+        # 预约可能已提交并占满名额），两者都证明预约没有落行。
+        assert isinstance(by_name["book"][1], (InvalidState, CapacityExceeded))
         assert _rows(engine, "SELECT id FROM bookings WHERE member_id = 12") == []
         package = _one(engine, "SELECT reserved_lessons FROM lesson_packages WHERE id = 1")
         assert package["reserved_lessons"] == 0

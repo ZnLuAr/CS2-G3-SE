@@ -111,6 +111,23 @@ def _seed(engine):
             "(4,13,'lesson_package',1),(5,14,'lesson_package',1)"
         ))
         # 课包 1～5 无期限；6 未生效（2027-02-01 起）；7 已过期（至 2027-01-05 止，不含课次日期）。
+        # 课包 6、7 走独立销售链路：purchase_sale_item_id 有唯一约束，不能复用课包 1 的销售行。
+        connection.execute(text(
+            "INSERT INTO lesson_package_products (id,name,price,lesson_credits) VALUES (2,'Ten pack',999.00,10)"
+        ))
+        connection.execute(text(
+            "INSERT INTO sale_orders (id,member_id,kind,total_amount,sold_at,operator_id) VALUES "
+            "(6,10,'lesson_package',999.00,:past,1),(7,10,'lesson_package',999.00,:past,1)"
+        ), {"past": PAST})
+        connection.execute(text(
+            "INSERT INTO sale_items (id,sale_order_id,member_id,kind,product_name,quantity,unit_price,line_amount) VALUES "
+            "(6,6,10,'lesson_package','Ten pack',1,999.00,999.00),"
+            "(7,7,10,'lesson_package','Ten pack',1,999.00,999.00)"
+        ))
+        connection.execute(text(
+            "INSERT INTO lesson_package_sale_items (sale_item_id,member_id,kind,lesson_package_product_id) VALUES "
+            "(6,10,'lesson_package',2),(7,10,'lesson_package',2)"
+        ))
         connection.execute(text(
             "INSERT INTO lesson_packages (id,member_id,product_id,purchase_sale_item_id,name,total_lessons,"
             "remaining_lessons,reserved_lessons,valid_from,valid_until) VALUES "
@@ -119,8 +136,8 @@ def _seed(engine):
             "(3,12,1,3,'Ten pack',10,10,0,'2026-01-01',NULL),"
             "(4,13,1,4,'Ten pack',10,10,0,'2026-01-01',NULL),"
             "(5,14,1,5,'Ten pack',10,10,0,'2026-01-01',NULL),"
-            "(6,10,1,1,'Ten pack',10,10,0,'2027-02-01',NULL),"
-            "(7,10,1,1,'Ten pack',10,10,0,'2026-12-01','2027-01-05')"
+            "(6,10,2,6,'Ten pack',10,10,0,'2027-02-01',NULL),"
+            "(7,10,2,7,'Ten pack',10,10,0,'2026-12-01','2027-01-05')"
         ))
 
 
