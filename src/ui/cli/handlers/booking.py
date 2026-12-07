@@ -1,8 +1,7 @@
 """创建预约、取消预约、预约查询核实与取消课次的命令行交互。
 
 处理器只采集输入、调用用例入口并打印结果；异常交给 CLI 操作边界处理，
-取消输入（q）或拒绝确认不写业务数据。会员课包权益查询未交付时，预约
-入口跳过参考列表展示，直接采集编号（显式捕获 NotImplementedError）。
+取消输入（q）或拒绝确认不写业务数据。
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ from src.models.contracts import (
     Actor,
     BookingInput,
     BookingQuery,
-    LessonPackageQuery,
     PageRequest,
     Role,
     SessionQuery,
@@ -59,33 +57,19 @@ class BookingHandler:
     def book(self) -> None:
         """选定会员、课次与课包后提交预约，提交前打印请求编号供核实。
 
-        会员身份直接使用本人档案；员工输入会员编号。课次与可用课包各展示
-        一页参考列表，权益查询未交付时跳过展示。失败提示由操作边界打印
-        服务异常的安全消息。"""
+        会员身份直接使用本人档案；员工输入会员编号。选定会员后展示一页
+        课次参考列表，再依次输入课次编号与私教课包编号。失败提示由操作
+        边界打印服务异常的安全消息。"""
         actor = self._get_actor()
         if actor.role == "member":
             member_id = actor.member_id
         else:
             member_id = prompts.prompt_member_id()
-        try:
-            sessions = self._course_logic.list_sessions(
-                actor, SessionQuery(paging=PageRequest(page=1, page_size=20)),
-            )
-            print(formatters.format_sessions(sessions, timezone_name=self._timezone_name))
-        except NotImplementedError:
-            pass
+        sessions = self._course_logic.list_sessions(
+            actor, SessionQuery(paging=PageRequest(page=1, page_size=20)),
+        )
+        print(formatters.format_sessions(sessions, timezone_name=self._timezone_name))
         session_id = prompts.prompt_int("课次编号（q 取消）：", minimum=1)
-        try:
-            packages = self._entitlement_logic.list_lesson_packages(
-                actor,
-                LessonPackageQuery(
-                    member_id=member_id, status="active",
-                    paging=PageRequest(page=1, page_size=20),
-                ),
-            )
-            _print_lesson_packages(packages)
-        except NotImplementedError:
-            pass
         lesson_package_id = prompts.prompt_int("私教课包编号（q 取消）：", minimum=1)
         request_id = str(uuid.uuid4())
         print(f"本次预约请求编号：{request_id}")
@@ -168,18 +152,6 @@ class BookingHandler:
         print("如提交后未显示结果，请用该编号在预约菜单或课次核实入口查询。")
         view = self._logic.cancel_session(actor, session_id, request_id)
         print(formatters.format_session(view, timezone_name=self._timezone_name))
-
-
-def _print_lesson_packages(page) -> None:
-    """打印一页可用课包的参考列表；权益视图的专用格式化器尚未提供。"""
-    print(f"可用私教课包（共 {page.total} 个）：")
-    for item in page.items:
-        valid_until = "长期" if item.valid_until is None else str(item.valid_until)
-        print(
-            f"  编号 {item.id}  {item.name}  可用 {item.available_lessons} 节"
-            f"（剩余 {item.remaining_lessons}/共 {item.total_lessons}）"
-            f"  有效期 {item.valid_from} 至 {valid_until}"
-        )
 
 
 def _optional_positive_id(label: str) -> int | None:

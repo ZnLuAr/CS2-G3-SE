@@ -66,8 +66,8 @@ def _handler(logic, actor=MEMBER) -> BookingHandler:
     course = Mock()
     course.list_sessions.return_value = _empty_page()
     course.get_session.return_value = _session_view()
+    # 权益入口按 src/app.py 装配传入；预约流程不再调用它，只保留构造参数。
     entitlement = Mock()
-    entitlement.list_lesson_packages.return_value = _empty_page()
     return BookingHandler(
         logic, lambda: actor, course, entitlement, timezone_name="Asia/Shanghai",
     )
@@ -130,6 +130,24 @@ def test_book_cancelled_input_writes_nothing(monkeypatch, answers):
 
     # 取消输入被边界吞掉回到菜单（操作结果为 continue），业务未被调用。
     invoke_action(item.action, operation=item.operation)
+    logic.book.assert_not_called()
+
+
+def test_book_session_list_error_propagates_and_skips_booking(monkeypatch):
+    """课次参考列表查询抛出的异常不被预约入口吞掉：直接传出且不提交预约。"""
+    logic = Mock()
+    course = Mock()
+    course.list_sessions.side_effect = NotImplementedError("课次列表未交付")
+    handler = BookingHandler(
+        logic, lambda: MEMBER, course, Mock(), timezone_name="Asia/Shanghai",
+    )
+    item = {entry.key: entry for entry in booking_menu(handler)}["1"]
+    monkeypatch.setattr("builtins.input", Mock(side_effect=["1", "16"]))
+
+    # invoke_action 对 NotImplementedError 原样抛出，不落错误处理。
+    with pytest.raises(NotImplementedError):
+        invoke_action(item.action, operation=item.operation)
+
     logic.book.assert_not_called()
 
 
