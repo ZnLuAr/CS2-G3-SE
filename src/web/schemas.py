@@ -9,7 +9,7 @@ from typing import Annotated, Generic, Literal, TypeVar
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 from src.errors.base import ErrorAction
-from src.models.contracts import Actor, MemberStatus, MemberView, Page, Role
+from src.models.contracts import Actor, MemberStatus, MemberView, Page, Role, RoomView
 
 
 def _validate_business_id(value: str) -> str:
@@ -164,3 +164,50 @@ class ApiErrorResponse(ApiModel):
     error_type: str
     request_id: str | None = None
     record_id: BusinessId | None = None
+
+
+class RoomInputRequest(ApiModel):
+    """场地建档与编辑共用的请求体：完整提交名称与位置，位置可空。"""
+
+    name: str
+    location: str | None
+
+
+class RoomActiveRequest(ApiModel):
+    """停用与恢复共用的请求体：目标状态。"""
+
+    is_active: bool
+
+
+class RoomResponse(ApiModel):
+    """`RoomView` 的公共字段；编号输出为十进制字符串，时间输出为 UTC。"""
+
+    id: BusinessId
+    name: str
+    location: str | None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: RoomView) -> RoomResponse:
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            location=view.location,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[RoomView]) -> RoomPageResponse:
+        return RoomPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+RoomPageResponse = PageResponse[RoomResponse]
