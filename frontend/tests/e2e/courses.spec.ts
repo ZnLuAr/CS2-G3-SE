@@ -197,7 +197,8 @@ test('mock：新建模板：前端校验不发请求，创建成功进入详情�
   await page.getByRole('textbox', { name: '课程名称', exact: true }).fill('体态纠正私教课')
   await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
   await form.getByRole('button', { name: '创建模板', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '课程模板详情' })).toBeVisible()
+  // 详情面板的标题是模板名。
+  await expect(page.getByRole('heading', { name: '体态纠正私教课', exact: true })).toBeVisible()
   expect(posts).toHaveLength(1)
   expect(posts[0]).toEqual({ name: '体态纠正私教课', description: null, kind: 'private', durationMinutes: 60 })
   await expect(page.locator('.notice--ok')).toContainText('「体态纠正私教课」已建立，模板编号 21。')
@@ -227,7 +228,7 @@ test('mock：创建 422 字段错误显示行内说明，输入保留；修正�
   rejects = false
   await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('45')
   await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '课程模板详情' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '拉伸放松私教课', exact: true })).toBeVisible()
   await expect(page.locator('.course-panel')).toContainText('拉伸放松私教课')
 })
 
@@ -257,7 +258,7 @@ test('mock：创建结果待核实：刷新核对按名称筛选列表，重新�
   await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
   await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
   await expect(page.getByText('创建结果待核实')).toBeVisible()
-  await expect(page.getByText('上次提交没有收到明确结果，模板可能已经建立。请先「刷新核对」把列表按名称筛选，人工核对后再决定；重复提交会建出两份同名模板。')).toBeVisible()
+  await expect(page.getByText('上次提交没有收到明确结果，模板可能已经建立。点「刷新核对」把列表按名称筛选，或点「取消」收起表单，列表同样按名称筛选；确认没有再重新填写，重复提交会建出两份同名模板。')).toBeVisible()
   await expect(page.getByRole('textbox', { name: '课程名称', exact: true })).toHaveValue('体态纠正私教课')
 
   // 刷新核对：地址栏改成按提交名称筛选，列表真的按关键词重新请求。
@@ -267,7 +268,7 @@ test('mock：创建结果待核实：刷新核对按名称筛选列表，重新�
   expect(searches.at(-1)).toContain('keyword=')
 
   await page.getByRole('button', { name: '重新提交', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '课程模板详情' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '体态纠正私教课', exact: true })).toBeVisible()
   expect(posts).toHaveLength(2)
 })
 
@@ -297,11 +298,11 @@ test('mock：创建结果未知带模板编号：按编号查详情比对，不�
 
   // 自动按编号核实：查到的模板与提交内容不一致，停在待核实，不进详情。
   await expect(page.getByText('按模板编号 23 查到的模板与提交的内容不一致。点「取消」会收起表单，列表按名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两份同名模板。')).toBeVisible()
-  await expect(page.getByRole('heading', { name: '课程模板详情' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '拉伸放松私教课', exact: true })).toHaveCount(0)
 
   // 重新提交：这次带回的编号查到一致的内容，按成功处理进入详情面板。
   await page.getByRole('button', { name: '重新提交', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '课程模板详情' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '拉伸放松私教课', exact: true })).toBeVisible()
   await expect(page.locator('.notice--ok')).toContainText('「拉伸放松私教课」已建立，模板编号 24。')
   expect(posts).toHaveLength(2)
   expect(posts[0]).toEqual({ name: '拉伸放松私教课', description: null, kind: 'private', durationMinutes: 60 })
