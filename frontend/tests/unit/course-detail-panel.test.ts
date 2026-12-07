@@ -246,6 +246,8 @@ describe('课程模板详情面板（模拟响应）', () => {
     apiOf(wrapper).updateCourse = updateCourse
     await clickButton(wrapper, '修改模板')
     expect(wrapper.find('form.course-edit').exists()).toBe(true)
+    // 编辑态的标题是可见的分区标题（查看态的标题是模板名）。
+    expect(wrapper.get('#course-edit-title').text()).toBe('修改课程模板')
     expect(document.activeElement?.getAttribute('name')).toBe('name')
     expect((wrapper.get('input[name="name"]').element as HTMLInputElement).value).toBe('体态纠正私教课')
     expect((wrapper.get('textarea[name="description"]').element as HTMLTextAreaElement).value).toBe('一次一节，\n按体测结果调整动作。')
@@ -277,7 +279,7 @@ describe('课程模板详情面板（模拟响应）', () => {
     await clickButton(wrapper, '取消')
     const dialog = wrapper.get('dialog')
     expect(dialog.get('.dialog__title').text()).toBe('放弃已修改的内容？')
-    expect(dialog.get('.dialog__message').text()).toBe('名称、说明和默认时长还没有保存，回到资料页后需要重新填写。')
+    expect(dialog.get('.dialog__message').text()).toBe('名称、说明和默认时长还没有保存，回到模板详情后需要重新填写。')
     await dialog.findAll('button').find(button => button.text() === '放弃修改')!.trigger('click')
     await flushPromises()
     expect(wrapper.find('form.course-edit').exists()).toBe(false)

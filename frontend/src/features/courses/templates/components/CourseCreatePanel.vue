@@ -1,5 +1,5 @@
 <template>
-  <form class="sheet form course-create" novalidate aria-labelledby="course-create-title" @submit.prevent="submit">
+  <form ref="formEl" class="sheet form course-create" novalidate aria-labelledby="course-create-title" @submit.prevent="submit">
     <h2 id="course-create-title" class="sr-only" tabindex="-1">新建课程模板</h2>
     <NoticeBar v-if="phase === 'unknown'" variant="warn" title="创建结果待核实">
       <p v-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，模板可能已经建立。点「刷新核对」把列表按名称筛选，或点「取消」收起表单，列表同样按名称筛选；确认没有再重新填写，重复提交会建出两份同名模板。</p>
@@ -43,7 +43,7 @@
   />
 </template>
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import ConfirmDialog from '../../../../shared/components/ConfirmDialog.vue'
 import NoticeBar from '../../../../shared/components/NoticeBar.vue'
@@ -71,6 +71,8 @@ const emit = defineEmits<{ close: []; created: [view: CourseView]; verify: [name
 
 const emptyValues = (): CourseFormValues => ({ name: '', description: '', durationMinutes: '' })
 const values = reactive<CourseFormValues>(emptyValues())
+/** 前端校验失败时把第一个出错字段滚进视口用。 */
+const formEl = ref<HTMLFormElement | null>(null)
 const errors = reactive<CourseFormErrors>({})
 const formError = ref<string | null>(null)
 const phase = ref<Phase>('form')
@@ -120,6 +122,11 @@ async function submit(): Promise<void> {
   // 前端校验不通过时不发请求，输入保留，焦点不移走。
   if (normalized.input === null) {
     Object.assign(errors, normalized.errors)
+    // 校验失败时把第一个出错字段滚进视口：错误说明挂在字段下方，滚到字段就能同时看到说明。
+    void nextTick(() => {
+      const field = (['name', 'description', 'durationMinutes'] as const).find(key => normalized.errors[key])
+      if (field) formEl.value?.querySelector(`[name="${field}"]`)?.scrollIntoView({ block: 'nearest' })
+    })
     return
   }
   submitted = normalized.input

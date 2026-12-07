@@ -84,7 +84,7 @@ interface PanelVm {
 const asVm = (wrapper: VueWrapper) => wrapper.vm as unknown as PanelVm
 
 describe('新建课程模板面板（模拟响应）', () => {
-  it('空闲：四个字段、只读的类型文字、图例与脚注，取消与「创建模板」主按钮', async () => {
+  it('空闲：四个字段、只读的类型输入框、图例与脚注，取消与「创建模板」主按钮', async () => {
     const { wrapper } = await mountPanel()
     expect(wrapper.get('form').classes()).toContain('course-create')
     expect(wrapper.get('#course-create-title').text()).toBe('新建课程模板')
@@ -92,7 +92,10 @@ describe('新建课程模板面板（模拟响应）', () => {
     expect((wrapper.get('input[name="name"]').element as HTMLInputElement).value).toBe('')
     expect(wrapper.get('input[name="name"]').attributes('autocomplete')).toBe('off')
     expect(wrapper.get('textarea[name="description"]').attributes('rows')).toBe('4')
-    expect(wrapper.get('.course-kind').text()).toBe('私教')
+    // 类型是只读输入框，与其他字段同一「标签 → 帮助 → 输入」结构。
+    const kindInput = wrapper.get('input[name="kind"]').element as HTMLInputElement
+    expect(kindInput.readOnly).toBe(true)
+    expect(kindInput.value).toBe('私教')
     expect(wrapper.get('input[name="durationMinutes"]').attributes('min')).toBe('1')
     expect(wrapper.get('input[name="durationMinutes"]').attributes('max')).toBe('150')
     expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['创建模板'])

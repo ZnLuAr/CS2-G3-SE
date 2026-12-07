@@ -846,7 +846,7 @@ test('课程管理页焦点环：表格行画墨黑 2px 实线且落在行内，
   })
   expect(rowOutline).toEqual(['-2px', '2px'])
 
-  // 打开面板后焦点落到面板标题（视觉隐藏的 h2）。
+  // 打开面板后焦点落到面板标题（查看态的标题就是模板名，程序聚焦用 tabindex="-1" 去掉焦点环）。
   await page.route(COURSE_DETAIL_URL, route => route.fulfill({ json: COURSES[0] }))
   await firstRow.click()
   await expect(page.locator('.course-panel')).toBeVisible()
@@ -940,7 +940,7 @@ test('课程标签分区布局 1440 / 1024 / 390 宽：添加控件 ≥ 44px、�
       [document.documentElement.scrollWidth, document.documentElement.clientWidth])
     expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
     await expect(page.locator('h1')).toHaveCount(1)
-    // 详情面板的标题是视觉隐藏的 h2；分区标题是页面上唯一的 h3。
+    // 详情面板的标题是可见的 h2（查看态显示模板名）；分区标题是页面上唯一的 h3。
     await expect(page.locator('h3')).toHaveCount(1)
     await expect(page.locator('#course-tags-title')).toHaveText('课程标签')
     // 添加表单的输入与按钮 ≥ 44；表格里的「移除」是共享弱按钮（32px，跨单元已知问题），不在量测内。

@@ -31,11 +31,20 @@
       ></textarea>
     </template>
   </FormField>
-  <div class="field">
-    <span class="field__label">类型</span>
-    <span class="field__hint">当前只支持私教课程。</span>
-    <p class="course-kind">私教</p>
-  </div>
+  <FormField :id="kindId" label="类型" hint="当前只支持私教课程。">
+    <template #default="{ id, describedby }">
+      <input
+        :id="id"
+        class="input"
+        type="text"
+        name="kind"
+        autocomplete="off"
+        value="私教"
+        readonly
+        :aria-describedby="describedby"
+      />
+    </template>
+  </FormField>
   <FormField :id="durationId" label="默认时长" required hint="1 到 150 之间的整数，单位分钟。" :error="errors.durationMinutes">
     <template #default="{ id, invalid, required, describedby }">
       <input
@@ -64,7 +73,7 @@ import FormField from '../../../../shared/components/FormField.vue'
 import type { CourseFormErrors, CourseFormValues } from '../validation'
 
 /**
- * 名称、说明、默认时长三个输入加只读的类型文字；新建面板与详情面板的编辑态共用。
+ * 名称、说明、默认时长三个输入加只读的类型输入框；新建面板与详情面板的编辑态共用。
  * values 是表单里的原始字符串，校验与规范化在调用方（normalizeCourseInput）。
  */
 const props = defineProps<{ values: CourseFormValues; errors: CourseFormErrors; readonly?: boolean }>()
@@ -72,6 +81,8 @@ const emit = defineEmits<{ 'update:values': [values: CourseFormValues] }>()
 
 const nameId = useId()
 const descriptionId = useId()
+// 类型不是可编辑字段，但保持与其他字段一致的「标签 → 帮助 → 控件」结构，标签用 label 关联到只读输入框。
+const kindId = useId()
 const durationId = useId()
 
 function onInput(field: keyof CourseFormValues, event: Event): void {

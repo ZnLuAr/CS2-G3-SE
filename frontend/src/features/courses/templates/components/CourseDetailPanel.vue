@@ -361,6 +361,11 @@ async function submitEdit(): Promise<void> {
   // 前端校验不通过时不发请求，输入保留，焦点不移走。
   if (normalized.input === null) {
     Object.assign(editErrors, normalized.errors)
+    // 校验失败时把第一个出错字段滚进视口：错误说明挂在字段下方，滚到字段就能同时看到说明。
+    void nextTick(() => {
+      const field = (['name', 'description', 'durationMinutes'] as const).find(key => normalized.errors[key])
+      if (field) editFormEl.value?.querySelector(`[name="${field}"]`)?.scrollIntoView({ block: 'nearest' })
+    })
     return
   }
   await sendUpdate(normalized.input)
@@ -516,7 +521,7 @@ const dialog = computed(() => {
   }
   return {
     title: '放弃已修改的内容？',
-    message: '名称、说明和默认时长还没有保存，回到资料页后需要重新填写。',
+    message: '名称、说明和默认时长还没有保存，回到模板详情后需要重新填写。',
     confirmLabel: '放弃修改',
     danger: true,
   }
