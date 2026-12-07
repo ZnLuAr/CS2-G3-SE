@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-07] 产品基线 PR #54 第一轮自动审计的八条修正（CARD-05/06/07、PKG-02/03）
+- **变更内容**：卡产品仓储的四个写入方法（`update_duration_terms`、`update_visit_terms`、`set_sale_enabled`、`set_duration_gift_enabled`）与课包仓储的 `update_terms`、`set_sale_enabled`，写后回读改锁定当前读；卡产品仓储 `lock` 对匹配子表的校验改当前读，对另一张子表的反向检查保持普通读。卡产品服务修改后的根记录改用 `lock` 回读，销售启停的条款改用 `lock_duration` / `lock_visit`，列表按当页全部编号读取两张子表并逐行判定「缺少匹配子表」与「两种条款并存」。产品用例层七个写入口在提交结果未知时带上产品编号：修改与启停把编号传给事务，两个创建入口回填服务返回的编号。同步修正开发记录里的三处表述（会员域条目下错位的产品修正、卡产品条目的异常映射、测试笔记对连接池修复条目的指向）与 backend.md 的 12.3.2、12.3.3、12.5.4、12.5.6。
+- **原因**：审计指出五处代码与合同不符，根因是 REPEATABLE READ 的快照——服务事务的第一条普通读是身份复核，快照在取产品锁之前固定；写入的值与库里现值相同时行不被本事务改写，之后的普通读回到旧快照。于是启停与修改的回读可能返回过时的开关或条款，`lock` 会把快照之后才提交的子表行判成缺失；列表没有做 12.5.4 要求的并存校验；提交结果未知时没有按 6.2 带产品编号。三处文档表述与事实不符。
+- **测试**：单元由 1288 项增至 1300 项。用例层补提交结果未知的 7 个写入口（带编号）与只读入口（不带编号）3 项；卡产品服务补列表混排、并存、缺子表与次卡产品启停 4 项，并改写修改与启停的调用序列断言；两个仓储测试补回读与 `lock` 子表校验的 `FOR UPDATE` 断言 5 项。集成用例由 9 项增至 16 项：五个写入口在快照过期后的回读（`card_sale`、`card_gift`、`card_terms`、`package_sale`、`package_terms`），`lock` 读到快照之后才创建的期限卡与次卡。变异核对：把用例层换回修正前的版本，2 条新用例失败后还原。专用测试环境的运行结果记在测试笔记对应条目。
+- **遗留问题**：赠送停用的「引用规则检查」仍待 GIFT-01 交付后接入；CLI 与 Web 入口未接入。
+
 ### [2026-12-07] 产品领域审计修正：子表完整性校验、LIKE 转义、写入口操作日志与测试补齐（CARD-01/05/06/07、PKG-01/02/03/07）
 - **变更内容**：按独立审计报告 9 条「应修」补齐健身房卡产品与私教课包产品。`GymCardProductRepository._require_child` 按合同 12.5.4 补「另一张子表也有行」抛 `StorageError`（反向存在性检查放在匹配子表读取之后）；`list` 关键词 LIKE 补 `ESCAPE '\\'`；根表时间转换换共享 `from_db_utc` 并删除仓储内的 `_timestamps`；`Operation` 枚举在产品销售分节后追加 6 个操作名（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`）；`ProductLogic` 7 个写入口改为写事务提交成功后记操作日志，销售与赠送启停按 `enabled` 方向选操作名，详情与列表只读入口不记日志，赠卡 5 个占位入口不动。
 - **原因**：审计发现双子表并存状态在仓储层没有防御、LIKE 未转义导致 `%` `_` `\` 被当作通配符、写入口没有操作日志，与合同 12.5.4、11.1 不符。
@@ -607,7 +613,6 @@
 - **minor**：`_log_operation` 改用 `logging.getLogger(__name__).exception`，输出 operation / actor_id / result_id，去掉 `print` 与 `sys` 依赖。
 - **minor**：`_MEMBER_CREATE_ROLES` 更名为 `_MEMBER_WRITE_ROLES`，注释同步为"建档与改资料"。
 - **测试**：五份会员测试文件 Ran 4 / 14 / 38 / 10 / 3，合计 69 个用例通过；本机无 `.venv` 与 MySQL，真实依赖的全量测试与集成用例由评审环境执行。
-- **同类修正（与 #36 评审一致）**：仓储 `_to_product` 把 MySQL 的 `is_sale_enabled`、`_to_duration` 把 `is_gift_enabled` 归一为 `bool`；服务 `_normalize_query` 在读取分页字段前校验 `PageRequest` 实例；两个测试模块改用共用 `tests/support/sqlalchemy_stub.py`，不再互相覆盖替身（两种导入顺序各 48 项通过）。
 - **遗留问题**：`tests/integration/test_member_idempotency.py` 需在 MySQL 测试库运行；会员 CLI 与 Web 入口未接入。
 
 ### [2026-11-27] PR #11 合并后的会员域审计修正
@@ -623,11 +628,12 @@
 
 ### [2026-12-01] 健身房卡产品实现与推送前 labs 验证
 
-- **完成内容**：实现 CARD-01 创建、CARD-05 查询、CARD-06 修改、CARD-07 启停。仓储在同一事务内写根表与子表，列表按 `name ASC, id ASC` 稳定排序且总数与分页共用过滤条件；服务校验管理员写权限、前台可销售范围与条款字段；`ProductLogic` 接上 6 个用例入口，异常统一转 `StorageError`。
+- **完成内容**：实现 CARD-01 创建、CARD-05 查询、CARD-06 修改、CARD-07 启停。仓储在同一事务内写根表与子表，列表按 `name ASC, id ASC` 稳定排序且总数与分页共用过滤条件；服务校验管理员写权限、前台可销售范围与条款字段；`ProductLogic` 接上 6 个用例入口，数据库异常（`SQLAlchemyError`）转 `StorageError`；`InvalidInputError` 等业务异常原样抛出；提交结果未知时抛出 `OutcomeUnknownError`（`StorageError` 子类）。
 - **接口扩展**：骨架只声明 `lock_duration` / `lock_visit`，详情与列表查询不应加锁，新增 `get_duration`、`get_visit`、`durations`、`visits`；后两者按编号批量读取，避免列表 N+1。
 - **测试**：新增 44 项单元测试（仓储 14、服务 30）。
 - **推送前数据库测试**：提交 `43608a6` 经 labs 以 `all` 模式运行全套，1044 项中 1043 项通过、1 项失败（已知基线），用时 500.21 秒，报告 `20261201-032621-feat-product-management-43608a6.log`。
 - **评审修正**：PR #33 首次推送的 CI 失败于 `test_bulk_reads_use_single_in_query`——真实 SQLAlchemy 的 `str(TextClause)` 返回编译结果，expanding 参数为 `IN (__[POSTCOMPILE_ids])`。改为读取 `statement.text` / `statement.sql` 的字面 SQL。
+- **评审修正**：仓储 `_to_duration` 把 MySQL 的 `is_gift_enabled`（TINYINT）归一为 `bool`。
 - **代码审计修正**：按 backend.md 12.5.4「一次调用装载根表与匹配子表」在仓储 `get` / `lock` 内补子表校验（缺子表抛 `StorageError`），同步 12.5.4 的四个只读方法声明与说明、功能清单状态；仓储用例增至 15 项，单元合计 45 项。修正后在 `6c1c23c` 上复跑 labs：1045 项中 1044 项通过、1 项失败（已知基线），用时 471.13 秒。
 - **遗留问题**：`set_gym_card_product_gift_enabled` 的「停用仍被启用赠卡规则引用」校验待 GIFT-01 落地后补；卡产品 MySQL 并发与约束用例属 TEST-06；CLI 与 Web 入口未接入。
 

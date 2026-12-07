@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 import src.logic.product_logic as product_logic_module
 import src.logging.events as logging_events
-from src.errors import StorageError
+from src.errors import OutcomeUnknownError, StorageError
 from src.errors.business import InvalidInputError
 from src.logging import Operation, Outcome
 from src.models.contracts import (
@@ -112,9 +112,11 @@ class _FakeSession:
 
 
 class _FakeTransaction:
-    def __init__(self, session, events):
+    def __init__(self, session, events, *, record_id=None, fail_commit=False):
         self._session = session
         self._events = events
+        self.record_id = record_id
+        self._fail_commit = fail_commit
         self.entered = False
         self.exited_with = None
 
@@ -126,6 +128,9 @@ class _FakeTransaction:
         self.exited_with = exc_type
         # 与日志写入共用同一事件序列：干净退出记 commit，异常路径（回滚）不记，
         # 供断言成功日志晚于事务提交。
+        if exc_type is None and self._fail_commit:
+            # 与真实事务一致：提交结果未知时带上用例层传入的记录编号。
+            raise OutcomeUnknownError("事务提交结果未知", record_id=self.record_id)
         if exc_type is None:
             self._events.append("commit")
         return False
@@ -201,8 +206,10 @@ class ProductLogicTestBase(unittest.TestCase):
         self.logged: list[dict] = []
         self.log_event_error: Exception | None = None
 
-        def transaction_factory(session):
-            tx = _FakeTransaction(session, self.events)
+        def transaction_factory(session, *, request_id=None, record_id=None):
+            tx = _FakeTransaction(
+                session, self.events, record_id=record_id, fail_commit=self._fail_commit
+            )
             self.transactions.append(tx)
             return tx
 
@@ -213,6 +220,7 @@ class ProductLogicTestBase(unittest.TestCase):
                 raise self.log_event_error
             return True
 
+        self._fail_commit = False
         self.report = None
         # 用例层经共享 log_success 记日志：log_event 与 report_log_failure 替身
         # 打在 src.logging.events 上，真实 log_success 的成功与失败路径都被覆盖。
@@ -418,6 +426,64 @@ class ErrorPathTest(ProductLogicTestBase):
             )
 
         self.assertEqual(self.logged, [])
+
+
+class UnknownCommitTest(ProductLogicTestBase):
+    """合同 6.2：提交结果未知时异常带记录编号，供界面按编号核实。"""
+
+    def _writes(self):
+        """既有产品的五个写入口及其产品编号。"""
+        return (
+            ("card", "update_gym_card_product", (7, _duration_terms()), 7),
+            ("card", "set_gym_card_product_sale_enabled", (7, False), 7),
+            ("card", "set_gym_card_product_gift_enabled", (7, False), 7),
+            ("package", "update_lesson_package_product", (9, _package_terms()), 9),
+            ("package", "set_lesson_package_product_sale_enabled", (9, False), 9),
+        )
+
+    def test_existing_product_writes_carry_record_id(self):
+        for kind, call, args, product_id in self._writes():
+            with self.subTest(entry=call):
+                self.setUp()
+                self._fail_commit = True
+                view = _duration_view() if kind == "card" else _package_view()
+                service = _FakeCardService(result=view) if kind == "card" else _FakePackageService(result=view)
+                with self.assertRaises(OutcomeUnknownError) as ctx:
+                    getattr(self._logic(**{f"{kind}_service": service}), call)(_actor(), *args)
+
+                self.assertEqual(ctx.exception.record_id, product_id)
+                self.assertIsNone(ctx.exception.request_id)
+                self.assertTrue(self.session.closed)
+                self.assertEqual(self.logged, [])
+                self.assertEqual(self.events, [])
+
+    def test_creates_carry_new_product_id(self):
+        """创建入口的编号在服务返回后才有：提交未知时回填服务返回的新编号。"""
+        for kind, call, args, view, product_id in (
+            ("card", "create_gym_card_product", (_duration_terms(),), _duration_view(), 7),
+            ("package", "create_lesson_package_product", (_package_terms(),), _package_view(), 9),
+        ):
+            with self.subTest(entry=call):
+                self.setUp()
+                self._fail_commit = True
+                service = _FakeCardService(result=view) if kind == "card" else _FakePackageService(result=view)
+                with self.assertRaises(OutcomeUnknownError) as ctx:
+                    getattr(self._logic(**{f"{kind}_service": service}), call)(_actor(), *args)
+
+                self.assertEqual(ctx.exception.record_id, product_id)
+                self.assertIsNone(ctx.exception.request_id)
+                self.assertTrue(self.session.closed)
+                self.assertEqual(self.logged, [])
+                self.assertEqual(self.events, [])
+
+    def test_reads_do_not_carry_record_id(self):
+        """只读入口提交结果未知时没有记录可核实，编号保持为空。"""
+        self._fail_commit = True
+        with self.assertRaises(OutcomeUnknownError) as ctx:
+            self._logic(_FakeCardService(result=_duration_view())).get_gym_card_product(_actor(), 7)
+
+        self.assertIsNone(ctx.exception.record_id)
+        self.assertEqual(self.transactions[0].record_id, None)
 
 
 class LogFailureTest(ProductLogicTestBase):

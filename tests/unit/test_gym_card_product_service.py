@@ -30,7 +30,7 @@ from sqlalchemy_stub import install_sqlalchemy_stub  # noqa: E402
 install_sqlalchemy_stub()
 
 import src.services.gym_card_product_service as service_module  # noqa: E402
-from src.errors import InvalidInputError, NotFoundError, PermissionDenied  # noqa: E402
+from src.errors import InvalidInputError, NotFoundError, PermissionDenied, StorageError  # noqa: E402
 from src.models.contracts import (  # noqa: E402
     Actor,
     DurationGymCardProductTerms,
@@ -122,6 +122,9 @@ class _FakeRepo:
         self.total = 0
         self.list_query = None
         self.calls = []
+        # 列表用例的多行子表：按产品编号存放期限卡与次卡条款。
+        self.duration_terms = {}
+        self.visit_terms = {}
 
     # 写入
     def create_duration(self, terms):
@@ -173,20 +176,22 @@ class _FakeRepo:
         return self.child if self.root.kind == "visit" else None
 
     def lock_duration(self, product_id):
+        self.calls.append("lock_duration")
         return self.get_duration(product_id)
 
     def lock_visit(self, product_id):
+        self.calls.append("lock_visit")
         return self.get_visit(product_id)
 
     def durations(self, product_ids):
-        out = {}
-        if self.root.kind == "duration":
+        out = dict(self.duration_terms)
+        if self.root is not None and self.root.kind == "duration" and self.root.id in product_ids:
             out[self.root.id] = self.child
         return out
 
     def visits(self, product_ids):
-        out = {}
-        if self.root.kind == "visit":
+        out = dict(self.visit_terms)
+        if self.root is not None and self.root.kind == "visit" and self.root.id in product_ids:
             out[self.root.id] = self.child
         return out
 
@@ -274,8 +279,8 @@ class UpdateProductTest(ServiceTestBase):
 
         self.assertEqual(view.terms.name, "年卡 2027")
         self.assertEqual(view.terms.valid_days, 400)
-        # 写入在产品锁内完成：先 lock 再 update。
-        self.assertEqual(self.repo.calls, ["lock", "update_duration_terms"])
+        # 写入在产品锁内完成：先 lock 取锁，写入后的根记录用锁定读回读。
+        self.assertEqual(self.repo.calls, ["lock", "update_duration_terms", "lock"])
 
     def test_updates_visit_terms(self):
         self.repo.root = _root(kind="visit")
@@ -283,7 +288,7 @@ class UpdateProductTest(ServiceTestBase):
         view = self.service.update_gym_card_product(None, _actor(), 7, _visit_terms(total_entries=20))
 
         self.assertEqual(view.terms.total_entries, 20)
-        self.assertEqual(self.repo.calls, ["lock", "update_visit_terms"])
+        self.assertEqual(self.repo.calls, ["lock", "update_visit_terms", "lock"])
 
     def test_rejects_kind_change(self):
         self.repo.root = _root(kind="duration")
@@ -378,6 +383,47 @@ class ListProductTest(ServiceTestBase):
             )
         self.assertSequenceEqual(self.repo.calls, [])
 
+    def test_list_mixes_duration_and_visit_products(self):
+        """当页两种产品并存时，每行取与自己的 kind 匹配的子表条款。"""
+        self.repo.root = None
+        self.repo.child = None
+        self.repo.rows = [_root(id=7), _root(id=8, kind="visit", name="十次卡", price=Decimal("500.00"))]
+        self.repo.total = 2
+        self.repo.duration_terms = {7: _duration_child(product_id=7)}
+        self.repo.visit_terms = {8: _visit_child(product_id=8, total_entries=20)}
+
+        page = self.service.list_gym_card_products(None, _actor(), NamedQuery(paging=PageRequest()))
+
+        self.assertEqual([type(item) for item in page.items], [DurationGymCardProductView, VisitGymCardProductView])
+        self.assertEqual(page.items[0].terms.valid_days, 365)
+        self.assertEqual(page.items[1].terms.total_entries, 20)
+
+    def test_list_rejects_product_with_both_term_kinds(self):
+        """合同 12.5.4：同一产品两种子表都有行，视为持久化完整性错误。"""
+        self.repo.root = None
+        self.repo.child = None
+        self.repo.rows = [_root(id=7)]
+        self.repo.total = 1
+        self.repo.duration_terms = {7: _duration_child(product_id=7)}
+        self.repo.visit_terms = {7: _visit_child(product_id=7)}
+
+        with self.assertRaises(StorageError) as ctx:
+            self.service.list_gym_card_products(None, _actor(), NamedQuery(paging=PageRequest()))
+
+        self.assertIn("同时存在两种条款", str(ctx.exception))
+
+    def test_list_rejects_product_without_terms(self):
+        """合同 12.5.4：缺少与 kind 匹配的子表，视为持久化完整性错误。"""
+        self.repo.root = None
+        self.repo.child = None
+        self.repo.rows = [_root(id=7)]
+        self.repo.total = 1
+
+        with self.assertRaises(StorageError) as ctx:
+            self.service.list_gym_card_products(None, _actor(), NamedQuery(paging=PageRequest()))
+
+        self.assertIn("条款缺失", str(ctx.exception))
+
     def test_rejects_member_and_coach(self):
         for role in ("member", "coach"):
             with self.subTest(role=role), self.assertRaises(PermissionDenied):
@@ -389,8 +435,18 @@ class ToggleTest(ServiceTestBase):
     def test_toggle_sale_enabled(self):
         view = self.service.set_gym_card_product_sale_enabled(None, _actor(), 7, False)
         self.assertFalse(view.is_sale_enabled)
-        # 写入在产品锁内完成：先 lock 再 update。
-        self.assertEqual(self.repo.calls, ["lock", "set_sale_enabled"])
+        self.assertTrue(view.is_gift_enabled)
+        # 写入在产品锁内完成：先 lock 取锁；写后的条款用锁定读，带回当前值。
+        self.assertEqual(self.repo.calls, ["lock", "set_sale_enabled", "lock_duration"])
+
+    def test_toggle_sale_enabled_on_visit_product_reads_terms_with_lock(self):
+        self.repo.root = _root(kind="visit")
+        self.repo.child = _visit_child()
+
+        view = self.service.set_gym_card_product_sale_enabled(None, _actor(), 7, True)
+
+        self.assertEqual(view.terms.total_entries, 10)
+        self.assertEqual(self.repo.calls, ["lock", "set_sale_enabled", "lock_visit"])
 
     def test_toggle_sale_enabled_requires_bool(self):
         for bad in (0, 1, "true", None):

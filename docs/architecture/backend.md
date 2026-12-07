@@ -1962,7 +1962,7 @@ class GymCardProductService:
 
 上述六个方法都先复核身份。创建和修改返回写入后的固定 `GymCardProductView`；详情不存在抛 `NotFoundError`；列表按 `name ASC, id ASC` 返回 `Page[GymCardProductView]`；布尔参数或产品条款非法抛 `InvalidInputError`。创建、修改和销售启停各自使用一个事务并锁定目标产品。赠送停用先以普通查询解析引用规则及其触发课包产品，再在写事务中按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁和复核，避免逆序补锁。查询不修改数据。
 
-实现状态：六个方法已按本节实现，权限、条款校验与先锁后写顺序由单元测试覆盖，创建回读、同事务回滚、列表关键词字面量与行锁阻塞由 MySQL 集成用例覆盖。`set_gym_card_product_gift_enabled` 尚未实现「锁定并检查引用该产品的启用赠卡规则」，待赠卡规则（GIFT-01）交付后接入，当前停用赠送不检查引用。产品的用例入口在产品用例层（`ProductLogic`）：创建、修改、销售启停与赠送启停的写事务提交成功后按 11.1 记操作日志（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`），详情与列表不记日志。CLI 与 Web 入口未接入。
+实现状态：六个方法已按本节实现，权限、条款校验与先锁后写顺序由单元测试覆盖，创建回读、同事务回滚、列表关键词字面量与行锁阻塞由 MySQL 集成用例覆盖。`set_gym_card_product_gift_enabled` 尚未实现「锁定并检查引用该产品的启用赠卡规则」，待赠卡规则（GIFT-01）交付后接入，当前停用赠送不检查引用。列表对当页全部产品读取两张子表并逐行校验，缺少匹配子表或两种条款并存时与详情路径一样抛 `StorageError`（12.5.4）；修改、销售启停与赠送启停返回的根记录与条款取自写入后的锁定读。产品的用例入口在产品用例层（`ProductLogic`）：创建、修改、销售启停与赠送启停的写事务提交成功后按 11.1 记操作日志（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`），详情与列表不记日志；提交结果未知时按 6.2 带上产品编号，修改与启停把编号传给事务，新建产品回填服务返回的编号。CLI 与 Web 入口未接入。
 
 #### 12.3.3 LessonPackageProductService 与赠卡规则
 
@@ -2031,7 +2031,7 @@ class LessonPackageProductService:
 
 课包产品的创建、修改、详情、列表和销售启停与健身房卡产品保持相同返回类型、分页和异常合同。规则详情输入正整数编号；规则列表按 `trigger_product_id ASC, version DESC, id DESC` 稳定分页。`replace_gift_rule` 返回新版本 View，`set_gift_rule_active` 返回目标版本的最新 View。规则写操作在一个事务内按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁，创建新版本、停用旧版本和写审计日志一起提交；任何校验失败均无数据变更。
 
-实现状态：产品的五个方法（创建、修改、详情、列表与销售启停）已按本节实现，写事务提交成功后由产品用例层（`ProductLogic`）按 11.1 记操作日志，操作名与 12.3.2 相同；赠卡规则的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）仍为占位，随 GIFT-01～GIFT-03 交付。CLI 与 Web 入口未接入。
+实现状态：产品的五个方法（创建、修改、详情、列表与销售启停）已按本节实现，写事务提交成功后由产品用例层（`ProductLogic`）按 11.1 记操作日志，操作名与 12.3.2 相同，提交结果未知时同样带上产品编号；赠卡规则的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）仍为占位，随 GIFT-01～GIFT-03 交付。CLI 与 Web 入口未接入。
 
 #### 12.3.4 EntitlementQueryService
 
@@ -2709,9 +2709,11 @@ class GymCardProductRepository(Protocol):
 
 Repository 在一次调用中装载根表和与 `kind` 匹配的子表；缺少子表或同时存在两个子表视为持久化完整性错误。修改产品不得改变 `kind`；需要更换种类时创建新产品并停用旧产品。
 
-详情与列表的只读路径使用不加锁的 `get_duration` / `get_visit` 与 `durations` / `visits`：前者按编号读取单条子表，后者批量读取当页产品的子表，避免在只读事务里加行锁或产生逐行查询。
+详情与列表的只读路径使用不加锁的 `get_duration` / `get_visit` 与 `durations` / `visits`：前者按编号读取单条子表，后者批量读取当页产品的子表，避免在只读事务里加行锁或产生逐行查询。列表对当页每一行做与详情相同的校验：缺少与 `kind` 匹配的子表，或另一张子表也有行，抛 `StorageError`。
 
-实现状态：本节方法已全部实现。`get` 与 `lock` 在读到根记录后按合同校验子表：缺少匹配子表抛 `StorageError`，另一张子表也有行同样抛 `StorageError`。子表外键 `(product_id, kind)` 引用根表 `(id, kind)`，种类不匹配的并存行在正常路径上插不进去，对另一张子表的反向存在性检查是按合同保留的持久化完整性防御。
+`lock` 与四个写入方法（`update_duration_terms`、`update_visit_terms`、`set_sale_enabled`、`set_duration_gift_enabled`）在取锁或写入之后的回读用锁定当前读（`FOR UPDATE`）。原因：服务事务在取产品锁之前已经做过普通读（身份复核），REPEATABLE READ 下快照就此固定；写入的值与库里现值相同时行不会被本事务改写，普通读会回到旧快照，回读到过时的开关或条款。`lock` 对匹配子表的校验同样用当前读，否则快照早于该产品的创建提交时会把刚提交的子表行判成缺失。
+
+实现状态：本节方法已全部实现。`get` 读到根记录后用普通读按合同校验子表：缺少匹配子表抛 `StorageError`，另一张子表也有行同样抛 `StorageError`。`lock` 的匹配子表校验用锁定当前读，对另一张子表的反向检查保持普通读（它只是防御，用锁定读会在另一张子表的索引范围上加间隙锁）。子表外键 `(product_id, kind)` 引用根表 `(id, kind)`，种类不匹配的并存行在正常路径上插不进去，反向存在性检查是按合同保留的持久化完整性防御。列表的逐行校验在服务层用 `durations` / `visits` 的批量结果完成，不增加查询次数。
 
 #### 12.5.5 GymCardRepository
 
@@ -2800,6 +2802,8 @@ class LessonPackageProductRepository(Protocol):
         self, product_id: int, enabled: bool
     ) -> LessonPackageProduct: ...
 ```
+
+`update_terms` 与 `set_sale_enabled` 写入后回读用锁定当前读（`FOR UPDATE`）：课包产品的服务事务同样在取产品锁之前做过普通读，写入的值与现值相同时普通读会回到旧快照（理由见 12.5.4）。
 
 #### 12.5.7 LessonPackageGiftRuleRepository
 

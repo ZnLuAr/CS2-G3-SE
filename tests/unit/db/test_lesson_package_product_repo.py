@@ -167,6 +167,8 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("UPDATE lesson_package_products SET name", sql)
         self.assertIn("lesson_credits", sql)
         self.assertIsNone(params["valid_days"])
+        # 写后回读用锁定当前读：写入的值与现值相同时，普通读会回到事务早先的快照。
+        self.assertIn("FOR UPDATE", session.calls[1][0])
 
     def test_update_terms_raises_when_row_missing(self):
         session = _FakeSession([_Result(), _Result()])
@@ -181,6 +183,7 @@ class UpdateTest(unittest.TestCase):
         sql, params = session.calls[0]
         self.assertIn("SET is_sale_enabled = :enabled", sql)
         self.assertEqual(params, {"product_id": 7, "enabled": False})
+        self.assertIn("FOR UPDATE", session.calls[1][0])
 
 
 class ListTest(unittest.TestCase):

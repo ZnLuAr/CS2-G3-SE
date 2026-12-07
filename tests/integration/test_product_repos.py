@@ -2,7 +2,8 @@
 
 直接驱动 GymCardProductRepository / LessonPackageProductRepository：
 真实库上核对 DECIMAL 精度、TINYINT 归一、UTC 时间列、根子表同事务回滚、
-LIKE 关键词字面量、过滤与 COUNT 同条件、稳定分页和行锁阻塞。
+LIKE 关键词字面量、过滤与 COUNT 同条件、稳定分页、行锁阻塞，以及
+REPEATABLE READ 下事务快照固定之后，写后回读与锁定路径的子表校验读当前值。
 权限、条款校验与事务边界由单元用例覆盖，本文件不做重复断言。
 """
 
@@ -334,3 +335,95 @@ def test_get_raises_storage_error_when_child_missing_on_real_db(initialized_mysq
     with Session(engine) as session, transaction(session):
         with pytest.raises(StorageError):
             GymCardProductRepository(session).get(duration_id)
+
+
+def _stale_snapshot_case(engine, product_id, plain_read, flip, write_and_read):
+    """事务快照固定在另一连接提交之前时，本事务写入后的回读应读到当前值。
+
+    plain_read / write_and_read 都返回布尔值，表示 flip 所做的变更是否可见；
+    调用方保证 flip 之前该值为 False。步骤不依赖时序：
+    1. 连接 A 做一次普通读，REPEATABLE READ 的快照固定在这里（变更尚不可见）；
+    2. 连接 B 提交变更；
+    3. A 写入与现值相同的值：行不被本事务改写，普通读会回到步骤 1 的快照，
+       回读必须用锁定当前读才能带回 B 提交的值。
+    """
+    with Session(engine) as stale, transaction(stale):
+        assert plain_read(stale, product_id) is False
+
+        with Session(engine) as other, transaction(other):
+            flip(other, product_id)
+
+        assert write_and_read(stale, product_id) is True
+
+
+STALE_READBACKS = {
+    "card_sale": (
+        lambda session, product_id: GymCardProductRepository(session).get(product_id).is_sale_enabled is False,
+        lambda session, product_id: GymCardProductRepository(session).set_sale_enabled(product_id, False),
+        lambda session, product_id: GymCardProductRepository(session).set_sale_enabled(product_id, False).is_sale_enabled is False,
+    ),
+    "card_gift": (
+        lambda session, product_id: GymCardProductRepository(session).get_duration(product_id).is_gift_enabled is False,
+        lambda session, product_id: GymCardProductRepository(session).set_duration_gift_enabled(product_id, False),
+        lambda session, product_id: GymCardProductRepository(session).set_duration_gift_enabled(product_id, False).is_gift_enabled is False,
+    ),
+    "card_terms": (
+        lambda session, product_id: GymCardProductRepository(session).get_duration(product_id).valid_days == 400,
+        lambda session, product_id: GymCardProductRepository(session).update_duration_terms(
+            product_id, _duration_terms(valid_days=400)
+        ),
+        lambda session, product_id: GymCardProductRepository(session).update_duration_terms(
+            product_id, _duration_terms(valid_days=400)
+        ).valid_days == 400,
+    ),
+    "package_sale": (
+        lambda session, product_id: LessonPackageProductRepository(session).get(product_id).is_sale_enabled is False,
+        lambda session, product_id: LessonPackageProductRepository(session).set_sale_enabled(product_id, False),
+        lambda session, product_id: LessonPackageProductRepository(session).set_sale_enabled(product_id, False).is_sale_enabled is False,
+    ),
+    "package_terms": (
+        lambda session, product_id: LessonPackageProductRepository(session).get(product_id).lesson_credits == 30,
+        lambda session, product_id: LessonPackageProductRepository(session).update_terms(
+            product_id, _package_terms(lesson_credits=30)
+        ),
+        lambda session, product_id: LessonPackageProductRepository(session).update_terms(
+            product_id, _package_terms(lesson_credits=30)
+        ).lesson_credits == 30,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(STALE_READBACKS))
+def test_write_readback_reads_current_value_when_snapshot_is_stale(
+    initialized_mysql_database, case,
+):
+    """写后回读用锁定当前读：写入的值与现值相同时行不被本事务改写，普通读会回到旧快照。"""
+    engine = initialized_mysql_database
+    duration_id, _, package_id = _create_all(engine)
+    product_id = package_id if case.startswith("package") else duration_id
+    plain_read, flip, write_and_read = STALE_READBACKS[case]
+
+    _stale_snapshot_case(engine, product_id, plain_read, flip, write_and_read)
+
+
+@pytest.mark.parametrize("kind", ["duration", "visit"])
+def test_lock_reads_child_created_after_snapshot(initialized_mysql_database, kind):
+    """lock 对匹配子表的校验用当前读：产品在快照固定之后才提交，不能误报条款缺失。"""
+    engine = initialized_mysql_database
+    duration_id, _, _ = _create_all(engine)
+
+    with Session(engine) as stale, transaction(stale):
+        # 快照固定在新产品创建之前。
+        assert GymCardProductRepository(stale).get(duration_id) is not None
+
+        with Session(engine) as other, transaction(other):
+            created = (
+                GymCardProductRepository(other).create_duration(_duration_terms(name="Late card"))
+                if kind == "duration"
+                else GymCardProductRepository(other).create_visit(_visit_terms(name="Late card"))
+            )
+
+        # 根记录是锁定读到的最新行；子表若仍从快照读，会把刚提交的行判成缺失。
+        locked = GymCardProductRepository(stale).lock(created.product_id)
+
+        assert locked is not None and locked.kind == kind
