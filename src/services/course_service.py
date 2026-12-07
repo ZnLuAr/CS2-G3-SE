@@ -301,9 +301,11 @@ class CourseService:
         """本课教练或管理员结束课次：锁定课次复核状态后仅把 status 改为 completed。
 
         重复结束靠状态复核幂等：再次调用返回课次的当前 View，不写数据，因此
-        本方法不带请求编号（合同 13.2.4）。只改课次状态，不动预约与候补；
-        仍有开放预约（reserved 或 checked_in）时拒绝结束，消课或缺席结算由
-        预约入口完成后才能结束。锁定课次后生成一次当前时刻再判定。
+        本方法不带请求编号（合同 13.2.4）；幂等分支里课次的状态与更新时间取
+        锁定行、占用数取开放预约的锁定当前读，关联资料沿用事务快照，不沿用
+        等锁前建立的一致性读快照。只改课次状态，不动预约与候补；仍有开放
+        预约（reserved 或 checked_in）时拒绝结束，消课或缺席结算由预约入口
+        完成后才能结束。锁定课次后生成一次当前时刻再判定。
         权限：本课教练（actor.coach_id 与课次 coach_id 一致）或管理员；
         其他角色与不存在的课次统一抛 NotFoundError，不泄露他人课次存在性。
         异常：InvalidInputError 编号不合法；NotFoundError 不存在或越权；
@@ -320,17 +322,28 @@ class CourseService:
         # 锁内确认课次存在后再生成当前时刻，之后的判定都用这一个值。
         now = datetime.now(timezone.utc)
         if target.status == "completed":
-            view = sessions.get(target_id)
-            if view is None:
+            # 关联资料沿用事务快照；状态与更新时间取锁定行、占用数取锁定当前读，
+            # 不沿用等锁前建立的一致性读快照（合同 13.2.4 要求返回当前 View）。
+            base = sessions.get(target_id)
+            if base is None:
                 raise StorageError("读取课次失败")
-            return view
+            occupied = BookingRepository(session).count_open_for_session(target_id)
+            return replace(
+                base,
+                status=target.status,
+                updated_at=target.updated_at,
+                occupied_count=occupied,
+                available_count=0,  # 只有 scheduled 课次计余位，与仓储的视图换算同口径
+            )
         if target.status == "cancelled":
             raise InvalidState("课次已取消，不能结束")
         if now < target.ends_at:
             raise InvalidState("课次尚未下课，不能结束")
         if BookingRepository(session).has_open_for_session(target_id):
             raise InvalidState("仍有已预约或已签到的学员，结算后才能结束课次")
-        return sessions.set_status(target_id, "completed")
+        completed = sessions.set_status(target_id, "completed")
+        # 开放预约检查已在锁内通过，已完成课次的占用数以它为准，不沿用快照回读。
+        return replace(completed, occupied_count=0)
 
     def cancel_session(self, session: Session, actor: Actor, session_id: int, request_id: str) -> SessionView:
         """管理员取消课次；由后续单元实现。"""

@@ -102,7 +102,8 @@ def _course_session(**overrides) -> CourseSession:
 
 
 def _session_view(session_id=100, status="scheduled", available_count=1,
-                  course_name="私教体验课", kind="private") -> SessionView:
+                  course_name="私教体验课", kind="private",
+                  occupied_count=0, updated_at=None) -> SessionView:
     return SessionView(
         id=session_id,
         course=CourseView(id=1, name=course_name, description=None, kind=kind,
@@ -112,9 +113,9 @@ def _session_view(session_id=100, status="scheduled", available_count=1,
         room=RoomView(id=5, name="一号房", location=None, is_active=True,
                       created_at=NOW, updated_at=NOW),
         course_name=course_name, kind=kind, duration_minutes=60,
-        starts_at=STARTS, ends_at=ENDS, capacity=1, occupied_count=0,
+        starts_at=STARTS, ends_at=ENDS, capacity=1, occupied_count=occupied_count,
         available_count=available_count, status=status,
-        created_at=NOW, updated_at=NOW,
+        created_at=NOW, updated_at=updated_at or NOW,
     )
 
 
@@ -170,6 +171,7 @@ class _FakeSessionRepo:
     get_result: SessionView | None = None
     lock_result: CourseSession | None = None
     existing_rows: list[dict] = []  # has_conflict 按真实 SQL 语义评估的既有课次
+    set_status_occupied_count = 0  # set_status 回读视图的占用数（模拟快照回读口径）
 
     def __init__(self, session):
         self.created_with: tuple | None = None
@@ -189,7 +191,8 @@ class _FakeSessionRepo:
         self.status_updates.append((session_id, status))
         # 非 scheduled 不计算余位（get 的既有口径）：结束后可用名额为 0。
         available = 1 if status == "scheduled" else 0
-        return _session_view(session_id=session_id, status=status, available_count=available)
+        return _session_view(session_id=session_id, status=status, available_count=available,
+                             occupied_count=type(self).set_status_occupied_count)
 
     def create(self, data, *, course_name, kind):
         self.created_with = (data, course_name, kind)
@@ -249,14 +252,20 @@ class _FakeBookingRepo:
     instances: list["_FakeBookingRepo"] = []
 
     has_open_result = False
+    open_count_result = 0
 
     def __init__(self, session):
         self.checked: list[int] = []
+        self.counted: list[int] = []
         _FakeBookingRepo.instances.append(self)
 
     def has_open_for_session(self, session_id):
         self.checked.append(session_id)
         return type(self).has_open_result
+
+    def count_open_for_session(self, session_id):
+        self.counted.append(session_id)
+        return type(self).open_count_result
 
 
 class CreateSessionTestBase(unittest.TestCase):
@@ -268,6 +277,7 @@ class CreateSessionTestBase(unittest.TestCase):
         _FakeSessionRepo.get_result = None
         _FakeSessionRepo.lock_result = None
         _FakeSessionRepo.existing_rows = []
+        _FakeSessionRepo.set_status_occupied_count = 0
         _FakeCoachRepo.instances = []
         _FakeCoachRepo.lock_result = _coach()
         _FakeCourseRepo.instances = []
@@ -276,6 +286,7 @@ class CreateSessionTestBase(unittest.TestCase):
         _FakeRoomRepo.lock_result = _room()
         _FakeBookingRepo.instances = []
         _FakeBookingRepo.has_open_result = False
+        _FakeBookingRepo.open_count_result = 0
         self.auth = _FakeAuth()
         patches = [
             patch.object(course_service_module, "OperationRepository", _FakeOperationRepo),
@@ -629,14 +640,21 @@ class CompleteSessionTest(CompleteSessionTestBase):
         self.assertEqual(_FakeSessionRepo.instances, [])
 
     def test_complete_session_idempotent_returns_current_view(self):
-        """重复结束：锁内读到 completed 直接返回当前 View，不 UPDATE 也不查预约。"""
-        _FakeSessionRepo.lock_result = _course_session(status="completed")
-        _FakeSessionRepo.get_result = _session_view(status="completed", available_count=0)
+        """重复结束：返回视图的课次自身字段取锁定行与锁定当前读，不沿用 get 的过时快照。"""
+        # get 故意返回等锁前的一致性读快照：状态过时、更新时间旧、占用数过时。
+        _FakeSessionRepo.lock_result = _course_session(
+            status="completed", updated_at=NOW + timedelta(hours=1))
+        _FakeSessionRepo.get_result = _session_view(
+            status="scheduled", occupied_count=1, updated_at=NOW)
+        _FakeBookingRepo.open_count_result = 0
         result = self.service.complete_session(Mock(), ADMIN, 100)
         self.assertEqual(result.status, "completed")
+        self.assertEqual(result.updated_at, NOW + timedelta(hours=1))
+        self.assertEqual(result.occupied_count, 0)
         self.assertEqual(result.available_count, 0)
         self.assertEqual(_FakeSessionRepo.instances[0].status_updates, [])
-        self.assertEqual(_FakeBookingRepo.instances, [])
+        self.assertEqual(_FakeBookingRepo.instances[0].counted, [100])
+        self.assertEqual(_FakeBookingRepo.instances[0].checked, [])
 
     def test_complete_session_rejects_cancelled(self):
         _FakeSessionRepo.lock_result = _course_session(status="cancelled")
@@ -666,13 +684,16 @@ class CompleteSessionTest(CompleteSessionTestBase):
         self.assertEqual(_FakeBookingRepo.instances[0].checked, [100])
 
     def test_complete_session_updates_status_only(self):
-        """通过全部复核后仅 UPDATE status：返回的 View 已结束且余位为 0。"""
+        """通过全部复核后仅 UPDATE status：占用数取锁内开放预约检查的结论，不沿用快照回读。"""
+        _FakeSessionRepo.set_status_occupied_count = 1
         result = self.service.complete_session(Mock(), ADMIN, 100)
         self.assertEqual(result.id, 100)
         self.assertEqual(result.status, "completed")
+        self.assertEqual(result.occupied_count, 0)
         self.assertEqual(result.available_count, 0)
         self.assertEqual(_FakeSessionRepo.instances[0].status_updates, [(100, "completed")])
         self.assertEqual(_FakeBookingRepo.instances[0].checked, [100])
+        self.assertEqual(_FakeBookingRepo.instances[0].counted, [])  # 不多查计数
         self.assertEqual(_FakeOperationRepo.instances, [])  # 不写操作记录
 
     def test_complete_session_idempotent_read_missing_maps_to_storage(self):
