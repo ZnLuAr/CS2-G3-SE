@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-07] 课表浏览与课次详情的 Web 入口
+
+- **变更内容**：新增课表列表、课次详情、指定教练的课表三条查询路由与替身路由测试；会员课表、课次详情、教练课表三个页面替换占位；补 Vitest、Playwright 与设计系统核对用例。
+- **原因**：课次只读查询已在业务层实现，浏览器端没有入口，会员与教练登录后的首页原本是占位块。
+- **遗留问题**：预约、候补、学员名单与结束课次动作未接入；前台与管理员暂无课表页面；真实路由联调待测试环境验证。
+
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次只读查询
 
 - **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。

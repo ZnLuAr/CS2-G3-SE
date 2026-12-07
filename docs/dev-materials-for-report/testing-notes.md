@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 课次查询路由与课表页面验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-schedule`，基于 dev `3402b40`）；后端解释器用主检出虚拟环境（`.venv/Scripts/python.exe -m pytest`），前端在 `frontend/` 用 `npm run build`、`npx vitest run`（Vitest 经 heavy_slot 闸串行运行）。
+- **准备**：基线提交 `3402b40`；`npm ci` 完成依赖安装（过闸，单元号用于闸登记）。
+- **单元**：pytest tests/api 90 项通过（基线 52 + 新增 38，`test_sessions.py`）；Vitest 209 项通过（基线 168 + 新增 41，`sessions-api.test.ts` 4 项、`session-list-query.test.ts` 8 项、`session-list-page.test.ts` 21 项、`session-detail-page.test.ts` 8 项）；`npm run build`（含 `vue-tsc --noEmit`）通过。
+- **结果**：全部通过，无跳过。发现并修正三处：① `isCourseSessionPage` 初版对 `page` 的 1.5 没有拒绝（只查了非负），改用 `Number.isSafeInteger` 且 `page`、`pageSize` ≥ 1；② `SessionFilters.vue` 的教练标签移除按钮引用了未定义的 `removeCoach` 函数，emit 走 `remove-coach` 需要一个桥接函数；③ 设计稿对「翻页失败保留表格」的描述在 TanStack Query 下不成立（error 态 `data` 为 `undefined`，没有占位数据），翻页失败按替换式「加载失败」处理，与会员列表页基线行为一致，Vitest 与 Playwright 用例按实际行为断言。
+- **遗留**：Playwright 用例（`schedule.spec.ts` 8 条、`members-list.spec.ts` 与 `shell.spec.ts` 的两处改写、`design-system.spec.ts` 追加 6 条声明）已写未跑，由 e2e 环节执行；真实路由联调待测试环境。
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次查询验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/coach-course-catalog`，基于 dev `87e63ef`）；解释器用主检出虚拟环境。MySQL 用例在 labs 推送测试通道执行。
