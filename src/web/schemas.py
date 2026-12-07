@@ -9,7 +9,7 @@ from typing import Annotated, Generic, Literal, TypeVar
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 from src.errors.base import ErrorAction
-from src.models.contracts import Actor, MemberStatus, MemberView, Page, Role
+from src.models.contracts import Actor, CourseKind, CourseView, MemberStatus, MemberView, Page, Role
 
 
 def _validate_business_id(value: str) -> str:
@@ -164,3 +164,56 @@ class ApiErrorResponse(ApiModel):
     error_type: str
     request_id: str | None = None
     record_id: BusinessId | None = None
+
+
+class CourseInputRequest(ApiModel):
+    """创建与编辑课程模板的请求；类型当前只有私教，默认时长是 1～150 的整数分钟。"""
+
+    name: str
+    description: str | None
+    kind: CourseKind
+    duration_minutes: int = Field(ge=1, le=150, strict=True)
+
+
+class CourseActiveRequest(ApiModel):
+    """归档或恢复课程模板的请求。"""
+
+    is_active: bool
+
+
+class CourseResponse(ApiModel):
+    """`CourseView` 的公共字段。"""
+
+    id: BusinessId
+    name: str
+    description: str | None
+    kind: CourseKind
+    duration_minutes: int
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: CourseView) -> CourseResponse:
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            description=view.description,
+            kind=view.kind,
+            duration_minutes=view.duration_minutes,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[CourseView]) -> CoursePageResponse:
+        return CoursePageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+CoursePageResponse = PageResponse[CourseResponse]
