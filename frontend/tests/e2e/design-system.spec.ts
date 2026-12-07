@@ -740,3 +740,20 @@ test('对比度：破坏性动作红字次按钮与确认对话框实色红确�
   }
   await setTheme('light')
 })
+
+// 手形光标按表格启用：.data 表格的行默认是普通光标，整行可点击的表格（会员列表）加 .data--row-click 修饰类才是手形。
+test('手形光标：整行可点击的会员列表行是 pointer，不带修饰类的 .data 表格行是默认光标', async ({ page }) => {
+  await openList(page)
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector('.data tbody tr')!).cursor)).toBe('pointer')
+  // 页面上的 .data 表格目前都带修饰类，插入一张不带的量完即移除。
+  const plainRowCursor = await page.evaluate(() => {
+    const table = document.createElement('table')
+    table.className = 'data'
+    table.innerHTML = '<tbody><tr><td>体测值</td></tr></tbody>'
+    document.querySelector('.table-block')!.after(table)
+    const cursor = getComputedStyle(table.querySelector('tbody tr')!).cursor
+    table.remove()
+    return cursor
+  })
+  expect(plainRowCursor, '不带修饰类的 .data 表格行').toBe('auto')
+})

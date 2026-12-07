@@ -222,7 +222,9 @@ svg { display: block; }
 .data { width: 100%; border-collapse: collapse; font-size: 14px; }
 .data th { height: 40px; padding: 0 var(--s-2); text-align: left; font-size: 13px; font-weight: 500; color: var(--text-2); background: var(--bg); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .data td { height: var(--row-h); padding: 0 var(--s-2); border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
-.data tbody tr { position: relative; cursor: pointer; transition: background-color .12s; }
+.data tbody tr { position: relative; transition: background-color .12s; }
+/* 整行可点击的表格（如会员列表）加这个修饰类，行才是手形光标；不走的表格保持普通光标 */
+.data--row-click tbody tr { cursor: pointer; }
 .data tbody tr:last-child td { border-bottom: 0; }
 .data tbody tr:hover { background: var(--bg); }
 .data .c-id { width: 160px; }
