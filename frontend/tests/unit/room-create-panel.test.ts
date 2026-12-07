@@ -198,7 +198,7 @@ describe('场地新建面板（模拟响应）', () => {
     await fill(panel, '壁球馆')
     await submit(panel)
     const warn = panel.get('.notice--warn')
-    expect(warn.text()).toContain('按场地编号查到的档案与提交的内容不一致')
+    expect(warn.text()).toContain('与提交的内容不一致')
     expect(panel.emitted('created')).toBeUndefined()
 
     // 待核实时「刷新核对」按编号再查，不再按名称筛列表；这次一致，按成功处理。
@@ -216,7 +216,7 @@ describe('场地新建面板（模拟响应）', () => {
     await fill(panel, '壁球馆')
     await submit(panel)
     expect(getRoom).toHaveBeenCalledWith('9', expect.any(AbortSignal))
-    expect(panel.get('.notice--warn').text()).toContain('按场地编号没有查到这条档案')
+    expect(panel.get('.notice--warn').text()).toContain('这个编号还没有场地档案')
     expect(panel.emitted('created')).toBeUndefined()
     // 编号查不到说明提交没有落地：待核实状态下「重新提交」仍可用。
     expect(panel.findAll('button').find(button => button.text() === '重新提交')).toBeDefined()
@@ -251,18 +251,52 @@ describe('场地新建面板（模拟响应）', () => {
     await flushPromises()
     const dialog = panel.get('dialog')
     expect(dialog.text()).toContain('提交结果还没有确认？')
+    expect(dialog.text()).toContain('离开后列表会按这个场地的名称筛选')
+    // 确认之前既不收起，也不让列表按名称筛选。
     expect(panel.emitted('close')).toBeUndefined()
+    expect(panel.emitted('verify')).toBeUndefined()
 
     // 对话框的「取消」是主按钮：留在面板，不发 close。
     await dialog.get('.btn-primary').trigger('click')
     await flushPromises()
     expect(panel.emitted('close')).toBeUndefined()
+    expect(panel.emitted('verify')).toBeUndefined()
 
     await panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
     await flushPromises()
     await panel.get('dialog').get('.btn-danger').trigger('click')
     await flushPromises()
+    // 确认离开后先发 verify(提交的名称) 让列表按名称筛选，再收起面板。
+    expect(panel.emitted('verify')).toEqual([['操房 A']])
     expect(panel.emitted('close')).toHaveLength(1)
     expect(root.findComponent(RoomCreatePanel).exists()).toBe(true)
+  })
+
+  it('核对有结论（不一致）后点「取消」不弹确认：先发 verify(提交的名称) 让列表按名称筛选，再收起面板', async () => {
+    const other: RoomView = { id: '9', name: '别的场地', location: null, isActive: true, createdAt: CREATED, updatedAt: CREATED }
+    const getRoom = vi.fn().mockResolvedValue(other)
+    const createRoom = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'verify', undefined, '9'))
+    const { panel } = await mountPanel(createRoom, getRoom)
+    await fill(panel, '壁球馆')
+    await submit(panel)
+    expect(panel.get('.notice--warn').text()).toContain('不一致')
+    expect(panel.emitted('verify')).toBeUndefined()
+
+    // 核对已有结论的关闭不再弹确认：verify 在 close 之前发出，参数是提交的名称。
+    await panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    expect(panel.emitted('verify')).toEqual([['壁球馆']])
+    expect(panel.emitted('close')).toHaveLength(1)
+    expect(panel.find('dialog').exists()).toBe(false)
+  })
+
+  it('普通表单态点「取消」只发出 close，不让列表按名称筛选', async () => {
+    const { panel } = await mountPanel()
+    await fill(panel, '操房 A')
+    await panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    expect(panel.emitted('close')).toHaveLength(1)
+    expect(panel.emitted('verify')).toBeUndefined()
+    expect(panel.emitted('created')).toBeUndefined()
   })
 })

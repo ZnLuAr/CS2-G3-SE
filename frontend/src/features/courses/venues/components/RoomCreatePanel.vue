@@ -5,9 +5,9 @@
       <p v-if="verifyNote === 'unchecked' && pendingRecordId !== null">提交没有收到明确结果，场地可能已经建立（场地编号 {{ pendingRecordId }}）。请先「刷新核对」按编号查询，确认没有建档再「重新提交」；重复提交会建出两条同名场地。</p>
       <p v-else-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，档案可能已经建立。请先「刷新核对」把列表按名称筛选，人工核对后再决定；重复提交会建出两条同名场地。</p>
       <p v-else-if="verifyNote === 'querying'">正在按场地编号核对…</p>
-      <p v-else-if="verifyNote === 'not-found'">按场地编号没有查到这条档案，这次提交大概率没有生效。确认后可用「重新提交」按原内容再试。</p>
-      <p v-else-if="verifyNote === 'mismatch'">按场地编号查到的档案与提交的内容不一致，请在列表里核对这个场地后再决定是否重新提交。</p>
-      <p v-else-if="verifyNote === 'failed'">暂时无法查询，请稍后再点「刷新核对」。</p>
+      <p v-else-if="verifyNote === 'not-found'">这个编号还没有场地档案，建档可能没有完成。稍后再点「刷新核对」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。</p>
+      <p v-else-if="verifyNote === 'mismatch'">刚刚查询过，这个编号的场地档案与提交的内容不一致。点「取消」会收起表单，列表按名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两条同名场地。</p>
+      <p v-else-if="verifyNote === 'failed'">暂时无法查询。网络恢复后点「刷新核对」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。</p>
       <p v-else-if="verifyNote === 'filtered'">下方列表已按名称「{{ submitted?.name }}」筛选。列表里有这个场地就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
       <template #actions>
         <button type="button" class="btn btn-primary" :disabled="verifying" @click="verify">{{ verifying ? '正在查询…' : '刷新核对' }}</button>
@@ -28,7 +28,7 @@
     v-if="confirming"
     v-model:open="confirming"
     title="提交结果还没有确认？"
-    message="上次提交的结果还没有确认，场地可能已经建立。离开后请先在列表里按名称核对，再决定是否重新提交。"
+    message="上次提交的结果还没有确认，场地可能已经建立。离开后列表会按这个场地的名称筛选，请先核对，再决定是否重新填写提交。"
     confirm-label="仍然离开"
     danger
     @confirm="resolveConfirm(true)"
@@ -254,13 +254,20 @@ function needsConfirm(): boolean {
   return phase.value === 'unknown' && !verifyAsked.value
 }
 
+/** 收起待核实的面板：先让页面把列表按提交的名称筛选（带编号的不一致、查不到、查询失败与没有编号的同样处理），再收起。
+    关键词写在地址栏，不随面板卸载丢失，管理员收起后就能直接在列表里核对；建档实际成功时新场地也直接出现在筛选结果里。 */
+function closeAfterVerify(): void {
+  if (phase.value === 'unknown' && submitted.value) emit('verify', submitted.value.name)
+  emit('close')
+}
+
 async function requestClose(): Promise<boolean> {
   if (!needsConfirm()) {
-    emit('close')
+    closeAfterVerify()
     return true
   }
   const ok = await askConfirm()
-  if (ok) emit('close')
+  if (ok) closeAfterVerify()
   return ok
 }
 
