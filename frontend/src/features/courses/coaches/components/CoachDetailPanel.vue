@@ -420,7 +420,12 @@ const verifyMessage = computed(() => {
   }
 })
 
-/** 按教练编号核实：绕过 30 秒新鲜期，查到的数据直接落进详情缓存。 */
+/**
+ * 按教练编号核实：绕过 30 秒新鲜期，查到的数据直接落进详情缓存。
+ * 核实是一次性的主动查询，离线时不挂起等联网，直接落到暂时无法查询（networkMode: 'always'）。
+ * 核实查询用独立的键（详情键加 'verify' 后缀）：核实的 404 与查询失败只记在核实自己的键上，
+ * 不把详情键的查询状态记成错误，资料上方不会再多渲染一块「教练资料刷新失败」。
+ */
 async function verifyOnce(): Promise<void> {
   const pending = pendingVerify.value
   if (!pending || verifyChecking.value) return
@@ -431,10 +436,11 @@ async function verifyOnce(): Promise<void> {
   verifyNote.value = 'checking'
   try {
     const view = await queryClient.fetchQuery({
-      queryKey: key,
+      queryKey: [...key, 'verify'],
       queryFn: ({ signal }) => api.getCoach(key[2] as EntityId, signal),
       staleTime: 0,
       retry: false,
+      networkMode: 'always',
     })
     if (queryKey.value !== key || pendingVerify.value !== pending) return
     if (!isCoachView(view)) {

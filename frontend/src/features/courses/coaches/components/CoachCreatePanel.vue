@@ -210,11 +210,13 @@ async function verifyById(): Promise<void> {
   verifyChecking.value = true
   verifyNote.value = 'checking'
   try {
+    // 核实是一次性的主动查询，离线时不挂起等联网，直接落到暂时无法查询（networkMode: 'always'）。
     const view = await queryClient.fetchQuery({
       queryKey: ['coach', owner, recordId, 'verify'],
       queryFn: ({ signal }) => api.getCoach(recordId, signal),
       staleTime: 0,
       retry: false,
+      networkMode: 'always',
     })
     // await 期间管理员用「重新提交」换了输入：迟到的结果属于上一次，直接丢弃。
     if (submitted.value !== pending || pendingRecordId.value !== recordId) return
