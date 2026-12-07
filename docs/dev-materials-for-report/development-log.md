@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-07] 用 Docker Compose 容器化部署 MySQL、后端与前端
+
+- **变更内容**：新增根目录 `Dockerfile`（`python:3.13-slim`、`requirements/all.txt`、非 root 用户）、`frontend/Dockerfile`（Node 22 多阶段构建、非 root Caddy 托管，`frontend/Caddyfile` 反向代理 `/api/` 并支持接入既有 Caddy 网关）、`compose.yml`（db / backend / frontend 三服务，数据库与健康检查、数据卷、日志卷）、`.env.example`（占位值）、`deploy/entrypoint.sh` 与 `deploy/bootstrap.py`（启动引导：空库初始化、`SEED_DEMO_DATA=1` 时生成演示数据）；新增部署演练工作流 `.github/workflows/deploy-rehearsal.yml` 与部署文档 `docs/deployment.md`，并在各 README 与架构分册加链接（issue #27）。
+- **原因**：此前是裸机部署，换机器要重装 Python、Node 与 MySQL；容器化后填好 `.env` 与 `config.json` 即可 `docker compose up -d` 拉起全部服务。
+- **测试**：GitHub Actions 一次性 runner 上的部署演练工作流覆盖 issue #27 全部验收项（登录页、未登录 401、路由回退、演示账号登录、重启数据保留、销毁卷后重新初始化），结果见测试笔记。
+- **遗留问题**：后端无健康检查端点，演练用轮询登录接口代替；真实服务器部署与 Caddy 网关接入（含 TLS 证书签发）未验证。
+
 ### [2026-12-07] 修复测试连接池的会话级设置泄漏
 
 - **变更内容**：测试引擎在连接归还连接池时把 `innodb_lock_wait_timeout` 恢复为服务器默认值（`tests/support/mysql.py`）；新增守护用例 `tests/integration/test_session_settings.py`；`tests/README.md` 补充连接池与会话级设置的说明。审计后补充：归还监听对已失效的连接（SQLAlchemy 以空连接调用 `checkin`）直接返回，监听提到模块级并补 3 条替身单元用例；README 写明恢复范围只有 `innodb_lock_wait_timeout`。

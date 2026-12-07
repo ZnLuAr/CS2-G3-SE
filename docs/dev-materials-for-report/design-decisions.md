@@ -19,6 +19,15 @@
 
 ## 决策记录
 
+### [2026-12-07] 容器部署的配置注入、初始化方式与健康检查取舍
+
+- **背景**：issue #27 的容器化部署需要决定配置怎么进入容器、数据库怎么初始化、compose 的就绪判断怎么做，以及前端静态资源由什么托管（生产环境的网关是 Caddy）。
+- **选项**：配置注入上，给 `src/web/main.py` 加 `--config` 参数，或把 `config.json` 只读挂载到容器的 `/app/config.json` 并用 `DB_PASSWORD`、`GYM_JWT_SECRET` 环境变量注入敏感值；数据库初始化上，由 backend 入口脚本判断后执行 `db init`，或用 MySQL 镜像的 `docker-entrypoint-initdb.d`；就绪判断上，加 `GET /api/health` 健康检查端点，或用轮询既有接口代替；前端托管上，镜像内用 Nginx 或 Caddy（生产网关是 Caddy，镜像内托管与网关终结 TLS 的边界要分清）。
+- **决定**：只读挂载 `config.json`（`main()` 本来就读当前目录的该文件，不需要改任何 `src/` 代码，`DB_PASSWORD` 覆盖文件密码、JWT 密钥走环境变量是 `load_config` 已有行为）；初始化由 `deploy/bootstrap.py` 判断——目标库没有任何表或视图才算空库，执行 `python -m src.cmd.db init` 子进程，结构版本记录逻辑只有 `db init` 一份；已有表时只做 `db check` 核对，演示数据按 `SEED_DEMO_DATA=1` 生成且幂等。健康检查端点不做（是后端合同变更，另行处理），演练工作流改为轮询 `POST /api/auth/login` 判断站点就绪。
+- **理由**：不侵入应用代码使镜像方案与裸机行为完全一致，`config.json` 与两个环境变量是应用已有的配置通道；`db init` 对非空库的拒绝本身是一道安全闸，入口脚本只在空库上执行它，避免在已初始化的库上重复建表或写两份版本记录逻辑；健康检查端点牵扯合同变更，不应混进部署 PR。
+- **影响**：`Dockerfile`、`compose.yml`、`deploy/`、部署演练工作流与 `docs/deployment.md`；后续加健康检查端点时 compose 可把 backend 的就绪判断换过去。
+- **补充（前端托管与网关接入，2026-12-07）**：前端镜像第二阶段从 Nginx 换成 `caddy:2-alpine`（非 root、监听 8080、`/api/` 反向代理到 `backend:8000` 并保留前缀、SPA 回退 `index.html`、`encode` 压缩），删除 `frontend/nginx.conf`。理由：生产环境的网关确定为 Caddy，镜像内托管与网关用同一个服务器软件，配置语法与运维经验可以直接复用；两种接入方式写进 `docs/deployment.md`——独立运行由 compose 直接发布 `${SITE_PORT:-8080}`（纯 HTTP，部署演练按此验证），生产接入既有网关时前端容器以固定别名 `gym-frontend` 加入网关所在的 Docker 网络（`compose.yml` 内置注释段，`GATEWAY_NETWORK` 环境变量指定网络名）并撤销端口发布，网关侧加 `gym.<域名> { reverse_proxy gym-frontend:8080 }` 片段，TLS 由网关终结。
+
 ### [2026-12-07] 测试连接池的会话级设置由 fixture 在归还时统一恢复
 
 - **背景**：并发用例需要把锁等待超时调短，才能在合理时间内观察 1205（锁等待超时）；会话级设置随连接留在连接池里，之后取到这条连接的用例会继承它。
