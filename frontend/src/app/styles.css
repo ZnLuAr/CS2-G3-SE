@@ -436,3 +436,29 @@ svg { display: block; }
   .login-intro h1 { font-size: 32px; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
+
+/* ===== 课程管理 ===== */
+/* 课程表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
+.course-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
+/* 课程详情面板：资料、动作、标签分区纵向排布；复用 .sheet、.kv、.footnote，只补面板自身的网格、内边距与间距 */
+.course-panel { display: grid; gap: var(--s-3); padding: var(--s-4); }
+.course-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* 课程说明是多行文本：按填写时的换行显示，长串在任意处折行 */
+.course-panel__desc { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 说明输入框是多行：.input 默认固定 44px 高，这里放开高度并给出行高 */
+.input.input-area { height: auto; min-height: 132px; padding: var(--s-2); line-height: 1.5; resize: vertical; }
+/* 标签分区：与上方资料用一条分隔线隔开；标题下的提示条、添加表单、列表与分页条纵向排布 */
+.course-tags { display: grid; gap: var(--s-3); border-top: 1px solid var(--line); padding-top: var(--s-3); }
+.course-tags__add { display: grid; gap: var(--s-3); max-width: 640px; }
+.course-tags__row { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.course-tags__row .input { flex: 1 1 200px; }
+/* 点行或点「新建模板」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
+.course-panel, .course-create, .course-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+@media (max-width: 719px) {
+  /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
+  .course-panel, .course-create, .course-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+  /* 详情面板与标签分区的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
+  .course-panel__actions .btn, .course-tags__row .btn, .course-tags .btn-quiet { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 折卡片后放开课程表格名称格的禁折行：长名称在这里折行，不盖住也不裁掉同行的状态徽标（限定课程表格，不动会员页） */
+  .course-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+}
