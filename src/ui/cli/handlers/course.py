@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from src.errors import InvalidInputError
 from src.logic.course_logic import CourseLogic
 from src.models.contracts import (
     Actor, CoachInput, CourseInput, CourseKind, DateWindow, NamedQuery, RoomInput, SessionQuery,
@@ -45,15 +46,23 @@ class CourseHandler:
         """取得菜单展示使用的当前角色，实际权限由服务复核。"""
         return self._get_actor().role
 
-    def _local_date_window(self, local_date: date) -> DateWindow:
-        """把门店日期换算成当日 [00:00, 次日 00:00) 的 UTC 窗口。"""
+    def _local_day_start(self, local_date: date) -> datetime:
+        """把门店日期换算成当日 00:00 的 UTC 时刻；不计算下一天。"""
         zone = ZoneInfo(self._timezone_name)
         local_start = datetime(local_date.year, local_date.month, local_date.day, tzinfo=zone)
-        next_day = local_date + timedelta(days=1)
-        local_end = datetime(next_day.year, next_day.month, next_day.day, tzinfo=zone)
+        return local_start.astimezone(timezone.utc)
+
+    def _local_date_window(self, local_date: date) -> DateWindow:
+        """把门店日期换算成当日 [00:00, 次日 00:00) 的 UTC 窗口。"""
+        try:
+            next_day = local_date + timedelta(days=1)
+        except OverflowError as exc:
+            # 9999-12-31 没有次日：按输入错误交操作边界提示重输，
+            # 不让 OverflowError 被当成未知异常退出 CLI。
+            raise InvalidInputError("日期超出可查询范围") from exc
         return DateWindow(
-            start=local_start.astimezone(timezone.utc),
-            end=local_end.astimezone(timezone.utc),
+            start=self._local_day_start(local_date),
+            end=self._local_day_start(next_day),
         )
 
     # ===== 教练 =====
@@ -225,9 +234,10 @@ class CourseHandler:
         if prompts.prompt_confirm("限定日期范围？"):
             start_day = prompts.prompt_date("开始日期（含，YYYY-MM-DD，q 取消）：")
             end_day = prompts.prompt_date("结束日期（不含，YYYY-MM-DD，q 取消）：")
+            # 范围两端都只用当天 00:00（终点不含）：不计算次日，9999-12-31 也能作终点。
             window = DateWindow(
-                start=self._local_date_window(start_day).start,
-                end=self._local_date_window(end_day).start,
+                start=self._local_day_start(start_day),
+                end=self._local_day_start(end_day),
             )
         coach_id: int | None = None
         room_id: int | None = None

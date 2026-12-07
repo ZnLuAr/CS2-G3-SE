@@ -90,8 +90,8 @@ class RoomService:
         """管理员输入场地编号与布尔状态，锁内复核后返回 RoomView。
 
         先锁定场地行，再以锁定当前读检查 scheduled 课次：场地仍被未结束课次
-        使用时抛 InvalidState 并回滚；同目标状态重复启停直接返回当前 View，
-        不写数据也不检查课次。恢复（is_active=True）不做课次检查。
+        使用时抛 InvalidState 并回滚；同目标状态重复启停直接以锁定行构造
+        View 返回，不写数据也不检查课次。恢复（is_active=True）不做课次检查。
         停用只改启用状态，历史课次保留且课次查询不过滤场地启用状态。
         异常：PermissionDenied、InvalidInputError、NotFoundError、InvalidState。
         """
@@ -107,7 +107,12 @@ class RoomService:
         if room is None:
             raise NotFoundError("场地不存在")
         if room.is_active == is_active:
-            return repository.get(target_id)
+            # 一致性读沿用事务先前快照可能返回旧状态，锁定行才是本次观察到的事实。
+            return RoomView(
+                id=room.id, name=room.name, location=room.location,
+                is_active=room.is_active, created_at=room.created_at,
+                updated_at=room.updated_at,
+            )
         if not is_active and SessionRepository(session).has_scheduled_for_room(target_id):
             raise InvalidState("该场地仍有未结束课次，不能停用")
         return repository.set_active(target_id, is_active)

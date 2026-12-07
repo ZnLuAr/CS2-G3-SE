@@ -27,14 +27,40 @@
 - **理由**：教练管理是低频管理动作，页内面板免去路由跳转与返回时的列表状态恢复；教练写操作没有请求编号可用（后端建档事务不返回核实凭据），自动核实只能建立在能按编号重查的资源上——修改与启停有编号、建档没有，人工核对是建档唯一可靠路径；「恢复」是停用教练详情里唯一的正向动作，按一页一个主按钮的规则做主按钮，「停用」的破坏性由确认对话框承担，页面级按钮保持次按钮避免红色滥用；脱敏口径与会员列表的通用规则一致，完整值只出现在管理员详情。
 - **影响**：`frontend/src/features/courses/coaches/`（页面与两个面板的状态机）、`frontend/tests/unit/` 六个测试文件、`frontend/tests/e2e/coaches.spec.ts`、`frontend/src/app/styles.css`（窄屏动作行与长姓名折行）、`docs/architecture/frontend.md` 第 7 节。
 
+### [2026-12-07] 同状态启停以锁定行构造返回视图
+
+- **背景**：教练、课程模板与场地的启停在目标状态与当前一致时不写数据、直接返回 View；初版实现先 `FOR UPDATE` 锁定行，再用 `repository.get()` 回读构造 View。调用方事务里若有更早的普通读（如身份复核），REPEATABLE READ 的快照会让 `get()` 返回旧状态，而锁定读已经是最新事实。
+- **选项**：一是保持回读，接受同状态分支可能返回旧快照；二是直接用锁定行的字段构造 View 返回，不再回读。
+- **决定**：方案二。三个服务的同状态分支用 `lock()` 返回的领域对象构造 `CoachView` / `CourseView` / `RoomView`。
+- **理由**：分支的判定依据就是锁定行，返回值与判定依据用同一份数据才自洽；少一次查询也少一个快照漂移的窗口。锁定行与 View 字段一一对应，构造不需要额外换算。
+- **影响**：`coach_service` / `course_service` / `room_service` 的 `set_*_active`；backend.md 13.2.1 的同状态措辞；单元测试的替身故意让 `get()` 与锁定行不同，断言返回的是锁定行状态。
+
+
+### [2026-12-07] 时间比较统一用换算后的 UTC，CLI 日期上界按输入错误处理
+
+- **背景**：两个审计发现。其一，`list_sessions` 的窗口校验直接比较两个带相同时区的 datetime——Python 对同 tzinfo 的时刻按墙上时间比较，夏令时回拨的重复小时内，跨 fold 的合法窗口（墙上时间颠倒、UTC 顺序正常）被误拒，反向窗口（UTC 颠倒）漏拒。其二，CLI 课表浏览把门店日期换算成「当日 00:00 到次日 00:00」的 UTC 窗口，`9999-12-31` 没有次日，`date + timedelta(days=1)` 抛 `OverflowError`，被操作边界当未知异常退出 CLI；而日期范围路径只需要终点的当天 00:00，却也算了一次次日。
+- **选项**：窗口校验可以继续按墙上时间比较（简单但重复小时误判），或比较 `require_timestamp` 归一化后的 UTC 值；日期上界可以让 `OverflowError` 继续按未知异常处理，或转成 `InvalidInputError` 按输入错误提示重输。
+- **决定**：窗口起止比较 `require_timestamp` 返回的 UTC 值，`start >= end` 拒绝；新增「只算当天 00:00」的换算方法供范围端点使用，单日窗口在无次日时抛 `InvalidInputError`（提示「日期超出可查询范围」）。
+- **理由**：仓储执行窗口过滤前本来就把两端转成 UTC 存储（`to_db_utc`），校验口径与执行口径一致才不出现「校验放行、SQL 语义相反」的组合；越界日期是用户输入问题，按输入错误让用户重输，比退出整个 CLI 的代价小。
+- **影响**：`course_service._validate_session_query`；`src/ui/cli/handlers/course.py` 的 `_local_day_start` / `_local_date_window` 与课表浏览的窗口构造；单元与 CLI 测试各补用例（重复小时跨 fold 合法窗口、归一化后颠倒窗口、`9999-12-31` 作终点可用、单日无次日报输入错误）。
+
 
 ### [2026-12-07] 停用检查用锁定当前读而非快照读
 
 - **背景**：停用教练或场地时要拒绝「仍有未结束（scheduled）课次」的目标；REPEATABLE READ 下普通 SELECT 沿用事务先前的快照，可能看不见并发排课事务刚提交的新课次，造成停用通过后排课插入。
 - **选项**：一是在服务里先普通 SELECT 判断、靠唯一约束兜底；二是 `SELECT 1 FROM course_sessions WHERE … LIMIT 1 FOR UPDATE` 的锁定当前读，配合先锁定目标资源行。
 - **决定**：方案二。`set_*_active` 先 `FOR UPDATE` 锁定教练 / 场地行，再对 `course_sessions` 做锁定当前读；命中即抛 `InvalidState` 回滚。
-- **理由**：锁定读不沿用快照，能看见已提交的新课次；间隙锁同时挡住该教练 / 场地的并发新排课插入，使「停用 vs 排课」在教练行锁上串行，两侧不会同时成功。创建课次（排课）的事务也先锁同一资源行，锁序一致不产生交叉死锁。`EXISTS` 子查询外层不是 `FOR UPDATE`，锁定语义要在子查询内声明，等价但更绕，按直接 `SELECT 1 … FOR UPDATE` 落地。
+- **理由**：锁定读不沿用快照，能看见已提交的新课次；间隙锁同时挡住该教练 / 场地的并发新排课插入，使「停用 vs 排课」在教练行锁上串行。排课实现后两侧不会同时成功。排课事务实现时须同样先锁同一资源行，锁序一致才不产生交叉死锁；该要求属于 backend.md 13.2.2，排课尚未实现。`EXISTS` 子查询外层不是 `FOR UPDATE`，锁定语义要在子查询内声明，等价但更绕，按直接 `SELECT 1 … FOR UPDATE` 落地。
 - **影响**：`src/db/course_repo.py` 的 `has_scheduled_for_coach` / `has_scheduled_for_room`；`coach_service` / `room_service` 的启停方法；backend.md 13.2.1 的锁序描述；MySQL 用例 `test_concurrent_deactivate_vs_schedule` 验证锁定读可见性。
+
+
+### [2026-12-07] 测试连接池的会话级设置由 fixture 在归还时统一恢复
+
+- **背景**：并发用例需要把锁等待超时调短，才能在合理时间内观察 1205（锁等待超时）；会话级设置随连接留在连接池里，之后取到这条连接的用例会继承它。
+- **选项**：各用例在 `finally` 里恢复原值；用例结束时让连接失效（`invalidate`）使其不回池；由创建测试引擎的 fixture 在连接归还时统一恢复。
+- **决定**：`mysql_engine` fixture 注册 `checkin` 监听，连接归还时执行 `SET SESSION innodb_lock_wait_timeout = DEFAULT`。
+- **理由**：连接池的卫生由提供连接池的一方负责；分散到各用例要改 5 处，新增同类用例时还会漏。统一恢复只作用于测试引擎，`src/db/connection.py` 里生产引擎的行为不变（生产代码没有改会话级设置的路径）。`DEFAULT` 不依赖事先记住原值。
+- **影响**：`tests/support/mysql.py`、`tests/integration/test_session_settings.py`、`tests/README.md`；每次归还连接多一次 `SET` 往返。
 
 
 ### [2026-12-06] 会员同状态重复设置幂等返回、CLI 请求编号由界面生成并打印、会员菜单操作名
