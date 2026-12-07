@@ -8,24 +8,31 @@
 编写阶段只以 pytest --collect-only 核对用例可收集。
 
 并发用例两条，均照 tests/integration/test_member_idempotency.py 的既有模式：
-两个线程用不同的前台账号；竞态窗口固定在预查未命中之后的 Barrier（带超时，
-超时消息写明等待的是哪一步）。每条用例的变异点与预期失败断言写在 docstring。
+两个线程用不同的前台账号；竞态窗口用带超时的同步原语固定（预查未命中后的
+Barrier，需要确定后续交错处再叠加 Event），超时消息写明等待的是哪一步。
+每条用例的变异点与预期失败断言写在 docstring。
 """
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
-from threading import Barrier, Lock, local
+from threading import Barrier, Event, local
 from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.config import LogConfig
 from src.db.operation_repo import OperationRepository
 from src.db.payment_repo import PaymentRepository
-from src.errors import ConflictError, InvalidState, NotFoundError, StorageError
+from src.errors import (
+    ConflictError,
+    InvalidState,
+    NotFoundError,
+    PermissionDenied,
+    StorageError,
+)
 from src.logic.sales_logic import SalesLogic
 from src.models.contracts import (
     Actor,
@@ -292,11 +299,21 @@ def test_same_request_id_replay_does_not_double_charge(initialized_mysql_databas
 
 
 def test_concurrent_same_request_id_single_commit(initialized_mysql_database, monkeypatch):
-    """并发同编号：后到事务撞唯一键（1062）回滚并回放冲突，只有一单一笔款。
+    """并发同编号：败者的锁定复核阻塞到胜者提交，读到胜者记录回放冲突。
 
-    变异点：把 SalesLogic 里 1062 触发的换新事务重试改成直接抛 StorageError。
-    预期失败断言：败者线程的异常类型从 ConflictError 变为 StorageError，
-    「败者是 ConflictError」的断言必然失败，而不是超时或其他异常。
+    两个前台账号（不同操作者、不同会员）竞用同一请求编号。新库的
+    operation_records 几乎为空，两条事务的锁定复核落在同一个索引间隙上，
+    任凭同时插入会以死锁收场，结局不确定；这里用固定窗口把交错钉死：
+    预查未命中后 Barrier 会合，胜者线程（账号 1）直接通过锁定复核写入，
+    操作记录插入返回后置位 Event；败者线程（账号 2）在进入锁定复核前
+    等待该 Event，其 FOR UPDATE 阻塞在胜者未提交的行上，胜者提交后读到
+    胜者记录，按操作者不同回放 ConflictError。
+
+    变异点：去掉 SalesService._replay_gym_card 的「操作者不同」冲突判断
+    （或整个冲突判断）。预期失败断言：败者拿等锁前的一致性读快照去
+    get_detail，看不到胜者刚提交的订单，得到 StorageError("原请求对应的
+    销售订单不完整，无法回放结果")，「败者是 ConflictError」必然失败，
+    而不是超时或其他异常。
     """
     engine = initialized_mysql_database
     _seed_base(engine)
@@ -306,26 +323,33 @@ def test_concurrent_same_request_id_single_commit(initialized_mysql_database, mo
         OperationRepository, "get_by_request", _synchronize_on_first_miss(barrier),
     )
 
-    original_once = logic._sell_gym_card_once
-    failures = []
-    failures_lock = Lock()
+    operation_committed = Event()
+    original_for_update = OperationRepository.get_by_request_for_update
+    original_create = OperationRepository.create
+    thread_state = local()
 
-    def count_duplicate_failures(actor, data, request_id):
-        try:
-            return original_once(actor, data, request_id)
-        except IntegrityError as exc:
-            with failures_lock:
-                failures.append(exc.orig.args[0])
-            raise
+    def lock_after_winner_write(repository, request_id):
+        if getattr(thread_state, "is_loser", False):
+            operation_committed.wait(
+                timeout=15, message="等待胜者线程写入操作记录",
+            )
+        return original_for_update(repository, request_id)
 
-    monkeypatch.setattr(logic, "_sell_gym_card_once", count_duplicate_failures)
+    def create_then_release(repository, **kwargs):
+        record = original_create(repository, **kwargs)
+        operation_committed.set()
+        return record
 
-    monkeypatch.setattr(logic, "_sell_gym_card_once", count_with_real_type)
+    monkeypatch.setattr(
+        OperationRepository, "get_by_request_for_update", lock_after_winner_write,
+    )
+    monkeypatch.setattr(OperationRepository, "create", create_then_release)
 
     def sell(index):
         actor, member_id, product_id = (
             (ACTOR1, 7, 1) if index == 0 else (ACTOR2, 8, 2)
         )
+        thread_state.is_loser = index == 1
         data = GymCardSaleInput(member_id=member_id, gym_card_product_id=product_id, method="cash")
         try:
             return logic.sell_gym_card(actor, data, REQUEST_ID)
@@ -336,11 +360,11 @@ def test_concurrent_same_request_id_single_commit(initialized_mysql_database, mo
         futures = [executor.submit(sell, index) for index in range(2)]
         results = [future.result(timeout=30) for future in futures]
 
-    # 两个线程都确实撞上了 operation_records 的唯一键，后到事务被整体回滚。
-    assert failures == [1062]
+    # 败者的锁定复核等到胜者提交后才执行，读到胜者记录并按内容不符拒绝。
     winners = [result for result in results if not isinstance(result, ConflictError)]
     losers = [result for result in results if isinstance(result, ConflictError)]
     assert len(winners) == 1 and len(losers) == 1
+    assert losers[0].message == "该请求编号已用于其他内容，请使用新的请求编号"
     with engine.connect() as connection:
         order_rows = connection.execute(text(
             "SELECT member_id FROM sale_orders"
