@@ -19,6 +19,13 @@
 
 ## 决策记录
 
+### [2026-12-08] 修改页的刷新与关闭拦截用浏览器自带的 beforeunload 确认，不自定义对话框（PR #31 合并后的界外小修正）
+- **背景**：#31 的「待决定」Q3 确认为「刷新或关闭标签页也拦截」。站内导航的离开确认用页面自己的 `ConfirmDialog`（「继续修改」 / 「放弃」），刷新或关闭标签页时页面即将销毁，没有地方挂自定义对话框，需要另选交互。
+- **选项**：一是 `beforeunload` 监听里条件成立时 `preventDefault()` 并给 `returnValue` 赋值，确认框交给浏览器自带实现，页面不写提示文案；二是拦下 `beforeunload` 后先 `preventDefault` 再设法弹出页面自己的对话框——但事件处理返回后浏览器立刻按是否取消决定去留，自定义对话框来不及参与，此路不通。
+- **决定**：取一。判定与站内守卫共用 `noLeaveGuard()`（保存已确认回详情、档案已不存在、表单干净且空闲任一成立时不拦），`beforeunload` 另加一条：已确认离开（`departing`）导航在途时不拦。挂载时监听、卸载时移除。
+- **理由**：`beforeunload` 是平台为「离开会丢内容」准备的机制，Chromium 与 Firefox 的既有写法（`preventDefault` 加 `returnValue` 赋值）都能触发自带确认框；自定义对话框在事件模型上不可行。与站内守卫的差别写在注释里：守卫在 `departing` 为真时还要认这次导航是不是已确认的那次（改向链上的延续放行，别的新导航先作废旧确认再重新问），刷新与关闭没有导航对象可认，一律不拦。
+- **影响**：`MemberEditPage.vue`（`noLeaveGuard` 与两个守卫复用、`needsUnloadGuard`、监听的挂载与移除）；`member-edit-page.test.ts` 5 条单元用例、`member-edit.spec.ts` 1 条浏览器用例；`docs/architecture/frontend.md` 修改页合同离开句与第 8 节、`frontend/README.md`、`frontend/tests/README.md`；开发日志与测试笔记各一条。
+
 ### [2026-12-08] 表格行手形光标按表格启用
 
 - **背景**：共享规则 `.data tbody tr` 对所有表格把行光标设为 `cursor: pointer`，不走整行点击的表格（体测列表等）也显示手形光标，误导读者以为行可点。

@@ -80,7 +80,7 @@ import { ApiError, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { formatDateTime } from '../../../shared/format'
 import { frontRoles, roleHome } from '../../../shared/navigation'
-import { useMemberApi } from '../api'
+import { isMemberView, malformedMemberView, useMemberApi } from '../api'
 import MemberCard from '../components/MemberCard.vue'
 import { memberDetailPath } from '../listQuery'
 import { takeMemberSaved } from '../savedNotice'
@@ -107,9 +107,15 @@ const memberId = computed<EntityId | undefined>(() => {
 })
 
 // useQuery 返回一组 ref，解构后在模板里直接使用；查询键带上当前账号，取消信号交给接口适配。
+// 2xx 响应体先过 isMemberView 再写缓存：修改资料页共用这个缓存键载入原值，只对自己发出的请求过形状检查，
+// 详情页放进缓存的畸形对象会原样流进那里的表单，所以在这里拦下（形状不对按加载失败处理，可重试）。
 const { data, isPending, isError, error, refetch } = useQuery({
   queryKey: ['member', owner, memberId],
-  queryFn: ({ queryKey, signal }) => api.getMember(queryKey[2] as EntityId, signal),
+  queryFn: async ({ queryKey, signal }) => {
+    const view = await api.getMember(queryKey[2] as EntityId, signal)
+    if (!isMemberView(view)) throw malformedMemberView()
+    return view
+  },
   // 编号不合法时根本不发请求，页面直接显示「没有找到这名会员」。
   enabled: computed(() => memberId.value !== undefined),
 })
