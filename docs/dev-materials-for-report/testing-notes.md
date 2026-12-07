@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 并入共享页面网格分支与 dev 后的全量用例运行记录
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-coaches`）；Node 25.2.1，Vitest 4.1.12（jsdom，UTC+8），Playwright 1.57.0（Edge 通道，UTC+8）。重型命令（Vitest 全量、构建）串行执行。
+- **命令与结果**：并入共享页面网格分支 `d298fa1`（已含 dev `16e94c4`），合并提交 `6e1e644`，对齐与文档提交 `328257d`、`fe91904` 之后为纯文档变更。全量浏览器测试 `npm run test:e2e` 91 项通过 / 0 失败（约 1.6 分钟，按文件：`coaches.spec.ts` 20、`design-system.spec.ts` 35、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7）；`npm test` Vitest 360 项通过（26 个文件、0 条 `todo`）；`npm run build`（`vue-tsc --noEmit` + `vite build`）通过；`pytest tests/api` 107 项通过。
+- **限制**：视觉复核提出的「面板打开期间页面继续下滚后收起，表头不回到吸顶顶栏下方」未在本分支处理——浏览器对已在视口内的聚焦元素不滚动是既有行为，各页面一致，留作跨页面的统一修正。
+
 ### [2026-12-08] 第三次并入 dev 后的全量用例运行记录
 - **环境**：Windows 11，合并提交 `63a9b51`（`fix/web-page-grid` 分支第三次并入 dev `16e94c4` 后）；Edge 通道全量浏览器测试串行运行（`--workers=1`）。
 - **全量浏览器测试**：63 项通过 / 0 失败，约 1.1 分钟。按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7。dev `16e94c4` 为 58 项，本分支新增 5 项与前两次并入相同。
