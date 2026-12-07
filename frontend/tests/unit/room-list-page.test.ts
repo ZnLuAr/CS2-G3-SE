@@ -154,7 +154,7 @@ describe('场地列表页（模拟响应）', () => {
     ))
     // 改每页条数：提示清除，条件回到第 1 页。
     const resized = await mountList('/admin/rooms?page=99', listRooms)
-    expect(resized.page.get('.notice--info').exists()).toBe(true)
+    expect(resized.page.find('.notice--info').exists()).toBe(true)
     await resized.page.findComponent(PaginationBar).vm.$emit('update:page-size', 10)
     await flushPromises()
     expect(resized.page.find('.notice--info').exists()).toBe(false)
@@ -162,7 +162,7 @@ describe('场地列表页（模拟响应）', () => {
 
     // 改筛选：提示同样清除。
     const filtered = await mountList('/admin/rooms?page=99', listRooms)
-    expect(filtered.page.get('.notice--info').exists()).toBe(true)
+    expect(filtered.page.find('.notice--info').exists()).toBe(true)
     await filtered.page.findComponent(RoomListFilters).vm.$emit('apply', { keyword: '操房', isActive: undefined })
     await flushPromises()
     expect(filtered.page.find('.notice--info').exists()).toBe(false)
