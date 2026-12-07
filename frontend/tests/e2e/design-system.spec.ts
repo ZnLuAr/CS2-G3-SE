@@ -596,6 +596,11 @@ test('报表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1�
       expect(await heights(page, tableIn('report-sessions-title') + ' thead th')).toEqual(Array.from({ length: 8 }, () => 40))
       expect(await heights(page, tableIn('report-coaches-title') + ' tbody tr')).toEqual([48])
       expect(await heights(page, tableIn('report-coaches-title') + ' thead th')).toEqual(Array.from({ length: 4 }, () => 40))
+      // 720～1279 宽统计卡收成单列（单列断点从 1023px 提到 1279px）：三张卡的左缘相同；本循环覆盖 1024 这个宽度点。
+      if (width < 1280) {
+        const sheets = await edges(page, '.stat-grid .sheet.stat', 'left')
+        expect(new Set(sheets).size).toBe(1)
+      }
     } else {
       for (const row of await heights(page, '.data--stats tbody tr')) expect(row).toBeGreaterThanOrEqual(48)
       // `.data--stats` 是报表页三张表的共用类：表头在窄屏只做视觉隐藏，按分区各断言一次，避免一个 locator 解析出多个表头。

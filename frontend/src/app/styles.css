@@ -442,7 +442,7 @@ svg { display: block; }
 .page--reports > section { display: grid; gap: var(--s-3); align-content: start; }
 .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
 .section-head .btns { display: flex; flex-wrap: wrap; gap: var(--s-2); }
-.stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
+.stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); align-items: start; }
 .sheet.stat { display: grid; gap: var(--s-3); padding: var(--s-4); align-content: start; }
 .sheet.stat h3 { font-size: 16px; font-weight: 700; }
 .stat-grid .kv { grid-template-columns: 140px minmax(0, 1fr); }
@@ -451,7 +451,10 @@ svg { display: block; }
 .data.data--stats tbody tr:hover { background: transparent; }
 .data--stats .c-num { text-align: right; }
 
-@media (max-width: 1023px) {
+/* 三列放得下的最小宽度：卡内要有 140px 标签列 + 24px 列间距 + 约 48px 数值列（内宽 ≥ 212px），
+   加 1px 边框与 32px 内边距每卡约 278px，三卡加两个 24px 列间距要内容区 ≥ 882px、视口约 1194px；
+   1024 宽视口内容区只有 712px，数值列分不到宽度会拆成一字一行，所以 1280px 以下收成单列。 */
+@media (max-width: 1279px) {
   .stat-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
