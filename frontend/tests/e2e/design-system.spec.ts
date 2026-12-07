@@ -850,7 +850,7 @@ async function runTagContrastStages(page: Page, theme: string): Promise<void> {
 
   // 移除返回 removed=false：标签已经不在这个模板上，信息提示条出现。
   await page.route(COURSE_TAG_REMOVE_URL, route => route.fulfill({ json: { courseId: '7', tag: 'fat-loss', removed: false } }))
-  await page.locator('.course-tag-table tbody tr').first().getByRole('button', { name: '移除', exact: true }).click()
+  await page.locator('.course-tag-table tbody tr').first().getByRole('button', { name: '移除标签 fat-loss' }).click()
   await page.locator('dialog').getByRole('button', { name: '确认移除', exact: true }).click()
   await expect(page.locator('.course-tags .notice--info')).toBeVisible()
   await measurePresentTagContrast(page, theme)
