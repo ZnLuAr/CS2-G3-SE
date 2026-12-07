@@ -320,7 +320,40 @@ describe('教练详情面板（模拟响应）', () => {
     })
     await confirmActive(gone.panel, '停用教练', '.btn-danger')
     expect(gone.panel.get('.notice--warn').text()).toContain('没有查到这位教练的档案，请返回列表核对')
-    expect(gone.panel.findAll('button').find(button => button.text() === '重新提交')).toBeUndefined()
+    // 查不到的结论：主按钮是「返回列表核对」，点它收起面板回列表（不弹确认）；「重新提交」不提供（隐藏而非移除）。
+    const goneActions = gone.panel.get('.notice__actions')
+    expect(goneActions.get('.btn-primary').text()).toBe('返回列表核对')
+    expect(goneActions.findAll('button').find(button => button.text() === '重新提交')!.isVisible()).toBe(false)
+    await goneActions.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(gone.panel.emitted('close')).toBeTruthy()
+    expect(gone.panel.find('dialog').exists()).toBe(false)
+  })
+
+  it('待核实按钮的主次跟着结论走：没有结论主按钮是重新确认，不一致换重新提交', async () => {
+    // 查询一直挂起停在「没有结论」（正在查询…）：主按钮是「重新确认」。
+    const checking = await mountDetail({
+      setCoachActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockReturnValueOnce(new Promise<CoachView>(() => {})),
+    })
+    await confirmActive(checking.panel, '停用教练', '.btn-danger')
+    const checkingActions = checking.panel.get('.notice__actions')
+    expect(checkingActions.get('.btn-primary').text()).toBe('正在查询…')
+    expect(checkingActions.findAll('button').find(button => button.text() === '重新提交')!.classes()).toContain('btn-secondary')
+    // 同一条用例里连续两个场景：把上一幕的焦点还给页面主体，不残留给下一幕。
+    ;(document.activeElement as HTMLElement | null)?.blur()
+
+    // 不一致的结论：主按钮换成「重新提交」，「重新确认」降为次按钮。
+    const mismatch = await mountDetail({
+      setCoachActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockResolvedValueOnce(LIN1),
+    })
+    await confirmActive(mismatch.panel, '停用教练', '.btn-danger')
+    const mismatchActions = mismatch.panel.get('.notice__actions')
+    expect(mismatchActions.get('.btn-primary').text()).toBe('重新提交')
+    expect(mismatchActions.findAll('button').find(button => button.text() === '重新确认')!.classes()).toContain('btn-secondary')
+    // 结论落在按钮上时焦点仍在「重新确认」上（按钮没有因结论变化重建）。
+    expect(document.activeElement).toBe(mismatchActions.findAll('button').find(button => button.text() === '重新确认')!.element)
   })
 
   it('启停结果未知后核实 404：只停在待核实说明，不渲染「教练资料刷新失败」', async () => {

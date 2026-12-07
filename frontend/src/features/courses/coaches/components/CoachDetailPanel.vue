@@ -36,13 +36,15 @@
       <!-- 写操作结果待核实：有教练编号可以核实，比对查到的资料与提交的目标 -->
       <NoticeBar v-else-if="pendingVerify" variant="warn" :title="verifyTitle">
         <p>{{ verifyMessage }}</p>
+        <!-- 按钮的 DOM 顺序固定，主次只换类名；「重新提交」用 v-show 隐藏而不是移除，结论切换时键盘焦点不会因重建掉回页面 -->
         <template #actions>
           <!-- 核实期间不禁用这个按钮：verifyOnce 入口的在途守卫已经挡住重复查询，而禁用会丢掉
                进入待核实时放到按钮上的焦点（禁用中的元素不能聚焦，聚焦中的元素被禁用时焦点掉回页面） -->
-          <button ref="verifyButton" type="button" class="btn btn-primary" @click="verifyOnce()">
+          <button ref="verifyButton" type="button" class="btn" :class="verifyPrimary ? 'btn-primary' : 'btn-secondary'" @click="verifyOnce()">
             {{ verifyChecking ? '正在查询…' : '重新确认' }}
           </button>
-          <button v-if="verifyNote !== 'notFound'" type="button" class="btn btn-secondary" @click="resubmitPending">重新提交</button>
+          <button v-show="verifyNote !== 'notFound'" type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" @click="resubmitPending">重新提交</button>
+          <button v-if="verifyNote === 'notFound'" type="button" class="btn btn-primary" @click="backToList">返回列表核对</button>
         </template>
       </NoticeBar>
 
@@ -153,6 +155,10 @@ const mode = ref<'view' | 'edit'>('view')
 const notice = ref<{ variant: 'ok' | 'err'; title: string; message?: string } | null>(props.initialNotice)
 const pendingVerify = ref<{ kind: VerifyKind; input: CoachInput | null; target: boolean | null } | null>(null)
 const verifyNote = ref<'unchecked' | 'checking' | 'mismatch' | 'notFound' | 'failed'>('unchecked')
+/** 待核实按钮的主次跟着结论走：「不一致」把主按钮换成「重新提交」、「查不到」换成「返回列表核对」；
+    其余（还没查、查询中、查询失败）主按钮都是「重新确认」，它始终保留。 */
+const resubmitPrimary = computed(() => verifyNote.value === 'mismatch')
+const verifyPrimary = computed(() => !resubmitPrimary.value && verifyNote.value !== 'notFound')
 const verifyChecking = ref(false)
 const saving = ref(false)
 const setting = ref(false)

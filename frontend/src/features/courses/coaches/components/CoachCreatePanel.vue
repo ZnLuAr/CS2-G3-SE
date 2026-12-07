@@ -5,15 +5,17 @@
       <!-- 错误体带档案编号：按编号查详情比对，提示按核实结果给；没有编号才按姓名筛选人工核对 -->
       <template v-if="pendingRecordId !== null">
         <p v-if="verifyNote === 'checking'">正在按教练编号核对档案…</p>
-        <p v-else-if="verifyNote === 'mismatch'">刚刚查询过，这个编号的档案与提交的内容不一致。点「取消」会收起表单，列表按这位教练的姓名筛选；在列表里核对，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
+        <p v-else-if="verifyNote === 'mismatch'">刚刚查询过，这个编号的档案与提交的内容不一致。点「到列表核对」会收起表单，列表按这位教练的姓名筛选；在列表里核对，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
         <p v-else-if="verifyNote === 'notFound'">这个编号还没有教练档案，建档可能没有完成。稍后再点「重新确认」；或点「取消」收起表单，列表按姓名筛选，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
         <p v-else>暂时无法查询，请稍后再点「重新确认」；或点「取消」收起表单，列表按姓名筛选，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
       </template>
       <p v-else-if="!verifyAsked">上次提交没有收到明确结果，档案可能已经建立。请先点「重新确认」，确认没有建档再重新提交；重复提交会建出两份档案。</p>
       <p v-else>下方列表已按姓名「{{ submitted?.name }}」筛选。列表里有这位教练就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
+      <!-- 按钮的 DOM 顺序固定，主次只换类名；「重新提交」用 v-show 隐藏而不是移除，结论切换时键盘焦点不会因重建掉回页面 -->
       <template #actions>
-        <button ref="verifyButton" type="button" class="btn btn-primary" @click="verify">重新确认</button>
-        <button type="button" class="btn btn-secondary" :disabled="resubmitting" @click="resubmit">{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
+        <button ref="verifyButton" type="button" class="btn" :class="verifyPrimary ? 'btn-primary' : 'btn-secondary'" @click="verify">重新确认</button>
+        <button v-show="resubmitShown" type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="resubmitting" @click="resubmit">{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
+        <button v-if="verifyNote === 'mismatch'" type="button" class="btn btn-primary" @click="requestClose">到列表核对</button>
       </template>
     </NoticeBar>
     <!-- 顶部错误提示条可以承接焦点：只在表单顶部有说明（422 字段对不上输入框等）时出现 -->
@@ -99,6 +101,16 @@ const submitting = computed(() => phase.value === 'submitting')
 const resubmitting = ref(false)
 /** 待核实期间两个输入保持显示提交的值但只读；提交期间同样只读。 */
 const busy = computed(() => submitting.value || phase.value === 'unknown' || resubmitting.value)
+
+/** 待核实按钮的主次跟着结论走：有编号时「查不到」把主按钮换成「重新提交」、「不一致」换成「到列表核对」；
+    没有编号的路径没有结论可言，核对过（列表已按姓名筛好）后主按钮也换成「重新提交」；
+    其余（没有结论、查询中、查询失败）主按钮都是「重新确认」，它始终保留。 */
+const resubmitPrimary = computed(() => pendingRecordId.value !== null
+  ? verifyNote.value === 'notFound'
+  : verifyAsked.value)
+const verifyPrimary = computed(() => !resubmitPrimary.value && verifyNote.value !== 'mismatch')
+/** 「不一致」的结论下不提供「重新提交」：档案不一致多半已经建出另一份，再发一次只会多建一份。 */
+const resubmitShown = computed(() => !(pendingRecordId.value !== null && verifyNote.value === 'mismatch'))
 
 // 用户改动了某个字段，这个字段上的错误说明就不再对应输入内容，先清掉；表单顶部的说明留到下次提交时更新。
 watch(() => draft.name, () => { delete errors.name })
@@ -308,10 +320,10 @@ async function confirmLeave(): Promise<boolean> {
 const confirming = ref<'close' | 'leave' | null>(null)
 let resolver: ((ok: boolean) => void) | null = null
 
-/** 收起后列表会按姓名筛好（管理员回来就能核对）；离开本页则要管理员自己回来按姓名搜索。 */
+/** 收起后列表会按姓名筛好（管理员回来就能核对）；离开本页则要管理员自己回来按姓名搜索。两条路径的首句相同。 */
 const confirmMessage = computed(() => confirming.value === 'leave'
   ? '上次提交的结果还没有确认，教练可能已经建档。离开后请先在列表里按姓名核对，再决定是否重新提交。'
-  : '上次提交的结果还没有确认，教练档案可能已经建立。离开后列表会按这位教练的姓名筛选，请先核对，再决定是否重新填写提交。')
+  : '上次提交的结果还没有确认，教练可能已经建档。离开后列表会按这位教练的姓名筛选，请先核对，再决定是否重新填写提交。')
 
 // 对话框的 open 双向绑定：confirming 记录的是来源，关掉（Esc、点遮罩、取消按钮）都按「不离开」收场。
 const confirmOpen = computed({
