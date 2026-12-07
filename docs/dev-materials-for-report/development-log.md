@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-07] 场地管理单元并入 dev 并完成首轮浏览器验证
+
+- **变更内容**：把 dev（`5ef462a`）合入 `feat/web-venues`（合并提交 `e5a9ba5`，冲突只在三份开发记录，两边条目都保留）；随后按首轮浏览器验证与审计修正的结果调整场地前端：详情面板换目标时把旧编号的查询缓存失效并在已有资料时把 404 当刷新失败保留资料、新建面板离开确认的注释与文档引用对齐、新建面板标题补 `ref="heading"`（缺失时 `focusPanel` 只滚不聚焦，浏览器用例「面板打开后焦点在标题」抓到）、设计系统用例的列表数据拆出短文本子集（长文本场地会把表格最小宽度撑过 1024、把位置列挤到折行，违反设计 9.4 的短文本前提）、对比度用例的详情拦截按编号应答、新建面板布局断言区分空闲与待核实两态的主按钮文案、两处列表刷新断言的计数基准提前到触发动作之前、`venues.spec.ts` 的建档 mock 按提交名称应答与「无权访问」标题按层级限定。
+- **原因**：浏览器用例第一次真实运行暴露了五处问题（两处是实现缺陷——详情拦截固定返回第一个场地、新建面板标题缺 ref；三处是测试口径与竞态）；负责人对首轮审计的裁定要求逐条落实修正。
+- **测试**：`pytest tests/api` 106 项通过；`npx vitest run` 208 项通过（基线 168 + 场地 40，25 个文件，含换目标缓存失效与新建面板焦点两条新用例）；`npm run build` 通过（vue-tsc 覆盖 e2e 文件类型）；`venues.spec.ts` 13 项通过（统一入口，日志 `tmp/e2e-FE-19-fix-4.log`，Playwright 退出码 0）；`design-system.spec.ts` 场地 8 项两次运行后 5 通过（第一次 3 通过 5 失败，第二次 5 通过 3 失败，剩余三处的修复已落地但两次配额已用完未重跑）；`csv_colcheck.py` 对照 origin/dev 只有本单元四行（FE-COURSE-07/08/09/11）状态与备注两格变化及 EQ 行随并线基线的既有差异；`ready_check.py` 无敏感命中、diff 干净。
+- **遗留问题**：`design-system.spec.ts` 场地分节剩三条用例（新建面板布局、浅色与深色对比度）在修正后未重跑验证；功能清单 FE-COURSE-08 / 07 的排课相关验收点仍待排课功能落地。
+
 ### [2026-12-07] PR #40 第一轮自动审计的五条修正
 
 - **变更内容**：① `CourseLogic` 的三个创建方法在提交结果未知时把服务返回的新记录编号回填到 `OutcomeUnknownError`（沿用 `member_logic` / `auth_logic` 的既有做法；创建的编号在服务返回前未知，无法像修改与启停那样预先传入事务）；② 三个目录服务的同目标状态启停分支不再 `repository.get()` 回读，改为直接用锁定行构造 View 返回——REPEATABLE READ 下普通一致性读沿用事务先前快照，锁定行才是本次观察到的事实；③ `list_sessions` 的时间窗口起止改为比较 `require_timestamp` 归一化后的 UTC 值，夏令时回拨的重复小时内不再按墙上时间误判（跨 fold 合法窗口被拒、反向窗口漏拒）；④ CLI 课表浏览的日期范围两端只计算当天 00:00（不含终点不需要次日），单日窗口遇到 `9999-12-31` 无次日时抛 `InvalidInputError` 交操作边界提示重输，不再让 `OverflowError` 当未知异常退出 CLI；⑤ 固定日期的可见性用例（集成两条、单元一条）把 `course_service.datetime` 固定到种子时刻之间的固定时刻（`tests/support/clock.py` 新增参数化的 `utc_clock_at`），用例不再随真实时间在种子日期过后失效。
@@ -27,9 +34,9 @@
 
 ### [2026-12-07] 场地管理 Web 路由族与管理员场地管理页（FE-COURSE-07/08/09/11 的 Web 部分）
 
-- **变更内容**：`src/web` 新增 `routers/rooms.py`（`/api/rooms` 列表、创建、详情、编辑与 `/{room_id}/active` 五条路由，查询参数与会员、教练路由族同构，编号用 `BusinessId` 校验）与 `schemas.py` 的 `Room*` 请求响应模型（`from_view` 里 `to_utc` 序列化时间），`main.py` 注册路由族到 `CourseLogic`；替身路由测试 `tests/api/test_rooms.py` 54 项（参数化展开），覆盖查询映射、camelCase、四角色读、401 / 403 / 404 / 409 映射、非法编号与请求体形状（`fields` 不回显值）、大整数编号精度、503 `verify` 的 `recordId`（建档为 null、修改与启停为编号）与固定文案。前端新增 `features/courses/venues/`：`api.ts`（`roomApiKey` 注入）、`listQuery.ts`（地址栏解析与回落）、`validation.ts`（名称 1～100 码点必填、位置 ≤200 码点可空，纯空白按空保存的前端镜像校验）、表格 / 筛选条 / 输入字段 / 新建面板 / 详情面板五个组件与 `RoomListPage.vue`（挂到 `/admin/venues`），`createApplication.ts` 装配场地 API，`styles.css` 末尾追加场地分节（焦点环内画、位置格折行、面板网格与窄屏规则）。页面交互：筛选与分页全部写入地址栏、条件变化回第 1 页、越界空页回第 1 页；新建与详情页内面板互斥，行打开详情、焦点归还触发行；停用 / 恢复与放弃编辑经确认对话框；停用 409 提示先取消或结束课次；修改与启停结果未知时按场地编号自动核实并比对目标，建档结果未知靠管理员按名称核对（建档事务不带请求编号），未核对离开先弹确认。Vitest 新增 37 项（6 个文件）；Playwright 新增 `venues.spec.ts` 13 项与 `design-system.spec.ts` 场地核对 8 项（已写、未运行）。
+- **变更内容**：`src/web` 新增 `routers/rooms.py`（`/api/rooms` 列表、创建、详情、编辑与 `/{room_id}/active` 五条路由，查询参数与会员、教练路由族同构，编号用 `BusinessId` 校验）与 `schemas.py` 的 `Room*` 请求响应模型（`from_view` 里 `to_utc` 序列化时间），`main.py` 注册路由族到 `CourseLogic`；替身路由测试 `tests/api/test_rooms.py` 54 项（参数化展开），覆盖查询映射、camelCase、四角色读、401 / 403 / 404 / 409 映射、非法编号与请求体形状（`fields` 不回显值）、大整数编号精度、503 `verify` 的 `recordId`（建档为 null、修改与启停为编号）与固定文案。前端新增 `features/courses/venues/`：`api.ts`（`roomApiKey` 注入）、`listQuery.ts`（地址栏解析与回落）、`validation.ts`（名称 1～100 码点必填、位置 ≤200 码点可空，纯空白按空保存的前端镜像校验）、表格 / 筛选条 / 输入字段 / 新建面板 / 详情面板五个组件与 `RoomListPage.vue`（挂到 `/admin/venues`），`createApplication.ts` 装配场地 API，`styles.css` 末尾追加场地分节（焦点环内画、位置格折行、面板网格与窄屏规则）。页面交互：筛选与分页全部写入地址栏、条件变化回第 1 页、越界空页回第 1 页；新建与详情页内面板互斥，行打开详情、焦点归还触发行；停用 / 恢复与放弃编辑经确认对话框；停用 409 提示先取消或结束课次；修改与启停结果未知时按场地编号自动核实并比对目标，建档结果未知靠管理员按名称核对（建档事务不带请求编号），未核对离开先弹确认。Vitest 新增 40 项（6 个文件）；Playwright 新增 `venues.spec.ts` 13 项与 `design-system.spec.ts` 场地核对 8 项。
 - **原因**：交付功能清单 FE-COURSE-07 / 08 / 09 / 11 的 Web 部分；课程与场地的读路由此前只有 CLI 入口。
-- **测试**：`pytest tests/api` 106 项通过（基线 52 + 新增 54）；`npx vitest run` 205 项通过（基线 168 + 新增 37，25 个文件）；`npm run build` 通过。浏览器用例只写未跑，由负责人另派时隙执行。
+- **测试**：`pytest tests/api` 106 项通过（基线 52 + 新增 54）；`npx vitest run` 208 项通过（基线 168 + 场地 40，25 个文件）；`npm run build` 通过。浏览器用例首次真实运行的经过见同日「场地管理单元并入 dev 并完成首轮浏览器验证」条目。
 - **遗留问题**：功能清单 FE-COURSE-08 的「组合 SessionQuery 展示日期范围内课次」与 FE-COURSE-07 的「成功后可在排课选择」两个验收点依赖排课与课次查询功能，本单元不交付；详情面板不做排课时段分区。
 
 
