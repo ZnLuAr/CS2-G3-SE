@@ -959,6 +959,50 @@ test('课程标签分区布局 1440 / 1024 / 390 宽：添加控件 ≥ 44px、�
   }
 })
 
+test('课程标签分区在长标签下不撑破面板：390 折行、操作列固定 120，桌面档列宽与短标签一致', async ({ page }) => {
+  // 标签允许 1～32 位：用最长的 32 位标签验证共享的禁折行规则不会把详情面板撑破。
+  const longTag = 'abcdefghijklmnopqrstuvwxyz-abcde'
+  await openTagSection(page)
+  await page.route(COURSE_TAGS_URL, route => route.fulfill({
+    json: { items: [{ courseId: '7', tag: longTag, createdAt: COURSE_CREATED }], total: 1, page: 1, pageSize: 20 },
+  }))
+  await page.reload()
+  // 刷新后面板收起：重新点行打开详情，标签接口此时命中上面注册的长标签替身（后注册的拦截先匹配）。
+  await page.locator('tbody tr').nth(0).click()
+  await expect(page.locator('.course-tags')).toBeVisible()
+
+  for (const width of [390, 720, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    // 面板不横滚：scrollWidth 与 clientWidth 一致，「移除」不超出面板内容右缘。
+    const panel = await page.locator('.course-panel').evaluate((el) => ({
+      scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
+    }))
+    expect(panel.scrollWidth, `${width} 宽面板 scrollWidth`).toBe(panel.clientWidth)
+    const [removeRight, panelRight] = await page.locator('.course-tag-table tbody tr')
+      .getByRole('button', { name: `移除标签 ${longTag}` })
+      .evaluate((button) => {
+        const panel = button.closest('.course-panel')!
+        return [button.getBoundingClientRect().right, panel.getBoundingClientRect().right]
+      })
+    expect(removeRight, `${width} 宽移除按钮右缘不超面板`).toBeLessThanOrEqual(panelRight)
+    const [tagWidth, timeWidth, actionWidth] = await page.evaluate(() => {
+      const cells = document.querySelectorAll('.course-tag-table tbody td')
+      return Array.from(cells).map(cell => cell.getBoundingClientRect().width)
+    })
+    if (width === 390) {
+      // 窄屏：标签列折行、时间列固定 120，长标签不再把时间列压没。
+      expect(tagWidth, '390 标签列折行后仍留宽度').toBeGreaterThan(100)
+      expect(timeWidth, '390 时间列固定 120').toBeGreaterThanOrEqual(110)
+      expect(timeWidth, '390 时间列固定 120').toBeLessThanOrEqual(140)
+    } else {
+      // 720 / 1024 / 1440：操作列固定 120（改前按剩余空间摊开），标签表仍在 640 限宽内。
+      expect(actionWidth, `${width} 操作列固定 120`).toBeGreaterThanOrEqual(110)
+      expect(actionWidth, `${width} 操作列固定 120`).toBeLessThanOrEqual(140)
+      expect(tagWidth + timeWidth + actionWidth, `${width} 表宽`).toBeLessThanOrEqual(641)
+    }
+  }
+})
+
 test('课程标签分区对比度：浅色与深色主题下帮助文字与信息提示条达到 4.5:1', async ({ page }) => {
   // .btn 基类的颜色有 0.12 秒过渡：减弱动效下过渡时长为 0，量到的才是稳定后的色值。
   // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
