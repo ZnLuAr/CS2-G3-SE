@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-07] 赠卡规则并发用例换用不同管理员账号并固定竞态窗口（GIFT-01～03）
+
+- **变更内容**：MySQL 集成用例 `test_gift_rules.py` 的三条并发用例修正——`test_replace_and_toggle_concurrency_max_one_active`（替换线程与启用线程分别用账号 1 与 2，并在替换事务的规则普通读之后等启用事务提交，断言替换用锁定读继承启用状态、同触发产品仍只有一个启用版本）、`test_gift_disable_vs_activate_concurrency`（启用线程换账号 2，在规则普通读之后等停赠事务提交，断言启用被「奖励产品未启用赠送资格」拒绝且不变量成立）、`test_gift_disable_vs_activate_from_disabled_concurrent`（启用线程换账号 2，保留 1213 StorageError 允许结局）。
+- **原因**：服务层写入口的身份复核先 `SELECT … FOR UPDATE` 锁操作者自己的账号行并持有到事务结束，两个线程用同一账号时第二个事务在账号行锁上排队到第一个提交，用例声称守护的竞争面（课包产品行锁交错、间隙锁、1213 死锁）走不到，用例空转通过。
+- **测试**：三条用例各做一次变异核对（临时提交经 `git commit-tree` 推专用测试环境，不动分支）：去掉替换事务「先停用原版本再插入」的 UPDATE 后用例以生成列唯一约束 1062 转出的 `ConflictError` 失败；去掉启用路径赠送资格复核后以未抛 `InvalidState` 失败；同时去掉停用侧两处引用复核与启用侧资格复核后以不变量断言失败。生产代码未改动。
+
+
 ### [2026-12-07] 赠卡规则审计修正：锁内判断与赠送停用复核（GIFT-01～03、CARD-07 衔接）
 
 - **变更内容**：按代码审计修正四处——(1) 启停菜单项改用独立操作名 `gift_rule.set_active`，提交成功后的日志仍按方向记启用 / 停用，按操作名排查停用失败不再漏；(2) `set_gift_rule_active` 与 `replace_gift_rule` 的幂等判断、继承启用状态和版本比较都改用 `lock_versions_for_trigger` 锁定当前读的行，不再用等锁前的普通读快照（并发窄窗口下快照可能已被另一事务改变）；(3) `set_gym_card_product_gift_enabled(False)` 的无引用路径在锁定健身卡产品之前也执行 `lock_active_for_reward` 锁定读复核，复核非空直接抛 `InvalidState`，守住「产品停赠时不存在仍启用引用规则」的不变量；(4) CLI 测试删掉恒假分支。MySQL 集成用例补两条无引用复核回归与「非最新版本替换被拒」「启停幂等」断言。
