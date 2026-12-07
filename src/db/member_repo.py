@@ -1,4 +1,4 @@
-"""会员数据访问；会员锁定、建档、详情读取、分页列表与资料更新已实现，设置状态尚未实现。
+"""会员数据访问；会员锁定、建档、详情读取、分页列表、资料更新与状态设置已实现。
 
 仓储只使用调用方传入的会话：不提交、不输出提示、不转业务异常。
 未命中查询返回 None，由服务层转换成 NotFoundError。
@@ -143,8 +143,35 @@ class MemberRepository:
         return updated
 
     def set_status(self, member_id: int, status: MemberStatus, archived_at: datetime | None) -> Member:
-        """写会员状态与归档时刻；业务条件由服务检查。"""
-        raise NotImplementedError("MemberRepository.set_status 尚未实现")
+        """写入会员状态与归档时刻；状态是否允许变更由服务检查。
+
+        调用方须已在同一事务内持有该会员的行锁；本方法不回锁、不提交、不做业务判断。
+        archived_at 为带 UTC 时区的时刻时去掉时区后入库（数据库以无时区 DATETIME(6) 存 UTC），
+        None 表示恢复。updated_at 与 update_profile 一致由仓储按 UTC 生成。
+        写入后按主键回读，返回数据库实际保存的最新值。
+        """
+        from datetime import datetime, timezone
+
+        from sqlalchemy import text
+
+        self._session.execute(
+            text(
+                "UPDATE members SET status = :status, archived_at = :archived_at, "
+                "updated_at = :updated_at WHERE id = :member_id"
+            ),
+            {
+                "status": status,
+                "archived_at": None if archived_at is None else archived_at.replace(tzinfo=None),
+                "updated_at": datetime.now(timezone.utc).replace(tzinfo=None),
+                "member_id": member_id,
+            },
+        )
+        updated = self.get(member_id)
+        if updated is None:
+            from src.errors.storage import StorageError
+
+            raise StorageError("更新会员状态失败")
+        return updated
 
 
 def _escape_like(value: str) -> str:
