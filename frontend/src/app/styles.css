@@ -483,6 +483,9 @@ svg { display: block; }
 /* 课程页带动作按钮的待核实提示条（新建面板、详情面板、标签分节）：正文占满一行，按钮另起一行并允许折行，三种宽度下排布一致；共享 .notice 不动 */
 .course-create .notice--warn, .course-panel .notice--warn { flex-direction: column; align-items: stretch; }
 .course-create .notice--warn .notice__actions, .course-panel .notice--warn .notice__actions { flex-wrap: wrap; }
+/* 查询中的「重新确认」不用 disabled：按钮带 disabled 时浏览器会把正在聚焦的按钮的焦点交回 body，查询结束也不回来；
+   改用 aria-disabled 保留焦点与键盘行为，点击由脚本守卫拦住，外观与共享 .btn:disabled 相同 */
+.course-create .btn[aria-disabled="true"], .course-panel .btn[aria-disabled="true"], .course-tags .btn[aria-disabled="true"] { background: var(--line); border-color: var(--line); color: var(--text-3); cursor: not-allowed; }
 /* 面板标题是程序聚焦的落点（tabindex="-1"，Tab 不到达）：脚本聚焦后浏览器可能画出焦点环，这里去掉 */
 .course-panel > .section-title:focus, .course-edit > .section-title:focus { outline: none; }
 /* 课程说明是多行文本：按填写时的换行显示，长串在任意处折行；限宽与表单、标签添加行对齐 */
@@ -506,15 +509,20 @@ svg { display: block; }
   /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
   .course-panel, .course-create, .course-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
   /* 详情面板与标签分区的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
-  .course-panel__actions .btn, .course-tags__row .btn, .course-tags .btn-quiet { flex: 1 1 auto; min-height: var(--ctl-h); }
+  .course-panel__actions .btn, .course-tags__row .btn, .course-tags .btn-danger { flex: 1 1 auto; min-height: var(--ctl-h); }
   /* 折卡片后放开课程表格名称格的禁折行：长名称在这里折行，不盖住也不裁掉同行的状态徽标（限定课程表格，不动会员页） */
   .course-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
   /* 窄屏键值两列时课程说明每行只有约 10 字：说明独占整行，一行约 18 字 */
   .course-panel__desc { grid-column: 1 / -1; }
-  /* 标签允许 1～32 位：共享的 .data 禁折行会让长标签把面板撑破——窄屏放开标签列折行，
-     时间列固定 120 不再被长标签压没（桌面档标签表在 640 限宽内，长标签已在折行规则之外保持原样） */
+  /* 标签允许 1～32 位：共享的 .data 禁折行会让长标签把面板撑破——窄屏放开标签列折行
+     （桌面档标签表在 640 限宽内，长标签已在折行规则之外保持原样） */
   .course-tag-table td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
-  .course-tag-table :is(th, td):nth-child(2) { width: 120px; }
+  /* 折卡片后每行两排：标签独占第一排，添加时间与「移除」并排在第二排；桌面档的固定列宽在这里不适用
+     （共享卡片布局的中间轨会被时间列的固定宽压成 0，时间文字被「移除」按钮盖住） */
+  .course-tag-table tbody tr { grid-template-columns: minmax(0, 1fr) auto; }
+  .course-tag-table td.c-tag { grid-column: 1 / -1; }
+  .course-tag-table td.c-tagged, .course-tag-table td.c-act { width: auto; }
+  .course-tag-table .btn { min-height: var(--ctl-h); }
 }
 /* 中窄屏（720-1279）：侧栏加主区后六列全禁折行的最小内容宽度超过可用空间，会把页面撑出横向滚动。
    名称是唯一弹性列：限宽后超出部分省略，行高仍是表格统一的 48px；编号、类型、时长、状态、创建时间列内容固定，保持原样 */

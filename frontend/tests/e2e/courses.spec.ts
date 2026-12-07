@@ -353,10 +353,10 @@ test('mock：创建结果未知带模板编号：按编号查详情比对，不�
   await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
   await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
 
-  // 自动按编号核实：查到的模板与提交内容不一致，停在待核实，不进详情；不一致时主按钮是「去列表核对」，「重新提交」禁用。
+  // 自动按编号核实：查到的模板与提交内容不一致，停在待核实，不进详情；不一致时主按钮是「去列表核对」，「重新提交」不可用（置 aria-disabled，不用 disabled）。
   await expect(page.getByText('按模板编号 23 查到的模板与提交的内容不一致。点「去列表核对」收起表单，列表按提交的名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两份同名模板。')).toBeVisible()
   await expect(page.getByRole('heading', { name: '拉伸放松私教课', exact: true })).toHaveCount(0)
-  await expect(page.locator('form.course-create').getByRole('button', { name: '重新提交', exact: true })).toBeDisabled()
+  await expect(page.locator('form.course-create').getByRole('button', { name: '重新提交', exact: true })).toHaveAttribute('aria-disabled', 'true')
   const goCheck = page.getByRole('button', { name: '去列表核对', exact: true })
   await expect(goCheck).toHaveClass(/btn-primary/)
   await expect(page.getByRole('button', { name: '重新确认', exact: true })).toHaveClass(/btn-secondary/)
@@ -774,4 +774,107 @@ test('mock：添加结果待核实：自动按全量列表比对，一致按成�
   await tags.getByRole('button', { name: '重新提交', exact: true }).click()
   await expect(page.locator('.course-tags .notice--err')).toContainText('该课程已存在相同标签。列表已刷新，可以直接使用已有标签。')
   await expect(page.locator('.course-tags .notice--warn')).toHaveCount(0)
+})
+
+test('mock：课程标签分区窄屏卡片布局——390 时间不被「移除」盖住、无横向滚动，1440 三列对齐且操作列固定 120', async ({ page }) => {
+  // 标签允许 1～32 位：一条普通标签加一条最长的标签，验证折卡片后两种行的时间文字都完整可见。
+  const longTag = 'abcdefghijklmnopqrstuvwxyz-abcde'
+  await signIn(page, ADMIN)
+  await mockList(page)
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ACTIVE }))
+  await page.route(TAGS_URL, route => route.fulfill({
+    json: { items: [{ tag: 'fat-loss', createdAt: CREATED }, { tag: longTag, createdAt: CREATED }], total: 2, page: 1, pageSize: 20 },
+  }))
+  await page.goto('/admin/courses')
+  await page.locator('tbody tr').nth(0).click()
+  const tags = page.locator('.course-tags')
+  await expect(tags).toBeVisible()
+
+  // 390：每行折成两排——标签独占第一排，添加时间与「移除」并排在第二排；「移除」不压到时间文字上，时间不截断，页面无横向滚动。
+  await page.setViewportSize({ width: 390, height: 844 })
+  const rows = page.locator('.course-tag-table tbody tr')
+  await expect(rows).toHaveCount(2)
+  const checked = await page.evaluate(() =>
+    [...document.querySelectorAll('.course-tag-table tbody tr')].map(tr => {
+      const time = tr.querySelector('td.c-tagged') as HTMLElement
+      const button = tr.querySelector('td.c-act button')!
+      return {
+        clear: button.getBoundingClientRect().left >= time.getBoundingClientRect().right - 1,
+        fit: time.scrollWidth <= time.clientWidth + 1,
+      }
+    }))
+  expect(checked, '普通行与长标签行的时间都不被「移除」盖住且文字完整').toEqual([
+    { clear: true, fit: true },
+    { clear: true, fit: true },
+  ])
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(scrollWidth, '390 无页面级横向滚动').toBe(clientWidth)
+
+  // 1440：仍是表格——表头与两行数据的同列左缘一致（三列对齐），「操作」列固定 120。
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const layout = await page.evaluate(() => {
+    const table = document.querySelector('.course-tag-table')!
+    const head = [...table.querySelectorAll('thead th')].map(cell => cell.getBoundingClientRect().left)
+    const rows = [...table.querySelectorAll('tbody tr')].map(tr =>
+      [...tr.querySelectorAll('td')].map(cell => cell.getBoundingClientRect().left))
+    const actions = [...table.querySelectorAll('tbody td:last-child')].map(cell => cell.getBoundingClientRect().width)
+    return { head, rows, actions }
+  })
+  for (const rowLefts of layout.rows) {
+    for (const [column, left] of rowLefts.entries()) {
+      expect(Math.abs(left - layout.head[column]!), `1440 第 ${column + 1} 列表头与数据行对齐`).toBeLessThanOrEqual(1)
+    }
+  }
+  for (const actionWidth of layout.actions) {
+    expect(actionWidth, '1440 操作列固定 120').toBeGreaterThanOrEqual(110)
+    expect(actionWidth, '1440 操作列固定 120').toBeLessThanOrEqual(125)
+  }
+})
+
+test('mock：抽屉打开期间弹出课程建档的离开确认对话框时，Esc 只关对话框、抽屉不动，再按 Esc 才关抽屉', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, ADMIN)
+  await mockList(page)
+  // 提交得到 503 verify 且不带编号：停在待核实（没有可核实的编号），此时经侧栏离开会弹确认对话框。
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
+  await openCourses(page)
+  // 新建面板提交一次进入「创建结果待核实」；填写态离开本页不弹确认（只有待核实态拦）。
+  await page.getByRole('button', { name: '新建模板', exact: true }).click()
+  await page.getByRole('textbox', { name: '课程名称', exact: true }).fill('拉伸放松私教课')
+  await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
+  await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
+  await expect(page.locator('.course-create .notice--warn')).toBeVisible()
+
+  const menu = page.locator('#menu-button')
+  const main = page.locator('.app__main')
+  const app = page.locator('.app')
+  const isOpen = () => app.evaluate(element => element.classList.contains('is-open'))
+  const isInert = () => main.evaluate(element => element.hasAttribute('inert'))
+  const link = page.locator('#app-sidebar a[href]').nth(1)
+
+  // 抽屉打开后点一条离开本页的侧栏链接：离开确认对话框弹出，路由没变，抽屉还开着。
+  await menu.click()
+  expect(await isInert()).toBe(true)
+  await link.click()
+  const dialog = page.getByRole('dialog', { name: '提交结果还没有确认？' })
+  await expect(dialog).toBeVisible()
+  expect(await isOpen()).toBe(true)
+
+  // 第一次 Esc 只关对话框：焦点回到点开它的那条侧栏链接，抽屉与主区 inert 都不动。
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(await isOpen(), '对话框关闭后抽屉仍打开').toBe(true)
+  expect(await isInert(), '对话框关闭后主区仍 inert').toBe(true)
+  expect(await page.evaluate(() => document.activeElement === document.body), '焦点不在 BODY').toBe(false)
+  await expect(link).toBeFocused()
+
+  // 对话框不在时原行为不变：再按一次 Esc 关抽屉，焦点还给菜单按钮。
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  expect(await isInert()).toBe(false)
+  expect(await isOpen()).toBe(false)
 })

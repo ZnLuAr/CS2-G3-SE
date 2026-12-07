@@ -342,6 +342,31 @@ describe('课程标签分区（模拟响应）', () => {
     expect(wrapper.emitted('pending-change')?.map(call => call[0])).toEqual([true, false])
   })
 
+  it('核实查询在途：「重新确认」置 aria-disabled 且焦点保持，重复点击被守卫拦住不重发', async () => {
+    let resolve!: (value: ReturnType<typeof tag>) => void
+    const pending = new Promise<ReturnType<typeof tag>>(done => { resolve = done })
+    const removeCourseTag = vi.fn().mockRejectedValue(failure(null, '网络错误', { errorType: 'NetworkError' }))
+    const listAllCourseTags = vi.fn().mockReturnValue(pending)
+    const { wrapper } = await mountSection({ removeCourseTag, listAllCourseTags })
+
+    await clickButton(wrapper, '移除')
+    await clickButton(wrapper, '确认移除')
+    const recheck = wrapper.findAll('button').find(button => ['重新确认', '正在查询…'].includes(button.text()))!
+    expect(recheck.attributes('aria-disabled')).toBe('true')
+    expect(recheck.attributes('aria-busy')).toBe('true')
+
+    // 焦点断言要求元素连着文档：jsdom 只让文档里的元素获得焦点。
+    recheck.element.focus()
+    expect(document.activeElement, '聚焦后焦点立即落在按钮上').toBe(recheck.element)
+    await recheck.trigger('keydown', { key: 'Enter' })
+    await recheck.trigger('click')
+    await flushPromises()
+    // 在途的重复点击被守卫拦住：全量列表仍只请求了一次，焦点没有掉回 body。
+    expect(listAllCourseTags).toHaveBeenCalledTimes(1)
+    expect(document.activeElement, '查询期间焦点保持在按钮上').toBe(recheck.element)
+    wrapper.unmount()
+  })
+
   it('标签太多（取满 2000 条）时不做自动判定，停在待核实并提示翻页核对', async () => {
     const removeCourseTag = vi.fn().mockRejectedValue(failure(null, '网络错误', { errorType: 'NetworkError' }))
     const listAllCourseTags = vi.fn().mockResolvedValue(Array.from({ length: 2000 }, (_, index) => tag('7', `tag-${index}`)))

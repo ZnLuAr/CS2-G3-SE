@@ -1,5 +1,5 @@
 <template>
-  <table class="data course-table">
+  <table class="data data--row-click course-table">
     <thead>
       <tr>
         <th class="c-id" scope="col">模板编号</th>

@@ -9,9 +9,9 @@
       <p v-else-if="verifyNote === 'failed'">暂时无法查询。网络恢复后点「重新确认」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。</p>
       <p v-else-if="verifyNote === 'filtered'">下方列表已按名称「{{ submittedName }}」筛选。列表里有这个模板就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
       <template #actions>
-        <!-- 按结论切换主次，只换类名、按钮元素不重建（重建会让键盘焦点掉回页面）：没有结论（含已按名称筛选）与查询失败时主查「重新确认」；查不到说明这次提交没有落地，「重新提交」升为主；不一致时不提供「重新提交」（禁用），主按钮换成收起面板去列表核对。 -->
-        <button type="button" class="btn" :class="verifyNote === 'not-found' || verifyNote === 'mismatch' ? 'btn-secondary' : 'btn-primary'" :disabled="verifying" @click="emitVerify">{{ verifying ? '正在查询…' : '重新确认' }}</button>
-        <button type="button" class="btn" :class="verifyNote === 'not-found' ? 'btn-primary' : 'btn-secondary'" :disabled="verifying || verifyNote === 'mismatch'" @click="resubmit">重新提交</button>
+        <!-- 按结论切换主次，只换类名、按钮元素不重建（重建会让键盘焦点掉回页面）：没有结论（含已按名称筛选）与查询失败时主查「重新确认」；查不到说明这次提交没有落地，「重新提交」升为主；不一致时「重新提交」不可用（用 aria-disabled 而不是 disabled：按钮带 disabled 时浏览器会把正在聚焦的按钮的焦点交回 body，查询结束也不回来），主按钮换成收起面板去列表核对。 -->
+        <button type="button" class="btn" :class="verifyNote === 'not-found' || verifyNote === 'mismatch' ? 'btn-secondary' : 'btn-primary'" :aria-disabled="verifying ? 'true' : undefined" :aria-busy="verifying ? 'true' : undefined" @click="emitVerify">{{ verifying ? '正在查询…' : '重新确认' }}</button>
+        <button type="button" class="btn" :class="verifyNote === 'not-found' ? 'btn-primary' : 'btn-secondary'" :aria-disabled="verifying || verifyNote === 'mismatch' ? 'true' : undefined" :title="verifyNote === 'mismatch' ? '查到的模板与提交的内容不一致，再提交会建出两份同名模板，请先去列表核对' : undefined" @click="resubmit">重新提交</button>
         <button v-if="verifyNote === 'mismatch'" type="button" class="btn btn-primary" @click="closeAfterVerify">去列表核对</button>
       </template>
     </NoticeBar>
@@ -234,6 +234,8 @@ function succeeded(course: CourseView): void {
 
 /** 结果待核实时的「重新确认」：带模板编号的面板自己按编号查询比对；没有编号的交给页面把地址栏改成按提交名称筛选。 */
 async function emitVerify(): Promise<void> {
+  // aria-disabled 不拦点击：查询中重复触发会发出并发核实，这里守住。
+  if (verifying.value) return
   const recordId = pendingRecordId.value
   const input = submitted
   if (recordId !== null && input) {
@@ -246,8 +248,8 @@ async function emitVerify(): Promise<void> {
 
 /** 「重新提交」用同一份输入再发一次，之后按提交与反馈的同样路径处理（带编号的会再走一次按编号核实）。 */
 async function resubmit(): Promise<void> {
-  // 核实在途时不重发；待核实阶段没有其他在途请求，这里只挡住意外的并发调用。
-  if (!submitted || verifying.value) return
+  // 核实在途或上次查询已判为不一致时不重发（aria-disabled 不拦点击，这里守住）；待核实阶段没有其他在途请求。
+  if (!submitted || verifying.value || verifyNote.value === 'mismatch') return
   phase.value = 'submitting'
   await send(submitted)
 }

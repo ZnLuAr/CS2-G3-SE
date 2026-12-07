@@ -6,7 +6,7 @@
       <p>{{ pendingBody }}</p>
       <template #actions>
         <!-- 按结论切换主次：没有结论、无法自动判定与查询失败时主查「重新确认」；不一致说明上次写入没有生效，「重新提交」升为主。 -->
-        <button type="button" class="btn" :class="verifyPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="verifying" @click="refreshVerify">
+        <button type="button" class="btn" :class="verifyPrimary ? 'btn-primary' : 'btn-secondary'" :aria-disabled="verifying ? 'true' : undefined" :aria-busy="verifying ? 'true' : undefined" @click="refreshVerify">
           {{ verifying ? '正在查询…' : '重新确认' }}
       </button>
         <button type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="busy" @click="resubmit">重新提交</button>
@@ -69,7 +69,7 @@
               <td class="c-tag">{{ item.tag }}</td>
               <td class="c-tagged num">{{ formatDateTime(item.createdAt) }}</td>
               <td class="c-act">
-                <button type="button" class="btn btn-quiet" :disabled="frozen" :aria-label="`移除标签 ${item.tag}`" @click="askRemove(item.tag)">移除</button>
+                <button type="button" class="btn btn-danger" :disabled="frozen" :aria-label="`移除标签 ${item.tag}`" @click="askRemove(item.tag)">移除</button>
               </td>
             </tr>
           </tbody>

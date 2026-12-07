@@ -70,8 +70,8 @@
           <button type="button" class="btn btn-quiet" :disabled="busy" @click="close">收起</button>
         </template>
         <template v-else>
-          <!-- 已归档模板的恢复是唯一的正向动作，用主按钮；归档用描边次按钮，实色红只出现在确认对话框里 -->
-          <button v-if="data.isActive" type="button" class="btn btn-secondary" :disabled="writing" @click="askDialog('archive')">归档模板</button>
+          <!-- 已归档模板的恢复是唯一的正向动作，用主按钮；归档用红字次按钮，实色红只出现在确认对话框里 -->
+          <button v-if="data.isActive" type="button" class="btn btn-danger" :disabled="writing" @click="askDialog('archive')">归档模板</button>
           <button v-else type="button" class="btn" :class="restorePrimary ? 'btn-primary' : 'btn-secondary'" :disabled="writing" @click="askDialog('restore')">恢复模板</button>
           <button ref="editButton" type="button" class="btn btn-secondary" :disabled="writing" @click="enterEdit">修改模板</button>
           <button type="button" class="btn btn-quiet" :disabled="writing" @click="close">收起</button>

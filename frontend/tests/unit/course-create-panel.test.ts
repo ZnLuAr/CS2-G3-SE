@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { reactive, ref } from 'vue'
@@ -44,11 +44,12 @@ interface Harness {
   getCourse: ReturnType<typeof vi.fn>
 }
 
-async function mountPanel(options: { createCourse?: ReturnType<typeof vi.fn>; getCourse?: ReturnType<typeof vi.fn> } = {}): Promise<Harness> {
+async function mountPanel(options: { createCourse?: ReturnType<typeof vi.fn>; getCourse?: ReturnType<typeof vi.fn>; attachToBody?: boolean } = {}): Promise<Harness> {
   const createCourse = options.createCourse ?? vi.fn().mockResolvedValue(COURSE)
   const getCourse = options.getCourse ?? vi.fn().mockResolvedValue(COURSE)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = mount(CourseCreatePanel, {
+    attachTo: options.attachToBody ? document.body : undefined,
     global: {
       plugins: [[VueQueryPlugin, { queryClient }]],
       provide: {
@@ -84,6 +85,8 @@ interface PanelVm {
 const asVm = (wrapper: VueWrapper) => wrapper.vm as unknown as PanelVm
 
 describe('新建课程模板面板（模拟响应）', () => {
+  afterAll(() => { document.body.innerHTML = '' })
+
   it('空闲：四个字段、只读的类型输入框、图例与脚注，取消与「创建模板」主按钮', async () => {
     const { wrapper } = await mountPanel()
     expect(wrapper.get('form').classes()).toContain('course-create')
@@ -235,10 +238,10 @@ describe('新建课程模板面板（模拟响应）', () => {
     expect(wrapper.emitted('created')).toBeUndefined()
     expect(wrapper.get('.notice--warn').text())
       .toContain('按模板编号 9 查到的模板与提交的内容不一致。点「去列表核对」收起表单，列表按提交的名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两份同名模板。')
-    // 不一致时主按钮是「去列表核对」，「重新确认」降为次，「重新提交」禁用（这个结论下不提供，按钮保留在原位）。
+    // 不一致时主按钮是「去列表核对」，「重新确认」降为次，「重新提交」不可用（这个结论下不提供，按钮保留在原位）。
     expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['去列表核对'])
     expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新确认', '重新提交', '取消'])
-    expect(wrapper.findAll('button').find(button => button.text() === '重新提交')!.attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('button').find(button => button.text() === '重新提交')!.attributes('aria-disabled')).toBe('true')
 
     // 点「去列表核对」：走面板自己的收起路径——列表先按提交名称筛选，再关面板，不弹确认。
     await clickButton(wrapper, '去列表核对')
@@ -279,21 +282,37 @@ describe('新建课程模板面板（模拟响应）', () => {
     expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['重新确认'])
   })
 
-  it('带编号核实查询在途：三条按钮禁用，点行与路由离开被拦下且不弹对话框；放行后核实结果落定', async () => {
+  it('带编号核实查询在途：「取消」禁用，两个待核实按钮置 aria-disabled 且焦点保持，点行与路由离开被拦下且不弹对话框；放行后核实结果落定', async () => {
     let resolve!: (value: CourseView) => void
     const pending = new Promise<CourseView>(done => { resolve = done })
     const createCourse = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify', undefined, '9'))
     const getCourse = vi.fn().mockReturnValue(pending)
-    const { wrapper } = await mountPanel({ createCourse, getCourse })
+    // 焦点断言要求元素连着文档：jsdom 只让文档里的元素获得焦点，这条用例挂到 document.body 上跑。
+    const { wrapper } = await mountPanel({ createCourse, getCourse, attachToBody: true })
     await fillAndSubmit(wrapper)
 
-    // 核实在途：三条出路按钮全部禁用（「重新确认」在途时文字变成「正在查询…」）。
+    // 核实在途：「取消」仍是 disabled；「重新确认」「重新提交」置 aria-disabled（不用 disabled，
+    // 禁用会把正在聚焦的按钮的焦点交回 body，查询结束也不回来），文字变成「正在查询…」。
+    // 按文字精确匹配（「重新确认」在途时的文字是「正在查询…」），避免把提示条按钮错当成底部动作。
     expect(getCourse).toHaveBeenCalledWith('9', expect.any(AbortSignal))
     const buttonByLabel = (label: string) =>
-      wrapper.findAll('button').find(button => [label, '正在查询…'].includes(button.text()))
-    for (const label of ['取消', '重新提交', '重新确认']) {
-      expect(buttonByLabel(label)!.attributes('disabled')).toBeDefined()
+      wrapper.findAll('button').find(button =>
+        button.text() === label || (label === '重新确认' && button.text() === '正在查询…'))
+    expect(buttonByLabel('取消')!.attributes('disabled')).toBeDefined()
+    for (const label of ['重新提交', '重新确认']) {
+      expect(buttonByLabel(label)!.attributes('aria-disabled')).toBe('true')
     }
+    // 键盘操作者在「重新确认」上按回车（jsdom 不把回车换算成点击，keydown 之外补一次 click 代表回车激活）：
+    // 查询期间焦点始终停在按钮上（disabled 会把它交回 body），在途时再点也被守卫拦住，不重发核实。
+    // 查询结束（结论落定）后面板离开待核实态、提示条连同按钮卸载，焦点由浏览器清回 body，这里不断言。
+    const recheck = buttonByLabel('重新确认')!
+    recheck.element.focus()
+    expect(document.activeElement, '聚焦后焦点立即落在按钮上').toBe(recheck.element)
+    await recheck.trigger('keydown', { key: 'Enter' })
+    await recheck.trigger('click')
+    await flushPromises()
+    expect(getCourse).toHaveBeenCalledTimes(1)
+    expect(document.activeElement, '查询期间焦点保持在按钮上').toBe(recheck.element)
     // 点行与路由离开被拦下，不弹确认对话框（迟到的核实结果不丢失）。
     await expect(asVm(wrapper).openRow()).resolves.toBe(false)
     await expect(asVm(wrapper).confirmLeave()).resolves.toBe(false)
@@ -304,6 +323,7 @@ describe('新建课程模板面板（模拟响应）', () => {
     await flushPromises()
     expect(wrapper.emitted('created')).toEqual([[RECORD_COURSE]])
     expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('「重新提交」用同一份输入再发一次，结果未知继续核实、成功转 created', async () => {

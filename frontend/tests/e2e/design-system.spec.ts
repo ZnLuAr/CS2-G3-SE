@@ -935,7 +935,7 @@ test('对比度：破坏性动作红字次按钮与确认对话框实色红确�
     if (value === 'dark') document.documentElement.dataset.theme = 'dark'
     else delete document.documentElement.dataset.theme
   }, theme)
-  // 页面上暂时没有破坏性动作入口，插入一枚不带修饰符的红字按钮量完即移除。
+  // 会员页面上暂时没有破坏性动作入口（课程页的归档、标签移除有自己的对比度核对），插入一枚不带修饰符的红字按钮量完即移除。
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(theme)
     await page.evaluate(() => {
@@ -1388,10 +1388,19 @@ test('课程标签分区在长标签下不撑破面板：390 折行、操作列�
       return Array.from(cells).map(cell => cell.getBoundingClientRect().width)
     })
     if (width === 390) {
-      // 窄屏：标签列折行、时间列固定 120，长标签不再把时间列压没。
-      expect(tagWidth, '390 标签列折行后仍留宽度').toBeGreaterThan(100)
-      expect(timeWidth, '390 时间列固定 120').toBeGreaterThanOrEqual(110)
-      expect(timeWidth, '390 时间列固定 120').toBeLessThanOrEqual(140)
+      // 窄屏折卡片后每行两排：标签独占第一排，添加时间与「移除」并排在第二排；
+      // 时间不再固定 120——固定宽会把卡片中间轨压成 0，时间文字被按钮盖住。
+      expect(tagWidth, '390 标签独占第一排').toBeGreaterThan(100)
+      const cardRows = await page.evaluate(() =>
+        [...document.querySelectorAll('.course-tag-table tbody tr')].map(tr => {
+          const time = tr.querySelector('td.c-tagged') as HTMLElement
+          const button = tr.querySelector('td.c-act button')!
+          return {
+            clear: button.getBoundingClientRect().left >= time.getBoundingClientRect().right - 1,
+            fit: time.scrollWidth <= time.clientWidth + 1,
+          }
+        }))
+      expect(cardRows, '390 时间不被「移除」盖住且文字完整').toEqual([{ clear: true, fit: true }])
     } else {
       // 720 / 1024 / 1440：操作列固定 120（改前按剩余空间摊开），标签表仍在 640 限宽内。
       expect(actionWidth, `${width} 操作列固定 120`).toBeGreaterThanOrEqual(110)
