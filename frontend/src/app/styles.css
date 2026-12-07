@@ -455,15 +455,12 @@ svg { display: block; }
   /* 同一区间放开姓名省略：窄屏姓名折行显示，不做单行截断 */
   .coach-table .c-name .name-clip { max-width: none; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 }
-/* 新建与编辑面板的表单区与说明区：宽屏两列（字段 : 说明 ≈ 1 : 0.618），中窄屏单列。
+/* 新建与编辑面板的表单区与说明区：720 起两列（字段 : 说明 ≈ 1 : 0.618），719 以下单列。
    两列挂在面板自己的分节里，不改 .form 的共享宽度（640px 上限是整页单表单页面的宽度）。 */
 .coach-form__main, .coach-form__aside { display: grid; gap: var(--s-4); align-content: start; min-width: 0; }
-/* 1024～1279：面板放开共享的 640px 上限，与列表（表格、分页条）同宽同右缘 */
-@media (min-width: 720px) and (max-width: 1279px) {
-  .coach-create, .coach-edit { max-width: none; }
-}
-/* 1280 以上：面板分两列；提示条（待核实 NoticeBar、包在 .coach-form__notice 里的顶部错误）横跨两列，文字列不再被按钮挤窄 */
-@media (min-width: 1280px) {
+/* 720 起：面板放开共享的 640px 上限并与列表同宽同右缘，同时分两列，相邻宽度不再换排法；
+   提示条（待核实 NoticeBar、包在 .coach-form__notice 里的顶部错误）横跨两列，文字列不被按钮挤窄 */
+@media (min-width: 720px) {
   .coach-create, .coach-edit { max-width: none; grid-template-columns: minmax(0, 1fr) minmax(0, 0.618fr); column-gap: var(--s-3); }
   .coach-create > .notice, .coach-edit > .notice, .coach-create > .coach-form__notice, .coach-edit > .coach-form__notice { grid-column: 1 / -1; }
 }

@@ -654,8 +654,8 @@ test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
     await checkLayout(width, '刷新核对')
     const notice = (await page.locator('form.coach-create .notice').boundingBox())!
     const input = (await page.locator('form.coach-create input[name="name"]').boundingBox())!
-    if (width >= 1280) {
-      // 两列布局：提示条横跨主列与说明列，与卡片内容区同宽，比主列里的输入框宽。
+    if (width >= 720) {
+      // 两列布局（720 起，1024 与 1440 都在其中）：提示条横跨主列与说明列，与卡片内容区同宽，比主列里的输入框宽。
       const content = await page.locator('form.coach-create').evaluate(form => {
         const element = form as HTMLElement
         const style = getComputedStyle(element)
@@ -663,8 +663,21 @@ test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
       })
       expect(Math.abs(notice.width - content), `${width} 宽提示条横跨两列`).toBeLessThan(1)
       expect(notice.width - input.width, `${width} 宽提示条宽于主列输入`).toBeGreaterThan(1)
+      // 主列与说明栏按黄金比例分列（1 : 0.618），说明栏在主列右侧。
+      const columns = await page.evaluate(() => {
+        const form = document.querySelector('form.coach-create') as HTMLElement
+        const main = form.querySelector('.coach-form__main') as HTMLElement
+        const aside = form.querySelector('.coach-form__aside') as HTMLElement
+        return {
+          mainRight: main.getBoundingClientRect().right,
+          asideLeft: aside.getBoundingClientRect().left,
+          ratio: main.clientWidth / aside.clientWidth,
+        }
+      })
+      expect(columns.asideLeft - columns.mainRight, `${width} 宽说明栏在主列右侧`).toBeGreaterThanOrEqual(24)
+      expect(Math.abs(columns.ratio - 1 / 0.618), `${width} 宽两列黄金比例`).toBeLessThan(0.01)
     } else {
-      // 单列布局：提示条与输入框同宽（都在卡片的内边距里），不会被动作按钮挤窄。
+      // 单列布局（719 以下）：提示条与输入框同宽（都在卡片的内边距里），不会被动作按钮挤窄。
       expect(Math.abs(notice.width - input.width), `${width} 宽提示条与输入同宽`).toBeLessThan(1)
     }
   }
