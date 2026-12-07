@@ -67,7 +67,7 @@ def _seed(engine):
             "INSERT INTO course_sessions (id,course_id,coach_id,room_id,course_name,kind,capacity,starts_at,ends_at) VALUES "
             "(1,1,30,1,'Cancel course','private',1,'2027-01-10 02:00:00','2027-01-10 03:00:00'),"
             "(4,1,30,1,'Cancel course','private',1,'2026-01-05 02:00:00','2026-01-05 03:00:00'),"
-            "(6,1,30,1,'Cancel course','private',2,'2027-01-12 02:00:00','2027-01-12 03:00:00')"
+            "(6,1,30,1,'Cancel course','private',1,'2027-01-12 02:00:00','2027-01-12 03:00:00')"
         ))
         connection.execute(text(
             "INSERT INTO lesson_package_products (id,name,price,lesson_credits) VALUES (1,'Ten pack',999.00,10)"
@@ -466,7 +466,6 @@ def test_cancel_session_waitlist_waiting_rejected(initialized_mysql_database):
 def test_cancel_session_vs_book_concurrent(initialized_mysql_database):
     engine = initialized_mysql_database
     _seed(engine)
-    _book_via_sql(engine, 1, 10, 6, 1)
     logic = _logic(engine)
 
     # 场景 A（串行）：取消先提交，随后创建预约被课次状态拒绝。
@@ -479,10 +478,11 @@ def test_cancel_session_vs_book_concurrent(initialized_mysql_database):
         )
     assert _rows(engine, "SELECT id FROM bookings WHERE session_id = 1 AND member_id = 12") == []
 
-    # 场景 B（并发）：取消课次与创建预约在课次行锁上串行化，课次 6 容量 2 且已有
-    # 预约 1 占一席，book 有席位可成功。book 先拿到课次锁则预约提交，取消侧重取
-    # 发现候选漂移、回滚重开后连同新预约一起取消；cancel 先拿到则 book 拿到锁后
-    # 读到已取消课次抛 InvalidState。两种结局都不留下「课次已取消但预约开放」的中间态。
+    # 场景 B（并发）：取消课次与创建预约在课次行锁上串行化。课次容量由建表语句
+    # 固定为 1（CHECK capacity = 1），课次 6 初始为空。book 先拿到课次锁则有席位
+    # 可成功，取消侧重取候选发现漂移、回滚重开后连同新预约一起取消；cancel 先拿
+    # 到则 book 拿到锁后读到已取消课次抛 InvalidState。两种结局都不留下「课次已
+    # 取消但预约开放」的中间态。
     hold = _hold_session_lock(engine, 6)
     with hold:
         results: list[tuple[str, object, Exception | None]] = []
@@ -519,19 +519,20 @@ def test_cancel_session_vs_book_concurrent(initialized_mysql_database):
     session_row = _one(engine, "SELECT status FROM course_sessions WHERE id = 6")
     assert session_row["status"] == "cancelled"
     if by_name["book"][1] is None:
-        # book 胜出：取消侧漂移重开后把新预约一并取消。
+        # book 胜出：取消侧漂移重开后把新预约一并取消（回滚的那一轮不写记录）。
         booking = _one(engine, "SELECT id,status FROM bookings WHERE member_id = 12 AND session_id = 6")
         assert booking["status"] == "cancelled"
         packages = {row["id"]: row["reserved_lessons"] for row in _rows(
             engine, "SELECT id,reserved_lessons FROM lesson_packages WHERE id IN (1,3)")}
         assert packages == {1: 0, 3: 0}
         assert by_name["cancel"][1] is None
-        assert len(_rows(engine, "SELECT id FROM operation_records WHERE operation = 'cancel_session'")) == 1
+        # 场景 A 与场景 B 各提交一条 cancel_session 操作记录。
+        assert len(_rows(engine, "SELECT id FROM operation_records WHERE operation = 'cancel_session'")) == 2
     else:
         # cancel 胜出：book 读到已取消课次被拒，无预约行与占用变化。
         assert isinstance(by_name["book"][1], InvalidState)
         assert _rows(engine, "SELECT id FROM bookings WHERE member_id = 12") == []
-        package = _one(engine, "SELECT reserved_lessons FROM lesson_packages WHERE id = 1")
+        package = _one(engine, "SELECT reserved_lessons FROM lesson_packages WHERE id = 3")
         assert package["reserved_lessons"] == 0
         # 场景 A 与场景 B 各提交一条 cancel_session 操作记录。
         assert len(_rows(engine, "SELECT id FROM operation_records WHERE operation = 'cancel_session'")) == 2
