@@ -647,43 +647,53 @@ test('器械详情页布局（管理员）1440 / 390 宽：资产卡与键值面
   }
 })
 
-test('器械详情页（管理员）1024 与 1152 宽：1024～1151 折成单列后值列不窄于 160，1152 起恢复两栏；维修记录面板内滚动不撑开页面', async ({ page }) => {
+test('器械详情页（管理员）720～1152 宽：折行与值列、维修记录表放进面板且「完成维修」完整可见、动作栏三列等宽', async ({ page }) => {
   await signIn(page, EQ_ADMIN)
   await page.route(EQ_DETAIL_URL, route => route.fulfill({ json: EQ_REPAIRING }))
   await page.route(EQ_MAINTENANCE_URL, route => route.fulfill({ json: { items: EQ_RECORDS, total: 2, page: 1, pageSize: 20 } }))
   await page.goto('/equipment/31')
   await expect(page.locator('dl.kv')).toBeVisible()
-  for (const width of [1024, 1152]) {
+  for (const width of [720, 768, 1023, 1024, 1152]) {
     await page.setViewportSize({ width, height: 768 })
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
       [document.documentElement.scrollWidth, document.documentElement.clientWidth])
     expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
-    // 键值列的值：1024～1151 折成单列后不窄于 160（不再被 160px 的动作栏挤压到竖排）；
-    // 1152 起恢复两栏，值列回到改动前的宽度（实测基线 126），验收只要求不窄于改动前。
-    const ddFloor = width >= 1152 ? 126 : 160
-    for (const value of await page.locator('dl.kv dd').evaluateAll(elements =>
-      elements.map(element => element.getBoundingClientRect().width))) {
-      expect(value, `${width} 宽 dl.kv dd`).toBeGreaterThanOrEqual(ddFloor)
-    }
-    const card = (await page.locator('.asset-card').boundingBox())!
-    const sheet = (await page.locator('.sheet.detail').boundingBox())!
-    if (width >= 1152) {
-      // 1152 起恢复共享两栏：键值面板回到资产卡右侧、顶边对齐。
-      expect(sheet.x).toBeGreaterThan(card.x)
-      expect(sheet.y).toBe(card.y)
-    } else {
-      // 1024～1151 提前折成单列：键值面板落到资产卡下方。
-      expect(sheet.y).toBeGreaterThan(card.y)
-    }
-    // 维修记录面板自己滚动：面板右缘不超出视口，表比面板宽时滚到最右仍能看到「完成维修」。
+    // 维修记录表：720～1151 收窄故障描述列后，表宽不超过面板可见宽，
+    // 行内「完成维修」不需要滚动就完整可见（面板右缘也不超出视口）。
     const panel = page.locator('.equipment-maintenance-sheet')
     const panelBox = (await panel.boundingBox())!
     expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(clientWidth + 0.5)
     const [sheetScroll, sheetClient] = await panel.evaluate(el => [el.scrollWidth, el.clientWidth])
-    if (sheetScroll > sheetClient) {
-      await panel.evaluate(el => { el.scrollLeft = el.scrollWidth })
-      const finish = (await page.locator('.related-block tbody .btn').first().boundingBox())!
-      expect(finish.x + finish.width).toBeLessThanOrEqual(panelBox.x + sheetClient + 0.5)
+    expect(sheetScroll, `${width} 宽表宽`).toBeLessThanOrEqual(sheetClient + 0.5)
+    const finish = (await page.locator('.related-block tbody .btn').first().boundingBox())!
+    expect(finish.x + finish.width, `${width} 宽完成维修`).toBeLessThanOrEqual(panelBox.x + sheetClient + 0.5)
+    if (width >= 1024) {
+      // 键值列的值：1024～1151 折成单列后不窄于 160（不再被 160px 的动作栏挤压到竖排）；
+      // 1152 起恢复两栏，值列回到改动前的宽度（实测基线 126），验收只要求不窄于改动前。
+      const ddFloor = width >= 1152 ? 126 : 160
+      for (const value of await page.locator('dl.kv dd').evaluateAll(elements =>
+        elements.map(element => element.getBoundingClientRect().width))) {
+        expect(value, `${width} 宽 dl.kv dd`).toBeGreaterThanOrEqual(ddFloor)
+      }
+      const card = (await page.locator('.asset-card').boundingBox())!
+      const sheet = (await page.locator('.sheet.detail').boundingBox())!
+      if (width >= 1152) {
+        // 1152 起恢复共享两栏：键值面板回到资产卡右侧、顶边对齐。
+        expect(sheet.x).toBeGreaterThan(card.x)
+        expect(sheet.y).toBe(card.y)
+      } else {
+        // 1024～1151 提前折成单列：键值面板落到资产卡下方。
+        expect(sheet.y).toBeGreaterThan(card.y)
+        // 动作栏占满整行：三枚按钮同一行三列等宽，说明行依次在按钮下方，不夹在按钮中间。
+        const boxes = await page.locator('.detail-actions .btn').evaluateAll(elements =>
+          elements.map(element => {
+            const box = element.getBoundingClientRect()
+            return { top: Math.round(box.top), width: Math.round(box.width) }
+          }))
+        expect(boxes).toHaveLength(3)
+        expect(new Set(boxes.map(box => box.top)).size, `${width} 宽按钮顶缘`).toBe(1)
+        expect(new Set(boxes.map(box => box.width)).size, `${width} 宽按钮等宽`).toBe(1)
+      }
     }
   }
 })
@@ -903,13 +913,13 @@ test('器械建档页布局 1440 / 390 宽：三字段上下排布、错误行�
   await setTheme('light')
 })
 
-test('器械报修页（会员）1440 / 390 宽：多行输入高度、一个主按钮、字段顺序与错误态', async ({ page }) => {
+test('器械报修页（会员）1440 / 1024 / 390 宽：多行输入高度、一个主按钮、字段顺序、器械条与表单同宽、错误态', async ({ page }) => {
   await signIn(page, EQ_MEMBER)
   await page.route(EQ_DETAIL_URL, route => route.fulfill({ json: { ...EQ_REPAIRING, status: 'available' } }))
   await page.route(/\/api\/equipment\/\d+\/faults$/, route => route.fulfill({ status: 422, json: eqErrorPayload('描述包含不允许的字符', 'continue', 'ValidationError', ['description']) }))
   await page.goto('/equipment/31/fault-report')
   await expect(page.getByRole('region', { name: '报修对象' })).toBeVisible()
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 })
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
       [document.documentElement.scrollWidth, document.documentElement.clientWidth])
@@ -925,6 +935,10 @@ test('器械报修页（会员）1440 / 390 宽：多行输入高度、一个主
     expect(label.y + label.height).toBeLessThanOrEqual(hint.y)
     expect(hint.y + hint.height).toBeLessThanOrEqual(input.y)
     expect(label.x).toBe(input.x)
+    // 同一列的块同宽：顶部的报修对象条与表单同宽（桌面两档都是共享 .form 的 640 上限）。
+    const target = (await page.locator('.fault-target').boundingBox())!
+    const form = (await page.locator('.form').boundingBox())!
+    expect(Math.round(target.width), `${width} 宽器械条`).toBe(Math.round(form.width))
     if (width < 720) expect((await heights(page, '.back'))[0]).toBeGreaterThanOrEqual(44)
   }
   // 错误态：空描述提交只提示必填，字段下说明带 role=alert，输入描边加粗。
