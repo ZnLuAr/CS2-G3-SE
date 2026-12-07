@@ -196,6 +196,31 @@ describe('教练详情面板（模拟响应）', () => {
     expect(panel.find('form').exists()).toBe(false)
   })
 
+  it('保存被拒与启停结果未知后的焦点去向：行内错误到出错的输入，顶部提示到提示条，待核实到「刷新核对」', async () => {
+    // 保存被拒（422）：保存按钮在请求期间被禁用、焦点已掉到页面；失败后焦点移到出错的输入或表单顶部提示条。
+    const edit = await mountDetail({
+      updateCoach: vi.fn()
+        .mockRejectedValueOnce(failure(422, '教练姓名须为 1 至 100 字', 'continue', ['name']))
+        .mockRejectedValueOnce(failure(422, '请求字段格式不正确', 'continue', ['requestId'])),
+    })
+    await enterEdit(edit.panel)
+    await fill(edit.panel, '林一一', '13800000000')
+    await save(edit.panel)
+    expect(document.activeElement).toBe(edit.panel.findAll('input')[0]!.element)
+    await save(edit.panel)
+    expect(document.activeElement).toBe(edit.panel.get('.coach-form__notice').element)
+
+    // 启停结果未知且核实不一致（停在待核实）：焦点在「刷新核对」按钮上。
+    const pending = await mountDetail({
+      setCoachActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValue(LIN1),
+    })
+    await confirmActive(pending.panel, '停用教练', '.btn-danger')
+    expect(pending.panel.get('.notice--warn').text()).toContain('停用结果待核实')
+    const verify = pending.panel.findAll('button').find(button => button.text() === '刷新核对')!
+    expect(document.activeElement).toBe(verify.element)
+  })
+
   it('停用与恢复都经确认对话框；取消不发请求；确认后请求体是目标状态，提示分别到位', async () => {
     const active = await mountDetail({ setCoachActive: vi.fn().mockResolvedValue({ ...LIN1, isActive: false }) })
     // 启用教练的详情里「停用教练」是次按钮（实色红只出现在确认对话框里）。
@@ -243,6 +268,8 @@ describe('教练详情面板（模拟响应）', () => {
     expect(panel.find('.notice--warn').exists()).toBe(false)
     expect(setCoachActive).toHaveBeenCalledTimes(1)
     expect(panel.get('dl.kv').text()).toContain('启用')
+    // 按钮在请求期间被禁用、确认框关闭时焦点已掉到页面；提示出现后焦点回到「停用教练」。
+    expect(document.activeElement).toBe(actionButton(panel, '停用教练').element)
   })
 
   it('启停结果未知：自动按编号查详情，状态等于目标按成功处理', async () => {

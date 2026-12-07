@@ -21,6 +21,7 @@
     <template #default="{ id, invalid, describedby }">
       <input
         :id="id"
+        ref="phoneInput"
         :value="modelValue.phone"
         class="input"
         type="text"
@@ -40,7 +41,8 @@ import FormField from '../../../../shared/components/FormField.vue'
 import type { CoachFormErrors } from '../validation'
 
 const NAME_HINT = '最多 100 个字符。'
-const PHONE_HINT = '可留空，最多 32 个字符。列表里只显示脱敏后的号码。'
+// 联系方式的列表脱敏对非 11 位的值只显示星号，帮助文案不按「前 3 位和后 4 位」的口径写；句子控制在 390 宽一行内。
+const PHONE_HINT = '可留空，最多 32 个字符，列表里脱敏显示。'
 
 /** 建档与修改共用的姓名、联系方式两个字段；输入的 id 用 useId 生成，两个面板同时只挂一个也不会重号。 */
 const props = withDefaults(defineProps<{
@@ -57,10 +59,12 @@ function patch(part: Partial<{ name: string; phone: string }>): void {
   emit('update:modelValue', { ...props.modelValue, ...part })
 }
 
-/** 进入编辑态时面板把焦点移到姓名输入：切换按钮随查看态一起消失，不移焦点的话焦点会掉到页面顶部。 */
+/** 进入编辑态时面板把焦点移到姓名输入：切换按钮随查看态一起消失，不移焦点的话焦点会掉到页面顶部。
+    提交被拒后面板也用它把焦点移到第一个出错的字段。 */
 const nameInput = ref<HTMLInputElement | null>(null)
-function focusName(): void {
-  nameInput.value?.focus()
+const phoneInput = ref<HTMLInputElement | null>(null)
+function focusField(field: 'name' | 'phone'): void {
+  ;(field === 'name' ? nameInput.value : phoneInput.value)?.focus()
 }
-defineExpose({ focusName })
+defineExpose({ focusName: () => focusField('name'), focusField })
 </script>

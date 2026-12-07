@@ -2,22 +2,39 @@
   <form ref="root" class="sheet form coach-create" novalidate aria-labelledby="coach-create-title" @submit.prevent="submit">
     <h2 id="coach-create-title" ref="heading" class="sr-only" tabindex="-1">新建教练</h2>
     <NoticeBar v-if="phase === 'unknown'" variant="warn" title="建档结果待核实">
-      <p v-if="!verifyAsked">上次提交没有收到明确结果，档案可能已经建立。请先刷新核对，确认没有建档再重新提交；重复提交会建出两份档案。</p>
+      <!-- 错误体带档案编号：按编号查详情比对，提示按核实结果给；没有编号才按姓名筛选人工核对 -->
+      <template v-if="pendingRecordId !== null">
+        <p v-if="verifyNote === 'checking'">正在按教练编号核对档案…</p>
+        <p v-else-if="verifyNote === 'mismatch'">刚刚查询过，这个编号的档案与提交的内容不一致。请到下方列表按姓名核对，确认没有建档再重新提交；重复提交会建出两份档案。</p>
+        <p v-else-if="verifyNote === 'notFound'">这个编号还没有教练档案，建档可能没有完成。稍后再点「刷新核对」；确认没有建档再重新提交，重复提交会建出两份档案。</p>
+        <p v-else>暂时无法查询，请稍后再点「刷新核对」；确认没有建档再重新提交，重复提交会建出两份档案。</p>
+      </template>
+      <p v-else-if="!verifyAsked">上次提交没有收到明确结果，档案可能已经建立。请先刷新核对，确认没有建档再重新提交；重复提交会建出两份档案。</p>
       <p v-else>下方列表已按姓名「{{ submitted?.name }}」筛选。列表里有这位教练就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
       <template #actions>
-        <button type="button" class="btn btn-primary" @click="verify">刷新核对</button>
+        <button ref="verifyButton" type="button" class="btn btn-primary" @click="verify">刷新核对</button>
         <button type="button" class="btn btn-secondary" :disabled="resubmitting" @click="resubmit">{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
       </template>
     </NoticeBar>
-    <NoticeBar v-else-if="formError" variant="err">{{ formError }}</NoticeBar>
-
-    <p class="form__legend">带 * 的为必填项</p>
-    <CoachInputFields :model-value="draft" :errors="errors" :readonly="busy" @update:model-value="patchDraft" />
-    <div class="form__actions">
-      <button type="button" class="btn btn-secondary" :disabled="submitting" @click="requestClose">取消</button>
-      <button v-if="phase !== 'unknown'" type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在建档…' : '创建教练' }}</button>
+    <!-- 顶部错误提示条可以承接焦点：只在表单顶部有说明（422 字段对不上输入框等）时出现 -->
+    <div v-else-if="formError" ref="formNotice" class="coach-form__notice" tabindex="-1">
+      <NoticeBar variant="err">{{ formError }}</NoticeBar>
     </div>
-    <p class="footnote">建档只建立教练档案，不创建登录账号。教练账号要在账号管理里关联这份档案。</p>
+
+    <div class="coach-form__main">
+      <p class="form__legend">带 * 的为必填项</p>
+      <CoachInputFields ref="inputFields" :model-value="draft" :errors="errors" :readonly="busy" @update:model-value="patchDraft" />
+      <div class="form__actions">
+        <button type="button" class="btn btn-secondary" :disabled="submitting" @click="requestClose">取消</button>
+        <button v-if="phase !== 'unknown'" type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在建档…' : '创建教练' }}</button>
+      </div>
+    </div>
+    <!-- 宽屏下的右列说明：只写这页成立的事实与动作；窄屏单列时排在表单之后 -->
+    <aside class="coach-form__aside">
+      <p class="footnote">建档只建立教练档案，不创建登录账号。教练账号要在账号管理里关联这份档案。</p>
+      <p class="footnote">联系方式在列表里脱敏显示，完整号码只在详情里出现。</p>
+      <p class="footnote">建档后可以在详情里修改资料或停用教练。</p>
+    </aside>
   </form>
   <ConfirmDialog
     v-if="confirming"
@@ -36,15 +53,19 @@ import { useAppContext } from '../../../../app/context'
 import ConfirmDialog from '../../../../shared/components/ConfirmDialog.vue'
 import NoticeBar from '../../../../shared/components/NoticeBar.vue'
 import { ApiError, invalidFields, isUnknownOutcome } from '../../../../shared/api/errors'
+import type { EntityId } from '../../../../shared/api/types'
 import { isCoachView, useCoachApi, type CoachInput, type CoachView } from '../api'
 import CoachInputFields from './CoachInputFields.vue'
 import { normalizeCoachInput, type CoachFormErrors } from '../validation'
 
 /**
  * 页内新建面板，三个阶段：form 填写、submitting 提交中、unknown 结果待核实。
- * 教练建档不带请求编号，结果未知时没有可以自动查询的凭据：停在待核实，由管理员按姓名核对。
+ * 提交阶段结果未知时后端会带新建档案的编号（错误体 recordId）：按编号查详情与提交内容比对，一致按成功处理；
+ * 没有编号（服务返回前失败、网络错误、超时）停在待核实，由管理员按姓名在列表里核对。
  */
 type Phase = 'form' | 'submitting' | 'unknown'
+/** 按编号核实的查询结果：一致按成功处理（不在这里显示），其余三种停在各自的说明。 */
+type VerifyNote = 'checking' | 'mismatch' | 'notFound' | 'failed'
 
 const emit = defineEmits<{ close: []; created: [view: CoachView]; verify: [name: string] }>()
 
@@ -64,7 +85,11 @@ const formError = ref<string | null>(null)
 const phase = ref<Phase>('form')
 /** 结果未知后保留提交时的输入，「重新提交」按同一份内容再发一次。 */
 const submitted = ref<CoachInput | null>(null)
-/** 是否点过「刷新核对」：核对过之后关闭面板不再弹确认，管理员已经看过列表。 */
+/** 结果未知时错误体带的档案编号：有编号按编号核实，没有编号按姓名筛选人工核对。 */
+const pendingRecordId = ref<EntityId | null>(null)
+const verifyNote = ref<VerifyNote>('checking')
+const verifyChecking = ref(false)
+/** 是否核对过（点过「刷新核对」或按编号核实已得出结果）：核对过之后关闭面板不再弹确认。 */
 const verifyAsked = ref(false)
 
 const submitting = computed(() => phase.value === 'submitting')
@@ -95,10 +120,14 @@ async function submit(): Promise<void> {
   await send(normalized.input)
 }
 
-/** 「重新提交」用同一份输入再发一次 POST，之后按提交的三种结果处理。 */
+/** 「重新提交」用同一份输入再发一次 POST，之后按提交的三种结果处理。
+    重新提交先作废旧编号的核实：在途的核实返回后因编号已换而被丢弃，在途标志就地清掉，
+    新一轮结果未知带编号时核实不会被旧标志挡在「正在核对」。 */
 async function resubmit(): Promise<void> {
   const input = submitted.value
   if (!input || resubmitting.value) return
+  pendingRecordId.value = null
+  verifyChecking.value = false
   resubmitting.value = true
   await send(input)
   resubmitting.value = false
@@ -108,9 +137,9 @@ async function send(input: CoachInput): Promise<void> {
   submitted.value = input
   try {
     const view = await api.createCoach(input)
-    // 2xx 但响应体不是教练档案：结果按未知处理，不能带着它进成功态。
+    // 2xx 但响应体不是教练档案：结果按未知处理，不能带着它进成功态（这种应答没有编号可核实）。
     if (!isCoachView(view)) {
-      enterUnknown()
+      enterUnknown(null)
       return
     }
     // 成功：详情缓存先写入返回的档案，列表缓存失效重取；面板由页面关闭并打开这位教练的详情。
@@ -120,13 +149,14 @@ async function send(input: CoachInput): Promise<void> {
     verifyAsked.value = false
     emit('created', view)
   } catch (error) {
-    // 不是 ApiError 的异常（网络错误、超时已由适配层包装，这里是意料之外）：结果按未知处理。
+    // 不是 ApiError 的异常（网络错误、超时已由适配层包装，这里是意料之外）：结果按未知处理，没有编号。
     if (!(error instanceof ApiError)) {
-      enterUnknown()
+      enterUnknown(null)
       return
     }
     if (isUnknownOutcome(error)) {
-      enterUnknown()
+      // 提交阶段结果未知：后端把新建档案的编号回填进错误体，有编号就按编号核实。
+      enterUnknown(error.payload.recordId)
       return
     }
     // 401 由全局处理器回登录页，这里只把提交状态复位。
@@ -138,30 +168,92 @@ async function send(input: CoachInput): Promise<void> {
   }
 }
 
-/** 明确被拒绝（403、422）：表单恢复可编辑，输入保留。 */
+/** 明确被拒绝（403、422）：表单恢复可编辑，输入保留。提交按钮在请求期间被禁用、焦点已掉到页面，
+    失败后把焦点移到出错的输入（行内错误时）或表单顶部的提示条，不让焦点停在页面顶部。 */
 function rejected(error: ApiError): void {
   phase.value = 'form'
-  const fields = error.status === 422 ? invalidFields(error) : []
+  const fieldNames = error.status === 422 ? invalidFields(error) : []
   const inline: Array<'name' | 'phone'> = []
-  for (const field of fields) {
+  for (const field of fieldNames) {
     if (field === 'name' || field === 'phone') {
       errors[field] = error.payload.message
       inline.push(field)
     }
   }
   // 422 且每个字段都对得上输入框时只显示行内错误；其余情况在表单顶部显示后端说明。
-  if (fields.length === 0 || inline.length !== fields.length) formError.value = error.payload.message
+  if (fieldNames.length === 0 || inline.length !== fieldNames.length) formError.value = error.payload.message
+  void nextTick(() => {
+    if (inline.length > 0) inputFields.value?.focusField(inline[0])
+    else formNotice.value?.focus({ preventScroll: true })
+  })
 }
 
-function enterUnknown(): void {
+function enterUnknown(recordId: EntityId | null): void {
   phase.value = 'unknown'
   verifyAsked.value = false
+  pendingRecordId.value = recordId
+  // 提交按钮随 unknown 态一起消失、焦点已掉到页面；提示条出现后把焦点放到「刷新核对」，
+  // 有编号的核实在这之后启动：先把焦点放稳，再开始查询。
+  void nextTick(() => {
+    verifyButton.value?.focus()
+    if (recordId !== null) void verifyById()
+  })
 }
 
-/** 刷新核对由页面执行：把地址栏的关键词换成提交的姓名并回到第 1 页，列表按新键重新请求。 */
+/** 按编号核实：绕过 30 秒新鲜期直接查详情，与提交的输入逐字段比对；一致按成功处理，
+    404 或不一致停在待核实由管理员决定，查询失败不写详情缓存（与详情面板同一口径）。 */
+async function verifyById(): Promise<void> {
+  const pending = submitted.value
+  const recordId = pendingRecordId.value
+  if (!pending || recordId === null || verifyChecking.value) return
+  verifyChecking.value = true
+  verifyNote.value = 'checking'
+  try {
+    const view = await queryClient.fetchQuery({
+      queryKey: ['coach', owner, recordId],
+      queryFn: ({ signal }) => api.getCoach(recordId, signal),
+      staleTime: 0,
+      retry: false,
+    })
+    // await 期间管理员用「重新提交」换了输入：迟到的结果属于上一次，直接丢弃。
+    if (submitted.value !== pending || pendingRecordId.value !== recordId) return
+    if (!isCoachView(view)) {
+      verifyNote.value = 'failed'
+      return
+    }
+    queryClient.setQueryData(['coach', owner, view.id], view)
+    // 联系方式按详情返回的值比对（可空两侧都归一成 null 再比）。
+    const matches = view.name === pending.name && (view.phone ?? null) === (pending.phone ?? null)
+    if (matches) {
+      // 与正常成功同一去向：回表单态、列表缓存失效重取，页面打开这位教练的详情并提示已建档。
+      phase.value = 'form'
+      verifyAsked.value = false
+      pendingRecordId.value = null
+      void queryClient.invalidateQueries({ queryKey: ['coaches', owner] })
+      emit('created', view)
+      return
+    }
+    verifyNote.value = 'mismatch'
+    verifyAsked.value = true
+  } catch (queryError) {
+    if (submitted.value !== pending || pendingRecordId.value !== recordId) return
+    if (queryError instanceof ApiError && queryError.status === 404) {
+      verifyNote.value = 'notFound'
+      verifyAsked.value = true
+      return
+    }
+    verifyNote.value = 'failed'
+  } finally {
+    // 只在没换输入时清在途标志：换了输入时标志已归新的核实流程。
+    if (submitted.value === pending && pendingRecordId.value === recordId) verifyChecking.value = false
+  }
+}
+
+/** 刷新核对：有编号继续按编号查；没有编号由页面执行，把地址栏关键词换成提交的姓名并回到第 1 页。 */
 function verify(): void {
   verifyAsked.value = true
-  emit('verify', submitted.value?.name ?? '')
+  if (pendingRecordId.value !== null) void verifyById()
+  else emit('verify', submitted.value?.name ?? '')
 }
 
 /** 是否需要先确认才能关闭：结果待核实且管理员还没有核对过。 */
@@ -202,6 +294,11 @@ watch(confirming, open => { if (!open) resolveConfirm(false) })
 
 const root = ref<HTMLFormElement | null>(null)
 const heading = ref<HTMLHeadingElement | null>(null)
+/** 待核实的「刷新核对」按钮：结果未知后焦点落到这里。 */
+const verifyButton = ref<HTMLButtonElement | null>(null)
+/** 表单顶部的提示条外壳：只在表单顶部有说明时出现，被拒后承接焦点。 */
+const formNotice = ref<HTMLDivElement | null>(null)
+const inputFields = ref<InstanceType<typeof CoachInputFields> | null>(null)
 
 /** 打开面板后把它滚进视口并把焦点移到面板标题：列表滚到一半再打开面板时不会落在视口外。 */
 async function focusPanel(): Promise<void> {

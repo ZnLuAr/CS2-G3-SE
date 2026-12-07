@@ -23,8 +23,8 @@ const CREATED = '2026-11-30T12:00:00Z'
 const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const LIN1: CoachView = { id: '13', name: '林一', phone: '13800000000', isActive: true, createdAt: CREATED, updatedAt: CREATED }
 
-function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[]) {
-  return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId: null, fields }, status)
+function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[], recordId: string | null = null) {
+  return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId, fields }, status)
 }
 
 interface Harness {
@@ -33,9 +33,17 @@ interface Harness {
   panel: VueWrapper
   queryClient: QueryClient
   createCoach: ReturnType<typeof vi.fn>
+  getCoach: ReturnType<typeof vi.fn>
 }
 
-async function mountPanel(createCoach: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(LIN1)): Promise<Harness> {
+/** 按编号核实的用例要替换详情接口的应答；焦点断言的用例要把面板附到 document。 */
+async function mountPanel(options: {
+  createCoach?: ReturnType<typeof vi.fn>
+  getCoach?: ReturnType<typeof vi.fn>
+  attach?: boolean
+} = {}): Promise<Harness> {
+  const createCoach = options.createCoach ?? vi.fn().mockResolvedValue(LIN1)
+  const getCoach = options.getCoach ?? vi.fn()
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -47,16 +55,18 @@ async function mountPanel(createCoach: ReturnType<typeof vi.fn> = vi.fn().mockRe
   await router.isReady()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = mount({ template: '<RouterView />' }, {
+    // 断言焦点去向的用例要附到 document：不附到 document 时 focus() 不会改 document.activeElement。
+    attachTo: options.attach ? document.body : undefined,
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
-        [coachApiKey as symbol]: { listCoaches: vi.fn(), getCoach: vi.fn(), createCoach, updateCoach: vi.fn(), setCoachActive: vi.fn() } as unknown as CoachApi,
+        [coachApiKey as symbol]: { listCoaches: vi.fn(), getCoach, createCoach, updateCoach: vi.fn(), setCoachActive: vi.fn() } as unknown as CoachApi,
         [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
       },
     },
   })
   await flushPromises()
-  return { root: wrapper, panel: wrapper.findComponent(CoachCreatePanel), queryClient, createCoach }
+  return { root: wrapper, panel: wrapper.findComponent(CoachCreatePanel), queryClient, createCoach, getCoach }
 }
 
 async function fill(panel: VueWrapper, name: string, phone = ''): Promise<void> {
@@ -87,7 +97,7 @@ describe('教练新建面板（模拟响应）', () => {
   it('提交中输入只读、按钮禁用；成功后发出 created(view)，写入详情缓存并让列表缓存失效', async () => {
     let resolve!: (value: CoachView) => void
     const createCoach = vi.fn().mockReturnValue(new Promise<CoachView>(done => { resolve = done }))
-    const { panel, queryClient } = await mountPanel(createCoach)
+    const { panel, queryClient } = await mountPanel({ createCoach: createCoach })
     const setSpy = vi.spyOn(queryClient, 'setQueryData')
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
 
@@ -110,7 +120,7 @@ describe('教练新建面板（模拟响应）', () => {
     const createCoach = vi.fn()
       .mockRejectedValueOnce(failure(422, '教练姓名须为 1 至 100 字', 'continue', ['name']))
       .mockRejectedValueOnce(failure(422, '请求字段格式不正确', 'continue', ['requestId']))
-    const { panel } = await mountPanel(createCoach)
+    const { panel } = await mountPanel({ createCoach: createCoach })
     await fill(panel, '林一')
     await submit(panel)
     expect(panel.get('.field__error').text()).toBe('教练姓名须为 1 至 100 字')
@@ -129,11 +139,12 @@ describe('教练新建面板（模拟响应）', () => {
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
       .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
       .mockResolvedValueOnce({ id: '13' } as unknown as CoachView)
-    const { panel } = await mountPanel(createCoach)
+    const { panel } = await mountPanel({ createCoach: createCoach })
     await fill(panel, '林一')
     await submit(panel)
     expect(panel.get('.notice--warn').text()).toContain('建档结果待核实')
-    // 教练建档没有请求编号，不能自动核实；重复提交会建出两份档案，必须由管理员核对。
+    // 这几种结果未知都不带档案编号（无编号的 503、网络错误、形状不对的 2xx）：不能按编号核实，
+    // 也不能自动重发——重复提交会建出两份档案，必须由管理员按姓名核对。
     expect(createCoach).toHaveBeenCalledTimes(1)
 
     // 「重新提交」依次遇到网络错误与「2xx 但响应体不是教练档案」：两种都按结果未知停在待核实。
@@ -154,7 +165,7 @@ describe('教练新建面板（模拟响应）', () => {
     const createCoach = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
       .mockResolvedValueOnce(LIN1)
-    const { panel } = await mountPanel(createCoach)
+    const { panel } = await mountPanel({ createCoach: createCoach })
     await fill(panel, ' 林一 ', '')
     await submit(panel)
     await panel.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
@@ -169,9 +180,76 @@ describe('教练新建面板（模拟响应）', () => {
     expect(created).toEqual([[LIN1]])
   })
 
+  it('结果未知带档案编号：按编号查详情，与提交内容一致按成功处理（与正常成功同一去向）', async () => {
+    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
+    const getCoach = vi.fn().mockResolvedValue(LIN1)
+    const { panel, queryClient, getCoach: fetched } = await mountPanel({ createCoach, getCoach })
+    const setSpy = vi.spyOn(queryClient, 'setQueryData')
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await fill(panel, ' 林一 ', '13800000000')
+    await submit(panel)
+    // 自动核实按错误体里的编号查详情；查到的档案与提交的输入一致，按成功处理。
+    expect(fetched).toHaveBeenCalledWith(LIN1.id, expect.any(AbortSignal))
+    expect(setSpy).toHaveBeenCalledWith(['coach', '4', LIN1.id], LIN1)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['coaches', '4'] })
+    expect(panel.emitted('created')).toEqual([[LIN1]])
+    expect(panel.find('.notice--warn').exists()).toBe(false)
+  })
+
+  it('结果未知带档案编号但核实不一致：停在待核实并说明，再查一次仍不一致，不自动重发', async () => {
+    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
+    const getCoach = vi.fn().mockResolvedValue({ ...LIN1, name: '林二' })
+    const { panel } = await mountPanel({ createCoach, getCoach })
+    await fill(panel, '林一', '13800000000')
+    await submit(panel)
+    const warn = panel.get('.notice--warn')
+    expect(warn.text()).toContain('与提交的内容不一致')
+    expect(panel.emitted('created')).toBeUndefined()
+    expect(createCoach).toHaveBeenCalledTimes(1)
+
+    // 「刷新核对」继续按编号查，结果仍不一致；「重新提交」可用。
+    await panel.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await flushPromises()
+    expect(getCoach).toHaveBeenCalledTimes(2)
+    expect(panel.get('.notice--warn').text()).toContain('与提交的内容不一致')
+    expect(panel.emitted('verify')).toBeUndefined()
+  })
+
+  it('结果未知带档案编号但查不到（404）：停在待核实说明编号还没有档案', async () => {
+    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
+    const getCoach = vi.fn().mockRejectedValueOnce(failure(404, '教练不存在'))
+    const { panel, queryClient } = await mountPanel({ createCoach, getCoach })
+    const setSpy = vi.spyOn(queryClient, 'setQueryData')
+    await fill(panel, '林一', '13800000000')
+    await submit(panel)
+    expect(panel.get('.notice--warn').text()).toContain('这个编号还没有教练档案')
+    expect(panel.emitted('created')).toBeUndefined()
+    // 404 不写进详情缓存。
+    expect(setSpy).not.toHaveBeenCalled()
+  })
+
+  it('提交被拒与结果未知后的焦点去向：行内错误到出错的输入，顶部提示到提示条，待核实到「刷新核对」', async () => {
+    const createCoach = vi.fn()
+      .mockRejectedValueOnce(failure(422, '教练姓名须为 1 至 100 字', 'continue', ['name']))
+      .mockRejectedValueOnce(failure(422, '请求字段格式不正确', 'continue', ['requestId']))
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    // 提交按钮在请求期间被禁用、焦点会掉到页面；失败后面板把焦点移到出错处。
+    const { panel } = await mountPanel({ createCoach, attach: true })
+    await fill(panel, '林一')
+    await submit(panel)
+    expect(document.activeElement).toBe(panel.findAll('input')[0]!.element)
+
+    await submit(panel)
+    expect(document.activeElement).toBe(panel.get('.coach-form__notice').element)
+
+    await submit(panel)
+    const verify = panel.findAll('button').find(button => button.text() === '刷新核对')!
+    expect(document.activeElement).toBe(verify.element)
+  })
+
   it('待核实时点「取消」先弹确认对话框，确认后才发出 close；点「仍然离开」前留下面板', async () => {
     const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
-    const { panel, root } = await mountPanel(createCoach)
+    const { panel, root } = await mountPanel({ createCoach: createCoach })
     await fill(panel, '林一')
     await submit(panel)
     expect(panel.find('dialog').exists()).toBe(false)

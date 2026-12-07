@@ -37,7 +37,9 @@
       <NoticeBar v-else-if="pendingVerify" variant="warn" :title="verifyTitle">
         <p>{{ verifyMessage }}</p>
         <template #actions>
-          <button type="button" class="btn btn-primary" :disabled="verifyChecking" @click="verifyOnce()">
+          <!-- 核实期间不禁用这个按钮：verifyOnce 入口的在途守卫已经挡住重复查询，而禁用会丢掉
+               进入待核实时放到按钮上的焦点（禁用中的元素不能聚焦，聚焦中的元素被禁用时焦点掉回页面） -->
+          <button ref="verifyButton" type="button" class="btn btn-primary" @click="verifyOnce()">
             {{ verifyChecking ? '正在查询…' : '刷新核对' }}
           </button>
           <button v-if="verifyNote !== 'notFound'" type="button" class="btn btn-secondary" @click="resubmitPending">重新提交</button>
@@ -61,29 +63,37 @@
       </dl>
       <div v-if="!pendingVerify" class="coach-panel__actions">
         <!-- 「恢复教练」是停用教练详情里唯一的正向动作，做主按钮；「停用教练」按样式表约定用次按钮，不用实色红 -->
-        <button v-if="data.isActive" type="button" class="btn btn-secondary" :disabled="busy" @click="askDeactivate">停用教练</button>
-        <button v-else type="button" class="btn btn-primary" :disabled="busy" @click="askActivate">恢复教练</button>
+        <button v-if="data.isActive" ref="activeButton" type="button" class="btn btn-secondary" :disabled="busy" @click="askDeactivate">停用教练</button>
+        <button v-else ref="activeButton" type="button" class="btn btn-primary" :disabled="busy" @click="askActivate">恢复教练</button>
         <button ref="editButton" type="button" class="btn btn-secondary" :disabled="busy" @click="startEdit">修改资料</button>
         <button type="button" class="btn btn-quiet" @click="requestClose">收起</button>
       </div>
       <div v-else class="coach-panel__actions">
         <button type="button" class="btn btn-quiet" @click="requestClose">收起</button>
       </div>
-      <p class="footnote">时间按浏览器时区显示。</p>
     </template>
   </section>
 
   <!-- 编辑态：查看态整块换成表单，预填当前值（原样，不去空白） -->
   <form v-else ref="root" class="sheet form coach-edit" novalidate aria-labelledby="coach-edit-title" @submit.prevent="save">
     <h2 id="coach-edit-title" ref="heading" class="sr-only" tabindex="-1">修改教练资料</h2>
-    <NoticeBar v-if="formError" variant="err">{{ formError }}</NoticeBar>
-    <p class="form__legend">带 * 的为必填项</p>
-    <CoachInputFields ref="fields" :model-value="draft" :errors="errors" :readonly="saving" @update:model-value="patchDraft" />
-    <div class="form__actions">
-      <button type="button" class="btn btn-secondary" :disabled="saving" @click="cancelEdit">取消</button>
-      <button type="submit" class="btn btn-primary" :disabled="saving">{{ saving ? '正在保存…' : '保存' }}</button>
+    <!-- 顶部错误提示条可以承接焦点：只在表单顶部有说明（422 字段对不上输入框等）时出现 -->
+    <div v-if="formError" ref="formNotice" class="coach-form__notice" tabindex="-1">
+      <NoticeBar variant="err">{{ formError }}</NoticeBar>
     </div>
-    <p class="footnote">时间按浏览器时区显示。</p>
+    <div class="coach-form__main">
+      <p class="form__legend">带 * 的为必填项</p>
+      <CoachInputFields ref="fields" :model-value="draft" :errors="errors" :readonly="saving" @update:model-value="patchDraft" />
+      <div class="form__actions">
+        <button type="button" class="btn btn-secondary" :disabled="saving" @click="cancelEdit">取消</button>
+        <button type="submit" class="btn btn-primary" :disabled="saving">{{ saving ? '正在保存…' : '保存' }}</button>
+      </div>
+    </div>
+    <!-- 宽屏下的右列说明，按编辑场景写；窄屏单列时排在表单之后 -->
+    <aside class="coach-form__aside">
+      <p class="footnote">本次只改姓名与联系方式，教练编号不变。</p>
+      <p class="footnote">保存成功后，详情与列表一起更新。</p>
+    </aside>
   </form>
 
   <ConfirmDialog
@@ -276,18 +286,23 @@ async function sendUpdate(input: CoachInput): Promise<void> {
   }
 }
 
-/** 明确被拒绝（403、422）：表单留在编辑态，输入保留。 */
+/** 明确被拒绝（403、422）：表单留在编辑态，输入保留。保存按钮在请求期间被禁用、焦点已掉到页面，
+    失败后把焦点移到出错的输入（行内错误时）或表单顶部的提示条，不让焦点停在页面顶部。 */
 function rejectEdit(writeError: ApiError): void {
-  const fields = writeError.status === 422 ? invalidFields(writeError) : []
+  const fieldNames = writeError.status === 422 ? invalidFields(writeError) : []
   const inline: Array<'name' | 'phone'> = []
-  for (const field of fields) {
+  for (const field of fieldNames) {
     if (field === 'name' || field === 'phone') {
       errors[field] = writeError.payload.message
       inline.push(field)
     }
   }
   // 422 且每个字段都对得上输入框时只显示行内错误；其余情况在表单顶部显示后端说明。
-  if (fields.length === 0 || inline.length !== fields.length) formError.value = writeError.payload.message
+  if (fieldNames.length === 0 || inline.length !== fieldNames.length) formError.value = writeError.payload.message
+  void nextTick(() => {
+    if (inline.length > 0) fields.value?.focusField(inline[0])
+    else formNotice.value?.focus({ preventScroll: true })
+  })
 }
 
 // ===== 停用与恢复 =====
@@ -342,6 +357,8 @@ async function sendActive(isActive: boolean): Promise<void> {
         message: `${reason}请先到排课管理取消或结束这些课次，再回来停用。`,
       }
       void refetch()
+      // 按钮在请求期间被禁用、确认框关闭时焦点已掉到页面；提示出现后把焦点放回动作按钮。
+      void nextTick(() => activeButton.value?.focus())
       return
     }
     // 404：重新拉详情，展示按 notFound 规则定——还没有资料时面板整个换成「没有找到这位教练」，
@@ -354,6 +371,7 @@ async function sendActive(isActive: boolean): Promise<void> {
       unknown: () => enterVerify(kind, { target: isActive }),
       rejected: (rejected) => {
         notice.value = { variant: 'err', title: '操作没有成功', message: rejected.payload.message }
+        void nextTick(() => activeButton.value?.focus())
       },
     })
   } finally {
@@ -363,14 +381,18 @@ async function sendActive(isActive: boolean): Promise<void> {
 
 // ===== 结果待核实 =====
 
-/** 进入待核实：回查看态（编辑表单收起）、清掉成功提示，并立刻按教练编号自动核实一次。 */
+/** 进入待核实：回查看态（编辑表单收起）、清掉成功提示，并立刻按教练编号自动核实一次。
+    触发按钮在请求期间被禁用、焦点已掉到页面；待核实的按钮挂载后先把焦点放上去，再启动核实。 */
 function enterVerify(kind: VerifyKind, payload: { input?: CoachInput | null; target?: boolean | null }): void {
   pendingVerify.value = { kind, input: payload.input ?? null, target: payload.target ?? null }
   verifyNote.value = 'checking'
   notice.value = null
   mode.value = 'view'
   clearErrors()
-  void verifyOnce()
+  void nextTick(() => {
+    verifyButton.value?.focus()
+    void verifyOnce()
+  })
 }
 
 const verifyTitle = computed(() => {
@@ -499,6 +521,11 @@ watch(confirmationOpen, open => { if (!open) confirmation.value = null })
 const root = ref<HTMLElement | null>(null)
 const heading = ref<HTMLHeadingElement | null>(null)
 const editButton = ref<HTMLButtonElement | null>(null)
+/** 停用 / 恢复按钮与待核实的「刷新核对」按钮：写失败或结果未知后焦点回到这里。 */
+const activeButton = ref<HTMLButtonElement | null>(null)
+const verifyButton = ref<HTMLButtonElement | null>(null)
+/** 编辑表单顶部的提示条外壳：只在表单顶部有说明时出现，失败后承接焦点。 */
+const formNotice = ref<HTMLDivElement | null>(null)
 const fields = ref<InstanceType<typeof CoachInputFields> | null>(null)
 
 /** 打开面板或换目标后把它滚进视口并把焦点移到面板标题。 */
