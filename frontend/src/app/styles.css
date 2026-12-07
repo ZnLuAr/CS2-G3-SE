@@ -191,7 +191,11 @@ svg { display: block; }
 /* 表单纸最宽 640，内边距 32，各项之间 32；图例紧贴第一项 */
 .form { display: grid; gap: var(--s-4); max-width: 640px; padding: var(--s-4); align-content: start; }
 .form__legend { font-size: 13px; color: var(--text-3); margin-bottom: calc(var(--s-2) * -1); }
+/* 修改资料表单的上下文行：号牌 + 姓名，说明正在改谁的档案 */
+.form__context { display: flex; align-items: center; gap: var(--s-2); font-weight: 500; overflow-wrap: anywhere; }
 .form__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* 修改资料表单上方的刷新失败提示（已有资料时保留表单）：与表单同宽 */
+.form-state { max-width: 640px; }
 /* 建档结果面板：成功提示、会员卡、动作与脚注纵向排，内容靠左 */
 .result-block { display: grid; gap: var(--s-3); max-width: 640px; padding: var(--s-4); align-content: start; justify-items: start; }
 .result-block .notice { justify-self: stretch; }
