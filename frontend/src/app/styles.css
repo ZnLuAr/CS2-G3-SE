@@ -452,6 +452,9 @@ svg { display: block; }
 /* 课程详情面板：资料、动作、标签分区纵向排布；复用 .sheet、.kv、.footnote，只补面板自身的网格、内边距与间距 */
 .course-panel { display: grid; gap: var(--s-3); padding: var(--s-4); }
 .course-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* 课程页带动作按钮的待核实提示条（新建面板、详情面板、标签分节）：正文占满一行，按钮另起一行并允许折行，三种宽度下排布一致；共享 .notice 不动 */
+.course-create .notice--warn, .course-panel .notice--warn { flex-direction: column; align-items: stretch; }
+.course-create .notice--warn .notice__actions, .course-panel .notice--warn .notice__actions { flex-wrap: wrap; }
 /* 面板标题是程序聚焦的落点（tabindex="-1"，Tab 不到达）：脚本聚焦后浏览器可能画出焦点环，这里去掉 */
 .course-panel > .section-title:focus, .course-edit > .section-title:focus { outline: none; }
 /* 课程说明是多行文本：按填写时的换行显示，长串在任意处折行；限宽与表单、标签添加行对齐 */

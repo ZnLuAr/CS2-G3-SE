@@ -298,7 +298,7 @@ describe('课程列表页（模拟响应）', () => {
     expect(wrapper.text()).toContain('「新增拉伸课」已建立，模板编号 9。')
   })
 
-  it('创建结果待核实（没有编号）点「刷新核对」：地址栏改成按提交名称筛选，页码回第 1 页', async () => {
+  it('创建结果待核实（没有编号）点「重新确认」：地址栏改成按提交名称筛选，页码回第 1 页', async () => {
     // 41 条两页，初始在第 2 页：核实后页码写回第 1 页，只留关键词条件。
     const createCourse = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify'))
     const { wrapper, router } = await mountPage('/admin/courses?page=2', {
@@ -313,7 +313,7 @@ describe('课程列表页（模拟响应）', () => {
     await flushPromises()
     expect(wrapper.get('.notice--warn').text()).toContain('创建结果待核实')
 
-    await wrapper.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await wrapper.findAll('button').find(button => button.text() === '重新确认')!.trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query).toEqual({ keyword: '体态纠正私教课' })
   })

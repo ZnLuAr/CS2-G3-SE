@@ -337,8 +337,8 @@ describe('课程模板详情面板（模拟响应）', () => {
     const warn = wrapper.get('.notice--warn')
     expect(warn.text()).toContain('修改结果待核实')
     expect(warn.text()).toContain('刚刚查询过，资料还是修改前的内容。要改就点「重新提交」。')
-    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
-    expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新提交'])
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['重新提交'])
+    expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新确认'])
     expect(wrapper.findAll('.btn-quiet').map(button => button.text())).toEqual(['收起'])
     // 待核实期间不显示归档 / 恢复 / 修改按钮。
     expect(wrapper.text()).not.toContain('归档模板')
@@ -351,7 +351,7 @@ describe('课程模板详情面板（模拟响应）', () => {
     expect(wrapper.get('.notice--warn').text()).toContain('刚刚查询过')
   })
 
-  it('归档结果未知：核实一致按成功处理；恢复结果未知且查不到模板停在待核实且「重新提交」不显示', async () => {
+  it('归档结果未知：核实一致按成功处理；恢复结果未知且查不到模板时主按钮换成「返回列表核对」且「重新提交」禁用', async () => {
     const setCourseActive = vi.fn().mockRejectedValue(failure(503, '结果待核实', 'OutcomeUnknownError', 'verify'))
     const getCourse = vi.fn().mockResolvedValueOnce(COURSE).mockResolvedValueOnce(ARCHIVED)
     const { wrapper } = await mountPanel({ getCourse })
@@ -371,12 +371,14 @@ describe('课程模板详情面板（模拟响应）', () => {
     await restore.wrapper.get('dialog').findAll('button').find(button => button.text() === '确认恢复')!.trigger('click')
     await flushPromises()
     expect(restore.wrapper.get('.notice--warn').text()).toContain('恢复结果待核实')
-    expect(restore.wrapper.get('.notice--warn').text()).toContain('没有查到这个课程模板，请返回列表核对。')
-    expect(restore.wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual([])
-    expect(restore.wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+    expect(restore.wrapper.get('.notice--warn').text()).toContain('没有查到这个课程模板，这次写入没有落地。点「返回列表核对」收起面板，在列表里核对。')
+    // 查不到说明写入没有落地：主按钮「返回列表核对」、「重新确认」降为次、「重新提交」禁用（这个结论下不提供，按钮保留在原位）。
+    expect(restore.wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['返回列表核对'])
+    expect(restore.wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新确认', '重新提交'])
+    expect(restore.wrapper.findAll('button').find(button => button.text() === '重新提交')!.attributes('disabled')).toBeDefined()
   })
 
-  it('归档结果未知且查询失败：停在待核实；「刷新核对」再核实一次，一致转成功', async () => {
+  it('归档结果未知且查询失败：停在待核实；「重新确认」再核实一次，一致转成功', async () => {
     const setCourseActive = vi.fn().mockRejectedValue(failure(503, '结果待核实', 'OutcomeUnknownError', 'verify'))
     const getCourse = vi.fn()
       .mockResolvedValueOnce(COURSE)
@@ -389,9 +391,12 @@ describe('课程模板详情面板（模拟响应）', () => {
     await flushPromises()
     const warn = wrapper.get('.notice--warn')
     expect(warn.text()).toContain('归档结果待核实')
-    expect(warn.text()).toContain('暂时无法查询，请稍后再点「刷新核对」。')
+    expect(warn.text()).toContain('暂时无法查询，请稍后再点「重新确认」。')
+    // 查询失败不是结论：主按钮仍是「重新确认」、「重新提交」为次。
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['重新确认'])
+    expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新提交'])
 
-    await clickButton(wrapper, '刷新核对')
+    await clickButton(wrapper, '重新确认')
     await flushPromises()
     expect(getCourse).toHaveBeenCalledTimes(3)
     expect(wrapper.get('.notice--ok').text()).toContain('已归档')
@@ -451,8 +456,8 @@ describe('课程模板详情面板（模拟响应）', () => {
 
     await clickButton(wrapper, '移除')
     await clickButton(wrapper, '确认移除')
-    // 分区待核实：页面的主按钮让渡给分区提示条里的「刷新核对」。
-    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+    // 分区待核实（标签仍在，结论不一致）：页面的主按钮让渡给分区提示条里升为主的「重新提交」。
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['重新提交'])
     expect(restore().classes()).toContain('btn-secondary')
 
     // 进编辑态再退出：分区卸载后让渡状态不残留，「恢复模板」回到主按钮。

@@ -2,15 +2,17 @@
   <form ref="formEl" class="sheet form course-create" novalidate aria-labelledby="course-create-title" @submit.prevent="submit">
     <h2 id="course-create-title" class="sr-only" tabindex="-1">新建课程模板</h2>
     <NoticeBar v-if="phase === 'unknown'" variant="warn" title="创建结果待核实">
-      <p v-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，模板可能已经建立。点「刷新核对」把列表按名称筛选，或点「取消」收起表单，列表同样按名称筛选；确认没有再重新填写，重复提交会建出两份同名模板。</p>
+      <p v-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，模板可能已经建立。点「重新确认」把列表按名称筛选，或点「取消」收起表单，列表同样按名称筛选；确认没有再重新填写，重复提交会建出两份同名模板。</p>
       <p v-else-if="verifyNote === 'querying'">正在按模板编号核对…</p>
-      <p v-else-if="verifyNote === 'not-found'">按模板编号 {{ pendingRecordId }} 没有查到记录，这次提交没有落地。稍后再点「刷新核对」，或点「重新提交」；也可以点「取消」收起表单，列表会按名称筛选，确认没有再重新填写。</p>
-      <p v-else-if="verifyNote === 'mismatch'">按模板编号 {{ pendingRecordId }} 查到的模板与提交的内容不一致。点「取消」会收起表单，列表按名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两份同名模板。</p>
-      <p v-else-if="verifyNote === 'failed'">暂时无法查询。网络恢复后点「刷新核对」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。</p>
+      <p v-else-if="verifyNote === 'not-found'">按模板编号 {{ pendingRecordId }} 没有查到记录，这次提交没有落地。点「重新提交」按原内容再提交，或稍后再点「重新确认」；也可以点「取消」收起表单，列表会按名称筛选，确认没有再重新填写。</p>
+      <p v-else-if="verifyNote === 'mismatch'">按模板编号 {{ pendingRecordId }} 查到的模板与提交的内容不一致。点「去列表核对」收起表单，列表按提交的名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两份同名模板。</p>
+      <p v-else-if="verifyNote === 'failed'">暂时无法查询。网络恢复后点「重新确认」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。</p>
       <p v-else-if="verifyNote === 'filtered'">下方列表已按名称「{{ submittedName }}」筛选。列表里有这个模板就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
       <template #actions>
-        <button type="button" class="btn btn-primary" :disabled="verifying" @click="emitVerify">{{ verifying ? '正在查询…' : '刷新核对' }}</button>
-        <button type="button" class="btn btn-secondary" :disabled="verifying" @click="resubmit">重新提交</button>
+        <!-- 按结论切换主次，只换类名、按钮元素不重建（重建会让键盘焦点掉回页面）：没有结论（含已按名称筛选）与查询失败时主查「重新确认」；查不到说明这次提交没有落地，「重新提交」升为主；不一致时不提供「重新提交」（禁用），主按钮换成收起面板去列表核对。 -->
+        <button type="button" class="btn" :class="verifyNote === 'not-found' || verifyNote === 'mismatch' ? 'btn-secondary' : 'btn-primary'" :disabled="verifying" @click="emitVerify">{{ verifying ? '正在查询…' : '重新确认' }}</button>
+        <button type="button" class="btn" :class="verifyNote === 'not-found' ? 'btn-primary' : 'btn-secondary'" :disabled="verifying || verifyNote === 'mismatch'" @click="resubmit">重新提交</button>
+        <button v-if="verifyNote === 'mismatch'" type="button" class="btn btn-primary" @click="closeAfterVerify">去列表核对</button>
       </template>
     </NoticeBar>
     <NoticeBar v-else-if="formError" variant="err">{{ formError }}</NoticeBar>
@@ -19,7 +21,7 @@
     <CourseInputFields :values="values" :errors="errors" :readonly="frozen" @update:values="updateValues" />
 
     <div class="form__actions">
-      <!-- 待核实的「刷新核对」「重新提交」在提示条里，底部动作行只剩「取消」，提交按钮只在填写态出现。 -->
+      <!-- 待核实的「重新确认」「重新提交」在提示条里，底部动作行只剩「取消」，提交按钮只在填写态出现。 -->
       <button type="button" class="btn btn-secondary" :disabled="submitting || verifying" @click="cancel">取消</button>
       <button v-if="phase !== 'unknown'" type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在创建…' : '创建模板' }}</button>
     </div>
@@ -230,7 +232,7 @@ function succeeded(course: CourseView): void {
   emit('created', course)
 }
 
-/** 结果待核实时的「刷新核对」：带模板编号的面板自己按编号查询比对；没有编号的交给页面把地址栏改成按提交名称筛选。 */
+/** 结果待核实时的「重新确认」：带模板编号的面板自己按编号查询比对；没有编号的交给页面把地址栏改成按提交名称筛选。 */
 async function emitVerify(): Promise<void> {
   const recordId = pendingRecordId.value
   const input = submitted
@@ -297,7 +299,7 @@ async function confirmLeave(): Promise<boolean> {
   return askConfirm('leave')
 }
 
-/** 点表格的行打开详情：没有编号且点过「刷新核对」的视为管理员已经核对过，直接放行；其余与 requestClose 相同。 */
+/** 点表格的行打开详情：没有编号且点过「重新确认」的视为管理员已经核对过，直接放行；其余与 requestClose 相同。 */
 function openRow(): Promise<boolean> {
   if (phase.value === 'unknown' && pendingRecordId.value === null && verifyNote.value === 'filtered') return Promise.resolve(true)
   return requestClose()

@@ -61,11 +61,12 @@
       </dl>
 
       <div class="course-panel__actions">
-        <!-- 模板写操作待核实时分区不显示；分区自己待核实时主按钮让给分区提示条里的「刷新核对」。 -->
+        <!-- 模板写操作待核实时分区不显示；分区自己待核实时主按钮让给分区提示条里的「重新确认」。 -->
         <template v-if="pendingKind">
-          <button type="button" class="btn btn-primary" :disabled="busy" @click="refreshVerify">{{ verifying ? '正在查询…' : '刷新核对' }}</button>
-          <!-- 核实查不到模板时说明这次写入没有落地，重新提交没有意义，只留刷新核对 -->
-          <button v-if="verifyNote !== 'not-found'" type="button" class="btn btn-secondary" :disabled="busy" @click="resubmit">重新提交</button>
+          <!-- 按结论切换主次，只换类名、按钮元素不重建（重建会让键盘焦点掉回页面）：没有结论与查询失败时主查「重新确认」；不一致说明上次写入没有生效，「重新提交」升为主；查不到说明这次写入没有落地，不提供「重新提交」（禁用），主按钮换成收起面板回列表核对。 -->
+          <button type="button" class="btn" :class="verifyNote === 'mismatch' || verifyNote === 'not-found' ? 'btn-secondary' : 'btn-primary'" :disabled="busy" @click="refreshVerify">{{ verifying ? '正在查询…' : '重新确认' }}</button>
+          <button type="button" class="btn" :class="verifyNote === 'mismatch' ? 'btn-primary' : 'btn-secondary'" :disabled="busy || verifyNote === 'not-found'" @click="resubmit">重新提交</button>
+          <button v-if="verifyNote === 'not-found'" type="button" class="btn btn-primary" :disabled="busy" @click="close">返回列表核对</button>
           <button type="button" class="btn btn-quiet" :disabled="busy" @click="close">收起</button>
         </template>
         <template v-else>
@@ -185,19 +186,19 @@ watch(pendingKind, value => { if (value) tagPending.value = false })
 
 const verifying = computed(() => verifyNote.value === 'querying')
 const busy = computed(() => verifying.value || saving.value || writing.value)
-/** 已归档模板的恢复是查看态的主按钮；模板写操作或标签分区待核实时，主按钮让给提示条里的「刷新核对」。 */
+/** 已归档模板的恢复是查看态的主按钮；模板写操作或标签分区待核实时，主按钮让给提示条里的「重新确认」。 */
 const restorePrimary = computed(() => mode.value === 'view' && data.value !== undefined && !data.value.isActive && !pendingKind.value && !tagPending.value)
 
 const pendingBody = computed(() => {
   switch (verifyNote.value) {
-    case 'unchecked': return '上次提交没有收到明确结果。请先刷新核对，再决定是否重新提交。'
+    case 'unchecked': return '上次提交没有收到明确结果。请先重新确认，再决定是否重新提交。'
     case 'querying': return '正在查询课程模板…'
     case 'mismatch':
       if (pendingKind.value === 'update') return '刚刚查询过，资料还是修改前的内容。要改就点「重新提交」。'
       if (pendingKind.value === 'archive') return '刚刚查询过，这个模板仍是启用状态。要归档就点「重新提交」。'
       return '刚刚查询过，这个模板仍是已归档状态。要恢复就点「重新提交」。'
-    case 'not-found': return '没有查到这个课程模板，请返回列表核对。'
-    case 'failed': return '暂时无法查询，请稍后再点「刷新核对」。'
+    case 'not-found': return '没有查到这个课程模板，这次写入没有落地。点「返回列表核对」收起面板，在列表里核对。'
+    case 'failed': return '暂时无法查询，请稍后再点「重新确认」。'
   }
 })
 

@@ -302,7 +302,7 @@ describe('课程标签分区（模拟响应）', () => {
     // 进入待核实：自动核实一次；核对一致随即按成功处理，pending-change 先真后假。
     expect(verifyAll).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('pending-change')?.map(call => call[0])).toEqual([true, false])
-    expect(wrapper.get('.notice--ok').text()).toContain('结果经刷新核对确认')
+    expect(wrapper.get('.notice--ok').text()).toContain('结果经重新确认核实')
     expect(add).toHaveBeenCalledTimes(1)
   })
 
@@ -326,7 +326,7 @@ describe('课程标签分区（模拟响应）', () => {
     expect(listCourseTags).toHaveBeenCalledTimes(2)
   })
 
-  it('移除结果未知：全量列表里还有这个标签停在待核实；「刷新核对」再核实一遍，一致后按成功处理', async () => {
+  it('移除结果未知：全量列表里还有这个标签停在待核实；「重新确认」再核实一遍，一致后按成功处理', async () => {
     const removeCourseTag = vi.fn().mockRejectedValue(failure(null, '网络错误', { errorType: 'NetworkError' }))
     const listAllCourseTags = vi.fn()
       .mockResolvedValueOnce([tag('7', 'fat-loss')])
@@ -337,7 +337,7 @@ describe('课程标签分区（模拟响应）', () => {
     await clickButton(wrapper, '确认移除')
     expect(wrapper.get('.notice--warn').text()).toContain(`标签「fat-loss」仍在这个模板上`)
 
-    await clickButton(wrapper, '刷新核对')
+    await clickButton(wrapper, '重新确认')
     expect(wrapper.get('.notice--ok').text()).toContain('标签已移除')
     expect(wrapper.emitted('pending-change')?.map(call => call[0])).toEqual([true, false])
   })
@@ -353,16 +353,24 @@ describe('课程标签分区（模拟响应）', () => {
     expect(wrapper.emitted('pending-change')?.map(call => call[0])).toEqual([true])
   })
 
-  it('主按钮让渡：holdsPrimary 为真时待核实提示条里的「刷新核对」是分区唯一主按钮；否则分区没有主按钮', async () => {
-    // 全量列表里标签仍在：移除待核实停在 mismatch，才有待核实提示条可量。
+  it('主按钮让渡：holdsPrimary 为真时分区提示条里的主按钮跟着结论走；否则分区没有主按钮', async () => {
+    // 全量列表里标签仍在：移除待核实停在 mismatch，「重新提交」升为主、「重新确认」降为次。
     const removeCourseTag = vi.fn().mockRejectedValue(failure(null, '网络错误', { errorType: 'NetworkError' }))
     const listAllCourseTags = vi.fn().mockResolvedValue([tag('7', 'fat-loss')])
 
     const held = await mountSection({ removeCourseTag: vi.fn().mockRejectedValue(failure(null, '网络错误', { errorType: 'NetworkError' })), listAllCourseTags, holdsPrimary: true })
     await clickButton(held.wrapper, '移除')
     await clickButton(held.wrapper, '确认移除')
-    expect(held.wrapper.findAll('.btn-primary')).toHaveLength(1)
-    expect(held.wrapper.get('.btn-primary').text()).toBe('刷新核对')
+    expect(held.wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['重新提交'])
+    expect(held.wrapper.findAll('.btn-secondary').map(button => button.text())).toContain('重新确认')
+
+    // 查询失败不是结论：主按钮回到「重新确认」、「重新提交」为次。
+    const failed = await mountSection({ removeCourseTag, listAllCourseTags: vi.fn().mockRejectedValue(new TypeError('adapter crashed')), holdsPrimary: true })
+    await clickButton(failed.wrapper, '移除')
+    await clickButton(failed.wrapper, '确认移除')
+    expect(failed.wrapper.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再点「重新确认」。')
+    expect(failed.wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['重新确认'])
+    expect(failed.wrapper.findAll('.btn-secondary').map(button => button.text())).toContain('重新提交')
 
     const yielded = await mountSection({ removeCourseTag, listAllCourseTags, holdsPrimary: false })
     await clickButton(yielded.wrapper, '移除')

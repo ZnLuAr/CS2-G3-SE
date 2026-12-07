@@ -183,7 +183,7 @@ describe('新建课程模板面板（模拟响应）', () => {
     expect(createCourse).toHaveBeenCalledTimes(4)
   })
 
-  it('结果未知且没有编号（503 verify 不带编号、网络错误、2xx 但响应体不是模板）：进入待核实；「刷新核对」交给页面按名称筛选', async () => {
+  it('结果未知且没有编号（503 verify 不带编号、网络错误、2xx 但响应体不是模板）：进入待核实；「重新确认」交给页面按名称筛选', async () => {
     const createCourse = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify'))
       .mockRejectedValueOnce(new TypeError('adapter crashed'))
@@ -193,17 +193,17 @@ describe('新建课程模板面板（模拟响应）', () => {
     const warn = wrapper.get('.notice--warn')
     expect(warn.text()).toContain('创建结果待核实')
     expect(warn.text())
-      .toContain('上次提交没有收到明确结果，模板可能已经建立。点「刷新核对」把列表按名称筛选，或点「取消」收起表单，列表同样按名称筛选；确认没有再重新填写，重复提交会建出两份同名模板。')
+      .toContain('上次提交没有收到明确结果，模板可能已经建立。点「重新确认」把列表按名称筛选，或点「取消」收起表单，列表同样按名称筛选；确认没有再重新填写，重复提交会建出两份同名模板。')
     expect(wrapper.get('input[name="name"]').attributes('readonly')).toBeDefined()
     expect((wrapper.get('input[name="name"]').element as HTMLInputElement).value).toBe(' 体态纠正私教课 ')
-    // 待核实的动作在提示条内：主按钮「刷新核对」、次按钮「重新提交」；底部动作行只剩「取消」。
-    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+    // 待核实的动作在提示条内：没有结论时主按钮「重新确认」、次按钮「重新提交」；底部动作行只剩「取消」。
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['重新确认'])
     expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新提交', '取消'])
-    expect(wrapper.get('.notice--warn').get('.btn-primary').text()).toBe('刷新核对')
+    expect(wrapper.get('.notice--warn').get('.btn-primary').text()).toBe('重新确认')
     expect(wrapper.get('.notice--warn').get('.btn-secondary').text()).toBe('重新提交')
     expect(wrapper.get('.form__actions').findAll('button').map(button => button.text())).toEqual(['取消'])
 
-    await clickButton(wrapper, '刷新核对')
+    await clickButton(wrapper, '重新确认')
     expect(wrapper.emitted('verify')).toEqual([['体态纠正私教课']])
     expect(wrapper.get('.notice--warn').text())
       .toContain('下方列表已按名称「体态纠正私教课」筛选。列表里有这个模板就点开查看；确认没有，再用「重新提交」按原内容再提交一次。')
@@ -226,7 +226,7 @@ describe('新建课程模板面板（模拟响应）', () => {
     expect(wrapper.get('button[type="submit"]').text()).toBe('创建模板')
   })
 
-  it('结果未知且带编号：查到的模板与提交内容不一致时停在待核实，可「刷新核对」再查', async () => {
+  it('结果未知且带编号：查到的模板与提交内容不一致时停在待核实，主按钮换成「去列表核对」', async () => {
     const createCourse = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify', undefined, '9'))
     const getCourse = vi.fn().mockResolvedValue({ ...RECORD_COURSE, durationMinutes: 90 })
     const { wrapper } = await mountPanel({ createCourse, getCourse })
@@ -234,23 +234,22 @@ describe('新建课程模板面板（模拟响应）', () => {
 
     expect(wrapper.emitted('created')).toBeUndefined()
     expect(wrapper.get('.notice--warn').text())
-      .toContain('按模板编号 9 查到的模板与提交的内容不一致。点「取消」会收起表单，列表按名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两份同名模板。')
+      .toContain('按模板编号 9 查到的模板与提交的内容不一致。点「去列表核对」收起表单，列表按提交的名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两份同名模板。')
+    // 不一致时主按钮是「去列表核对」，「重新确认」降为次，「重新提交」禁用（这个结论下不提供，按钮保留在原位）。
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['去列表核对'])
+    expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新确认', '重新提交', '取消'])
+    expect(wrapper.findAll('button').find(button => button.text() === '重新提交')!.attributes('disabled')).toBeDefined()
 
-    await clickButton(wrapper, '刷新核对')
-    expect(getCourse).toHaveBeenCalledTimes(2)
-    expect(wrapper.get('.notice--warn').text()).toContain('内容不一致')
-    expect(wrapper.emitted('created')).toBeUndefined()
-    expect(wrapper.emitted('verify')).toBeUndefined()
-
-    // 点「取消」收起表单：确认离开后先让列表按提交名称筛选，再关面板。
-    await clickButton(wrapper, '取消')
-    await wrapper.get('dialog').findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
+    // 点「去列表核对」：走面板自己的收起路径——列表先按提交名称筛选，再关面板，不弹确认。
+    await clickButton(wrapper, '去列表核对')
     await flushPromises()
+    expect(getCourse).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('verify')).toEqual([['体态纠正私教课']])
     expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(wrapper.emitted('created')).toBeUndefined()
   })
 
-  it('结果未知且带编号：按编号查不到（404）停在待核实并提示提交大概率没有生效', async () => {
+  it('结果未知且带编号：按编号查不到（404）停在待核实并提示提交大概率没有生效，「重新提交」升为主按钮', async () => {
     const createCourse = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify', undefined, '9'))
     const getCourse = vi.fn().mockRejectedValue(failure(404, '课程模板不存在', 'NotFoundError'))
     const { wrapper } = await mountPanel({ createCourse, getCourse })
@@ -258,9 +257,10 @@ describe('新建课程模板面板（模拟响应）', () => {
 
     expect(wrapper.emitted('created')).toBeUndefined()
     expect(wrapper.get('.notice--warn').text())
-      .toContain('按模板编号 9 没有查到记录，这次提交没有落地。稍后再点「刷新核对」，或点「重新提交」；也可以点「取消」收起表单，列表会按名称筛选，确认没有再重新填写。')
-    // 编号查不到时重新提交仍是出路：按钮没有被隐藏（提示条在前，底部只剩「取消」）。
-    expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新提交', '取消'])
+      .toContain('按模板编号 9 没有查到记录，这次提交没有落地。点「重新提交」按原内容再提交，或稍后再点「重新确认」；也可以点「取消」收起表单，列表会按名称筛选，确认没有再重新填写。')
+    // 查不到说明写入没有落地：主按钮「重新提交」、「重新确认」降为次（提示条在前，底部只剩「取消」）。
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['重新提交'])
+    expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新确认', '取消'])
   })
 
   it('带编号核实查询本身失败（非 404）：停在待核实并提示「暂时无法查询」，不发出 created', async () => {
@@ -273,10 +273,10 @@ describe('新建课程模板面板（模拟响应）', () => {
     expect(wrapper.emitted('created')).toBeUndefined()
     expect(wrapper.get('.notice--warn').text()).toContain('创建结果待核实')
     expect(wrapper.get('.notice--warn').text())
-      .toContain('暂时无法查询。网络恢复后点「刷新核对」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。')
-    // 查询失败不是结论：三条出路按钮都保留（提示条在前，底部只剩「取消」）。
+      .toContain('暂时无法查询。网络恢复后点「重新确认」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。')
+    // 查询失败不是结论：主按钮仍是「重新确认」、「重新提交」为次（提示条在前，底部只剩「取消」）。
     expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新提交', '取消'])
-    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['重新确认'])
   })
 
   it('带编号核实查询在途：三条按钮禁用，点行与路由离开被拦下且不弹对话框；放行后核实结果落定', async () => {
@@ -287,11 +287,11 @@ describe('新建课程模板面板（模拟响应）', () => {
     const { wrapper } = await mountPanel({ createCourse, getCourse })
     await fillAndSubmit(wrapper)
 
-    // 核实在途：三条出路按钮全部禁用（「刷新核对」在途时文字变成「正在查询…」）。
+    // 核实在途：三条出路按钮全部禁用（「重新确认」在途时文字变成「正在查询…」）。
     expect(getCourse).toHaveBeenCalledWith('9', expect.any(AbortSignal))
     const buttonByLabel = (label: string) =>
       wrapper.findAll('button').find(button => [label, '正在查询…'].includes(button.text()))
-    for (const label of ['取消', '重新提交', '刷新核对']) {
+    for (const label of ['取消', '重新提交', '重新确认']) {
       expect(buttonByLabel(label)!.attributes('disabled')).toBeDefined()
     }
     // 点行与路由离开被拦下，不弹确认对话框（迟到的核实结果不丢失）。
@@ -331,7 +331,7 @@ describe('新建课程模板面板（模拟响应）', () => {
     }
   })
 
-  it('关闭：待核实时点行与路由离开先弹确认，「仍然离开」放行、「留在此页」留下；点过「刷新核对」后点行直接放行', async () => {
+  it('关闭：待核实时点行与路由离开先弹确认，「仍然离开」放行、「留在此页」留下；点过「重新确认」后点行直接放行', async () => {
     const createCourse = vi.fn().mockRejectedValue(new TypeError('adapter crashed'))
     const { wrapper } = await mountPanel({ createCourse })
     await fillAndSubmit(wrapper)
@@ -364,8 +364,8 @@ describe('新建课程模板面板（模拟响应）', () => {
     await wrapper.get('dialog').findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
     await expect(third).resolves.toBe(true)
 
-    // 没有编号且点过「刷新核对」：视为管理员已经核对过，点行直接放行。
-    await clickButton(wrapper, '刷新核对')
+    // 没有编号且点过「重新确认」：视为管理员已经核对过，点行直接放行。
+    await clickButton(wrapper, '重新确认')
     await expect(asVm(wrapper).openRow()).resolves.toBe(true)
     expect(wrapper.find('dialog').exists()).toBe(false)
 

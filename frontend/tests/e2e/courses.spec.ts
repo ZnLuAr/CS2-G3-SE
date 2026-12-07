@@ -253,7 +253,7 @@ test('mock：创建 422 字段错误显示行内说明，输入保留；修正�
   await expect(page.locator('.course-panel')).toContainText('拉伸放松私教课')
 })
 
-test('mock：创建结果待核实：刷新核对按名称筛选列表，重新提交成功进入详情', async ({ page }) => {
+test('mock：创建结果待核实：重新确认按名称筛选列表，重新提交成功进入详情', async ({ page }) => {
   await signIn(page, ADMIN)
   const posts: Record<string, unknown>[] = []
   const searches: string[] = []
@@ -279,11 +279,11 @@ test('mock：创建结果待核实：刷新核对按名称筛选列表，重新�
   await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
   await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
   await expect(page.getByText('创建结果待核实')).toBeVisible()
-  await expect(page.getByText('上次提交没有收到明确结果，模板可能已经建立。点「刷新核对」把列表按名称筛选，或点「取消」收起表单，列表同样按名称筛选；确认没有再重新填写，重复提交会建出两份同名模板。')).toBeVisible()
+  await expect(page.getByText('上次提交没有收到明确结果，模板可能已经建立。点「重新确认」把列表按名称筛选，或点「取消」收起表单，列表同样按名称筛选；确认没有再重新填写，重复提交会建出两份同名模板。')).toBeVisible()
   await expect(page.getByRole('textbox', { name: '课程名称', exact: true })).toHaveValue('体态纠正私教课')
 
-  // 刷新核对：地址栏改成按提交名称筛选，列表真的按关键词重新请求。
-  await page.getByRole('button', { name: '刷新核对', exact: true }).click()
+  // 重新确认：地址栏改成按提交名称筛选，列表真的按关键词重新请求。
+  await page.getByRole('button', { name: '重新确认', exact: true }).click()
   await expect(page).toHaveURL(/keyword=/)
   await expect(page.getByText('下方列表已按名称「体态纠正私教课」筛选。列表里有这个模板就点开查看；确认没有，再用「重新提交」按原内容再提交一次。')).toBeVisible()
   expect(searches.at(-1)).toContain('keyword=')
@@ -353,12 +353,28 @@ test('mock：创建结果未知带模板编号：按编号查详情比对，不�
   await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
   await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
 
-  // 自动按编号核实：查到的模板与提交内容不一致，停在待核实，不进详情。
-  await expect(page.getByText('按模板编号 23 查到的模板与提交的内容不一致。点「取消」会收起表单，列表按名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两份同名模板。')).toBeVisible()
+  // 自动按编号核实：查到的模板与提交内容不一致，停在待核实，不进详情；不一致时主按钮是「去列表核对」，「重新提交」禁用。
+  await expect(page.getByText('按模板编号 23 查到的模板与提交的内容不一致。点「去列表核对」收起表单，列表按提交的名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两份同名模板。')).toBeVisible()
   await expect(page.getByRole('heading', { name: '拉伸放松私教课', exact: true })).toHaveCount(0)
+  await expect(page.locator('form.course-create').getByRole('button', { name: '重新提交', exact: true })).toBeDisabled()
+  const goCheck = page.getByRole('button', { name: '去列表核对', exact: true })
+  await expect(goCheck).toHaveClass(/btn-primary/)
+  await expect(page.getByRole('button', { name: '重新确认', exact: true })).toHaveClass(/btn-secondary/)
 
-  // 重新提交：这次带回的编号查到一致的内容，按成功处理进入详情面板。
-  await page.getByRole('button', { name: '重新提交', exact: true }).click()
+  // 「重新确认」再查一次：编号 23 的资料仍与提交不一致，停在同一个结论。
+  await page.getByRole('button', { name: '重新确认', exact: true }).click()
+  await expect(page.getByText(/按模板编号 23 查到的模板与提交的内容不一致/).first()).toBeVisible()
+
+  // 「去列表核对」收起表单并把列表按提交的名称筛选（不弹确认）；清除筛选后重新打开面板再提交，这次带回的编号查到一致的内容，按成功处理进入详情面板。
+  await goCheck.click()
+  await expect(page.locator('form.course-create')).toHaveCount(0)
+  await expect(page).toHaveURL(/keyword=/)
+  await page.getByRole('button', { name: '清除筛选', exact: true }).click()
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await page.getByRole('button', { name: '新建模板', exact: true }).click()
+  await page.getByRole('textbox', { name: '课程名称', exact: true }).fill('拉伸放松私教课')
+  await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
+  await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
   await expect(page.getByRole('heading', { name: '拉伸放松私教课', exact: true })).toBeVisible()
   await expect(page.locator('.notice--ok')).toContainText('「拉伸放松私教课」已建立，模板编号 24。')
   expect(posts).toHaveLength(2)
@@ -528,14 +544,16 @@ test('mock：归档结果待核实：按模板编号核实，与目标一致按�
   await expect(page.locator('.notice--warn')).toHaveCount(0)
   expect(activeCalls).toHaveLength(1)
 
-  // 恢复：核实结果仍是已归档（没恢复成）→ 停在待核实，给「刷新核对」与「重新提交」。
+  // 恢复：核实结果仍是已归档（没恢复成）→ 停在待核实；不一致时主按钮跟着结论走，「重新提交」升为主。
   // 提示条标题是 <p class="notice__title"> 不是 heading，按文字断言。
   await panel.getByRole('button', { name: '恢复模板', exact: true }).click()
   await page.locator('dialog').getByRole('button', { name: '确认恢复', exact: true }).click()
   await expect(page.locator('.notice--warn .notice__title')).toHaveText('恢复结果待核实')
   await expect(page.getByText('刚刚查询过，这个模板仍是已归档状态。要恢复就点「重新提交」。')).toBeVisible()
-  await expect(page.getByRole('button', { name: '刷新核对', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: '重新提交', exact: true })).toBeVisible()
+  const resubmitBtn = panel.getByRole('button', { name: '重新提交', exact: true })
+  await expect(resubmitBtn).toBeVisible()
+  await expect(resubmitBtn).toHaveClass(/btn-primary/)
+  await expect(panel.getByRole('button', { name: '重新确认', exact: true })).toHaveClass(/btn-secondary/)
   expect(activeCalls).toEqual([{ isActive: false }, { isActive: true }])
 })
 
@@ -737,19 +755,20 @@ test('mock：添加结果待核实：自动按全量列表比对，一致按成�
   // 第一次添加：503 → 待核实 → 全量比对一致 → 按成功处理并提示经核实确认。
   await page.getByLabel('新标签', { exact: true }).fill('fresh-tag')
   await tags.getByRole('button', { name: '添加标签', exact: true }).click()
-  await expect(page.locator('.course-tags .notice--ok')).toContainText('结果经刷新核对确认')
+  await expect(page.locator('.course-tags .notice--ok')).toContainText('结果经重新确认核实')
   await expect(page.locator('.course-tags .notice--warn')).toHaveCount(0)
   expect(adds).toEqual(['fresh-tag'])
 
-  // 第二次添加：503 → 待核实 → 全量比对不一致 → 停在待核实，主按钮让渡给「刷新核对」。
+  // 第二次添加：503 → 待核实 → 全量比对不一致 → 停在待核实，主按钮让渡且跟着结论走：「重新提交」升为主。
   await page.getByLabel('新标签', { exact: true }).fill('missing-tag')
   await tags.getByRole('button', { name: '添加标签', exact: true }).click()
   // 待核实提示条的标题是 <p class="notice__title">，不是 heading。
   await expect(page.locator('.course-tags .notice--warn .notice__title')).toHaveText('添加结果待核实')
   await expect(page.getByText('刚刚查询过，这个模板上还没有标签「missing-tag」。要添加就点「重新提交」。')).toBeVisible()
-  const refresh = tags.getByRole('button', { name: '刷新核对', exact: true })
-  await expect(refresh).toBeVisible()
-  await expect(refresh).toHaveClass(/btn-primary/)
+  const resubmitTag = tags.getByRole('button', { name: '重新提交', exact: true })
+  await expect(resubmitTag).toBeVisible()
+  await expect(resubmitTag).toHaveClass(/btn-primary/)
+  await expect(tags.getByRole('button', { name: '重新确认', exact: true })).toHaveClass(/btn-secondary/)
 
   // 重新提交：409（上一次已生效）→ 退出待核实，显示重复提示。
   await tags.getByRole('button', { name: '重新提交', exact: true }).click()

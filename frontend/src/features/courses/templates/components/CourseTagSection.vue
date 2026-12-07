@@ -5,10 +5,11 @@
     <NoticeBar v-if="tagPendingKind" variant="warn" :title="PENDING_TITLES[tagPendingKind]">
       <p>{{ pendingBody }}</p>
       <template #actions>
-        <button type="button" class="btn" :class="holdsPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="verifying" @click="refreshVerify">
-          {{ verifying ? '正在查询…' : '刷新核对' }}
+        <!-- 按结论切换主次：没有结论、无法自动判定与查询失败时主查「重新确认」；不一致说明上次写入没有生效，「重新提交」升为主。 -->
+        <button type="button" class="btn" :class="verifyPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="verifying" @click="refreshVerify">
+          {{ verifying ? '正在查询…' : '重新确认' }}
       </button>
-        <button type="button" class="btn btn-secondary" :disabled="busy" @click="resubmit">重新提交</button>
+        <button type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="busy" @click="resubmit">重新提交</button>
       </template>
     </NoticeBar>
     <NoticeBar v-else-if="notice" :variant="notice.variant" :title="notice.title">{{ notice.message }}</NoticeBar>
@@ -173,6 +174,9 @@ const verifying = computed(() => verifyNote.value === 'querying')
 const busy = computed(() => adding.value || removing.value || verifying.value)
 /** 待核实与请求在途期间输入只读、添加与移除按钮禁用。 */
 const frozen = computed(() => busy.value || tagPendingKind.value !== null)
+/** 提示条里的主按钮跟着结论走，只切换类名、按钮元素不重建（重建会让键盘焦点掉回页面）：没有结论、无法自动判定与查询失败时主查「重新确认」；不一致说明上次写入没有生效，「重新提交」升为主。 */
+const verifyPrimary = computed(() => props.holdsPrimary && verifyNote.value !== 'mismatch')
+const resubmitPrimary = computed(() => props.holdsPrimary && verifyNote.value === 'mismatch')
 
 // ===== 添加标签 =====
 
@@ -211,7 +215,7 @@ function addSucceeded(tag: string, verified: boolean): void {
   notice.value = {
     variant: 'ok',
     title: '标签已添加',
-    message: verified ? `「${tag}」已添加到「${props.courseName}」。结果经刷新核对确认。` : `「${tag}」已添加到「${props.courseName}」。`,
+    message: verified ? `「${tag}」已添加到「${props.courseName}」。结果经重新确认核实。` : `「${tag}」已添加到「${props.courseName}」。`,
   }
   tagDraft.value = ''
   void invalidateTags()
@@ -292,7 +296,7 @@ function removeSucceeded(tag: string, verified: boolean): void {
   notice.value = {
     variant: 'ok',
     title: '标签已移除',
-    message: verified ? `「${tag}」已从「${props.courseName}」移除。结果经刷新核对确认。` : `「${tag}」已从「${props.courseName}」移除。`,
+    message: verified ? `「${tag}」已从「${props.courseName}」移除。结果经重新确认核实。` : `「${tag}」已从「${props.courseName}」移除。`,
   }
   void invalidateTags()
 }
@@ -354,13 +358,13 @@ function startPending(kind: TagPendingKind, tag: string): void {
 
 const pendingBody = computed(() => {
   switch (verifyNote.value) {
-    case 'unchecked': return '上次提交没有收到明确结果。请先刷新核对，再决定是否重新提交。'
+    case 'unchecked': return '上次提交没有收到明确结果。请先重新确认，再决定是否重新提交。'
     case 'querying': return '正在查询课程标签…'
     case 'mismatch':
       if (tagPendingKind.value === 'add') return `刚刚查询过，这个模板上还没有标签「${pendingTag.value}」。要添加就点「重新提交」。`
       return `刚刚查询过，标签「${pendingTag.value}」仍在这个模板上。要移除就点「重新提交」。`
     case 'too-many': return '这个模板的标签太多，无法自动核对，请翻页核对后再决定是否重新提交。'
-    case 'failed': return '暂时无法查询，请稍后再点「刷新核对」。'
+    case 'failed': return '暂时无法查询，请稍后再点「重新确认」。'
   }
 })
 
