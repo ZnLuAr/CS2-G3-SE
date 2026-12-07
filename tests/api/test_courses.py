@@ -243,8 +243,23 @@ def test_create_reports_unknown_outcome_without_identifiers(client):
     assert response.status_code == 503
     body = response.json()
     assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
-    # 创建的事务不带核实编号，两个标识都是 null。
+    # 异常在服务返回前抛出，新模板的编号还不知道：没有可核实的编号，前端按名称筛选人工核对。
     assert body["requestId"] is None and body["recordId"] is None
+    assert body["message"] == "服务暂时不可用，请联系维护人员检查。"
+
+
+def test_create_reports_unknown_outcome_with_record_id_after_commit_started(client):
+    # 提交阶段失败时新记录已经生成，Logic 把编号回填进异常；Web 层在 503 verify 的错误体里输出它，
+    # 前端按这个编号查询详情并与提交内容比对来核实结果。
+    logic().error = OutcomeUnknownError("事务提交结果未知", record_id=7)
+    response = client.post(
+        "/api/courses", headers=auth(ADMIN),
+        json={"name": "体态评估", "description": None, "kind": "private", "durationMinutes": 60},
+    )
+    assert response.status_code == 503
+    body = response.json()
+    assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
+    assert body["requestId"] is None and body["recordId"] == "7"
     assert body["message"] == "服务暂时不可用，请联系维护人员检查。"
 
 
