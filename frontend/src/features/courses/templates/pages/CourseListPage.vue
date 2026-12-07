@@ -223,7 +223,7 @@ async function openCreate(): Promise<void> {
 
 /**
  * 点行打开详情；详情面板在途时不切换，新建面板提交或核实在途时被面板拦下
- * （没有编号且点过「刷新核对」的视为已核对，直接放行）。
+ * （没有编号且点过「重新确认」的视为已核对，直接放行）。
  */
 async function openRow(id: string): Promise<void> {
   if (detailPanelEl.value?.isBusy) return
@@ -281,7 +281,7 @@ function onCreated(course: CourseView): void {
   void nextTick(() => detailPanelEl.value?.focusPanel())
 }
 
-/** 创建结果待核实时的「刷新核对」：地址栏改成按提交名称筛选，页码回第 1 页、状态回「全部」，每页条数不变。 */
+/** 创建结果待核实时的「重新确认」：地址栏改成按提交名称筛选，页码回第 1 页、状态回「全部」，每页条数不变。 */
 function onVerify(name: string): void {
   writeQuery({ keyword: name, isActive: undefined, page: 1 })
 }
