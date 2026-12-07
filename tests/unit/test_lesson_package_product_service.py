@@ -805,7 +805,19 @@ class SetGiftRuleActiveTest(GiftServiceTestBase):
         self.assertIn(("set_active", 11, False), self.gift_rules.calls)
 
     def test_deactivate_idempotent_judged_by_locked_row(self):
-        """快照停用、锁内已启用：幂等判断以锁定行为准，停用照常写入。"""
+        """快照启用、锁内已停用：幂等判断以锁定行为准，不重复写入并返回当前视图。"""
+        snapshot = _rule(is_active=True)
+        locked = _rule(is_active=False, active_trigger_product_id=None)
+        self.gift_rules.rules = [snapshot]
+        self.gift_rules.versions_override = [locked]
+        view = self.service.set_gift_rule_active(None, _actor(), 11, False)
+
+        self.assertFalse(view.is_active)
+        self.assertNotIn("set_active", [call[0] for call in self.gift_rules.calls])
+        self.assertEqual(self.cards.calls, [])
+
+    def test_deactivate_writes_when_concurrently_activated(self):
+        """快照停用、锁内已被并发启用：停用照常写入并返回停用视图。"""
         snapshot = _rule(is_active=False, active_trigger_product_id=None)
         locked = _rule(is_active=True)
         self.gift_rules.rules = [snapshot]
@@ -813,7 +825,18 @@ class SetGiftRuleActiveTest(GiftServiceTestBase):
         view = self.service.set_gift_rule_active(None, _actor(), 11, False)
 
         self.assertIn(("set_active", 11, False), self.gift_rules.calls)
-        self.assertTrue(view.is_active is False or view.is_active is True)
+        self.assertFalse(view.is_active)
+
+    def test_activate_writes_when_concurrently_deactivated(self):
+        """快照启用、锁内已被并发停用：启用照常写入并返回启用视图。"""
+        snapshot = _rule(is_active=True)
+        locked = _rule(is_active=False, active_trigger_product_id=None)
+        self.gift_rules.rules = [snapshot]
+        self.gift_rules.versions_override = [locked]
+        view = self.service.set_gift_rule_active(None, _actor(), 11, True)
+
+        self.assertIn(("set_active", 11, True), self.gift_rules.calls)
+        self.assertTrue(view.is_active)
 
     def test_activate_idempotent_judged_by_locked_row(self):
         """快照停用、锁内已启用：按锁内行视为重复启用，不写入。"""
@@ -826,6 +849,20 @@ class SetGiftRuleActiveTest(GiftServiceTestBase):
         self.assertTrue(view.is_active)
         self.assertNotIn("set_active", [call[0] for call in self.gift_rules.calls])
         self.assertEqual(self.cards.calls, [])
+
+    def test_activate_checks_reward_from_locked_row(self):
+        """快照的奖励产品与锁定行不同：启用检查的奖励产品编号取锁定行。"""
+        snapshot = _rule(is_active=False, active_trigger_product_id=None, id=13)
+        locked = _rule(
+            id=13, is_active=False, active_trigger_product_id=None,
+            reward_gym_card_product_id=9,
+        )
+        self.gift_rules.rules = [snapshot]
+        self.gift_rules.versions_override = [locked]
+        self.service.set_gift_rule_active(None, _actor(), 13, True)
+
+        card_ops = [call[1] for call in self.cards.calls]
+        self.assertEqual(card_ops, [9, 9])
 
     def test_rejects_invalid_rule_id(self):
         for bad in (0, -1, "11", True):
