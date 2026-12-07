@@ -1,5 +1,5 @@
 <template>
-  <!-- rows-plain 标记本表整行不可点，窄屏的行光标与展开行布局规则按它限定在本页表格 -->
+  <!-- rows-plain 限定窄屏展开行的布局规则作用在本页表格；行内没有可点击的动作，不参与共享的手形光标规则 -->
   <table class="data rows-plain">
     <thead>
       <tr>

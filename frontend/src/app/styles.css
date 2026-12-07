@@ -475,8 +475,6 @@ svg { display: block; }
 }
 
 /* ---------- 体测：列表行内展开详情与对比区 ---------- */
-/* 本页表格只有「详情」按钮有动作，行不冒充可点（覆盖共享的手形光标规则，按 rows-plain 限定到本页表格） */
-.data.rows-plain tbody tr { cursor: default; }
 .expanded-row td { height: auto; padding: 0; }
 .expanded-row .expanded-sheet { border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; padding: var(--s-3) var(--s-4); }
 .expanded-sheet .kv { font-size: 14px; }
@@ -491,7 +489,7 @@ svg { display: block; }
   .compare-board .board__cell { border-left: 0; flex-wrap: wrap; }
   /* 记分牌的窄屏隐藏标签会让对比板只剩差值数字，这里恢复标签并让它独占一行 */
   .compare-board .board__label { display: inline; flex-basis: 100%; }
-  /* 展开行只有跨列的一格，不参与卡片的列网格 */
+  /* 窄屏展开行只有跨列的一格，不参与卡片的列网格，整行铺开成块 */
   .data.rows-plain tr.expanded-row { display: block; }
   /* 卡片态补列名（沿用表头文字含单位）：编号与测量时间留在第一行，按钮固定在第一行末列 */
   .data td.c-time { grid-row: 1; }
