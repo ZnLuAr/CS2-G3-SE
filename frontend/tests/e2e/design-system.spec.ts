@@ -238,8 +238,10 @@ test('记分牌条：加载期间整条高度稳定，平板档由最小高度�
 // 骨架条补了宽度（桌面与平板格 160px，手机档定宽 96px）。实现时的实测（本机 Edge）：1440 /
 // 1023 / 720 三档加载态骨架条 160×16，390 档 96×16、两条并排同一行，四档页面均无横向滚动。
 // 宽度下限取实测最小值（96）的一半留足裕量，高度按样式表的 16px 允许 ±1 的渲染误差。
+// 对齐分两档断言：桌面与平板两条骨架条分处上下两行，各自与所在格的标签左对齐；手机档两条
+// 骨架条并排同一行，顶边 y 相同（窄屏「每页」格被竖线撑高，靠内容行垂直居中对齐）。
 test('记分牌条：加载期间骨架条有稳定宽度且落在所在格内', async ({ page }) => {
-  for (const width of [1440, 720, 390] as const) {
+  for (const width of [1440, 1023, 720, 390] as const) {
     await page.setViewportSize({ width, height: 900 })
     await signIn(page, RECEPTIONIST)
     let release!: () => void
@@ -257,7 +259,15 @@ test('记分牌条：加载期间骨架条有稳定宽度且落在所在格内',
       elements.map(element => ({
         inner: element.querySelector('i')!.getBoundingClientRect(),
         cell: (element as HTMLElement).closest('.board__cell')!.getBoundingClientRect(),
+        label: (element as HTMLElement).closest('.board__cell')!.querySelector('.board__label')!.getBoundingClientRect(),
       })))
+    if (width > 719) {
+      for (const { inner, label } of bars) {
+        expect(Math.abs(inner.left - label.left), `${width} 宽骨架条与所在格标签左缘对齐`).toBeLessThanOrEqual(1)
+      }
+    } else {
+      expect(Math.abs(bars[0].inner.y - bars[1].inner.y), `${width} 宽两条骨架条顶边对齐`).toBeLessThanOrEqual(1)
+    }
     for (const { inner, cell } of bars) {
       expect(inner.width, `${width} 宽骨架条宽`).toBeGreaterThanOrEqual(48)
       expect(inner.height, `${width} 宽骨架条高`).toBeGreaterThanOrEqual(15)
