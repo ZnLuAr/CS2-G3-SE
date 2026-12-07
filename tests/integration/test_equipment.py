@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from threading import Barrier
+from threading import Barrier, local
 
 import pytest
 from sqlalchemy import event, text
@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from src.config import LogConfig
+from src.db.equipment_repo import MaintenanceRepository
 from src.errors import ConflictError, InvalidState, NotFoundError, PermissionDenied, StorageError
 from src.logic.equipment_logic import EquipmentLogic
 from src.models.contracts import Actor, EquipmentInput, EquipmentQuery, EquipmentUpdateInput, PageRequest
@@ -82,7 +83,8 @@ def test_create_concurrent_same_asset_code_one_wins(
     initialized_mysql_database, equipment_logic,
 ):
     barrier = Barrier(2)
-    # 超时让 Barrier 破裂并抛 BrokenBarrierError：并发用例只在 60 秒内判胜负，不挂起。
+    # 超时让 Barrier 破裂并抛 BrokenBarrierError；卡在数据库调用上的 worker 另由
+    # 测试引擎继承的 30 秒客户端读写超时兜底，用例在有限时间内结束。
     barrier_timeout = 60
 
     def build(index):
@@ -222,7 +224,8 @@ def test_concurrent_fault_reports_leave_single_record(
     engine = initialized_mysql_database
     created = _create(equipment_logic)
     barrier = Barrier(2)
-    # 超时让 Barrier 破裂并抛 BrokenBarrierError：并发用例只在 60 秒内判胜负，不挂起。
+    # 超时让 Barrier 破裂并抛 BrokenBarrierError；卡在数据库调用上的 worker 另由
+    # 测试引擎继承的 30 秒客户端读写超时兜底，用例在有限时间内结束。
     barrier_timeout = 60
 
     def report(index):
@@ -246,6 +249,59 @@ def test_concurrent_fault_reports_leave_single_record(
         assert connection.scalar(
             text("SELECT status FROM equipment WHERE id = :id"), {"id": created.id},
         ) == "maintenance"
+
+
+def test_concurrent_fault_reports_on_different_equipment_both_commit(
+    initialized_mysql_database, equipment_logic, monkeypatch,
+):
+    """空表上两台不同器械并发报修都提交：间隙锁互等由 1213 重试兜底。
+
+    has_open 未命中时在 maintenance_records 留间隙锁。两个报修事务都取得
+    间隙锁后再插入，彼此的插入意向锁都与对方的间隙锁冲突，MySQL 以 1213
+    回滚其一；用例层用新会话重做一次后，两条报修都必须落库。
+    """
+    engine = initialized_mysql_database
+    first = _create(equipment_logic, asset_code="EQ-D1")
+    second = _create(equipment_logic, asset_code="EQ-D2")
+    barrier = Barrier(2)
+    # 超时让 Barrier 破裂并抛 BrokenBarrierError；卡在数据库调用上的 worker 另由
+    # 测试引擎继承的 30 秒客户端读写超时兜底，用例在有限时间内结束。
+    barrier_timeout = 60
+    # 两个事务都取得间隙锁之后才继续插入：死锁每次都发生，不依赖线程时序。
+    holding_gap = Barrier(2)
+    waited = local()
+    original_has_open = MaintenanceRepository.has_open
+
+    def has_open_then_wait(self, equipment_id):
+        found = original_has_open(self, equipment_id)
+        if not getattr(waited, "done", False):
+            # 只在首次尝试时等待；被回滚的一方用新会话重做时不再等。
+            waited.done = True
+            holding_gap.wait(barrier_timeout)
+        return found
+
+    monkeypatch.setattr(MaintenanceRepository, "has_open", has_open_then_wait)
+
+    # 两个操作者用不同账号：verify_actor 会锁定操作者自己的账号行，同一账号的
+    # 两个报修在账号行上就排了队，走不到间隙锁。
+    def report(actor, view):
+        barrier.wait(barrier_timeout)
+        return equipment_logic.report_fault(actor, view.id, "不同器械并发报修")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        # 两个任务都提交后再收结果：先收会阻塞到对方到齐 Barrier 之前。
+        first_future = pool.submit(report, MEMBER, first)
+        second_future = pool.submit(report, COACH, second)
+        reported = [first_future.result(timeout=60), second_future.result(timeout=60)]
+    with engine.connect() as connection:
+        for view in reported:
+            assert connection.scalar(text(
+                "SELECT COUNT(*) FROM maintenance_records WHERE equipment_id = :id "
+                "AND resolved_at IS NULL",
+            ), {"id": view.equipment_id}) == 1
+        assert connection.scalar(
+            text("SELECT COUNT(*) FROM maintenance_records"),
+        ) == 2
 
 
 # ---- EQ-06 完成维修 ----
@@ -289,12 +345,13 @@ def test_check_constraint_rejects_unpaired_resolution(
 
     maintenance_records 的 CHECK（resolved_at 与 resolved_by 同时为空或同时非空）
     在契约测试里只核对列声明、不锁表达式；这里绕过业务层直接 INSERT 解决时刻
-    非空而解决人编号为空的行，断言数据库拒绝（MySQL 8 的 CHECK 违反按驱动
-    版本可能映射为 OperationalError 或 IntegrityError），并确认没有写入。
+    非空而解决人编号为空的行，断言数据库以 CHECK 违反（MySQL 错误号 3819，
+    按驱动版本映射为 OperationalError 或 IntegrityError）拒绝，且没有写入；
+    再用成对齐备的同一行做对照插入，确认拒绝来自成对约束而不是缺列等其他错误。
     """
     engine = initialized_mysql_database
     created = _create(equipment_logic)
-    with pytest.raises((IntegrityError, OperationalError)):
+    with pytest.raises((IntegrityError, OperationalError)) as rejected:
         with engine.begin() as connection:
             connection.execute(text(
                 "INSERT INTO maintenance_records "
@@ -307,11 +364,25 @@ def test_check_constraint_rejects_unpaired_resolution(
                 "resolved_at": datetime(2026, 12, 7, 11, 0, 0),
                 "operator_id": ADMIN.account_id,
             })
+    assert rejected.value.orig.args[0] == 3819
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO maintenance_records "
+            "(equipment_id, description, reported_at, resolved_at, resolved_by, operator_id) "
+            "VALUES (:equipment_id, :description, :reported_at, :resolved_at, :resolved_by, :operator_id)",
+        ), {
+            "equipment_id": created.id,
+            "description": "成对约束对照用例",
+            "reported_at": datetime(2026, 12, 7, 10, 0, 0),
+            "resolved_at": datetime(2026, 12, 7, 11, 0, 0),
+            "resolved_by": ADMIN.account_id,
+            "operator_id": ADMIN.account_id,
+        })
     with engine.connect() as connection:
         assert connection.scalar(
             text("SELECT COUNT(*) FROM maintenance_records WHERE equipment_id = :id"),
             {"id": created.id},
-        ) == 0
+        ) == 1
 
 
 def test_finish_requires_admin(initialized_mysql_database, equipment_logic):
@@ -359,6 +430,7 @@ def test_update_keeps_asset_code_status_and_history(
     updated = equipment_logic.update_equipment(
         ADMIN, created.id, EquipmentUpdateInput(name="椭圆机", location="二楼"),
     )
+    assert (updated.name, updated.location) == ("椭圆机", "二楼")
     assert (updated.asset_code, updated.status) == ("EQ-1", "maintenance")
     with engine.connect() as connection:
         assert connection.scalar(text(
@@ -373,6 +445,7 @@ def test_update_keeps_asset_code_status_and_history(
     corrected = equipment_logic.update_equipment(
         ADMIN, created.id, EquipmentUpdateInput(name="椭圆机", location="库房"),
     )
+    assert (corrected.name, corrected.location) == ("椭圆机", "库房")
     assert (corrected.status, corrected.asset_code) == ("retired", "EQ-1")
 
 
@@ -421,7 +494,8 @@ def test_concurrent_retire_races_fault_report(
     engine = initialized_mysql_database
     created = _create(equipment_logic)
     barrier = Barrier(2)
-    # 超时让 Barrier 破裂并抛 BrokenBarrierError：并发用例只在 60 秒内判胜负，不挂起。
+    # 超时让 Barrier 破裂并抛 BrokenBarrierError；卡在数据库调用上的 worker 另由
+    # 测试引擎继承的 30 秒客户端读写超时兜底，用例在有限时间内结束。
     barrier_timeout = 60
 
     def retire():
@@ -457,11 +531,13 @@ def test_concurrent_retire_races_fault_report(
             "SELECT COUNT(*) FROM maintenance_records WHERE equipment_id = :id "
             "AND resolved_at IS NULL",
         ), {"id": created.id})
-    # 终态自洽：未完成记录数与器械状态一致。
-    if status == "maintenance":
-        assert open_count == 1
-    elif status == "retired":
-        assert open_count == 0
+    # 终态与赢家绑定：报修赢时维修中且恰一条未解决记录；报废赢时已报废且零条。
+    if retire_outcome[0] == "retired":
+        assert report_outcome[0] is None
+        assert status == "retired" and open_count == 0
+    else:
+        assert report_outcome[0] == "reported"
+        assert status == "maintenance" and open_count == 1
 
 
 def test_locking_read_uses_for_update(initialized_mysql_database, equipment_logic):
@@ -481,5 +557,14 @@ def test_locking_read_uses_for_update(initialized_mysql_database, equipment_logi
     finally:
         event.remove(engine, "before_cursor_execute", capture)
     flattened = [" ".join(statement.split()) for statement in statements]
-    assert any("FROM equipment" in s and "FOR UPDATE" in s for s in flattened)
-    assert any("FROM maintenance_records" in s and "FOR UPDATE" in s for s in flattened)
+    equipment_locks = [
+        index for index, statement in enumerate(flattened)
+        if "FROM equipment" in statement
+    ]
+    maintenance_locks = [
+        index for index, statement in enumerate(flattened)
+        if "FROM maintenance_records" in statement
+    ]
+    # 锁序固定为器械行在前、维修记录在后：比较第一条器械锁与第一条维修记录锁的位置。
+    assert equipment_locks and maintenance_locks
+    assert min(equipment_locks) < min(maintenance_locks)

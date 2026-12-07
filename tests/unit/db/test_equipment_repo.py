@@ -164,8 +164,8 @@ class EquipmentRepositoryTest(unittest.TestCase):
             EquipmentRepository(session).create(EquipmentInput(asset_code="EQ-1", name="跑步机", location="一楼"))
 
     def test_update_writes_only_name_and_location(self):
-        session = _FakeSession(rows={7: equipment_row()})
-        EquipmentRepository(session).update(7, EquipmentUpdateInput(name="椭圆机", location="二楼"))
+        session = _FakeSession(lock_rows={"lock": equipment_row()})
+        view = EquipmentRepository(session).update(7, EquipmentUpdateInput(name="椭圆机", location="二楼"))
         sql, params = session.calls[0]
         self.assertEqual(
             sql,
@@ -174,6 +174,11 @@ class EquipmentRepositoryTest(unittest.TestCase):
         self.assertEqual(params, {"name": "椭圆机", "location": "二楼", "equipment_id": 7})
         self.assertNotIn("status", sql)
         self.assertNotIn("asset_code", sql)
+        # 回读用同事务锁定读：回读语句按主键带 FOR UPDATE，取行锁内的当前资料。
+        readback_sql, readback_params = session.calls[1]
+        self.assertEqual(readback_sql, f"{EQUIPMENT_SELECT_SQL} FOR UPDATE")
+        self.assertEqual(readback_params, {"equipment_id": 7})
+        self.assertEqual(view.name, "跑步机")
 
     def test_set_status_writes_only_status(self):
         session = _FakeSession(rows={7: equipment_row(status="maintenance")})

@@ -43,8 +43,11 @@ def maintenance_view(equipment_id=7, resolved_at=None):
 
 @pytest.fixture
 def repositories(monkeypatch):
-    equipment = Mock()
-    maintenance = Mock()
+    # 两个仓储替身挂到同一父替身：跨仓储的锁序断言用 parent.mock_calls 这份
+    # 统一的有序调用列表；两个替身各自的 mock_calls 索引互不相干，拼不出先后。
+    parent = Mock()
+    equipment = parent.equipment
+    maintenance = parent.maintenance
     monkeypatch.setattr(
         "src.services.equipment_service.EquipmentRepository",
         Mock(return_value=equipment),
@@ -53,7 +56,7 @@ def repositories(monkeypatch):
         "src.services.equipment_service.MaintenanceRepository",
         Mock(return_value=maintenance),
     )
-    return equipment, maintenance
+    return equipment, maintenance, parent
 
 
 @pytest.fixture
@@ -93,7 +96,7 @@ def test_create_rejects_blank_and_overlong_fields(repositories, auth, overrides,
 
 
 def test_create_normalizes_and_persists_normalized_input(repositories, auth):
-    equipment, _ = repositories
+    equipment, _, _witness = repositories
     view = equipment_view()
     equipment.create.return_value = view
     result = _service(auth).create_equipment(
@@ -115,7 +118,7 @@ def test_create_rejects_non_equipment_input(repositories, auth):
 
 @pytest.mark.parametrize("actor", [MEMBER, COACH, RECEPTIONIST, ADMIN])
 def test_get_available_to_all_roles(repositories, auth, actor):
-    equipment, _ = repositories
+    equipment, _, _witness = repositories
     view = equipment_view()
     equipment.get.return_value = view
     assert _service(auth).get_equipment(Mock(spec=Session), actor, 7) is view
@@ -123,14 +126,14 @@ def test_get_available_to_all_roles(repositories, auth, actor):
 
 
 def test_get_missing_raises_not_found(repositories, auth):
-    equipment, _ = repositories
+    equipment, _, _witness = repositories
     equipment.get.return_value = None
     with pytest.raises(NotFoundError, match="器械不存在"):
         _service(auth).get_equipment(Mock(spec=Session), MEMBER, 99)
 
 
 def test_list_passes_filters_and_paging(repositories, auth):
-    equipment, _ = repositories
+    equipment, _, _witness = repositories
     equipment.list.return_value = Mock()
     query = EquipmentQuery(keyword="跑步", status="maintenance")
     _service(auth).list_equipment(Mock(spec=Session), COACH, query)
@@ -140,6 +143,7 @@ def test_list_passes_filters_and_paging(repositories, auth):
 
 @pytest.mark.parametrize("query,message", [
     (EquipmentQuery(status="broken"), "状态筛选"),
+    (EquipmentQuery(status=[]), "状态筛选"),
     (EquipmentQuery(paging=None), "器械查询格式不正确"),
     (EquipmentQuery(paging=PageRequest(page=0)), "页码"),
     (EquipmentQuery(paging=PageRequest(page_size=101)), "页码"),
@@ -153,7 +157,7 @@ def test_list_validates_query_and_passes_filters(repositories, auth, query, mess
 
 
 def test_list_accepts_blank_keyword_without_filter(repositories, auth):
-    equipment, _ = repositories
+    equipment, _, _witness = repositories
     equipment.list.return_value = Mock()
     _service(auth).list_equipment(Mock(spec=Session), MEMBER, EquipmentQuery(keyword="  "))
     submitted = equipment.list.call_args[0][0]
@@ -164,7 +168,7 @@ def test_list_accepts_blank_keyword_without_filter(repositories, auth):
 
 
 def test_update_changes_only_name_and_location(repositories, auth):
-    equipment, maintenance = repositories
+    equipment, maintenance, _witness = repositories
     equipment.get.return_value = equipment_view()
     equipment.update.return_value = equipment_view()
     _service(auth).update_equipment(
@@ -178,7 +182,7 @@ def test_update_changes_only_name_and_location(repositories, auth):
 
 @pytest.mark.parametrize("status", ["available", "maintenance", "retired"])
 def test_update_allowed_in_every_status_without_touching_state(repositories, auth, status):
-    equipment, maintenance = repositories
+    equipment, maintenance, _witness = repositories
     equipment.get.return_value = equipment_view(status=status)
     equipment.update.return_value = equipment_view(status=status)
     _service(auth).update_equipment(
@@ -189,7 +193,7 @@ def test_update_allowed_in_every_status_without_touching_state(repositories, aut
 
 
 def test_update_missing_raises_not_found(repositories, auth):
-    equipment, _ = repositories
+    equipment, _, _witness = repositories
     equipment.get.return_value = None
     with pytest.raises(NotFoundError, match="器械不存在"):
         _service(auth).update_equipment(
@@ -216,7 +220,7 @@ def _locked_equipment(status="available"):
 
 
 def test_report_fault_happy_path_lock_order_and_single_now(repositories, auth, monkeypatch):
-    equipment, maintenance = repositories
+    equipment, maintenance, parent = repositories
     equipment.lock.return_value = _locked_equipment("available")
     maintenance.has_open.return_value = False
     maintenance.create.return_value = maintenance_view()
@@ -228,9 +232,10 @@ def test_report_fault_happy_path_lock_order_and_single_now(repositories, auth, m
     )
     view = _service(auth).report_fault(Mock(spec=Session), MEMBER, 7, "  跑带异响  ")
     assert view is maintenance.create.return_value
-    assert equipment.mock_calls == [
-        call.lock(7), call.set_status(7, "maintenance"),
-    ]
+    # 跨仓储锁序用父替身的统一调用列表断言：锁器械 → 查未完成维修 → 改状态。
+    names = [str(entry).split("(")[0].replace("call.", "", 1) for entry in parent.mock_calls]
+    assert names.index("equipment.lock") < names.index("maintenance.has_open")
+    assert names.index("maintenance.has_open") < names.index("equipment.set_status")
     created = maintenance.create.call_args.kwargs
     assert created == {
         "equipment_id": 7, "description": "跑带异响", "reported_at": NOW,
@@ -244,7 +249,7 @@ def test_report_fault_happy_path_lock_order_and_single_now(repositories, auth, m
     ("maintenance", ConflictError, "已有未完成的维修"),
 ])
 def test_report_fault_rejects_non_available_states(repositories, auth, status, error, message):
-    equipment, maintenance = repositories
+    equipment, maintenance, _witness = repositories
     equipment.lock.return_value = _locked_equipment(status)
     maintenance.has_open.return_value = True
     with pytest.raises(error, match=message):
@@ -253,7 +258,7 @@ def test_report_fault_rejects_non_available_states(repositories, auth, status, e
 
 
 def test_report_fault_rejects_dirty_state_without_open_maintenance(repositories, auth):
-    equipment, maintenance = repositories
+    equipment, maintenance, _witness = repositories
     equipment.lock.return_value = _locked_equipment("maintenance")
     maintenance.has_open.return_value = False
     with pytest.raises(InvalidState, match="器械当前状态不允许报修"):
@@ -262,7 +267,7 @@ def test_report_fault_rejects_dirty_state_without_open_maintenance(repositories,
 
 
 def test_report_fault_missing_equipment(repositories, auth):
-    equipment, _ = repositories
+    equipment, _, _witness = repositories
     equipment.lock.return_value = None
     with pytest.raises(NotFoundError, match="器械不存在"):
         _service(auth).report_fault(Mock(spec=Session), MEMBER, 99, "跑带异响")
@@ -279,7 +284,7 @@ def test_report_fault_validates_description(repositories, auth, description):
 
 
 def test_finish_follows_lock_order(repositories, auth, monkeypatch):
-    equipment, maintenance = repositories
+    equipment, maintenance, parent = repositories
     located = maintenance_view()
     maintenance.get.return_value = located
     equipment.lock.return_value = _locked_equipment("maintenance")
@@ -294,16 +299,17 @@ def test_finish_follows_lock_order(repositories, auth, monkeypatch):
     )
     view = _service(auth).finish_maintenance(Mock(spec=Session), ADMIN, 30)
     assert view is maintenance.finish.return_value
-    # 普通读定位器械编号 → 锁器械 → 锁维修记录 → 写完成字段 → 改状态。
-    assert maintenance.mock_calls.index(call.get(30)) < maintenance.mock_calls.index(call.lock(30))
-    assert equipment.mock_calls.index(call.lock(7)) < maintenance.mock_calls.index(call.lock(30))
+    # 普通读定位器械编号 → 锁器械 → 锁维修记录，跨仓储顺序在父替身的统一列表里比较。
+    names = [str(entry).split("(")[0].replace("call.", "", 1) for entry in parent.mock_calls]
+    assert names.index("maintenance.get") < names.index("equipment.lock")
+    assert names.index("equipment.lock") < names.index("maintenance.lock")
     finished = maintenance.finish.call_args.kwargs
     assert finished == {"resolved_at": NOW, "resolved_by": ADMIN.account_id}
     equipment.set_status.assert_called_once_with(7, "available")
 
 
 def test_finish_returns_current_view_when_already_resolved(repositories, auth):
-    equipment, maintenance = repositories
+    equipment, maintenance, _witness = repositories
     resolved = maintenance_view(resolved_at=NOW)
     maintenance.get.return_value = resolved
     equipment.lock.return_value = _locked_equipment("maintenance")
@@ -316,7 +322,7 @@ def test_finish_returns_current_view_when_already_resolved(repositories, auth):
 
 def test_finish_rejects_retired_even_when_record_resolved(repositories, auth):
     # 器械已报废时完成维修无效：状态复核先于幂等返回，已完成记录也不放行。
-    equipment, maintenance = repositories
+    equipment, maintenance, _witness = repositories
     maintenance.get.return_value = maintenance_view(resolved_at=NOW)
     equipment.lock.return_value = _locked_equipment("retired")
     maintenance.lock.return_value = maintenance_view(resolved_at=NOW)
@@ -331,7 +337,7 @@ def test_finish_rejects_retired_even_when_record_resolved(repositories, auth):
     ("available", InvalidState, "器械状态与维修记录不一致"),
 ])
 def test_finish_rejects_inconsistent_states(repositories, auth, status, error, message):
-    equipment, maintenance = repositories
+    equipment, maintenance, _witness = repositories
     maintenance.get.return_value = maintenance_view()
     equipment.lock.return_value = _locked_equipment(status)
     maintenance.lock.return_value = maintenance_view()
@@ -341,7 +347,7 @@ def test_finish_rejects_inconsistent_states(repositories, auth, status, error, m
 
 
 def test_finish_missing_record(repositories, auth):
-    _, maintenance = repositories
+    _, maintenance, _witness = repositories
     maintenance.get.return_value = None
     with pytest.raises(NotFoundError, match="维修记录不存在"):
         _service(auth).finish_maintenance(Mock(spec=Session), ADMIN, 999)
@@ -358,7 +364,7 @@ def test_finish_requires_admin(repositories, auth, actor):
 
 
 def test_retire_requires_no_open_maintenance(repositories, auth):
-    equipment, maintenance = repositories
+    equipment, maintenance, _witness = repositories
     equipment.lock.return_value = _locked_equipment("available")
     maintenance.has_open.return_value = True
     with pytest.raises(InvalidState, match="器械有未完成的维修"):
@@ -367,7 +373,7 @@ def test_retire_requires_no_open_maintenance(repositories, auth):
 
 
 def test_retire_rejects_already_retired(repositories, auth):
-    equipment, _ = repositories
+    equipment, _, _witness = repositories
     equipment.lock.return_value = _locked_equipment("retired")
     with pytest.raises(InvalidState, match="器械已报废"):
         _service(auth).retire_equipment(Mock(spec=Session), ADMIN, 7)
@@ -375,7 +381,7 @@ def test_retire_rejects_already_retired(repositories, auth):
 
 
 def test_retire_success_sets_terminal_status(repositories, auth):
-    equipment, maintenance = repositories
+    equipment, maintenance, _witness = repositories
     equipment.lock.return_value = _locked_equipment("available")
     maintenance.has_open.return_value = False
     equipment.set_status.return_value = equipment_view(status="retired")
@@ -395,7 +401,7 @@ def test_retire_requires_admin(repositories, auth, actor):
 
 
 def test_list_maintenance_admin_only_and_scopes_equipment(repositories, auth):
-    equipment, maintenance = repositories
+    equipment, maintenance, _witness = repositories
     equipment.get.return_value = equipment_view()
     maintenance.list.return_value = Mock()
     query = _service(auth).list_maintenance(Mock(spec=Session), ADMIN, 7, PageRequest())
@@ -407,14 +413,14 @@ def test_list_maintenance_admin_only_and_scopes_equipment(repositories, auth):
 
 
 def test_list_maintenance_missing_equipment(repositories, auth):
-    equipment, _ = repositories
+    equipment, _, _witness = repositories
     equipment.get.return_value = None
     with pytest.raises(NotFoundError, match="器械不存在"):
         _service(auth).list_maintenance(Mock(spec=Session), ADMIN, 99, PageRequest())
 
 
 def test_list_maintenance_validates_paging(repositories, auth):
-    equipment, _ = repositories
+    equipment, _, _witness = repositories
     equipment.get.return_value = equipment_view()
     with pytest.raises(InvalidInputError, match="页码"):
         _service(auth).list_maintenance(
@@ -430,7 +436,7 @@ def test_list_maintenance_validates_paging(repositories, auth):
 
 
 def test_permissions_use_the_verified_actor(repositories, monkeypatch):
-    equipment, maintenance = repositories
+    equipment, maintenance, _witness = repositories
     # 按调用顺序：报修锁到 available、完成维修锁到 maintenance、报废锁到 available。
     equipment.lock.side_effect = [
         _locked_equipment("available"), _locked_equipment("maintenance"),

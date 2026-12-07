@@ -110,6 +110,26 @@ def test_cli_update_submits_full_profile(monkeypatch, capsys):
     )
 
 
+def test_cli_update_escapes_control_characters_in_prompts(monkeypatch):
+    stored = EquipmentView(
+        id=7, asset_code="EQ-1", name="机台\x1b[2J", location="一楼\x1b[2J",
+        status="available", created_at=NOW, updated_at=NOW,
+    )
+    logic = Mock(spec=EquipmentLogic)
+    logic.get_equipment.return_value = stored
+    logic.update_equipment.return_value = stored
+    answers = iter(("7", "新名", "新位", "y"))
+    prompts_seen = []
+    monkeypatch.setattr(
+        "builtins.input", lambda prompt: (prompts_seen.append(prompt), next(answers))[1],
+    )
+    handler(logic).update_equipment()
+    # 提示语里的控制字符转成可见字面转义，不把清屏序列发给终端；普通文本原样保留。
+    assert prompts_seen[1] == "新名称（原 机台\\x1b[2J，q 取消）："
+    assert prompts_seen[2] == "新位置（原 一楼\\x1b[2J，q 取消）："
+    assert all("\x1b[" not in prompt for prompt in prompts_seen)
+
+
 @pytest.mark.parametrize("method,answers", [
     ("create_equipment", ("EQ-1", "跑步机", "一楼", "n")),
     ("create_equipment", ("EQ-1", "跑步机", "q")),

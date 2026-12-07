@@ -2,20 +2,21 @@
 
 Logic 负责创建与关闭 Session、决定事务边界，并在提交成功后写操作日志。
 权限、校验与业务规则在 EquipmentService 内复核；本层不直接操作 SQL。
-器械域的写操作不带 request_id（operation_records 的 CHECK 只允许既有的 9 个操作名）；
-不需要 1213 死锁重试：本域锁序固定为器械行在前、维修记录在后，每次至多一行，
-两个事务之间只竞争同一把行锁或锁不相交，无法形成等待环。
+器械域的写操作不带 request_id（operation_records 的 CHECK 只允许既有的 9 个操作名）。
+报修对 MySQL 死锁错误（1213）用新会话重试一次：未完成维修检查的锁定读在未命中时
+于 maintenance_records 留间隙锁，不同器械的并发报修可能互相等待成环；其余写路径
+锁序固定为器械行在前、维修记录在后且不插入维修记录，无法形成等待环。
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Callable
 
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from src.db.connection import transaction
 from src.db.support import is_duplicate_key
-from src.errors import ConflictError, StorageError
+from src.errors import ConflictError, OutcomeUnknownError, StorageError
 from src.logging import Operation
 from src.logging.events import log_success
 
@@ -46,8 +47,9 @@ class EquipmentLogic:
     def create_equipment(self, actor: Actor, data: EquipmentInput) -> EquipmentView:
         """提交器械建档；重复资产编号转冲突，其余数据库错误转存储失败。
 
-        器械建档没有 request_id，提交结果未知时无编号可附：主键在提交时才确定，
-        ConflictError 与 StorageError 都在事务回滚后直接向调用方传播。
+        服务在提交前就返回含主键的器械详情；提交结果未知时把该编号附到
+        OutcomeUnknownError 供核实，ConflictError 与 StorageError 在事务
+        回滚后直接向调用方传播。
         """
         result = None
         try:
@@ -58,6 +60,10 @@ class EquipmentLogic:
             if is_duplicate_key(exc):
                 raise ConflictError("资产编号已存在") from exc
             raise StorageError("保存器械失败") from exc
+        except OutcomeUnknownError as exc:
+            if result is not None:
+                exc.record_id = result.id
+            raise
         except SQLAlchemyError as exc:
             raise StorageError("保存器械失败") from exc
         log_success(
@@ -100,13 +106,33 @@ class EquipmentLogic:
         return result
 
     def report_fault(self, actor: Actor, equipment_id: int, description: str) -> MaintenanceView:
-        """登记报修；维修记录主键提交时才确定，提交未知时无编号可附。"""
-        result = None
-        try:
-            with self._session_factory() as session, transaction(session):
-                result = self._equipment_service.report_fault(session, actor, equipment_id, description)
-        except SQLAlchemyError as exc:
-            raise StorageError("登记报修失败") from exc
+        """登记报修；提交未知时附上维修记录编号，死锁以新会话重试一次。
+
+        服务在提交前就返回含主键的维修记录，提交结果未知时把该编号附到
+        OutcomeUnknownError 供核实。1213 死锁表示本事务已被 MySQL 整体回滚、
+        无残留写入，重做时重新生成报修时刻。
+        """
+        retry_deadlock = True
+        while True:
+            result = None
+            try:
+                with self._session_factory() as session, transaction(session):
+                    result = self._equipment_service.report_fault(session, actor, equipment_id, description)
+            except OutcomeUnknownError as exc:
+                if result is not None:
+                    exc.record_id = result.id
+                raise
+            except SQLAlchemyError as exc:
+                # 不同器械的并发报修在 has_open 未命中的间隙锁上互等成环时，
+                # MySQL 回滚其中一个（1213）；与评价创建同款处理，新会话重做一次。
+                if not (
+                    retry_deadlock and isinstance(exc, OperationalError)
+                    and exc.orig.args and exc.orig.args[0] == 1213
+                ):
+                    raise StorageError("登记报修失败") from exc
+                retry_deadlock = False
+            else:
+                break
         log_success(
             Operation.EQUIPMENT_REPORT_FAULT.value, actor_id=actor.account_id, result_id=result.id,
         )
