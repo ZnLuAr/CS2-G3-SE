@@ -24,11 +24,19 @@
 - **测试**：单元新增 5 项（创建提交未知带编号、三服务同状态返回锁定行、窗口 UTC 比较）并改写三条同状态旧用例，CLI 新增 3 项日期上界用例；每处修正做过变异核对（还原旧写法对应用例以断言失败的方式失败）。本机全量 `src.cmd.test unit` 通过；专用测试环境（labs，真实 MySQL）全套 `all` 模式在提交 `773ca83` 上 1171 项中 1170 项通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`），报告 `20261206-184824-course-r1-773ca83.log`。
 - **遗留问题**：无新增。
 
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次只读查询
 
 - **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。
 - **原因**：交付功能清单 COACH-01/03/04/05、COURSE-01/04/05/06/07/08/09/11 与 COURSE-10 的查询部分；为排课功能提供锁序与课次查询合同。
 - **遗留问题**：创建、取消与结束课次（COURSE-02、COURSE-03、COURSE-10）仍为占位，随后续排课与预约的功能交付；账号与教练档案的关联由 AUTH-05 的 `AuthService.link_coach` 承接。
+
+
+### [2026-12-07] 修复测试连接池的会话级设置泄漏
+
+- **变更内容**：测试引擎在连接归还连接池时把 `innodb_lock_wait_timeout` 恢复为服务器默认值（`tests/support/mysql.py`）；新增守护用例 `tests/integration/test_session_settings.py`；`tests/README.md` 补充连接池与会话级设置的说明。审计后补充：归还监听对已失效的连接（SQLAlchemy 以空连接调用 `checkin`）直接返回，监听提到模块级并补 3 条替身单元用例；README 写明恢复范围只有 `innodb_lock_wait_timeout`。
+- **原因**：并发用例把锁等待超时调到 1 秒后，连接带着这个会话级设置回到池里，后续取到它的用例继承了 1 秒超时；产品仓储的行锁用例因此以 1205（锁等待超时）失败，而且随连接分发顺序时过时不过。
+- **遗留问题**：无。
 
 
 ### [2026-12-06] 会员归档与恢复三层及 CLI 会员菜单（MEM-01～04、MEM-06）

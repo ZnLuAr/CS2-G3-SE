@@ -27,6 +27,7 @@
 - **理由**：分支的判定依据就是锁定行，返回值与判定依据用同一份数据才自洽；少一次查询也少一个快照漂移的窗口。锁定行与 View 字段一一对应，构造不需要额外换算。
 - **影响**：`coach_service` / `course_service` / `room_service` 的 `set_*_active`；backend.md 13.2.1 的同状态措辞；单元测试的替身故意让 `get()` 与锁定行不同，断言返回的是锁定行状态。
 
+
 ### [2026-12-07] 时间比较统一用换算后的 UTC，CLI 日期上界按输入错误处理
 
 - **背景**：两个审计发现。其一，`list_sessions` 的窗口校验直接比较两个带相同时区的 datetime——Python 对同 tzinfo 的时刻按墙上时间比较，夏令时回拨的重复小时内，跨 fold 的合法窗口（墙上时间颠倒、UTC 顺序正常）被误拒，反向窗口（UTC 颠倒）漏拒。其二，CLI 课表浏览把门店日期换算成「当日 00:00 到次日 00:00」的 UTC 窗口，`9999-12-31` 没有次日，`date + timedelta(days=1)` 抛 `OverflowError`，被操作边界当未知异常退出 CLI；而日期范围路径只需要终点的当天 00:00，却也算了一次次日。
@@ -35,6 +36,7 @@
 - **理由**：仓储执行窗口过滤前本来就把两端转成 UTC 存储（`to_db_utc`），校验口径与执行口径一致才不出现「校验放行、SQL 语义相反」的组合；越界日期是用户输入问题，按输入错误让用户重输，比退出整个 CLI 的代价小。
 - **影响**：`course_service._validate_session_query`；`src/ui/cli/handlers/course.py` 的 `_local_day_start` / `_local_date_window` 与课表浏览的窗口构造；单元与 CLI 测试各补用例（重复小时跨 fold 合法窗口、归一化后颠倒窗口、`9999-12-31` 作终点可用、单日无次日报输入错误）。
 
+
 ### [2026-12-07] 停用检查用锁定当前读而非快照读
 
 - **背景**：停用教练或场地时要拒绝「仍有未结束（scheduled）课次」的目标；REPEATABLE READ 下普通 SELECT 沿用事务先前的快照，可能看不见并发排课事务刚提交的新课次，造成停用通过后排课插入。
@@ -42,6 +44,15 @@
 - **决定**：方案二。`set_*_active` 先 `FOR UPDATE` 锁定教练 / 场地行，再对 `course_sessions` 做锁定当前读；命中即抛 `InvalidState` 回滚。
 - **理由**：锁定读不沿用快照，能看见已提交的新课次；间隙锁同时挡住该教练 / 场地的并发新排课插入，使「停用 vs 排课」在教练行锁上串行，两侧不会同时成功。创建课次（排课）的事务也先锁同一资源行，锁序一致不产生交叉死锁。`EXISTS` 子查询外层不是 `FOR UPDATE`，锁定语义要在子查询内声明，等价但更绕，按直接 `SELECT 1 … FOR UPDATE` 落地。
 - **影响**：`src/db/course_repo.py` 的 `has_scheduled_for_coach` / `has_scheduled_for_room`；`coach_service` / `room_service` 的启停方法；backend.md 13.2.1 的锁序描述；MySQL 用例 `test_concurrent_deactivate_vs_schedule` 验证锁定读可见性。
+
+
+### [2026-12-07] 测试连接池的会话级设置由 fixture 在归还时统一恢复
+
+- **背景**：并发用例需要把锁等待超时调短，才能在合理时间内观察 1205（锁等待超时）；会话级设置随连接留在连接池里，之后取到这条连接的用例会继承它。
+- **选项**：各用例在 `finally` 里恢复原值；用例结束时让连接失效（`invalidate`）使其不回池；由创建测试引擎的 fixture 在连接归还时统一恢复。
+- **决定**：`mysql_engine` fixture 注册 `checkin` 监听，连接归还时执行 `SET SESSION innodb_lock_wait_timeout = DEFAULT`。
+- **理由**：连接池的卫生由提供连接池的一方负责；分散到各用例要改 5 处，新增同类用例时还会漏。统一恢复只作用于测试引擎，`src/db/connection.py` 里生产引擎的行为不变（生产代码没有改会话级设置的路径）。`DEFAULT` 不依赖事先记住原值。
+- **影响**：`tests/support/mysql.py`、`tests/integration/test_session_settings.py`、`tests/README.md`；每次归还连接多一次 `SET` 往返。
 
 
 ### [2026-12-06] 会员同状态重复设置幂等返回、CLI 请求编号由界面生成并打印、会员菜单操作名
