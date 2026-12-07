@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-07] 共享样式修正：低调按钮底色与窄屏记分牌筛选标签
+
+- **变更内容**：`frontend/src/app/styles.css` 两处——`.btn-quiet` 追加 `background: transparent;`（此前只设高度、内边距与文字色，按钮落下浏览器默认底色：深色主题是中灰实心块 rgb(107, 107, 107)，浅色是 rgb(240, 240, 240) 的淡方底）；≤719px 段 `.board__cell--filter .board__label` 追加 `flex: none; white-space: nowrap;`（此前标签 `flex-shrink: 1`、`white-space: normal`，390 宽筛选摘要两段放不下时标签被挤掉不足一行后跟着折成两行）。`frontend/tests/e2e/design-system.spec.ts` 追加两条浏览器用例守住这两条规则。
+- **原因**：独立视觉评审在会员列表页发现两处共享样式缺陷，都在 dev 上；dev 上用 `.btn-quiet` 的只有会员列表筛选条的「清除筛选」。
+- **验证**：Vitest 全量 168 项通过（19 个文件）；生产构建（含 `vue-tsc --noEmit`）通过；统一入口带过滤器的浏览器用例 2 条全部通过。取证量测见测试笔记同日条目。
+- **遗留问题**：无。`.btn-quiet` 悬停态自带底色、禁用态由优先级更高的 `.btn:disabled` 决定仍显示禁用底色，均不受影响。
+
 ### [2026-12-07] 器械域第一轮审计修正（PR #39）
 
 - **变更内容**：处理 CodeRabbit 对器械与维修单元的第一轮 11 条意见。`src/db/equipment_repo.py`：`update` 写入后的回读从普通 `get()` 改为同事务按主键的 `SELECT ... FOR UPDATE`（新私有方法 `_locked_view`），`has_open` 的 docstring 写清锁定读不能换普通读的原因与间隙锁代价；`src/logic/equipment_logic.py`：模块注释撤回「不需要 1213 死锁重试」的说法，`report_fault` 对 MySQL 死锁错误 1213 用新会话重试一次（与评价创建同款），`create_equipment` 与 `report_fault` 在提交未知时把服务已返回的主键补到 `OutcomeUnknownError.record_id`；`src/services/equipment_service.py`：状态筛选先判字符串类型再判取值，列表等不可哈希值抛 `InvalidInputError` 而非 `TypeError`；`src/ui/cli/formatters.py` 的 `_text` 转为公开的 `escape_text`，修改器械的两条提示语对存储名称与位置转义后再拼接。
