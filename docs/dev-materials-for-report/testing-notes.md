@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 并入 dev 后的全量用例结果
+
+- **环境**：Windows 11，同一工作树（分支 `feat/web-schedule`，合并提交 `cb2a74d`，基线 dev `345f98a`）。
+- **结果**：全量浏览器用例 76 项通过 / 0 失败（Edge 通道、`--workers=1`，约 1.4 分钟）。按文件：`design-system.spec.ts` 33、`schedule.spec.ts` 9、`member-create.spec.ts` 8、`member-edit.spec.ts` 8、`member-detail.spec.ts` 6、`members-list.spec.ts` 6、`shell.spec.ts` 6；dev 侧 `345f98a` 为 55 项，按文件相减本分支课表相关 21 项（课表用例 9、设计系统的课表核对 12）。同提交上 Vitest 全量 340 项通过（24 个文件，另 3 条 `it.todo` 占位）、`npm run build`（含 `vue-tsc --noEmit`）通过、替身路由测试 `pytest tests/api` 91 项通过。
+- **核对**：合并的语义冲突自查确认 dev 的样式改动（记分牌骨架条的对比度与基准宽度、修改页表单的上下文行）不触及课表分节，dev 未改课表路由；三份开发记录与前端架构分册的冲突按两边都保留解决。
+
 ### [2026-12-07] 课表页教练筛选标签修正的量测与验证
 
 - **环境**：Windows 11，同一工作树（分支 `feat/web-schedule`，基线 `9af6d54`，已并入 dev）；量测脚本在 `127.0.0.1:5197` 短起 Vite 开发服务器（msedge 通道，接口用 `page.route` 模拟，数据全部虚构），量完关闭并确认端口释放；Vitest 与构建经 heavy_slot 闸串行。
