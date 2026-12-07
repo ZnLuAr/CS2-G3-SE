@@ -1,0 +1,310 @@
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { reactive, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import CoachDetailPanel from '../../src/features/courses/coaches/components/CoachDetailPanel.vue'
+import { appContextKey } from '../../src/app/context'
+import { coachApiKey, type CoachApi, type CoachView } from '../../src/features/courses/coaches/api'
+import { ApiError } from '../../src/shared/api/errors'
+import { formatDateTime } from '../../src/shared/format'
+
+// jsdom 没有实现 <dialog> 的 showModal / close：打桩让 showModal 加 open 属性、close 去掉并派发 close 事件，和浏览器一致。
+// jsdom 27 也没有实现 scrollIntoView：打开面板时把它滚进视口的一步打桩成空操作。
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
+  Element.prototype.scrollIntoView = function scrollIntoView() {}
+})
+
+const CREATED = '2026-11-30T12:00:00Z'
+const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const LIN1: CoachView = { id: '13', name: '林一', phone: '13800000000', isActive: true, createdAt: CREATED, updatedAt: CREATED }
+const LIN2: CoachView = { id: '7', name: '林二', phone: null, isActive: false, createdAt: CREATED, updatedAt: CREATED }
+
+function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[]) {
+  return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId: null, fields }, status)
+}
+
+interface MountOptions {
+  coachId?: string
+  getCoach?: ReturnType<typeof vi.fn>
+  updateCoach?: ReturnType<typeof vi.fn>
+  setCoachActive?: ReturnType<typeof vi.fn>
+}
+
+interface Harness {
+  panel: VueWrapper
+  queryClient: QueryClient
+  getCoach: ReturnType<typeof vi.fn>
+  updateCoach: ReturnType<typeof vi.fn>
+  setCoachActive: ReturnType<typeof vi.fn>
+}
+
+async function mountDetail(options: MountOptions = {}): Promise<Harness> {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] })
+  router.push('/')
+  await router.isReady()
+  const getCoach = options.getCoach ?? vi.fn().mockImplementation((id: string) => Promise.resolve(id === LIN2.id ? LIN2 : LIN1))
+  const updateCoach = options.updateCoach ?? vi.fn().mockResolvedValue({ ...LIN1 })
+  const setCoachActive = options.setCoachActive ?? vi.fn().mockResolvedValue({ ...LIN1 })
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const panel = mount(CoachDetailPanel, {
+    props: { coachId: options.coachId ?? LIN1.id },
+    // 面板把焦点移到输入与标题：不附到 document，focus() 不会改 document.activeElement。
+    attachTo: document.body,
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [coachApiKey as symbol]: { listCoaches: vi.fn(), getCoach, createCoach: vi.fn(), updateCoach, setCoachActive } as unknown as CoachApi,
+        // 详情页从应用上下文取当前账号放进查询键；上下文用 reactive 对齐真实 store 的 ref 解包。
+        [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
+      },
+    },
+  })
+  await flushPromises()
+  return { panel, queryClient, getCoach, updateCoach, setCoachActive }
+}
+
+async function enterEdit(panel: VueWrapper): Promise<void> {
+  await panel.findAll('button').find(button => button.text() === '修改资料')!.trigger('click')
+  await flushPromises()
+}
+
+async function fill(panel: VueWrapper, name: string, phone: string): Promise<void> {
+  await panel.findAll('input')[0]!.setValue(name)
+  await panel.findAll('input')[1]!.setValue(phone)
+}
+
+async function save(panel: VueWrapper): Promise<void> {
+  await panel.get('form').trigger('submit')
+  await flushPromises()
+}
+
+/** 停用（目标 false）或恢复（目标 true）走完确认对话框。 */
+async function confirmActive(panel: VueWrapper, label: string, confirmClass: string): Promise<void> {
+  await panel.findAll('button').find(button => button.text() === label)!.trigger('click')
+  await flushPromises()
+  await panel.get('dialog').get(confirmClass).trigger('click')
+  await flushPromises()
+}
+
+describe('教练详情面板（模拟响应）', () => {
+  it('按编号请求详情并渲染六个字段；换编号后重新请求；联系方式为空显示占位符', async () => {
+    const { panel, getCoach } = await mountDetail()
+    expect(getCoach).toHaveBeenCalledWith('13', expect.any(AbortSignal))
+    expect(panel.findAll('dl.kv dt').map(dt => dt.text()))
+      .toEqual(['教练编号', '姓名', '联系方式', '状态', '建档时间', '更新时间'])
+    expect(panel.findAll('dl.kv dd').map(dd => dd.text()))
+      .toEqual(['13', '林一', '13800000000', '启用', formatDateTime(CREATED), formatDateTime(CREATED)])
+    // 详情显示完整号码，脱敏只是列表口径。
+    expect(panel.text()).not.toContain('****')
+
+    // 空联系方式显示占位符。
+    const empty = await mountDetail({ coachId: LIN2.id })
+    expect(empty.panel.findAll('dl.kv dd').map(dd => dd.text()))
+      .toEqual(['7', '林二', '—', '停用', formatDateTime(CREATED), formatDateTime(CREATED)])
+
+    // 换目标教练：查询键是 computed（直接写 props 取的是 setup 时的快照），重新请求另一位并渲染。
+    const getCoach2 = vi.fn().mockResolvedValueOnce(LIN1).mockResolvedValueOnce(LIN2)
+    const swapped = await mountDetail({ getCoach: getCoach2 })
+    await swapped.panel.setProps({ coachId: LIN2.id })
+    await flushPromises()
+    expect(getCoach2).toHaveBeenNthCalledWith(1, '13', expect.any(AbortSignal))
+    expect(getCoach2).toHaveBeenNthCalledWith(2, '7', expect.any(AbortSignal))
+    expect(swapped.panel.findAll('dl.kv dd').map(dd => dd.text())[1]).toBe('林二')
+  })
+
+  it('加载失败显示错误与重试；404 显示没有找到，点返回列表发出 close', async () => {
+    const getCoach = vi.fn()
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValueOnce(LIN1)
+    const { panel } = await mountDetail({ getCoach })
+    const alert = panel.get('[role="alert"]')
+    expect(alert.text()).toContain('教练资料加载失败')
+    expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(getCoach).toHaveBeenCalledTimes(2)
+    expect(panel.get('dl.kv').text()).toContain('林一')
+
+    const missing = await mountDetail({ getCoach: vi.fn().mockRejectedValue(failure(404, '教练不存在')) })
+    expect(missing.panel.text()).toContain('没有找到这位教练')
+    await missing.panel.findAll('button').find(button => button.text() === '返回列表')!.trigger('click')
+    await flushPromises()
+    expect(missing.panel.emitted('close')).toHaveLength(1)
+  })
+
+  it('进入编辑态焦点在姓名输入并预填原值；没有改动点取消直接回查看态；有改动先弹确认，放弃后显示服务端的值', async () => {
+    const { panel } = await mountDetail()
+    await enterEdit(panel)
+    const nameInput = panel.findAll('input')[0]!
+    expect(document.activeElement).toBe(nameInput.element)
+    expect((panel.findAll('input')[0]!.element as HTMLInputElement).value).toBe('林一')
+    expect((panel.findAll('input')[1]!.element as HTMLInputElement).value).toBe('13800000000')
+
+    // 没有改动：直接回查看态，不弹对话框。
+    await panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    expect(panel.find('dialog').exists()).toBe(false)
+    expect(panel.get('dl.kv').text()).toContain('林一')
+
+    // 有改动：先弹确认；点对话框的「取消」（主按钮）留在编辑态。
+    await enterEdit(panel)
+    await fill(panel, '林一一', '13800000000')
+    await panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    const dialog = panel.get('dialog')
+    expect(dialog.text()).toContain('放弃已修改的内容？')
+    await dialog.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(panel.find('form').exists()).toBe(true)
+
+    await panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    await panel.get('dialog').get('.btn-danger').trigger('click')
+    await flushPromises()
+    // 放弃修改后回查看态，显示服务端的值。
+    expect(panel.find('form').exists()).toBe(false)
+    expect(panel.get('dl.kv').text()).toContain('林一')
+    expect(panel.get('dl.kv').text()).not.toContain('林一一')
+  })
+
+  it('保存成功：写入详情缓存、让列表缓存失效、回查看态并提示已保存', async () => {
+    const updated: CoachView = { ...LIN1, name: '林一一', updatedAt: '2026-12-07T12:00:00Z' }
+    const { panel, queryClient, updateCoach } = await mountDetail({ updateCoach: vi.fn().mockResolvedValue(updated) })
+    const setSpy = vi.spyOn(queryClient, 'setQueryData')
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await enterEdit(panel)
+    await fill(panel, ' 林一一 ', '13800000000')
+    await save(panel)
+    expect(updateCoach).toHaveBeenCalledWith('13', { name: '林一一', phone: '13800000000' })
+    expect(setSpy).toHaveBeenCalledWith(['coach', '4', '13'], updated)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['coaches', '4'] })
+    expect(panel.emitted('refresh-list')).toHaveLength(1)
+    expect(panel.get('.notice--ok').text()).toContain('教练资料已保存')
+    expect(panel.get('dl.kv').text()).toContain('林一一')
+    expect(panel.find('form').exists()).toBe(false)
+  })
+
+  it('停用与恢复都经确认对话框；取消不发请求；确认后请求体是目标状态，提示分别到位', async () => {
+    const active = await mountDetail({ setCoachActive: vi.fn().mockResolvedValue({ ...LIN1, isActive: false }) })
+    // 启用教练的详情里「停用教练」是次按钮（实色红只出现在确认对话框里）。
+    const stop = active.panel.findAll('.coach-panel__actions button').find(button => button.text() === '停用教练')!
+    expect(stop.classes()).toContain('btn-secondary')
+    await stop.trigger('click')
+    await flushPromises()
+    const dialog = active.panel.get('dialog')
+    expect(dialog.text()).toContain('停用教练？')
+    expect(dialog.text()).toContain('将停用林一（教练编号 13）')
+    // 对话框的「取消」是主按钮：不发请求。
+    await dialog.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(active.setCoachActive).not.toHaveBeenCalled()
+
+    await active.panel.findAll('button').find(button => button.text() === '停用教练')!.trigger('click')
+    await flushPromises()
+    await active.panel.get('dialog').get('.btn-danger').trigger('click')
+    await flushPromises()
+    expect(active.setCoachActive).toHaveBeenCalledWith('13', false)
+    expect(active.panel.get('.notice--ok').text()).toContain('教练已停用')
+    expect(active.panel.get('.notice--ok').text()).toContain('林一已停用')
+    expect(active.panel.get('dl.kv').text()).toContain('停用')
+
+    const inactive = await mountDetail({ coachId: LIN2.id, setCoachActive: vi.fn().mockResolvedValue({ ...LIN2, isActive: true }) })
+    // 停用教练的详情里「恢复教练」是主按钮。
+    const recover = inactive.panel.findAll('.coach-panel__actions button').find(button => button.text() === '恢复教练')!
+    expect(recover.classes()).toContain('btn-primary')
+    await confirmActive(inactive.panel, '恢复教练', '.btn-secondary')
+    expect(inactive.setCoachActive).toHaveBeenCalledWith('7', true)
+    expect(inactive.panel.get('.notice--ok').text()).toContain('教练已恢复')
+    expect(inactive.panel.get('.notice--ok').text()).toContain('林二已恢复')
+    expect(inactive.panel.get('dl.kv').text()).toContain('启用')
+  })
+
+  it('停用 409：显示未结束课次的处理要求，保持查看态，不发第二次启停请求', async () => {
+    const { panel, setCoachActive } = await mountDetail({
+      setCoachActive: vi.fn().mockRejectedValue(failure(409, '该教练仍有未结束课次，不能停用')),
+    })
+    await confirmActive(panel, '停用教练', '.btn-danger')
+    const alert = panel.get('.notice--err')
+    expect(alert.text()).toContain('不能停用这位教练')
+    expect(alert.text()).toContain('该教练仍有未结束课次，不能停用。请先到排课管理取消或结束这些课次，再回来停用。')
+    expect(panel.find('form').exists()).toBe(false)
+    expect(panel.find('.notice--warn').exists()).toBe(false)
+    expect(setCoachActive).toHaveBeenCalledTimes(1)
+    expect(panel.get('dl.kv').text()).toContain('启用')
+  })
+
+  it('启停结果未知：自动按编号查详情，状态等于目标按成功处理', async () => {
+    const { panel, setCoachActive, getCoach } = await mountDetail({
+      setCoachActive: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockResolvedValueOnce({ ...LIN1, isActive: false }),
+    })
+    await confirmActive(panel, '停用教练', '.btn-danger')
+    // 自动核实：GET 走同一个编号；查到的 isActive 等于目标 false，按成功处理。
+    expect(getCoach).toHaveBeenLastCalledWith('13', expect.any(AbortSignal))
+    expect(getCoach).toHaveBeenCalledTimes(2)
+    expect(panel.get('.notice--ok').text()).toContain('教练已停用')
+    expect(setCoachActive).toHaveBeenCalledTimes(1)
+  })
+
+  it('启停结果未知且核实不一致：停在待核实，不自动重发；查询失败与 404 各有说明', async () => {
+    const { panel, setCoachActive } = await mountDetail({
+      setCoachActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValue(LIN1),
+    })
+    await confirmActive(panel, '停用教练', '.btn-danger')
+    const warn = panel.get('.notice--warn')
+    expect(warn.text()).toContain('停用结果待核实')
+    expect(warn.text()).toContain('仍是启用状态')
+    expect(setCoachActive).toHaveBeenCalledTimes(1)
+    // 操作按钮让位给待核实提示，不会误点出第二次启停。
+    expect(panel.findAll('.coach-panel__actions button').map(button => button.text())).toEqual(['收起'])
+
+    const failed = await mountDetail({
+      setCoachActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。')),
+    })
+    await confirmActive(failed.panel, '停用教练', '.btn-danger')
+    expect(failed.panel.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再点「刷新核对」')
+
+    const gone = await mountDetail({
+      setCoachActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockRejectedValue(failure(404, '教练不存在')),
+    })
+    await confirmActive(gone.panel, '停用教练', '.btn-danger')
+    expect(gone.panel.get('.notice--warn').text()).toContain('没有查到这位教练的档案，请返回列表核对')
+    expect(gone.panel.findAll('button').find(button => button.text() === '重新提交')).toBeUndefined()
+  })
+
+  it('修改结果未知：查到的资料等于提交的输入按成功处理，否则停在待核实', async () => {
+    const updated: CoachView = { ...LIN1, name: '林一一', updatedAt: '2026-12-07T12:00:00Z' }
+    const matched = await mountDetail({
+      updateCoach: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockResolvedValueOnce(updated),
+    })
+    await enterEdit(matched.panel)
+    await fill(matched.panel, '林一一', '13800000000')
+    await save(matched.panel)
+    expect(matched.updateCoach).toHaveBeenCalledWith('13', { name: '林一一', phone: '13800000000' })
+    expect(matched.panel.get('.notice--ok').text()).toContain('教练资料已保存')
+
+    const mismatch = await mountDetail({
+      updateCoach: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValue(LIN1),
+    })
+    await enterEdit(mismatch.panel)
+    await fill(mismatch.panel, '林一一', '13800000000')
+    await save(mismatch.panel)
+    const warn = mismatch.panel.get('.notice--warn')
+    expect(warn.text()).toContain('修改资料结果待核实')
+    expect(warn.text()).toContain('资料还是修改前的内容')
+    expect(mismatch.updateCoach).toHaveBeenCalledTimes(1)
+    // 停在待核实而不是回编辑表单。
+    expect(mismatch.panel.find('form').exists()).toBe(false)
+  })
+})
