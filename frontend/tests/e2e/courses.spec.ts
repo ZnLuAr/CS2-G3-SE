@@ -151,11 +151,7 @@ test('mock：列表加载失败显示替换式错误，重试恢复；已有结�
 
 test('mock：空库时主按钮在空状态卡，筛选无结果时给「清除筛选」', async ({ page }) => {
   await signIn(page, ADMIN)
-  await page.route(LIST_URL, async route => {
-    const keyword = new URL(route.request().url()).searchParams.get('keyword') ?? ''
-    if (keyword) await route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } })
-    else await route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } })
-  })
+  await page.route(LIST_URL, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }))
   await page.goto('/admin/courses')
   await expect(page.getByText('还没有课程模板')).toBeVisible()
   await expect(primaryButton(page)).toHaveText('新建模板')
@@ -261,7 +257,7 @@ test('mock：创建结果待核实：刷新核对按名称筛选列表，重新�
   await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
   await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
   await expect(page.getByText('创建结果待核实')).toBeVisible()
-  await expect(page.getByText('上次提交没有收到明确结果，模板可能已经建立。请先刷新核对，确认没有创建再重新提交；重复提交会建出两份同名模板。')).toBeVisible()
+  await expect(page.getByText('上次提交没有收到明确结果，模板可能已经建立。请先「刷新核对」把列表按名称筛选，人工核对后再决定；重复提交会建出两份同名模板。')).toBeVisible()
   await expect(page.getByRole('textbox', { name: '课程名称', exact: true })).toHaveValue('体态纠正私教课')
 
   // 刷新核对：地址栏改成按提交名称筛选，列表真的按关键词重新请求。
@@ -273,6 +269,43 @@ test('mock：创建结果待核实：刷新核对按名称筛选列表，重新�
   await page.getByRole('button', { name: '重新提交', exact: true }).click()
   await expect(page.getByRole('heading', { name: '课程模板详情' })).toBeVisible()
   expect(posts).toHaveLength(2)
+})
+
+test('mock：创建结果未知带模板编号：按编号查详情比对，不一致停在待核实，一致按成功进详情', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const posts: Record<string, unknown>[] = []
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') {
+      await route.fulfill({ json: { items: COURSES, total: COURSES.length, page: 1, pageSize: 20 } })
+      return
+    }
+    posts.push(route.request().postDataJSON() as Record<string, unknown>)
+    // 提交阶段失败的 503 verify 带回新模板的编号：两次提交各带回一个。
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError', posts.length === 1 ? '23' : '24') })
+  })
+  await page.route(DETAIL_URL, async route => {
+    const id = route.request().url().match(/\/api\/courses\/(\d+)$/)![1]!
+    // 编号 23 的资料与提交的名称不一致；编号 24 的与提交一致。
+    await route.fulfill({ json: id === '23' ? { ...ACTIVE, id: '23', name: '体态纠正私教课' } : { ...ACTIVE, id: '24', name: '拉伸放松私教课' } })
+  })
+  await page.goto('/admin/courses')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await page.getByRole('button', { name: '新建模板', exact: true }).click()
+  await page.getByRole('textbox', { name: '课程名称', exact: true }).fill('拉伸放松私教课')
+  await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
+  await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
+
+  // 自动按编号核实：查到的模板与提交内容不一致，停在待核实，不进详情。
+  await expect(page.getByText('按模板编号查到的模板与提交的内容不一致，请在列表里核对这个模板后再决定是否重新提交。')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '课程模板详情' })).toHaveCount(0)
+
+  // 重新提交：这次带回的编号查到一致的内容，按成功处理进入详情面板。
+  await page.getByRole('button', { name: '重新提交', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '课程模板详情' })).toBeVisible()
+  await expect(page.locator('.notice--ok')).toContainText('「拉伸放松私教课」已建立，模板编号 24。')
+  expect(posts).toHaveLength(2)
+  expect(posts[0]).toEqual({ name: '拉伸放松私教课', description: null, kind: 'private', durationMinutes: 60 })
+  expect(posts[1]).toEqual(posts[0])
 })
 
 test('mock：点行打开详情面板再收起，焦点回到原来那一行；详情 404 显示「没有找到这个模板」', async ({ page }) => {
@@ -592,8 +625,9 @@ test('mock：移除标签：确认对话框写明后果；removed=false 按信�
   const tags = page.locator('.course-tags')
   await expect(tags).toBeVisible()
 
+  // 行内移除按钮的可访问名称带标签名（aria-label），多行之间可以区分。
   const removeButtonOf = (tag: string) =>
-    tags.locator('tbody tr').filter({ hasText: tag }).getByRole('button', { name: '移除', exact: true })
+    tags.locator('tbody tr').filter({ hasText: tag }).getByRole('button', { name: `移除标签 ${tag}` })
 
   // 移除成功：对话框写明标签与后果。
   await removeButtonOf('tag-00').click()
