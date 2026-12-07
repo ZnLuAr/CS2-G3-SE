@@ -42,7 +42,7 @@
 - **背景**：停用教练或场地时要拒绝「仍有未结束（scheduled）课次」的目标；REPEATABLE READ 下普通 SELECT 沿用事务先前的快照，可能看不见并发排课事务刚提交的新课次，造成停用通过后排课插入。
 - **选项**：一是在服务里先普通 SELECT 判断、靠唯一约束兜底；二是 `SELECT 1 FROM course_sessions WHERE … LIMIT 1 FOR UPDATE` 的锁定当前读，配合先锁定目标资源行。
 - **决定**：方案二。`set_*_active` 先 `FOR UPDATE` 锁定教练 / 场地行，再对 `course_sessions` 做锁定当前读；命中即抛 `InvalidState` 回滚。
-- **理由**：锁定读不沿用快照，能看见已提交的新课次；间隙锁同时挡住该教练 / 场地的并发新排课插入，使「停用 vs 排课」在教练行锁上串行，两侧不会同时成功。创建课次（排课）的事务也先锁同一资源行，锁序一致不产生交叉死锁。`EXISTS` 子查询外层不是 `FOR UPDATE`，锁定语义要在子查询内声明，等价但更绕，按直接 `SELECT 1 … FOR UPDATE` 落地。
+- **理由**：锁定读不沿用快照，能看见已提交的新课次；间隙锁同时挡住该教练 / 场地的并发新排课插入，使「停用 vs 排课」在教练行锁上串行。排课实现后两侧不会同时成功。排课事务实现时须同样先锁同一资源行，锁序一致才不产生交叉死锁；该要求属于 backend.md 13.2.2，排课尚未实现。`EXISTS` 子查询外层不是 `FOR UPDATE`，锁定语义要在子查询内声明，等价但更绕，按直接 `SELECT 1 … FOR UPDATE` 落地。
 - **影响**：`src/db/course_repo.py` 的 `has_scheduled_for_coach` / `has_scheduled_for_room`；`coach_service` / `room_service` 的启停方法；backend.md 13.2.1 的锁序描述；MySQL 用例 `test_concurrent_deactivate_vs_schedule` 验证锁定读可见性。
 
 
