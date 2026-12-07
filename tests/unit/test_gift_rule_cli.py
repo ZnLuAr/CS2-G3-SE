@@ -45,19 +45,31 @@ def _handler(logic, actor):
 
 
 def test_product_menu_shows_gift_items_for_admin_only():
-    for role in ("member", "coach", "receptionist"):
+    for role in ("member", "coach"):
         items = product_menu(_handler(Mock(), _actor(role)))
         assert items == []
     items = product_menu(_handler(Mock(), _actor("admin")))
-    assert [item.key for item in items] == ["6", "7", "8", "9"]
+    assert [item.key for item in items] == ["6", "7", "8", "9", "17", "18"]
     assert [item.label for item in items] == [
         "赠卡规则列表", "创建赠卡规则", "替换赠卡规则", "赠卡规则启停",
+        "销售产品", "按请求编号核实销售",
     ]
     assert [item.operation for item in items] == [
         Operation.GIFT_RULE_QUERY.value,
         Operation.GIFT_RULE_CREATE.value,
         Operation.GIFT_RULE_REPLACE.value,
         Operation.GIFT_RULE_SET_ACTIVE.value,
+        Operation.PRODUCT_SELL.value,
+        Operation.SALE_REQUEST_QUERY.value,
+    ]
+
+
+def test_product_menu_shows_sale_items_for_receptionist():
+    items = product_menu(_handler(Mock(), _actor("receptionist")))
+    assert [item.key for item in items] == ["17", "18"]
+    assert [item.operation for item in items] == [
+        Operation.PRODUCT_SELL.value,
+        Operation.SALE_REQUEST_QUERY.value,
     ]
 
 
