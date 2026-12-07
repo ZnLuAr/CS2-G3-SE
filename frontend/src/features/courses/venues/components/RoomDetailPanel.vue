@@ -158,13 +158,14 @@ const formError = ref<string | null>(null)
 /** 编辑表单有未保存的改动：点「取消」先弹确认。 */
 const dirty = computed(() => mode.value === 'edit' && (draft.name !== original.name || draft.location !== original.location))
 
-// 换目标场地时清掉上一场的提示、命令与编辑状态。
-watch(() => props.roomId, () => {
+// 换目标场地时清掉上一场的提示、命令与编辑状态，并把旧编号的详情缓存失效：结果待核实的核实可能还没回来，旧缓存里的状态可能已过期，切回时重取。
+watch(() => props.roomId, (nextId, previousId) => {
   mode.value = 'view'
   notice.value = null
   pendingVerify.value = null
   verifyNote.value = 'unchecked'
   clearErrors()
+  if (previousId !== undefined) void queryClient.invalidateQueries({ queryKey: ['room', owner, previousId] })
 })
 
 // 用户改动了某个字段，这个字段上的错误说明就不再对应输入内容，先清掉。
@@ -331,7 +332,7 @@ async function sendActive(isActive: boolean): Promise<void> {
       void refetch()
       return
     }
-    // 404：重新拉详情，面板变成「没有找到这个场地」。
+    // 404：重新拉详情。已有资料时显示「场地资料刷新失败」并保留资料（后端说明是「场地不存在」）；只有还没有资料的面板才切到「没有找到这个场地」。
     if (writeError instanceof ApiError && writeError.status === 404) {
       void refetch()
       return

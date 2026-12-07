@@ -1,6 +1,6 @@
 <template>
   <form ref="root" class="sheet form room-create" novalidate aria-labelledby="room-create-title" @submit.prevent="submit">
-    <h2 id="room-create-title" class="sr-only" tabindex="-1">新建场地</h2>
+    <h2 id="room-create-title" ref="heading" class="sr-only" tabindex="-1">新建场地</h2>
     <NoticeBar v-if="phase === 'unknown'" variant="warn" title="建档结果待核实">
       <p v-if="!verifyAsked">上次提交没有收到明确结果，档案可能已经建立。请先刷新核对，确认没有建档再重新提交；重复提交会建出两条同名场地。</p>
       <p v-else>下方列表已按名称「{{ submitted?.name }}」筛选。列表里有这个场地就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
@@ -214,7 +214,7 @@ async function focusPanel(): Promise<void> {
 defineExpose({
   focusPanel,
   requestClose,
-  /** 离开确认与 confirmLeave 同一个判定；页面点行切详情时用它判断「核对过就直接切换、不再弹确认」（5.2.4）。 */
+  /** 离开确认与 confirmLeave 同一个判定：结果待核实且没有点过「刷新核对」时先弹确认，页面点行切详情时也用它决定是直接切换还是先确认。 */
   confirmLeave: requestClose,
   /** 是否点过「刷新核对」：核对过的面板可以不经确认直接收起或切换。 */
   hasVerified: () => verifyAsked.value,

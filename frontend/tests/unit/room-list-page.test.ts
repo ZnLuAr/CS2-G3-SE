@@ -20,8 +20,14 @@ function reply(items: RoomView[], total = items.length, page = 1, pageSize = 20)
 }
 
 // jsdom 27 没有实现 scrollIntoView：打开面板时把它滚进视口的一步打桩成空操作。
+// jsdom 也没有实现 <dialog> 的 showModal / close：关闭确认对话框要弹出来，打桩成与浏览器一致。
 beforeAll(() => {
   Element.prototype.scrollIntoView = function scrollIntoView() {}
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
 })
 
 function failure(status: number | null, message: string, errorType = 'NetworkError', action: 'continue' | 'login' | 'exit' | 'verify' = 'continue') {
@@ -38,7 +44,7 @@ interface Harness {
   getRoom: ReturnType<typeof vi.fn>
 }
 
-async function mountList(url = '/admin/rooms', listRooms = vi.fn().mockResolvedValue(reply([ROOM1, ROOM2])), queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })): Promise<Harness> {
+async function mountList(url = '/admin/rooms', listRooms = vi.fn().mockResolvedValue(reply([ROOM1, ROOM2])), queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }), createRoom: ReturnType<typeof vi.fn> = vi.fn()): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -55,7 +61,7 @@ async function mountList(url = '/admin/rooms', listRooms = vi.fn().mockResolvedV
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
-        [roomApiKey as symbol]: { listRooms, getRoom, createRoom: vi.fn(), updateRoom: vi.fn(), setRoomActive: vi.fn() } as unknown as RoomApi,
+        [roomApiKey as symbol]: { listRooms, getRoom, createRoom, updateRoom: vi.fn(), setRoomActive: vi.fn() } as unknown as RoomApi,
         // 列表页从应用上下文取当前账号放进查询键；上下文用 reactive 对齐真实 store 的 ref 解包。
         [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
       },
@@ -139,6 +145,10 @@ describe('场地列表页（模拟响应）', () => {
     await flushPromises()
     expect(page.findComponent(RoomCreatePanel).exists()).toBe(true)
     expect(page.findComponent(RoomDetailPanel).exists()).toBe(false)
+    // 面板打开后焦点移到面板标题：h2 有 ref 才聚焦得到，缺失时 focusPanel 只滚不聚焦。
+    const createHeading = page.find('form.room-create h2')
+    expect(createHeading.exists()).toBe(true)
+    expect(document.activeElement).toBe(createHeading.element)
     // 面板打开时筛选条上的「新建场地」降为次按钮。
     expect(createButton(page).classes()).toContain('btn-secondary')
     // 列表有数据时没有面板打开，「新建场地」本来是筛选条上的主按钮。
@@ -202,5 +212,51 @@ describe('场地列表页（模拟响应）', () => {
     await flushPromises()
     expect(router.currentRoute.value.query).toEqual({ keyword: '操房 A' })
     expect(page.findAll('.seg button').map(button => button.attributes('aria-pressed'))).toEqual(['true', 'false', 'false'])
+  })
+
+  it('建档结果待核实且已点过刷新核对时点行：直接切到详情面板，不弹确认', async () => {
+    // 建档返回 503 verify：面板进入待核实；刷新核对之后点行视为已核对，不再弹确认。
+    const createRoom = vi.fn().mockRejectedValue(failure(null, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify'))
+    const { page } = await mountList('/admin/rooms', vi.fn().mockResolvedValue(reply([ROOM1])), new QueryClient({ defaultOptions: { queries: { retry: false } } }), createRoom)
+    await createButton(page).trigger('click')
+    await flushPromises()
+    await page.find('form.room-create input[name="name"]').setValue('新场地')
+    await page.find('form.room-create').trigger('submit')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('建档结果待核实')
+
+    await page.findAll('form.room-create button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await flushPromises()
+    // 刷新核对把地址栏换成按名称筛选，列表重新请求后点行。
+    await page.findAll('tbody tr')[0]!.trigger('click')
+    await flushPromises()
+    expect(page.findComponent(RoomDetailPanel).exists()).toBe(true)
+    expect(page.findComponent(RoomCreatePanel).exists()).toBe(false)
+    expect(page.find('dialog').exists()).toBe(false)
+  })
+
+  it('建档结果待核实未核对时点行：先弹确认，取消后不切换', async () => {
+    const createRoom = vi.fn().mockRejectedValue(failure(null, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify'))
+    const { page } = await mountList('/admin/rooms', vi.fn().mockResolvedValue(reply([ROOM1])), new QueryClient({ defaultOptions: { queries: { retry: false } } }), createRoom)
+    await createButton(page).trigger('click')
+    await flushPromises()
+    await page.find('form.room-create input[name="name"]').setValue('新场地')
+    await page.find('form.room-create').trigger('submit')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('建档结果待核实')
+
+    // jsdom 没有 dialog.showModal，照会员建档用例打桩。
+    const dialog = page.find('dialog')
+    expect(dialog.exists()).toBe(false)
+    await page.findAll('tbody tr')[0]!.trigger('click')
+    await flushPromises()
+    const confirm = page.find('dialog')
+    expect(confirm.exists()).toBe(true)
+    expect(confirm.text()).toContain('提交结果还没有确认？')
+    // 点「取消」：不切换到详情，新建面板留在原地。
+    await confirm.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    expect(page.findComponent(RoomDetailPanel).exists()).toBe(false)
+    expect(page.findComponent(RoomCreatePanel).exists()).toBe(true)
   })
 })

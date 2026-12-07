@@ -315,4 +315,24 @@ describe('场地详情面板（模拟响应）', () => {
     // 停在待核实而不是回编辑表单。
     expect(mismatch.panel.find('form').exists()).toBe(false)
   })
+
+  it('换目标场地时把旧编号的详情缓存失效：切回时重新请求而不是沿用旧状态', async () => {
+    // 首次请求 ROOM1（启用）；换到 ROOM2 后切回 ROOM1，缓存已失效，重新请求。
+    const getRoom = vi.fn()
+      .mockResolvedValueOnce(ROOM1)
+      .mockResolvedValueOnce(ROOM2)
+      .mockResolvedValueOnce({ ...ROOM1, isActive: false })
+    const { panel, getRoom: called } = await mountDetail({ roomId: ROOM1.id, getRoom })
+    expect(panel.findAll('dl.kv dd').map(dd => dd.text())[3]).toBe('启用')
+
+    await panel.setProps({ roomId: ROOM2.id })
+    await flushPromises()
+    expect(panel.findAll('dl.kv dd').map(dd => dd.text())[1]).toBe('泳池')
+
+    await panel.setProps({ roomId: ROOM1.id })
+    await flushPromises()
+    // 缓存被换走时失效：第三次请求真实发出，显示的是服务端最新状态（已停用）而不是缓存里的启用。
+    expect(called).toHaveBeenCalledTimes(3)
+    expect(panel.findAll('dl.kv dd').map(dd => dd.text())[3]).toBe('停用')
+  })
 })
