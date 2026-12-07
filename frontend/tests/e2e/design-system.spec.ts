@@ -610,7 +610,7 @@ test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
   await page.getByRole('button', { name: '新建教练', exact: true }).click()
   await expect(page.locator('form.coach-create')).toBeVisible()
 
-  /** primary 是当前唯一主按钮的文字：表单态是「创建教练」，待核实态换成提示条里的「刷新核对」。 */
+  /** primary 是当前唯一主按钮的文字：表单态是「创建教练」，待核实态换成提示条里的「重新确认」。 */
   const checkLayout = async (width: number, primary: string) => {
     await page.setViewportSize({ width, height: 900 })
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
@@ -646,12 +646,12 @@ test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
   await expect(page.locator('form.coach-create .field__error')).toHaveCount(1)
   for (const width of [1440, 1024, 390]) await checkLayout(width, '创建教练')
 
-  // 结果未知停在待核实：主按钮换成提示条里的「刷新核对」。
+  // 结果未知停在待核实：主按钮换成提示条里的「重新确认」。
   await page.locator('form.coach-create input[name="name"]').fill('陈一')
   await page.getByRole('button', { name: '创建教练', exact: true }).click()
   await expect(page.locator('form.coach-create .notice--warn')).toBeVisible()
   for (const width of [1440, 1024, 390]) {
-    await checkLayout(width, '刷新核对')
+    await checkLayout(width, '重新确认')
     const notice = (await page.locator('form.coach-create .notice').boundingBox())!
     const input = (await page.locator('form.coach-create input[name="name"]').boundingBox())!
     if (width >= 720) {

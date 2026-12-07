@@ -40,7 +40,7 @@
           <!-- 核实期间不禁用这个按钮：verifyOnce 入口的在途守卫已经挡住重复查询，而禁用会丢掉
                进入待核实时放到按钮上的焦点（禁用中的元素不能聚焦，聚焦中的元素被禁用时焦点掉回页面） -->
           <button ref="verifyButton" type="button" class="btn btn-primary" @click="verifyOnce()">
-            {{ verifyChecking ? '正在查询…' : '刷新核对' }}
+            {{ verifyChecking ? '正在查询…' : '重新确认' }}
           </button>
           <button v-if="verifyNote !== 'notFound'" type="button" class="btn btn-secondary" @click="resubmitPending">重新提交</button>
         </template>
@@ -419,9 +419,9 @@ const verifyMessage = computed(() => {
     case 'notFound':
       return '没有查到这位教练的档案，请返回列表核对。'
     case 'failed':
-      return '暂时无法查询，请稍后再点「刷新核对」。'
+      return '暂时无法查询，请稍后再点「重新确认」。'
     default:
-      return '上次提交没有收到明确结果。请先刷新核对，再决定是否重新提交。'
+      return '上次提交没有收到明确结果。请先点「重新确认」，再决定是否重新提交。'
   }
 })
 
@@ -539,7 +539,7 @@ function canTakeFocus(): boolean {
   return active === document.body || (active !== null && root.value?.contains(active) === true)
 }
 const editButton = ref<HTMLButtonElement | null>(null)
-/** 停用 / 恢复按钮与待核实的「刷新核对」按钮：写失败或结果未知后焦点回到这里。 */
+/** 停用 / 恢复按钮与待核实的「重新确认」按钮：写失败或结果未知后焦点回到这里。 */
 const activeButton = ref<HTMLButtonElement | null>(null)
 const verifyButton = ref<HTMLButtonElement | null>(null)
 /** 编辑表单顶部的提示条外壳：只在表单顶部有说明时出现，失败后承接焦点。 */

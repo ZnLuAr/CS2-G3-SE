@@ -6,13 +6,13 @@
       <template v-if="pendingRecordId !== null">
         <p v-if="verifyNote === 'checking'">正在按教练编号核对档案…</p>
         <p v-else-if="verifyNote === 'mismatch'">刚刚查询过，这个编号的档案与提交的内容不一致。点「取消」会收起表单，列表按这位教练的姓名筛选；在列表里核对，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
-        <p v-else-if="verifyNote === 'notFound'">这个编号还没有教练档案，建档可能没有完成。稍后再点「刷新核对」；或点「取消」收起表单，列表按姓名筛选，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
-        <p v-else>暂时无法查询，请稍后再点「刷新核对」；或点「取消」收起表单，列表按姓名筛选，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
+        <p v-else-if="verifyNote === 'notFound'">这个编号还没有教练档案，建档可能没有完成。稍后再点「重新确认」；或点「取消」收起表单，列表按姓名筛选，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
+        <p v-else>暂时无法查询，请稍后再点「重新确认」；或点「取消」收起表单，列表按姓名筛选，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
       </template>
-      <p v-else-if="!verifyAsked">上次提交没有收到明确结果，档案可能已经建立。请先刷新核对，确认没有建档再重新提交；重复提交会建出两份档案。</p>
+      <p v-else-if="!verifyAsked">上次提交没有收到明确结果，档案可能已经建立。请先点「重新确认」，确认没有建档再重新提交；重复提交会建出两份档案。</p>
       <p v-else>下方列表已按姓名「{{ submitted?.name }}」筛选。列表里有这位教练就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
       <template #actions>
-        <button ref="verifyButton" type="button" class="btn btn-primary" @click="verify">刷新核对</button>
+        <button ref="verifyButton" type="button" class="btn btn-primary" @click="verify">重新确认</button>
         <button type="button" class="btn btn-secondary" :disabled="resubmitting" @click="resubmit">{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
       </template>
     </NoticeBar>
@@ -92,7 +92,7 @@ const verifyNote = ref<VerifyNote>('checking')
 const verifyChecking = ref(false)
 /** 核实流程的代次：每次启动核实或「重新提交」都加一，迟到的上一轮按代次失效，不再动在途标志。 */
 let verifyGeneration = 0
-/** 是否核对过（点过「刷新核对」或按编号核实已得出结果）：核对过之后关闭面板不再弹确认。 */
+/** 是否核对过（点过「重新确认」或按编号核实已得出结果）：核对过之后关闭面板不再弹确认。 */
 const verifyAsked = ref(false)
 
 const submitting = computed(() => phase.value === 'submitting')
@@ -204,7 +204,7 @@ function enterUnknown(recordId: EntityId | null): void {
   phase.value = 'unknown'
   verifyAsked.value = false
   pendingRecordId.value = recordId
-  // 提交按钮随 unknown 态一起消失、焦点已掉到页面；提示条出现后把焦点放到「刷新核对」，
+  // 提交按钮随 unknown 态一起消失、焦点已掉到页面；提示条出现后把焦点放到「重新确认」，
   // 有编号的核实在这之后启动：先把焦点放稳，再开始查询。
   void nextTick(() => {
     // 管理员已把焦点移到面板外（例如侧栏）就不拉回。
@@ -266,7 +266,7 @@ async function verifyById(): Promise<void> {
   }
 }
 
-/** 刷新核对：有编号继续按编号查；没有编号由页面执行，把地址栏关键词换成提交的姓名并回到第 1 页。 */
+/** 重新确认：有编号继续按编号查；没有编号由页面执行，把地址栏关键词换成提交的姓名并回到第 1 页。 */
 function verify(): void {
   verifyAsked.value = true
   if (pendingRecordId.value !== null) void verifyById()
@@ -345,7 +345,7 @@ function canTakeFocus(): boolean {
   const active = document.activeElement
   return active === document.body || (active !== null && root.value?.contains(active) === true)
 }
-/** 待核实的「刷新核对」按钮：结果未知后焦点落到这里。 */
+/** 待核实的「重新确认」按钮：结果未知后焦点落到这里。 */
 const verifyButton = ref<HTMLButtonElement | null>(null)
 /** 表单顶部的提示条外壳：只在表单顶部有说明时出现，被拒后承接焦点。 */
 const formNotice = ref<HTMLDivElement | null>(null)

@@ -161,14 +161,14 @@ describe('教练新建面板（模拟响应）', () => {
     expect(panel.findAll('button').find(button => button.text() === '创建教练')).toBeUndefined()
   })
 
-  it('「刷新核对」发出 verify(提交的姓名)；「重新提交」用同一份输入再发一次', async () => {
+  it('「重新确认」发出 verify(提交的姓名)；「重新提交」用同一份输入再发一次', async () => {
     const createCoach = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
       .mockResolvedValueOnce(LIN1)
     const { panel } = await mountPanel({ createCoach: createCoach })
     await fill(panel, ' 林一 ', '')
     await submit(panel)
-    await panel.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await panel.findAll('button').find(button => button.text() === '重新确认')!.trigger('click')
     await flushPromises()
     expect(panel.emitted('verify')).toEqual([['林一']])
 
@@ -207,8 +207,8 @@ describe('教练新建面板（模拟响应）', () => {
     expect(panel.emitted('created')).toBeUndefined()
     expect(createCoach).toHaveBeenCalledTimes(1)
 
-    // 「刷新核对」继续按编号查，结果仍不一致；「重新提交」可用。
-    await panel.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    // 「重新确认」继续按编号查，结果仍不一致；「重新提交」可用。
+    await panel.findAll('button').find(button => button.text() === '重新确认')!.trigger('click')
     await flushPromises()
     expect(getCoach).toHaveBeenCalledTimes(2)
     expect(panel.get('.notice--warn').text()).toContain('与提交的内容不一致')
@@ -310,7 +310,7 @@ describe('教练新建面板（模拟响应）', () => {
     expect(panel.findAll('button').find(button => button.text() === '正在建档…')!.attributes('disabled')).toBeDefined()
   })
 
-  it('提交被拒与结果未知后的焦点去向：行内错误到出错的输入，顶部提示到提示条，待核实到「刷新核对」', async () => {
+  it('提交被拒与结果未知后的焦点去向：行内错误到出错的输入，顶部提示到提示条，待核实到「重新确认」', async () => {
     const createCoach = vi.fn()
       .mockRejectedValueOnce(failure(422, '教练姓名须为 1 至 100 字', 'continue', ['name']))
       .mockRejectedValueOnce(failure(422, '请求字段格式不正确', 'continue', ['requestId']))
@@ -325,7 +325,7 @@ describe('教练新建面板（模拟响应）', () => {
     expect(document.activeElement).toBe(panel.get('.coach-form__notice').element)
 
     await submit(panel)
-    const verify = panel.findAll('button').find(button => button.text() === '刷新核对')!
+    const verify = panel.findAll('button').find(button => button.text() === '重新确认')!
     expect(document.activeElement).toBe(verify.element)
   })
 

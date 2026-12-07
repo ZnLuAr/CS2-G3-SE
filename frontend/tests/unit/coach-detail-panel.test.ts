@@ -203,7 +203,7 @@ describe('教练详情面板（模拟响应）', () => {
     expect(panel.find('form').exists()).toBe(false)
   })
 
-  it('保存被拒与启停结果未知后的焦点去向：行内错误到出错的输入，顶部提示到提示条，待核实到「刷新核对」', async () => {
+  it('保存被拒与启停结果未知后的焦点去向：行内错误到出错的输入，顶部提示到提示条，待核实到「重新确认」', async () => {
     // 保存被拒（422）：保存按钮在请求期间被禁用、焦点已掉到页面；失败后焦点移到出错的输入或表单顶部提示条。
     const edit = await mountDetail({
       updateCoach: vi.fn()
@@ -217,7 +217,7 @@ describe('教练详情面板（模拟响应）', () => {
     await save(edit.panel)
     expect(document.activeElement).toBe(edit.panel.get('.coach-form__notice').element)
 
-    // 启停结果未知且核实不一致（停在待核实）：焦点在「刷新核对」按钮上。
+    // 启停结果未知且核实不一致（停在待核实）：焦点在「重新确认」按钮上。
     // 上一场景的面板先卸载：真实页面里新建与详情互斥，不会两个面板并存、焦点停在旧面板上。
     edit.panel.unmount()
     const pending = await mountDetail({
@@ -226,7 +226,7 @@ describe('教练详情面板（模拟响应）', () => {
     })
     await confirmActive(pending.panel, '停用教练', '.btn-danger')
     expect(pending.panel.get('.notice--warn').text()).toContain('停用结果待核实')
-    const verify = pending.panel.findAll('button').find(button => button.text() === '刷新核对')!
+    const verify = pending.panel.findAll('button').find(button => button.text() === '重新确认')!
     expect(document.activeElement).toBe(verify.element)
   })
 
@@ -312,7 +312,7 @@ describe('教练详情面板（模拟响应）', () => {
       getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。')),
     })
     await confirmActive(failed.panel, '停用教练', '.btn-danger')
-    expect(failed.panel.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再点「刷新核对」')
+    expect(failed.panel.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再点「重新确认」')
 
     const gone = await mountDetail({
       setCoachActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),

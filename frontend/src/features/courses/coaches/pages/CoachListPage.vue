@@ -256,7 +256,7 @@ function openCreated(view: CoachView): void {
   openCoachId.value = view.id
 }
 
-/** 建档待核实的「刷新核对」：地址栏换成提交的姓名、清状态、回第 1 页，列表按新键重新请求。 */
+/** 建档待核实的「重新确认」：地址栏换成提交的姓名、清状态、回第 1 页，列表按新键重新请求。 */
 function searchForVerify(name: string): void {
   writeQuery({ keyword: name, isActive: undefined, page: 1 })
 }

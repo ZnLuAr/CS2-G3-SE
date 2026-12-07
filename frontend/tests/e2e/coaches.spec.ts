@@ -157,7 +157,7 @@ test('mock：新建的前端校验与提交成功进入详情', async ({ page })
   await expect(page).toHaveURL(/\/admin\/coaches$/)
 })
 
-test('mock：新建结果未知停在待核实，刷新核对后从列表进入详情', async ({ page }) => {
+test('mock：新建结果未知停在待核实，重新确认后从列表进入详情', async ({ page }) => {
   await signIn(page, ADMIN)
   let posts = 0
   await page.route(LIST_URL, async route => {
@@ -179,11 +179,11 @@ test('mock：新建结果未知停在待核实，刷新核对后从列表进入�
   // 结果未知：停在待核实，不自动重发第二个 POST。
   await expect(page.locator('form.coach-create .notice--warn')).toContainText('建档结果待核实')
   expect(posts).toBe(1)
-  // 提交按钮随待核实态一起消失、焦点已掉到页面：面板把焦点放到「刷新核对」。
-  await expect(page.getByRole('button', { name: '刷新核对', exact: true })).toBeFocused()
+  // 提交按钮随待核实态一起消失、焦点已掉到页面：面板把焦点放到「重新确认」。
+  await expect(page.getByRole('button', { name: '重新确认', exact: true })).toBeFocused()
 
-  // 点「刷新核对」：地址栏换成按姓名筛选，列表按新条件返回这位教练。
-  await page.getByRole('button', { name: '刷新核对', exact: true }).click()
+  // 点「重新确认」：地址栏换成按姓名筛选，列表按新条件返回这位教练。
+  await page.getByRole('button', { name: '重新确认', exact: true }).click()
   await expect(page).toHaveURL(/\/admin\/coaches\?keyword=%E9%99%88%E4%B8%80$/)
   await expect(page.locator('tbody tr')).toHaveCount(1)
 
