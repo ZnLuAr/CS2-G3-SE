@@ -17,6 +17,14 @@
 
 ## 日志
 
+### [2026-12-07] 场地管理 Web 路由族与管理员场地管理页（FE-COURSE-07/08/09/11 的 Web 部分）
+
+- **变更内容**：`src/web` 新增 `routers/rooms.py`（`/api/rooms` 列表、创建、详情、编辑与 `/{room_id}/active` 五条路由，查询参数与会员、教练路由族同构，编号用 `BusinessId` 校验）与 `schemas.py` 的 `Room*` 请求响应模型（`from_view` 里 `to_utc` 序列化时间），`main.py` 注册路由族到 `CourseLogic`；替身路由测试 `tests/api/test_rooms.py` 54 项（参数化展开），覆盖查询映射、camelCase、四角色读、401 / 403 / 404 / 409 映射、非法编号与请求体形状（`fields` 不回显值）、大整数编号精度、503 `verify` 的 `recordId`（建档为 null、修改与启停为编号）与固定文案。前端新增 `features/courses/venues/`：`api.ts`（`roomApiKey` 注入）、`listQuery.ts`（地址栏解析与回落）、`validation.ts`（名称 1～100 码点必填、位置 ≤200 码点可空，纯空白按空保存的前端镜像校验）、表格 / 筛选条 / 输入字段 / 新建面板 / 详情面板五个组件与 `RoomListPage.vue`（挂到 `/admin/venues`），`createApplication.ts` 装配场地 API，`styles.css` 末尾追加场地分节（焦点环内画、位置格折行、面板网格与窄屏规则）。页面交互：筛选与分页全部写入地址栏、条件变化回第 1 页、越界空页回第 1 页；新建与详情页内面板互斥，行打开详情、焦点归还触发行；停用 / 恢复与放弃编辑经确认对话框；停用 409 提示先取消或结束课次；修改与启停结果未知时按场地编号自动核实并比对目标，建档结果未知靠管理员按名称核对（建档事务不带请求编号），未核对离开先弹确认。Vitest 新增 37 项（6 个文件）；Playwright 新增 `venues.spec.ts` 13 项与 `design-system.spec.ts` 场地核对 8 项（已写、未运行）。
+- **原因**：交付功能清单 FE-COURSE-07 / 08 / 09 / 11 的 Web 部分；课程与场地的读路由此前只有 CLI 入口。
+- **测试**：`pytest tests/api` 106 项通过（基线 52 + 新增 54）；`npx vitest run` 205 项通过（基线 168 + 新增 37，25 个文件）；`npm run build` 通过。浏览器用例只写未跑，由负责人另派时隙执行。
+- **遗留问题**：功能清单 FE-COURSE-08 的「组合 SessionQuery 展示日期范围内课次」与 FE-COURSE-07 的「成功后可在排课选择」两个验收点依赖排课与课次查询功能，本单元不交付；详情面板不做排课时段分区。
+
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次只读查询
 
 - **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。
