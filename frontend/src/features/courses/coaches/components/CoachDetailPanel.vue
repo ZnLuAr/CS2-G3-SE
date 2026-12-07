@@ -120,7 +120,7 @@ const props = withDefaults(defineProps<{
   /** 打开面板时带的初始提示：建档成功直接落到详情时显示「教练已建档」，换目标或操作后清空。 */
   initialNotice?: { variant: 'ok' | 'err'; title: string; message?: string } | null
 }>(), { initialNotice: null })
-const emit = defineEmits<{ close: []; 'refresh-list': [] }>()
+const emit = defineEmits<{ close: [] }>()
 
 const api = useCoachApi()
 const queryClient = useQueryClient()
@@ -128,6 +128,7 @@ const queryClient = useQueryClient()
 const owner = useAppContext().auth.actor?.accountId ?? 'anonymous'
 
 // 查询键放在 computed 里引用 props：直接写 props.coachId 取的是 setup 时的快照，换目标后不会重新请求。
+// 换目标会重新求值出新的数组引用，写操作与核实据此用引用比对判断「还是发请求时的那位教练吗」。
 const queryKey = computed(() => ['coach', owner, props.coachId])
 const { data, isPending, isError, error, refetch } = useQuery({
   queryKey,
@@ -159,12 +160,15 @@ const formError = ref<string | null>(null)
 /** 编辑表单有未保存的改动：点「取消」先弹确认。 */
 const dirty = computed(() => mode.value === 'edit' && (draft.name !== original.name || draft.phone !== original.phone))
 
-// 换目标教练时清掉上一位的提示、命令与编辑状态。
+// 换目标教练时清掉上一位的提示、命令、编辑状态与在途标志；在途请求回来后按发请求时的键比对丢弃。
 watch(() => props.coachId, () => {
   mode.value = 'view'
   notice.value = null
   pendingVerify.value = null
   verifyNote.value = 'unchecked'
+  saving.value = false
+  setting.value = false
+  verifyChecking.value = false
   clearErrors()
 })
 
@@ -182,7 +186,6 @@ function clearErrors(): void {
 function applied(view: CoachView, entry: { title: string; message?: string }): void {
   queryClient.setQueryData(['coach', owner, view.id], view)
   void queryClient.invalidateQueries({ queryKey: ['coaches', owner] })
-  emit('refresh-list')
   notice.value = { variant: 'ok', ...entry }
   pendingVerify.value = null
   verifyNote.value = 'unchecked'
@@ -249,9 +252,12 @@ async function save(): Promise<void> {
 }
 
 async function sendUpdate(input: CoachInput): Promise<void> {
+  // 发请求前记下查询键；await 期间换了目标教练，迟到的结果属于上一位，直接丢弃。
+  const key = queryKey.value
   saving.value = true
   try {
     const view = await api.updateCoach(props.coachId, input)
+    if (queryKey.value !== key) return
     // 2xx 但响应体不是教练档案：结果按未知处理，不能带着它进成功态。
     if (!isCoachView(view)) {
       enterVerify('update', { input })
@@ -259,12 +265,14 @@ async function sendUpdate(input: CoachInput): Promise<void> {
     }
     applied(view, { title: '教练资料已保存' })
   } catch (writeError) {
+    if (queryKey.value !== key) return
     handleWriteError(writeError, {
       unknown: () => enterVerify('update', { input }),
       rejected: rejectEdit,
     })
   } finally {
-    saving.value = false
+    // 只在目标没换时清在途标志：换目标后标志已归新面板，迟到返回不能误清它。
+    if (queryKey.value === key) saving.value = false
   }
 }
 
@@ -310,9 +318,12 @@ function askActivate(): void {
 
 async function sendActive(isActive: boolean): Promise<void> {
   const kind: VerifyKind = isActive ? 'activate' : 'deactivate'
+  // 发请求前记下查询键；await 期间换了目标教练，迟到的结果属于上一位，直接丢弃。
+  const key = queryKey.value
   setting.value = true
   try {
     const view = await api.setCoachActive(props.coachId, isActive)
+    if (queryKey.value !== key) return
     if (!isCoachView(view)) {
       enterVerify(kind, { target: isActive })
       return
@@ -321,6 +332,7 @@ async function sendActive(isActive: boolean): Promise<void> {
       ? { title: '教练已恢复', message: `${view.name}已恢复，可以重新给他排课。` }
       : { title: '教练已停用', message: `${view.name}已停用，不能再给他排新课；之后可以恢复。` })
   } catch (writeError) {
+    if (queryKey.value !== key) return
     // 仍有未结束课次：状态不变，提示处理要求；第一句是后端说明原文，第二句是处理要求。
     if (writeError instanceof ApiError && writeError.status === 409) {
       const reason = writeError.payload.message.endsWith('。') ? writeError.payload.message : `${writeError.payload.message}。`
@@ -344,7 +356,7 @@ async function sendActive(isActive: boolean): Promise<void> {
       },
     })
   } finally {
-    setting.value = false
+    if (queryKey.value === key) setting.value = false
   }
 }
 
@@ -389,20 +401,24 @@ const verifyMessage = computed(() => {
 async function verifyOnce(): Promise<void> {
   const pending = pendingVerify.value
   if (!pending || verifyChecking.value) return
+  // 发请求前记下查询键与待核实的命令；await 期间换了目标或换了命令，迟到的结果直接丢弃，
+  // 不写缓存、不显示提示、不切回查看态。
+  const key = queryKey.value
   verifyChecking.value = true
   verifyNote.value = 'checking'
   try {
     const view = await queryClient.fetchQuery({
-      queryKey: queryKey.value,
-      queryFn: ({ signal }) => api.getCoach(props.coachId, signal),
+      queryKey: key,
+      queryFn: ({ signal }) => api.getCoach(key[2] as EntityId, signal),
       staleTime: 0,
       retry: false,
     })
+    if (queryKey.value !== key || pendingVerify.value !== pending) return
     if (!isCoachView(view)) {
       verifyNote.value = 'failed'
       return
     }
-    queryClient.setQueryData(queryKey.value, view)
+    queryClient.setQueryData(key, view)
     // 修改比提交的输入，启停比目标状态；一致视为这次写入已经生效，按成功处理。
     const matches = pending.kind === 'update'
       ? view.name === pending.input?.name && (view.phone ?? null) === (pending.input?.phone ?? null)
@@ -417,13 +433,17 @@ async function verifyOnce(): Promise<void> {
       verifyNote.value = 'mismatch'
     }
   } catch (queryError) {
+    if (queryKey.value !== key || pendingVerify.value !== pending) return
     if (queryError instanceof ApiError && queryError.status === 404) {
       verifyNote.value = 'notFound'
       return
     }
     verifyNote.value = 'failed'
   } finally {
-    verifyChecking.value = false
+    // 只在目标没换时清在途标志：换目标后标志已归新面板，迟到返回不能误清它。
+    if (queryKey.value === key) verifyChecking.value = false
+    // 同一位教练的命令在核实期间被「重新提交」换掉：新命令的自动核实刚才被在途标志挡住，这里替它补一次。
+    if (queryKey.value === key && pendingVerify.value !== null && pendingVerify.value !== pending) void verifyOnce()
   }
 }
 

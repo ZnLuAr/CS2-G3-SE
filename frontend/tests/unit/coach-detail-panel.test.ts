@@ -92,6 +92,13 @@ async function confirmActive(panel: VueWrapper, label: string, confirmClass: str
   await flushPromises()
 }
 
+/** 动作行里按文字找按钮：断言在途禁用状态时用它定位。 */
+function actionButton(panel: VueWrapper, label: string) {
+  const button = panel.findAll('.coach-panel__actions button').find(item => item.text() === label)
+  expect(button).toBeDefined()
+  return button!
+}
+
 describe('教练详情面板（模拟响应）', () => {
   it('按编号请求详情并渲染六个字段；换编号后重新请求；联系方式为空显示占位符', async () => {
     const { panel, getCoach } = await mountDetail()
@@ -184,7 +191,6 @@ describe('教练详情面板（模拟响应）', () => {
     expect(updateCoach).toHaveBeenCalledWith('13', { name: '林一一', phone: '13800000000' })
     expect(setSpy).toHaveBeenCalledWith(['coach', '4', '13'], updated)
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['coaches', '4'] })
-    expect(panel.emitted('refresh-list')).toHaveLength(1)
     expect(panel.get('.notice--ok').text()).toContain('教练资料已保存')
     expect(panel.get('dl.kv').text()).toContain('林一一')
     expect(panel.find('form').exists()).toBe(false)
@@ -306,5 +312,91 @@ describe('教练详情面板（模拟响应）', () => {
     expect(mismatch.updateCoach).toHaveBeenCalledTimes(1)
     // 停在待核实而不是回编辑表单。
     expect(mismatch.panel.find('form').exists()).toBe(false)
+  })
+
+  it('核实请求在途时切换目标：迟到的结果不写新目标的缓存，也不在新面板上显示提示', async () => {
+    // 保存返回 503 进入待核实，自动核实请求被挂起；期间切换到另一位教练。
+    let resolveVerify: ((view: CoachView) => void) | null = null
+    const pendingVerify = new Promise<CoachView>(resolve => { resolveVerify = resolve })
+    const { panel, queryClient, getCoach } = await mountDetail({
+      updateCoach: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockImplementationOnce(() => pendingVerify).mockResolvedValue(LIN2),
+    })
+    await enterEdit(panel)
+    await fill(panel, '林一一', '13800000000')
+    await save(panel)
+    expect(panel.get('.notice--warn').text()).toContain('正在查询教练档案…')
+
+    // 核实在途时点另一位：待核实命令被清掉，核实请求还挂在 LIN1 的键上。
+    await panel.setProps({ coachId: LIN2.id })
+    await flushPromises()
+    expect(panel.text()).not.toContain('正在查询教练档案…')
+
+    // 迟到的核实结果属于上一位教练：不写进新目标的缓存，不显示提示，也不切回查看态。
+    const setSpy = vi.spyOn(queryClient, 'setQueryData')
+    resolveVerify!({ ...LIN1, name: '林一一', updatedAt: '2026-12-07T12:00:00Z' })
+    await flushPromises()
+    expect(setSpy).not.toHaveBeenCalled()
+    expect(panel.find('.notice--ok').exists()).toBe(false)
+    expect(panel.find('.notice--warn').exists()).toBe(false)
+    expect(getCoach).toHaveBeenLastCalledWith('7', expect.any(AbortSignal))
+  })
+
+  it('启停请求在途时切换目标：新面板的动作按钮不被禁用；旧请求返回后不误清新面板的在途标志', async () => {
+    // 对 LIN1 的停用请求挂起；期间换到 LIN2 并对它发起恢复（同样挂起），两个请求同时在途。
+    let resolveStop: ((view: CoachView) => void) | null = null
+    let resolveRecover: ((view: CoachView) => void) | null = null
+    const pendingStop = new Promise<CoachView>(resolve => { resolveStop = resolve })
+    const pendingRecover = new Promise<CoachView>(resolve => { resolveRecover = resolve })
+    const setCoachActive = vi.fn()
+      .mockImplementationOnce(() => pendingStop)
+      .mockImplementationOnce(() => pendingRecover)
+    const { panel } = await mountDetail({ setCoachActive })
+    await confirmActive(panel, '停用教练', '.btn-danger')
+    // 停用在途：动作按钮禁用。
+    expect(actionButton(panel, '修改资料').attributes('disabled')).toBeDefined()
+
+    // 换目标重置在途标志：新面板的「恢复教练」可以点（没有被旧请求的 setting 卡成禁用）。
+    await panel.setProps({ coachId: LIN2.id })
+    await flushPromises()
+    expect(actionButton(panel, '恢复教练').attributes('disabled')).toBeUndefined()
+    await confirmActive(panel, '恢复教练', '.btn-secondary')
+    // 恢复也在途：按钮再次禁用。
+    expect(actionButton(panel, '修改资料').attributes('disabled')).toBeDefined()
+
+    // 旧教练的停用请求现在返回：结果丢弃，也不误清 LIN2 面板正在途的标志。
+    resolveStop!({ ...LIN1, isActive: false })
+    await flushPromises()
+    expect(panel.text()).not.toContain('教练已停用')
+    expect(actionButton(panel, '修改资料').attributes('disabled')).toBeDefined()
+
+    // LIN2 的恢复请求返回：按成功处理，按钮恢复可用。
+    resolveRecover!({ ...LIN2, isActive: true })
+    await flushPromises()
+    expect(panel.get('.notice--ok').text()).toContain('教练已恢复')
+    expect(actionButton(panel, '修改资料').attributes('disabled')).toBeUndefined()
+  })
+
+  it('核实在途时同一位教练重新提交：新命令的自动核实不被丢在「正在查询」', async () => {
+    // 第一次停用进入待核实，自动核实请求挂起；期间点「重新提交」发出第二次停用，同样回 503 换成新命令。
+    let resolveVerify: ((view: CoachView) => void) | null = null
+    const pendingVerify = new Promise<CoachView>(resolve => { resolveVerify = resolve })
+    const { panel, setCoachActive, getCoach } = await mountDetail({
+      setCoachActive: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockImplementationOnce(() => pendingVerify).mockResolvedValue({ ...LIN1, isActive: false }),
+    })
+    await confirmActive(panel, '停用教练', '.btn-danger')
+    expect(panel.get('.notice--warn').text()).toContain('正在查询教练档案…')
+
+    // 重新提交：旧核实的请求还挂在 LIN1 上，新命令的自动核实被在途标志挡住。
+    await panel.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(setCoachActive).toHaveBeenCalledTimes(2)
+
+    // 旧核实现在返回且与新命令不一致（结果丢弃）；随后补发的核实查到停用结果，按成功处理。
+    resolveVerify!(LIN1)
+    await flushPromises()
+    expect(getCoach).toHaveBeenLastCalledWith('13', expect.any(AbortSignal))
+    expect(panel.get('.notice--ok').text()).toContain('教练已停用')
   })
 })

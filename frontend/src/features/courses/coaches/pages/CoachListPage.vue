@@ -85,7 +85,6 @@
       :coach-id="openCoachId"
       :initial-notice="createdNotice"
       @close="closeDetail"
-      @refresh-list="refetch()"
     />
     <p class="footnote">时间按浏览器时区显示。</p>
   </div>

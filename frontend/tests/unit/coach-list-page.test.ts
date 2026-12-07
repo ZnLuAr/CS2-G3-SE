@@ -38,7 +38,7 @@ interface Harness {
   getCoach: ReturnType<typeof vi.fn>
 }
 
-async function mountList(url = '/admin/coaches', listCoaches = vi.fn().mockResolvedValue(reply([LIN1, LIN2])), queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })): Promise<Harness> {
+async function mountList(url = '/admin/coaches', listCoaches = vi.fn().mockResolvedValue(reply([LIN1, LIN2])), queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }), updateCoach = vi.fn()): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -55,7 +55,7 @@ async function mountList(url = '/admin/coaches', listCoaches = vi.fn().mockResol
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
-        [coachApiKey as symbol]: { listCoaches, getCoach, createCoach: vi.fn(), updateCoach: vi.fn(), setCoachActive: vi.fn() } as unknown as CoachApi,
+        [coachApiKey as symbol]: { listCoaches, getCoach, createCoach: vi.fn(), updateCoach, setCoachActive: vi.fn() } as unknown as CoachApi,
         // 列表页从应用上下文取当前账号放进查询键；上下文用 reactive 对齐真实 store 的 ref 解包。
         [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
       },
@@ -165,13 +165,21 @@ describe('教练列表页（模拟响应）', () => {
     expect(document.activeElement).toBe(row.element)
   })
 
-  it('详情面板发出 refresh-list 时列表重新请求', async () => {
-    const { page, listCoaches } = await mountList()
+  it('详情面板保存成功后列表经缓存失效重新请求', async () => {
+    const updated: CoachView = { ...LIN1, name: '林一一', updatedAt: '2026-12-07T12:00:00Z' }
+    const { page, listCoaches } = await mountList('/admin/coaches', vi.fn().mockResolvedValue(reply([LIN1, LIN2])), new QueryClient({ defaultOptions: { queries: { retry: false } } }), vi.fn().mockResolvedValue(updated))
     await page.findAll('tbody tr')[0]!.trigger('click')
     await flushPromises()
-    await page.getComponent(CoachDetailPanel).vm.$emit('refresh-list')
+    // 在详情面板里走一次真实保存：成功后只经列表缓存失效这一条路径重新请求列表。
+    const panel = page.getComponent(CoachDetailPanel)
+    await panel.findAll('button').find(button => button.text() === '修改资料')!.trigger('click')
     await flushPromises()
-    expect(listCoaches).toHaveBeenCalledTimes(2)
+    await panel.findAll('input')[0]!.setValue('林一一')
+    await panel.findAll('input')[1]!.setValue('13800000000')
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(page.get('.notice--ok').text()).toContain('教练资料已保存')
+    await vi.waitFor(() => expect(listCoaches).toHaveBeenCalledTimes(2))
   })
 
   it('建档成功落地详情：面板显示「教练已建档」与编号提示；点行打开的详情不带这个提示', async () => {

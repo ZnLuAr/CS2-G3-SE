@@ -68,9 +68,9 @@ const submitted = ref<CoachInput | null>(null)
 const verifyAsked = ref(false)
 
 const submitting = computed(() => phase.value === 'submitting')
+const resubmitting = ref(false)
 /** 待核实期间两个输入保持显示提交的值但只读；提交期间同样只读。 */
 const busy = computed(() => submitting.value || phase.value === 'unknown' || resubmitting.value)
-const resubmitting = ref(false)
 
 // 用户改动了某个字段，这个字段上的错误说明就不再对应输入内容，先清掉；表单顶部的说明留到下次提交时更新。
 watch(() => draft.name, () => { delete errors.name })
