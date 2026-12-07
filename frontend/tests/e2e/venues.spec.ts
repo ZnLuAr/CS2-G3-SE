@@ -4,9 +4,9 @@ import { signIn } from './support'
 const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const MEMBER = { accountId: '7', role: 'member', memberId: '12', coachId: null }
 const CREATED = '2026-10-19T02:00:00Z'
-// 形状按合同 RoomView；位置未填写时为 null。四位固定场地：启用、位置空、停用、40 个汉字名称加 60 个汉字位置。
-const LONG_NAME = '渤'.repeat(40)
-const LONG_LOCATION = '栖'.repeat(60)
+// 形状按合同 RoomView；位置未填写时为 null。四位固定场地：启用、位置空、停用、合同上限文本（名称 100 字、位置 200 字）。
+const LONG_NAME = '渤'.repeat(100)
+const LONG_LOCATION = '栖'.repeat(200)
 const ROOMS = [
   { id: '1', name: '操房 A', location: '3 层东侧', isActive: true, createdAt: CREATED, updatedAt: CREATED },
   { id: '2', name: '泳池', location: null, isActive: true, createdAt: CREATED, updatedAt: CREATED },
@@ -145,6 +145,13 @@ test('mock：新建的前端校验与提交成功进入详情', async ({ page })
   await page.goto('/admin/venues')
   await expect(page.locator('tbody tr')).toHaveCount(20)
   await page.getByRole('button', { name: '新建场地', exact: true }).click()
+  await expect(page.locator('form.room-create')).toBeVisible()
+  // 面板在列表上方：面板顶边高于表格顶边。
+  const createTops = await page.evaluate(() => ({
+    panel: (document.querySelector('form.room-create') as HTMLElement).getBoundingClientRect().top,
+    table: (document.querySelector('.table-block') as HTMLElement).getBoundingClientRect().top,
+  }))
+  expect(createTops.panel).toBeLessThan(createTops.table)
 
   // 空提交：前端校验拦下，名称下出现「请填写名称。」，没有发出 POST。
   await page.getByRole('button', { name: '创建场地', exact: true }).click()
@@ -157,13 +164,13 @@ test('mock：新建的前端校验与提交成功进入详情', async ({ page })
   expect(posts).toEqual([{ name: '壁球馆', location: null }])
   await expect(page.locator('.room-panel')).toBeVisible()
   await expect(page.locator('.notice--ok')).toContainText('场地已建档')
-  // 详情显示的是服务端返回的档案（mock 按提交的名称应答）。
-  await expect(page.locator('.room-panel')).toContainText('壁球馆的档案已建立，场地编号 1')
+  // 详情显示的是服务端返回的档案（mock 按提交的名称应答）；名称带引号，与「的」不贴连。
+  await expect(page.locator('.room-panel')).toContainText('「壁球馆」的档案已建立，场地编号 1')
   // 面板是页内的：地址栏不变。
   await expect(page).toHaveURL(/\/admin\/venues$/)
 })
 
-test('mock：新建结果未知停在待核实，刷新核对后从列表进入详情', async ({ page }) => {
+test('mock：新建结果未知不带编号，停在待核实，刷新核对后从列表进入详情', async ({ page }) => {
   await signIn(page, ADMIN)
   const created = { ...ROOMS[0], name: '壁球馆' }
   let posts = 0
@@ -183,7 +190,7 @@ test('mock：新建结果未知停在待核实，刷新核对后从列表进入�
   await page.getByRole('button', { name: '新建场地', exact: true }).click()
   await page.locator('form.room-create input[name="name"]').fill('壁球馆')
   await page.getByRole('button', { name: '创建场地', exact: true }).click()
-  // 结果未知：停在待核实，不自动重发第二个 POST。
+  // 结果未知且错误体不带编号：停在待核实，不自动重发第二个 POST，也不按编号查详情。
   await expect(page.locator('form.room-create .notice--warn')).toContainText('建档结果待核实')
   expect(posts).toBe(1)
 
@@ -197,6 +204,88 @@ test('mock：新建结果未知停在待核实，刷新核对后从列表进入�
   await expect(page.locator('.room-panel')).toBeVisible()
 })
 
+test('mock：新建结果未知带编号，自动按编号核实一致后直接进入详情', async ({ page }) => {
+  await signIn(page, ADMIN)
+  // 用例只填名称、位置留空：查到的档案位置也要是 null 才算一致（ROOMS[0] 的位置非空）。
+  const created = { ...ROOMS[1], id: '9', name: '壁球馆' }
+  let posts = 0
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      posts += 1
+      await route.fulfill({ status: 503, json: { ...errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError'), recordId: '9' } })
+      return
+    }
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: created }))
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建场地', exact: true }).click()
+  await page.locator('form.room-create input[name="name"]').fill('壁球馆')
+  await page.getByRole('button', { name: '创建场地', exact: true }).click()
+  // 错误体带回编号 9：面板自动按编号查详情，与提交内容一致，按成功处理——一个 POST，不重发，不按名称筛列表。
+  await expect(page.locator('.room-panel')).toBeVisible()
+  expect(posts).toBe(1)
+  await expect(page.locator('.notice--ok')).toContainText('「壁球馆」的档案已建立，场地编号 9')
+  await expect(page).toHaveURL(/\/admin\/venues$/)
+})
+
+test('mock：新建结果未知带编号但内容不一致，停在待核实；重新提交后核实一致进入详情', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let posts = 0
+  let mismatch = true
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      posts += 1
+      await route.fulfill({ status: 503, json: { ...errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError'), recordId: '9' } })
+      return
+    }
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.route(DETAIL_URL, async route => {
+    // 第一次核实查到别的档案（不一致）；重新提交后的第二次核实返回提交的内容（位置 null 与留空一致）。
+    await route.fulfill({ json: mismatch ? { ...ROOMS[1], id: '9' } : { ...ROOMS[1], id: '9', name: '壁球馆' } })
+  })
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建场地', exact: true }).click()
+  await page.locator('form.room-create input[name="name"]').fill('壁球馆')
+  await page.getByRole('button', { name: '创建场地', exact: true }).click()
+  // 自动按编号核实查到的名称对不上：停在待核实，不重发。
+  await expect(page.locator('form.room-create .notice--warn')).toContainText('与提交的内容不一致')
+  expect(posts).toBe(1)
+
+  // 「重新提交」按原内容再发一次，之后再次按编号核实：这次一致，落到详情。
+  mismatch = false
+  await page.getByRole('button', { name: '重新提交', exact: true }).click()
+  await expect(page.locator('.room-panel')).toBeVisible()
+  expect(posts).toBe(2)
+  await expect(page.locator('.notice--ok')).toContainText('场地已建档')
+})
+
+test('mock：页码越界回到第 1 页并提示，翻页后提示消失', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    const requested = Number(new URL(route.request().url()).searchParams.get('page') ?? '1')
+    // 第 7 页超出 41 条的 3 页范围，返回空页；其余页返回固定数据。
+    await route.fulfill({
+      json: requested === 7
+        ? { items: [], total: 41, page: 7, pageSize: 20 }
+        : { items: FIRST_PAGE, total: 41, page: requested, pageSize: 20 },
+    })
+  })
+  await page.goto('/admin/venues?page=7')
+  // 守卫回写页码后提示可见，地址栏的 page 已去掉，列表显示第 1 页。
+  await expect(page.locator('.notice--info')).toContainText('这一页没有场地记录，已回到第 1 页。')
+  await expect(page).toHaveURL(/\/admin\/venues$/)
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+
+  // 翻到第 2 页后提示清除。
+  await page.getByRole('navigation', { name: '分页' }).getByRole('button', { name: '2', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/venues\?page=2$/)
+  await expect(page.locator('.notice--info')).toHaveCount(0)
+})
+
 test('mock：点行打开详情并滚入视口，收起后焦点回到那一行', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.route(LIST_URL, route => route.fulfill(LIST_RESPONSE))
@@ -207,6 +296,8 @@ test('mock：点行打开详情并滚入视口，收起后焦点回到那一行'
   await row.click()
   await expect(page.locator('.room-panel')).toBeVisible()
   await expect(page.locator('.room-panel h2')).toBeFocused()
+  // 打开的行带展开状态标记。
+  await expect(row).toHaveAttribute('aria-expanded', 'true')
   // 面板顶边不低于顶栏底边（getBoundingClientRect，不用 boundingBox）。
   const panelEdges = await page.evaluate(() => {
     const panel = (document.querySelector('.room-panel') as HTMLElement).getBoundingClientRect()
@@ -214,10 +305,18 @@ test('mock：点行打开详情并滚入视口，收起后焦点回到那一行'
     return { panelTop: panel.top, barBottom: bar.bottom }
   })
   expect(panelEdges.panelTop).toBeGreaterThanOrEqual(panelEdges.barBottom - 1)
+  // 面板在列表上方：面板顶边高于表格顶边。
+  const detailTops = await page.evaluate(() => ({
+    panel: (document.querySelector('.room-panel') as HTMLElement).getBoundingClientRect().top,
+    table: (document.querySelector('.table-block') as HTMLElement).getBoundingClientRect().top,
+  }))
+  expect(detailTops.panel).toBeLessThan(detailTops.table)
 
   await page.getByRole('button', { name: '收起', exact: true }).click()
   await expect(page.locator('.room-panel')).toHaveCount(0)
   await expect(row).toBeFocused()
+  // 收起后该行不再带展开状态标记：属性整个移除，而不是置 "false"。
+  await expect(row.evaluate(el => el.getAttribute('aria-expanded'))).resolves.toBeNull()
 })
 
 test('mock：停用需要确认，成功后详情与列表同步刷新', async ({ page }) => {
@@ -254,7 +353,7 @@ test('mock：停用需要确认，成功后详情与列表同步刷新', async (
   await dialog.getByRole('button', { name: '确认停用', exact: true }).click()
   expect(activeBodies).toEqual([{ isActive: false }])
   await expect(page.locator('.room-panel .badge')).toHaveText('停用')
-  await expect(page.locator('.notice--ok')).toContainText('场地已停用')
+  await expect(page.locator('.notice--ok')).toContainText('「操房 A」已停用')
   await expect.poll(() => listRequests.length).toBeGreaterThan(before)
 })
 
@@ -299,7 +398,7 @@ test('mock：恢复需要确认', async ({ page }) => {
   await expect(dialog).toContainText('将恢复瑜伽室（场地编号 3）')
   await dialog.getByRole('button', { name: '确认恢复', exact: true }).click()
   expect(activeBodies).toEqual([{ isActive: true }])
-  await expect(page.locator('.notice--ok')).toContainText('场地已恢复')
+  await expect(page.locator('.notice--ok')).toContainText('「瑜伽室」已恢复')
 })
 
 test('mock：修改资料保存后详情与列表同步刷新', async ({ page }) => {
