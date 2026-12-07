@@ -97,6 +97,25 @@ async function outlineContrast(page: Page, selector: string): Promise<number> {
   })
 }
 
+/** 焦点环颜色对另一个元素底色的对比度：给自身背景透明、底色来自祖先的元素用（如表格行压在 .sheet 上）。 */
+async function outlineContrastAgainst(page: Page, outlineSelector: string, backgroundSelector: string): Promise<number> {
+  return page.evaluate(([fgSelector, bgSelector]) => {
+    const channels = (css: string) => css.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+    const luminance = ([r, g, b]: number[]) => {
+      const linear = (v: number) => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    const fg = channels(getComputedStyle(document.querySelector(fgSelector)!).outlineColor)
+    const bg = channels(getComputedStyle(document.querySelector(bgSelector)!).backgroundColor)
+    const a = luminance(fg)
+    const b = luminance(bg)
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  }, [outlineSelector, backgroundSelector] as const)
+}
+
 // 浅色与深色主题共用同一组配对：正文类要求 ≥ 4.5:1。
 const CONTRAST_PAIRS: ReadonlyArray<[foreground: string, background: string]> = [
   ['tbody tr td.c-name', '.sheet'],
@@ -730,7 +749,8 @@ test('课表长名称：课程名在单元格内折行，状态徽标不被挤�
     })
     expect(badgeBox.width, `${width} 宽`).toBeGreaterThanOrEqual(badgeTextWidth)
   }
-  // 会员页把焦点放到课程名链接上：整行画 2px 内侧焦点环（outline-offset 为 -2px），环色对行底色 ≥ 3:1。
+  // 会员页把焦点放到课程名链接上：整行画 2px 内侧焦点环（outline-offset 为 -2px）。此时视口仍是
+  // 上面循环留下的 390 宽。行自身背景透明，环色对表格面板（.sheet）的底色 ≥ 3:1。
   await openSchedule(page, MEMBER, '/sessions')
   await page.locator('tbody tr .name').first().focus()
   const focusOutline = await outline(page, 'tbody tr')
@@ -738,7 +758,7 @@ test('课表长名称：课程名在单元格内折行，状态徽标不被挤�
   expect(focusOutline[1]).toBe('2px')
   expect(await page.locator('tbody tr').first().evaluate(element =>
     parseFloat(getComputedStyle(element).outlineOffset))).toBe(-2)
-  expect(await outlineContrast(page, 'tbody tr')).toBeGreaterThanOrEqual(3)
+  expect(await outlineContrastAgainst(page, 'tbody tr', '.sheet')).toBeGreaterThanOrEqual(3)
 })
 
 test('课表页对比度：浅色与深色主题下正文、三种状态徽标、筛选说明与按钮配对达到 4.5:1', async ({ page }) => {

@@ -89,7 +89,8 @@ test('mock：日期筛选写入地址栏，请求携带前含后不含的日期�
   await expect(page).toHaveURL(/start=2099-01-05&end=2099-01-06$/)
   // 发送参数的顺序跟随实现里的对象键序：page、pageSize、start、end、status。
   await expect.poll(() => searches.at(-1)).toBe('?page=1&pageSize=20&start=2099-01-05&end=2099-01-07&status=scheduled')
-  await expect(page.getByText('2099-01-05 至 2099-01-06')).toBeVisible()
+  // 日期窗口写进记分牌的筛选摘要（限定范围，避免与表格时间列的同段文本混淆）。
+  await expect(page.getByLabel('列表概览').getByText('2099-01-05 至 2099-01-06')).toBeVisible()
 
   await page.reload()
   await expect(page.getByLabel('开始日期')).toHaveValue('2099-01-05')
@@ -229,7 +230,8 @@ test('mock：点教练名只看这位教练的课次，移除标签后恢复', a
   await page.getByRole('button', { name: '只看 李教练 的课次' }).click()
   await expect(page).toHaveURL(/coachId=13$/)
   await expect(page.locator('tbody tr')).toHaveCount(1)
-  await expect(page.getByText('教练：李教练')).toBeVisible()
+  // 教练筛选在筛选条显示可移除标签；记分牌的筛选摘要里有同文本，限定到标签本身。
+  await expect(page.locator('.session-coach-tag')).toContainText('教练：李教练')
   await expect.poll(() => searches.at(-1)).toContain('coachId=13')
 
   // 点标签上的移除按钮：教练条件清掉，两条记录都回来。
@@ -264,9 +266,9 @@ test('mock：教练首页进入我的课表，按状态与日期筛选本人课�
   await expect.poll(() => searches.at(-1)).toBe('?page=1&pageSize=20&status=scheduled')
   await expect(page.locator('tbody tr')).toHaveCount(2)
   await expect(page.locator('tbody .badge')).toHaveText(['已排课', '已排课'])
-  // 教练课表没有教练列，名额是「已约数 / 容量」。
+  // 教练课表没有教练列，名额是「已约数 / 容量」（限定到名额列，记分牌页码也是「N / M」形）。
   await expect(page.locator('thead th')).toHaveText(['时间', '课程', '场地', '名额', '状态'])
-  await expect(page.getByText('0 / 1').first()).toBeVisible()
+  await expect(page.locator('tbody td.c-seats').first()).toHaveText('0 / 1')
   await expect(page.getByRole('heading', { name: '相关功能未实现' })).toHaveCount(0)
 
   // 点「已完成」：地址栏与请求都带 status=completed。
@@ -280,7 +282,8 @@ test('mock：教练首页进入我的课表，按状态与日期筛选本人课�
   await expect(page).toHaveURL(/status=all/)
   await expect.poll(() => searches.at(-1)).toBe('?page=1&pageSize=20')
   await expect(page.locator('tbody .badge')).toHaveText(['已排课', '已排课', '已完成', '已取消'])
-  await expect(page.getByText('1 / 1')).toBeVisible()
+  // 已完成课次的名额「1 / 1」：限定到名额列，避免与记分牌页码「1 / 1」同时命中。
+  await expect(page.locator('tbody td.c-seats', { hasText: '1 / 1' })).toHaveText('1 / 1')
 
   // 填日期后点查询：请求的 end 比地址栏大一天（前含后不含）。
   await page.getByLabel('开始日期').fill('2099-01-05')
