@@ -9,11 +9,11 @@
 
 ### [2026-12-07] 赠卡快照交错并发用例与变异核对（GIFT-01～03）
 
-- **背景**：审计（A1～A3）指出 `replace_gift_rule` 与 `set_gift_rule_active` 锁后仍用锁前快照判断与组装视图。新增三条 MySQL 并发用例守护修正：`test_replace_after_concurrent_deactivate_inherits_disabled`（并发停用先提交，替换的新版本必须为停用）、`test_deactivate_after_concurrent_activate_writes_disabled`（规则原停用，并发启用先提交，之后的停用必须照常写入且最终数据库为停用）、`test_activate_after_concurrent_deactivate_writes_enabled`（规则原启用，并发停用先提交，之后的启用必须照常写入且最终数据库为启用）。单元侧补 5 条替身用例（幂等双向交错、写入方向断言、启用检查奖励产品编号取锁定行）。
+- **背景**：锁后读口径的审计指出（三条应修）`replace_gift_rule` 与 `set_gift_rule_active` 锁后仍用锁前快照判断与组装视图。新增三条 MySQL 并发用例守护修正：`test_replace_after_concurrent_deactivate_inherits_disabled`（并发停用先提交，替换的新版本必须为停用）、`test_deactivate_after_concurrent_activate_writes_disabled`（规则原停用，并发启用先提交，之后的停用必须照常写入且最终数据库为停用）、`test_activate_after_concurrent_deactivate_writes_enabled`（规则原启用，并发停用先提交，之后的启用必须照常写入且最终数据库为启用）。单元侧补 5 条替身用例（幂等双向交错、写入方向断言、启用检查奖励产品编号取锁定行）。
 - **窗口缺陷与修正**：第一版窗口只在「后到线程锁前普通读之后等先到者提交」处单向等待，先到线程不等宣布、可能抢先提交；变异 1（新版本继承改回锁前快照行）在专用测试环境用例通过（1 passed），证明用例没测到交错。改成双向握手：后到线程首次普通读（快照建立）后 set `snapshot_ready`，先到线程等 `snapshot_ready` 再执行写入，提交后 set `release` 放行后到者取锁。
 - **取锁顺序**：替换/启停事务按课包产品 → 全部规则行 →（启用时）奖励产品根/子表锁；停用事务同一顺序，交错在课包产品行锁，锁序一致不死锁。两线程用不同管理员账号（ADMIN=1、OTHER_ADMIN=2），身份锁不排队。
-- **变异核对**（每条一次最窄子集，临时提交推专用测试环境、跑完回正式提交）：待运行。
-- **结果**：`tests/integration/test_gift_rules.py` 整文件运行待做（窗口修正后）。
+- **变异核对**（每条一次最窄子集，临时提交推专用测试环境、跑完回正式提交）：三条全部失败在守护断言上，核对成立。① 替换的新版本继承改回锁前快照行——`test_replace_after_concurrent_deactivate_inherits_disabled` 失败，`assert replaced.is_active is False` 实际 True（新版本被快照启用状态复活）；② 停用幂等判断改回快照行——`test_deactivate_after_concurrent_activate_writes_disabled` 失败，最终数据库 `assert bool(is_active) is False` 实际 True（该停用被快照判成幂等空操作，未写入）；③ 启用幂等判断改回快照行——`test_activate_after_concurrent_deactivate_writes_enabled` 失败，最终数据库 `assert bool(is_active) is True` 实际 False（该启用被快照判成幂等空操作，未写入）。核对本后 `git reset --hard` 回正式提交，工作树干净。
+- **结果**：窗口修正后对修正后的代码运行 `tests/integration/test_gift_rules.py` 整文件，**15 项全部通过**（1056.86 秒）；服务器报告文件名 `<时间戳>-<审计标签>-subset.log`，标签含单元代号。
 
 ### [2026-12-07] 赠卡并发用例换操作者与固定窗口，三条变异核对
 
@@ -57,7 +57,7 @@
 - **单元**：`python -m unittest tests.unit.db.test_member_repo tests.unit.test_member_service tests.unit.test_member_logic`，106 项通过（新增 service `SetMemberStatusTest` 8 项、repo `SetStatusTest` 4 项并删除占位用例、logic `SetMemberStatusTest` 6 项）。覆盖：管理员归档与恢复的参数与返回、前台教练会员（含档案关联的会员本人）被拒、编号与状态值在触库前校验、同状态幂等返回、UPDATE 三列绑定与按主键回读、恢复绑定空归档时刻、行消失抛 `StorageError`、事务带 record_id、方向日志、业务异常不记日志。
 - **CLI 交互**：新建 `tests/unit/test_member_cli.py` 17 项通过（Mock 用例入口 + 模拟输入）。覆盖：建档打印请求编号（标准小写 UUID）与会员编号、空姓名重输、确认不通过不调 Logic、详情与查询入口提示行、列表筛选跨页保持、会员角色免问编号、修改先展示当前值、归档与恢复两条流、菜单按角色可见项与连续编号。
 - **菜单与合同核对**：`tests/unit/test_menu_operations.py` 17 项、`tests/contracts` 12 项、`pytest tests/api/test_members.py` 30 项通过——会员 Web API 回归不受影响（本单元不改 `src/web`）。
-- **MySQL 集成**：`tests/integration/test_member_profile.py` 新增 5 项（文件共 9 项）：归档写入满足 `ck_members_archive_state` 且恢复清空、非管理员与非法输入在真实库上被拒且不落库、归档前后预约卡课包收款逐行一致、两线程并发归档与改资料无死锁无丢失更新、重复归档归档时刻不刷新。专用测试环境按 `-k member_profile` 子集运行：首次对 `1bc2562` 跑 8 过 1 败，修正 seed 后对 `e3d2690` 重跑 **9 项全部通过**（mysql 模式按提交号推送审计标签触发，约 80 秒，报告落盘服务器报告目录）。已知基线 `test_mysql_cli_reaches_login_and_exits` 不在本子集，不受影响。
+- **MySQL 集成**：`tests/integration/test_member_profile.py` 新增 5 项（文件共 9 项）：归档写入满足 `ck_members_archive_state` 且恢复清空、非管理员与非法输入在真实库上被拒且不落库、归档前后预约卡课包收款逐行一致、两线程并发归档与改资料无死锁无丢失更新、重复归档归档时刻不刷新。专用测试环境按 `-k member_profile` 子集运行：首次对 `1bc2562` 跑 8 过 1 败，修正 seed 后对 `e3d2690` 重跑 **9 项全部通过**（`bash /tmp/gym-audit-run.sh <提交> <标签> mysql '-k member_profile'`，约 80 秒，报告落盘服务器报告目录）。已知基线 `test_mysql_cli_reaches_login_and_exits` 不在本子集，不受影响。
 - **发现与修正**：仓储替身的行工厂补了状态与归档时刻参数（归档用例要预置 archived 行）；logic 替身补 `set_member_status` 记录调用；测试里生成归档时刻的断言改用「提交前后区间」而不是替身时钟（服务层 datetime 为方法内局部导入，patch 模块属性打不中）；预置课次的 INSERT 漏了 `course_sessions.capacity`（非空无默认列），首次 labs 运行触发 MySQL 1364 使关联数据保留用例失败，补 `capacity=1` 后通过——教训：本机跑不了 MySQL 时，seed 的每条 INSERT 要逐列对照建表语句里的非空无默认列。
 
 
