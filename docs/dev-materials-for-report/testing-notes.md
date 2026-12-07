@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 并入共享页面网格分支与 dev 后的全量用例运行记录
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-measurements`）；Node 25.2.1，Vitest 4.1.12（jsdom，UTC+8），Playwright（Edge 通道，UTC+8）。重型命令（Vitest 全量、构建）串行执行。
+- **命令与结果**：并入共享页面网格分支 `d298fa1`（已含 dev `16e94c4`），合并提交 `adca727`。全量浏览器测试 `npm run test:e2e` 76 项通过 / 0 失败（约 1.5 分钟，按文件：`design-system.spec.ts` 28、`measurements.spec.ts` 12、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7）；`npm test` Vitest 399 项通过（25 个文件）；`npm run build`（`vue-tsc --noEmit` + `vite build`）通过；`pytest tests/api` 99 项通过。
+- **说明**：本分支对齐共享规则时删除了被共享行光标规则接管的局部光标规则，体测用例没有行光标断言，行为不变；合并前后的过滤运行预算未使用（本轮对齐不涉及用例行为）。
+
 ### [2026-12-08] 体测页视觉评审修正轮验证
 
 - **环境**：同 2026-12-07 条目（独立工作树 `feat/web-measurements`）；本轮不拍截图，评审报告第 1～8 条的预期数字改用量测脚本取计算样式与几何（临时开发服务器 127.0.0.1:5198，`page.route` 拦截接口，Playwright Edge headless），结果落 `tmp/shots-measurements/measure-fix1.json`（工作树临时文件，不入库）。
