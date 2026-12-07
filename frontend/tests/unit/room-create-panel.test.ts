@@ -48,6 +48,8 @@ async function mountPanel(createRoom: ReturnType<typeof vi.fn> = vi.fn().mockRes
   await router.isReady()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = mount({ template: '<RouterView />' }, {
+    // 待核实态把焦点移到提示条的「重新确认」：不附到 document，focus() 不会改 document.activeElement。
+    attachTo: document.body,
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
@@ -272,6 +274,46 @@ describe('场地新建面板（模拟响应）', () => {
     expect(panel.emitted('created')).toBeUndefined()
     // 编号查不到说明提交没有落地：待核实状态下「重新提交」仍可用。
     expect(panel.findAll('button').find(button => button.text() === '重新提交')).toBeDefined()
+  })
+
+  it('查询中的「重新确认」用 aria-disabled 与 aria-busy 标注且保持可聚焦：焦点不掉回 body', async () => {
+    // 核实查询扣住不返回，停在「正在查询…」：按钮不带 disabled（禁用会让浏览器把焦点交回 body），用属性标注状态。
+    const getRoom = vi.fn().mockReturnValue(new Promise<RoomView>(() => {}))
+    const createRoom = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'verify', undefined, '9'))
+    const { panel } = await mountPanel(createRoom, getRoom)
+    await fill(panel, '壁球馆')
+    await submit(panel)
+    const recheck = panel.findAll('button').find(button => button.text() === '正在查询…')!
+    expect(recheck.attributes('aria-disabled')).toBe('true')
+    expect(recheck.attributes('aria-busy')).toBe('true')
+    expect(recheck.attributes('disabled')).toBeUndefined()
+    // 提交触发时焦点在「创建场地」上，它随待核实态一起被卸载；焦点应已移到提示条的「重新确认」上。
+    expect(recheck.element).toBe(document.activeElement)
+    // 查询在途时再点不发第二次核实请求。
+    await recheck.trigger('click')
+    await flushPromises()
+    expect(getRoom).toHaveBeenCalledTimes(1)
+  })
+
+  it('键盘流：焦点在「创建场地」上提交，自动核实停在待核实后焦点在「重新确认」；不带编号的待核实态同样', async () => {
+    // 带编号、核实查不到（提交没有落地）：自动核实结束后停在待核实，焦点留在「重新确认」上。
+    const getRoom = vi.fn().mockRejectedValue(failure(404, '场地不存在'))
+    const createRoom = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'verify', undefined, '9'))
+    const { panel } = await mountPanel(createRoom, getRoom)
+    await fill(panel, '壁球馆')
+    // jsdom 不实现回车在提交按钮上的默认提交：把焦点放在「创建场地」上再派发 submit 事件，代表键盘流的起点。
+    panel.findAll('button').find(button => button.text() === '创建场地')!.element.focus()
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(panel.get('.notice--warn').text()).toContain('这个编号还没有场地档案')
+    expect(document.activeElement).toBe(panel.findAll('button').find(button => button.text() === '重新确认')!.element)
+
+    // 不带编号（网络错误等）：没有自动核实，进入待核实后焦点同样落在「重新确认」上。
+    const plain = await mountPanel(vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')))
+    await fill(plain.panel, '操房 A')
+    await submit(plain.panel)
+    expect(plain.panel.get('.notice--warn').text()).toContain('建档结果待核实')
+    expect(document.activeElement).toBe(plain.panel.findAll('button').find(button => button.text() === '重新确认')!.element)
   })
 
   it('离线时按编号核实不挂起等联网：查询失败直接落到「暂时无法查询」', async () => {

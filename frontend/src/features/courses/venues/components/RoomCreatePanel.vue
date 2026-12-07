@@ -11,13 +11,16 @@
       <p v-else-if="verifyNote === 'filtered'">下方列表已按名称「{{ submitted?.name }}」筛选。列表里有这个场地就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
       <template #actions>
         <!-- 三个按钮的 DOM 顺序固定（重新确认、重新提交、到列表核对），主次只切换类名：按钮元素不随结论重建，键盘焦点不会掉回页面；
-             前两个按钮始终存在，第三个「到列表核对」只在结论不一致时出现；primaryKind 标出当前结论下的主按钮 -->
+             前两个按钮始终存在，第三个「到列表核对」只在结论不一致时出现；primaryKind 标出当前结论下的主按钮。
+             查询中的「重新确认」用 aria-disabled + aria-busy 标注而不用 disabled：禁用的按钮不可聚焦，浏览器会把聚焦中的
+             它的焦点交回 body，核实结束前键盘焦点掉在页面上；保持可聚焦，焦点留在按钮上等结论落定（点击由 verify 自己挡） -->
         <button
           ref="recheckButton"
           type="button"
           class="btn"
           :class="primaryKind === 'recheck' ? 'btn-primary' : 'btn-secondary'"
-          :disabled="verifying"
+          :aria-disabled="verifying ? 'true' : undefined"
+          :aria-busy="verifying ? 'true' : undefined"
           @click="verify()"
         >{{ verifying ? '正在查询…' : '重新确认' }}</button>
         <button
@@ -254,13 +257,12 @@ async function verifyByRecord(recordId: EntityId, input: RoomInput): Promise<voi
  * 核实有了结论（不一致、查不到、查询失败）视为已核对，收起或切换不再弹确认；查询在途时不重复发。
  */
 async function verify(): Promise<void> {
+  // 查询在途时不重复发：按钮这时是 aria-disabled，点击仍会到达这里，这里的守卫挡住并发。
+  if (verifying.value) return
   const recordId = pendingRecordId.value
   const input = submitted.value
   if (recordId !== null && input) {
     await verifyByRecord(recordId, input)
-    // 核实停在待核实的结论（不一致、查不到、查询失败）后把焦点放回「重新确认」：
-    // querying 期间按钮禁用，浏览器会把聚焦中的禁用元素的焦点交回 body，解除禁用不会自动恢复。
-    if (phase.value === 'unknown') void nextTick(() => recheckButton.value?.focus())
     return
   }
   verifyAsked.value = true
@@ -350,8 +352,16 @@ watch(confirming, open => { if (!open) resolveConfirm(false) })
 
 const root = ref<HTMLFormElement | null>(null)
 const heading = ref<HTMLHeadingElement | null>(null)
-/** 待核实提示条的「重新确认」按钮：核实结论落定后把焦点放回它（见 verify 的注释）。 */
+/** 待核实提示条的「重新确认」按钮：进入待核实态后焦点落在它上面（见下面 watch 的注释）。 */
 const recheckButton = ref<HTMLButtonElement | null>(null)
+
+// 进入待核实态后把焦点移到提示条的「重新确认」（与详情面板核实完成后的落点同一处理）：表单区的「创建场地」
+// 随阶段切换被卸载，焦点不能掉回 body；自动核实的结论落定前按钮保持可聚焦（aria-disabled 不阻止聚焦），
+// 焦点就在它上面等结论。组件卸载后 ref 为 null，nextTick 里的聚焦自然落空。
+watch(phase, value => {
+  if (value !== 'unknown') return
+  void nextTick(() => recheckButton.value?.focus())
+})
 
 /** 打开面板后把它滚进视口并把焦点移到面板标题：列表滚到一半再打开面板时不会落在视口外。 */
 async function focusPanel(): Promise<void> {

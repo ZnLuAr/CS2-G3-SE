@@ -503,14 +503,19 @@ svg { display: block; }
    1440 / 1024 / 390 三档宽度都用同一排布；页面上没有按钮的提示条（成功、错误）不带这个类，不受影响 */
 .notice.room-verify-notice { flex-direction: column; align-items: stretch; justify-content: flex-start; }
 .notice.room-verify-notice .notice__actions { flex-wrap: wrap; }
+/* 查询中的「重新确认」（新建面板）不用 disabled 而用 aria-disabled 标注：禁用的按钮不可聚焦，浏览器会把聚焦中的
+   它的焦点交回 body，核实结束前键盘焦点掉在页面上；保持可聚焦，焦点留在按钮上等结论落定。外观与共享 .btn:disabled
+   相同，按属性而不是禁用伪类生效；aria-busy 由读屏播报查询在途，不另做视觉 */
+.btn[aria-disabled="true"] { background: var(--line); border-color: var(--line); color: var(--text-3); cursor: not-allowed; }
 /* 场地详情面板：键值与动作纵向排布；复用 .sheet、.kv、.footnote，只补面板自身的网格、内边距与间距 */
 .room-panel { display: grid; gap: var(--s-3); padding: var(--s-4); }
 .room-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
-/* 点行或点「新建场地」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
-.room-panel, .room-create, .room-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+/* 点行或点「新建场地」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿。
+   收起面板而触发行不在文档里时焦点退回表格容器，浏览器聚焦表格会把它滚进视口，同一留白保证表头上沿也不被吸顶顶栏盖住 */
+.room-panel, .room-create, .room-edit, .room-table { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
 @media (max-width: 719px) {
   /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
-  .room-panel, .room-create, .room-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+  .room-panel, .room-create, .room-edit, .room-table { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
   /* 详情面板的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
   .room-panel__actions .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
   /* 折卡片后位置格单独占一行：第一行放编号、名称和状态，位置与建档时间跟在后面（与会员表格的联系方式、建档时间同一处理） */

@@ -56,6 +56,8 @@ test('mock：列表渲染名称、位置与状态，翻页写入地址栏', asyn
   await expect(rows.nth(1).locator('td.c-location')).toHaveText('—')
   await expect(rows.nth(2).locator('.badge')).toHaveText('停用')
   await expect(page.getByText('共 41 间场地')).toBeVisible()
+  // 整行可点开详情：表格带 data--row-click 修饰类，行是手形光标。
+  await expect(rows.nth(0)).toHaveCSS('cursor', 'pointer')
 
   // 翻页写入地址栏，接口请求带上新页码。
   await page.getByRole('navigation', { name: '分页' }).getByRole('button', { name: '2', exact: true }).click()
@@ -434,11 +436,18 @@ test('mock：停用需要确认，成功后详情与列表同步刷新', async (
   await page.locator('tbody tr').first().click()
   await expect(page.locator('.room-panel')).toBeVisible()
 
+  // 「停用场地」是红字次按钮（btn-danger），实色红只出现在确认对话框里。
+  const stopButton = page.getByRole('button', { name: '停用场地', exact: true })
+  await expect(stopButton).toHaveClass(/btn-danger/)
+  await expect(stopButton).not.toHaveClass(/btn-danger--solid/)
+
   // 点「停用场地」先弹确认：正文含名称与编号；点「取消」不发请求。
-  await page.getByRole('button', { name: '停用场地', exact: true }).click()
+  await stopButton.click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: '停用场地？' })).toBeVisible()
   await expect(dialog).toContainText('将停用操房 A（场地编号 1）')
+  // 确认按钮是实色红（btn-danger--solid）。
+  await expect(dialog.getByRole('button', { name: '确认停用', exact: true })).toHaveClass(/btn-danger--solid/)
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   expect(activeBodies).toEqual([])
 
@@ -453,6 +462,10 @@ test('mock：停用需要确认，成功后详情与列表同步刷新', async (
   await expect.poll(() => listRequests.length).toBeGreaterThan(before)
   // 停用与恢复是同一个按钮元素：请求返回后焦点仍留在它上面，文案换成「恢复场地」，不丢回页面。
   await expect(page.locator(':focus')).toHaveText('恢复场地')
+  // 恢复是正向动作，做主按钮，不实色红。
+  const recoverButton = page.getByRole('button', { name: '恢复场地', exact: true })
+  await expect(recoverButton).toHaveClass(/btn-primary/)
+  await expect(recoverButton).not.toHaveClass(/btn-danger--solid/)
 })
 
 test('mock：有未结束课次时停用被拒并说明处理要求', async ({ page }) => {
@@ -555,4 +568,131 @@ test('mock：非管理员直接访问显示无权访问，不请求场地接口'
   // 页面标题（h1）与错误态标题（h2）同名，按层级限定只取 h1。
   await expect(page.getByRole('heading', { level: 1, name: '无权访问' })).toBeVisible()
   expect(roomCalls).toEqual([])
+})
+
+test('mock：收起面板后表格与首卡的上沿不被吸顶顶栏盖住', async ({ page }) => {
+  await signIn(page, ADMIN)
+  // 按提交的名称区分应答：壁球馆不带编号（停在未核实的待核实，收起要经确认对话框）；
+  // 排球场带回编号 9 且详情查到的是别的场地（核实不一致，「到列表核对」做主按钮）。
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      const name = (route.request().postDataJSON() as { name: string }).name
+      await route.fulfill({
+        status: 503,
+        json: name === '排球场'
+          ? { ...errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError'), recordId: '9' }
+          : errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError'),
+      })
+      return
+    }
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: { ...ROOMS[1], id: '9', name: '别的场地' } }))
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+
+  // 三条收起路径：待核实未核实时点「取消」再确认「仍然离开」；核实不一致后点「到列表核对」；普通表单态点「取消」。
+  // 收起时触发行不在文档里（面板不是从行打开的），焦点退回表格容器并把表格滚进视口；
+  // 表格上沿要落在吸顶顶栏下沿之下（390 的卡片态量第一张卡）。
+  async function submitPending(name: string): Promise<void> {
+    await page.getByRole('button', { name: '新建场地', exact: true }).click()
+    await page.locator('form.room-create input[name="name"]').fill(name)
+    await page.getByRole('button', { name: '创建场地', exact: true }).click()
+  }
+  const paths: Array<{ label: string; close: () => Promise<void> }> = [
+    {
+      label: '确认收起',
+      close: async () => {
+        await submitPending('壁球馆')
+        await expect(page.locator('form.room-create .notice--warn')).toContainText('上次提交没有收到明确结果')
+        await page.locator('form.room-create').getByRole('button', { name: '取消', exact: true }).click()
+        await page.getByRole('dialog').getByRole('button', { name: '仍然离开', exact: true }).click()
+      },
+    },
+    {
+      label: '到列表核对',
+      close: async () => {
+        await submitPending('排球场')
+        await expect(page.locator('form.room-create .notice--warn')).toContainText('与提交的内容不一致')
+        await page.locator('form.room-create').getByRole('button', { name: '到列表核对', exact: true }).click()
+      },
+    },
+    {
+      label: '普通取消',
+      close: async () => {
+        await page.getByRole('button', { name: '新建场地', exact: true }).click()
+        await page.locator('form.room-create').getByRole('button', { name: '取消', exact: true }).click()
+      },
+    },
+  ]
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(page.locator('tbody tr')).toHaveCount(20)
+    for (const path of paths) {
+      await path.close()
+      await expect(page.locator('form.room-create')).toHaveCount(0)
+      await expect(page.locator('.room-panel')).toHaveCount(0)
+      // 焦点退回表格容器：浏览器把聚焦的表格滚进视口，正是量测要核对的滚动。
+      await expect(page.locator('.room-table')).toBeFocused()
+      const edges = await page.evaluate(width => {
+        const bar = (document.querySelector('.topbar') as HTMLElement).getBoundingClientRect()
+        const table = document.querySelector('.room-table') as HTMLElement
+        // 390 折卡片后表格变成卡片组，量第一张卡（tbody 的第一行）的上沿。
+        const top = (width <= 719
+          ? (table.querySelector('tbody tr') as HTMLElement)
+          : table).getBoundingClientRect().top
+        return { top, barBottom: bar.bottom }
+      }, width)
+      expect(edges.top, `视口 ${width} 路径「${path.label}」：列表上沿 ${edges.top} 应不低于顶栏下沿 ${edges.barBottom}`)
+        .toBeGreaterThanOrEqual(edges.barBottom - 1)
+    }
+  }
+})
+
+test('mock：390 抽屉打开期间弹出离开确认对话框时，Esc 只关对话框、抽屉不动，再按 Esc 才关抽屉', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+      return
+    }
+    await route.fulfill(LIST_RESPONSE)
+  })
+  // 建档提交后停在待核实：离开本页会弹「提交结果还没有确认？」确认对话框（原生 <dialog> 的模态模式）。
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建场地', exact: true }).click()
+  await page.locator('form.room-create input[name="name"]').fill('壁球馆')
+  await page.getByRole('button', { name: '创建场地', exact: true }).click()
+  await expect(page.locator('form.room-create .notice--warn')).toContainText('上次提交没有收到明确结果')
+
+  const menu = page.locator('#menu-button')
+  const main = page.locator('.app__main')
+  const app = page.locator('.app')
+  const isOpen = () => app.evaluate(element => element.classList.contains('is-open'))
+  const isInert = () => main.evaluate(element => element.hasAttribute('inert'))
+  const link = page.locator('#app-sidebar a[href]').nth(1)
+
+  // 抽屉打开后点一条离开本页的侧栏链接：离开确认对话框弹出，路由没变，抽屉还开着。
+  await menu.click()
+  expect(await isInert()).toBe(true)
+  await link.click()
+  const dialog = page.getByRole('dialog', { name: '提交结果还没有确认？' })
+  await expect(dialog).toBeVisible()
+  expect(await isOpen()).toBe(true)
+
+  // 第一次 Esc 只关对话框：焦点回到点开它的那条侧栏链接，抽屉与主区 inert 都不动。
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(await isOpen(), '对话框关闭后抽屉仍打开').toBe(true)
+  expect(await isInert(), '对话框关闭后主区仍 inert').toBe(true)
+  expect(await page.evaluate(() => document.activeElement === document.body), '焦点不在 BODY').toBe(false)
+  await expect(link).toBeFocused()
+
+  // 对话框不在时原行为不变：再按一次 Esc 关抽屉，焦点还给菜单按钮。
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  expect(await isInert()).toBe(false)
+  expect(await isOpen()).toBe(false)
 })
