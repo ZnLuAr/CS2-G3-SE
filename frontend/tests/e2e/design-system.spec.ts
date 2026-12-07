@@ -234,6 +234,53 @@ test('记分牌条：加载期间整条高度稳定，平板档由最小高度�
   }
 })
 
+// 加载态的骨架条是空元素、内容宽度为 0，修复前在记分牌条里完全看不见；样式表给记分牌里的
+// 骨架条补了宽度（桌面与平板格 160px，手机档定宽 96px）。实现时的实测（本机 Edge）：1440 /
+// 1023 / 720 三档加载态骨架条 160×16，390 档 96×16、两条并排同一行，四档页面均无横向滚动。
+// 宽度下限取实测最小值（96）的一半留足裕量，高度按样式表的 16px 允许 ±1 的渲染误差。
+// 对齐分两档断言：桌面与平板两条骨架条分处上下两行，各自与所在格的标签左对齐；手机档两条
+// 骨架条并排同一行，顶边 y 相同（窄屏「每页」格被竖线撑高，靠内容行垂直居中对齐）。
+test('记分牌条：加载期间骨架条有稳定宽度且落在所在格内', async ({ page }) => {
+  for (const width of [1440, 1023, 720, 390] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await signIn(page, RECEPTIONIST)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    await page.route(LIST_URL, async route => {
+      await gate
+      await route.fulfill({ json: PAGE })
+    })
+    await page.goto('/front/members')
+    await expect(page.locator('.board .skeleton')).toHaveCount(2)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽无横向滚动`).toBe(clientWidth)
+    const bars = await page.locator('.board .skeleton').evaluateAll(elements =>
+      elements.map(element => ({
+        inner: element.querySelector('i')!.getBoundingClientRect(),
+        cell: (element as HTMLElement).closest('.board__cell')!.getBoundingClientRect(),
+        label: (element as HTMLElement).closest('.board__cell')!.querySelector('.board__label')!.getBoundingClientRect(),
+      })))
+    if (width > 719) {
+      for (const { inner, label } of bars) {
+        expect(Math.abs(inner.left - label.left), `${width} 宽骨架条与所在格标签左缘对齐`).toBeLessThanOrEqual(1)
+      }
+    } else {
+      expect(Math.abs(bars[0].inner.y - bars[1].inner.y), `${width} 宽两条骨架条顶边对齐`).toBeLessThanOrEqual(1)
+    }
+    for (const { inner, cell } of bars) {
+      expect(inner.width, `${width} 宽骨架条宽`).toBeGreaterThanOrEqual(48)
+      expect(inner.height, `${width} 宽骨架条高`).toBeGreaterThanOrEqual(15)
+      expect(inner.height, `${width} 宽骨架条高`).toBeLessThanOrEqual(17)
+      expect(inner.left, `${width} 宽骨架条左缘不越出所在格`).toBeGreaterThanOrEqual(cell.left)
+      expect(inner.right, `${width} 宽骨架条右缘不越出所在格`).toBeLessThanOrEqual(cell.right)
+    }
+    release()
+    await expect(page.locator('.board .skeleton')).toHaveCount(0)
+    await expect(page.locator('.board__big')).toHaveText('128')
+  }
+})
+
 test('详情页布局 1440 / 390 宽：无横向滚动、一页一个 h1、按钮 ≥ 44px、会员卡与键值按断点排布', async ({ page }) => {
   await openDetail(page)
   for (const width of [1440, 390]) {
@@ -378,6 +425,137 @@ test('建档页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主�
   // 只读输入框在深色下仍能看清文字。
   await expect(page.locator('#member-name')).toHaveCSS('color', 'rgb(243, 242, 238)')
   await setTheme('light')
+})
+
+test('修改页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主按钮、控件 ≥ 44px、上下文行在字段上方、字段按「标签 → 帮助 → 输入」上下排布；错误行、err / warn 提示条与号牌对比度达标', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  // 第一次提交被 422 拒绝（姓名字段错误）；之后结果未知，核实第一次取回原值（保存没有成功），第二次取回第三方值（冲突提示）。
+  let puts = 0
+  let gets = 0
+  await page.route(DETAIL_URL, route => {
+    if (route.request().method() === 'PUT') {
+      puts += 1
+      return puts === 1
+        ? route.fulfill({ status: 422, json: errorPayload('请求字段格式不正确', 'continue', 'ValidationError', ['name']) })
+        : route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+    }
+    gets += 1
+    return route.fulfill({ json: gets === 3 ? { ...DETAIL_MEMBER, name: '顾清清', phone: '13900001111' } : DETAIL_MEMBER })
+  })
+  await page.goto('/front/members/1043/edit')
+  await expect(page.locator('#member-name')).toBeVisible()
+
+  const checkLayout = async (width: number) => {
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary')).toHaveCount(1)
+    for (const value of await heights(page, '.form .btn')) expect(value, '.form .btn').toBeGreaterThanOrEqual(44)
+    expect(await heights(page, '.form .input')).toEqual([44, 44])
+    // 上下文行（号牌 + 姓名）在必填说明上方，必填说明在第一个字段上方，按钮区在最后一个字段下方。
+    const context = (await page.locator('.form__context').boundingBox())!
+    const legend = (await page.locator('.form__legend').boundingBox())!
+    const fields = page.locator('.field')
+    await expect(fields).toHaveCount(2)
+    const boxes = await fields.evaluateAll(elements => elements.map(element => (element as HTMLElement).getBoundingClientRect().toJSON()))
+    expect(context.y + context.height).toBeLessThanOrEqual(legend.y)
+    expect(legend.y + legend.height).toBeLessThanOrEqual(boxes[0]!.top)
+    const actions = (await page.locator('.form__actions').boundingBox())!
+    expect(actions.y).toBeGreaterThanOrEqual(boxes[1]!.bottom)
+    // 两个上下排布的字段：姓名在联系方式上方；字段内按「标签 → 帮助 → 输入」，左缘对齐。
+    expect(boxes[0]!.bottom).toBeLessThanOrEqual(boxes[1]!.top)
+    for (const field of [fields.nth(0), fields.nth(1)]) {
+      const label = (await field.locator('.field__label').boundingBox())!
+      const input = (await field.locator('.input').boundingBox())!
+      // 有错误说明的字段不显示帮助文字。
+      const hint = await field.locator('.field__hint').count() ? await field.locator('.field__hint').boundingBox() : null
+      expect(label.y + label.height).toBeLessThanOrEqual(hint ? hint.y : input.y)
+      if (hint) expect(hint.y + hint.height).toBeLessThanOrEqual(input.y)
+      expect(label.x).toBe(input.x)
+    }
+    // 号牌是标识不是控件：24px 高，从上下文行左缘开始。
+    const plate = (await page.locator('.form__context .plate').boundingBox())!
+    expect(plate.height).toBe(24)
+    expect(plate.x).toBe(context.x)
+    expect(context.x).toBe(boxes[0]!.x)
+    if (width >= 720) {
+      // 表单纸最宽 640，不随视口拉宽。
+      expect((await page.locator('.sheet.form').boundingBox())!.width).toBeLessThanOrEqual(640)
+    } else {
+      expect((await heights(page, '.back'))[0]).toBeGreaterThanOrEqual(44)
+    }
+    // 提示条在表单最上方、上下文行之上，与输入框同宽（都在卡片的内边距里）。
+    if (await page.locator('.sheet.form .notice').count()) {
+      const notice = (await page.locator('.sheet.form .notice').boundingBox())!
+      const input = (await page.locator('#member-name').boundingBox())!
+      expect(notice.y + notice.height).toBeLessThanOrEqual(context.y)
+      expect(Math.abs(notice.width - input.width)).toBeLessThan(1)
+    }
+  }
+
+  const checkContrast = async (pairs: ReadonlyArray<[foreground: string, background: string]>, theme: string) => {
+    for (const [foreground, background] of pairs) {
+      expect(await contrast(page, foreground, background), `${theme}：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+  const basePairs: ReadonlyArray<[string, string]> = [
+    ['.field__label', '.sheet.form'], ['.form__legend', '.sheet.form'], ['.form__context', '.sheet.form'],
+    ['.form__context .plate', '.form__context .plate'], ['.back', 'body'],
+  ]
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+
+  await page.locator('#member-name').fill('林晓棠（已更新）')
+  await page.getByRole('button', { name: '保存修改', exact: true }).click()
+  await expect(page.locator('#member-name-error')).toBeVisible()
+  // 字段错误：输入框描边加粗为 2px 错误色，帮助让位给错误说明。
+  await expect(page.locator('#member-name')).toHaveCSS('border-top-width', '2px')
+  await expect(page.locator('#member-name-error')).toHaveAttribute('role', 'alert')
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await checkLayout(width)
+  }
+  const errorPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.field__error', '.sheet.form']]
+  await checkContrast(errorPairs, '浅色')
+  await setTheme('dark')
+  await checkContrast(errorPairs, '深色')
+  await setTheme('light')
+
+  // 结果未知、核实取回原值：err 提示条（没有动作按钮），输入保留且仍可编辑。
+  await page.getByRole('button', { name: '保存修改', exact: true }).click()
+  await expect(page.locator('.notice--err')).toBeVisible()
+  await expect(page.locator('.notice--err')).toHaveAttribute('role', 'alert')
+  await expect(page.locator('#member-name-error')).toHaveCount(0)
+  await expect(page.locator('#member-phone-hint')).toBeVisible()
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await checkLayout(width)
+  }
+  const errPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.notice--err', '.notice--err']]
+  await checkContrast(errPairs, '浅色')
+  await setTheme('dark')
+  await checkContrast(errPairs, '深色')
+  await setTheme('light')
+
+  // 再次保存、核实取回第三方值：warn 提示条带「载入最新值」次按钮，同样不挤窄。
+  await page.getByRole('button', { name: '保存修改', exact: true }).click()
+  await expect(page.locator('.notice--warn')).toBeVisible()
+  await expect(page.locator('.notice--err')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '载入最新值' })).toBeVisible()
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await checkLayout(width)
+  }
+  const warnPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.notice--warn', '.notice--warn']]
+  await checkContrast(warnPairs, '浅色')
+  await setTheme('dark')
+  await checkContrast(warnPairs, '深色')
+  await setTheme('light')
+  expect(puts).toBe(3)
+  expect(gets).toBe(3)
 })
 
 test('记分牌条：数字来自列表接口，筛选摘要复述地址栏条件，窄屏折成一行', async ({ page }) => {
