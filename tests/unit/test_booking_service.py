@@ -607,48 +607,47 @@ class TestCancelBooking:
 # ===== 请求编号复核的调用顺序（合同 12.4.2 锁序） =====
 
 
+def _record_calls(monkeypatch, calls, name, cls, method):
+    """把 cls.method 包装成先向 calls 记录 name 再调用原实现的替身。"""
+    original = getattr(cls, method)
+
+    def wrapper(self_repo, *args, **kwargs):
+        calls.append(name)
+        return original(self_repo, *args, **kwargs)
+
+    monkeypatch.setattr(cls, method, wrapper)
+
+
+def _last_index(calls, name):
+    """name 在 calls 中最后一次出现的位置：同一检查将来若被调用多次，
+    只有最后一次出现的位置仍受「排在复核之前」约束。"""
+    return len(calls) - 1 - calls[::-1].index(name)
+
+
 class TestRequestRecheckOrder:
     """钉住合同 12.4.2 的锁序：operation_records 的锁定读必须排在全部业务检查
     之后、写入之前，未命中时留下的间隙锁不得挡在并发事务取业务锁之前。"""
 
     def test_book_recheck_after_all_business_checks_and_before_write(self, booking_env, monkeypatch):
         calls: list[str] = []
-
-        def wrap(name, cls, method):
-            original = getattr(cls, method)
-
-            def wrapper(self_repo, *args, **kwargs):
-                calls.append(name)
-                return original(self_repo, *args, **kwargs)
-
-            return wrapper
-
-        monkeypatch.setattr(MemberRepository, "lock", wrap("member_lock", MemberRepository, "lock"))
-        monkeypatch.setattr(SessionRepository, "lock", wrap("session_lock", SessionRepository, "lock"))
-        monkeypatch.setattr(LessonPackageRepository, "lock", wrap("package_lock", LessonPackageRepository, "lock"))
-        monkeypatch.setattr(BookingRepository, "find_for_member_session",
-                            wrap("find_for_member_session", BookingRepository, "find_for_member_session"))
-        monkeypatch.setattr(BookingRepository, "count_occupied",
-                            wrap("count_occupied", BookingRepository, "count_occupied"))
-        monkeypatch.setattr(BookingRepository, "has_member_conflict",
-                            wrap("has_member_conflict", BookingRepository, "has_member_conflict"))
-        monkeypatch.setattr(WaitlistService, "has_waiting_for_member_session",
-                            wrap("waitlist_check", WaitlistService, "has_waiting_for_member_session"))
-        monkeypatch.setattr(LessonPackageRepository, "reserve_one",
-                            wrap("reserve_one", LessonPackageRepository, "reserve_one"))
-        original_recheck = OperationRepository.get_by_request_for_update
-
-        def recheck(self_repo, request_id):
-            calls.append("recheck")
-            return original_recheck(self_repo, request_id)
-
-        monkeypatch.setattr(OperationRepository, "get_by_request_for_update", recheck)
+        for name, cls, method in (
+            ("member_lock", MemberRepository, "lock"),
+            ("session_lock", SessionRepository, "lock"),
+            ("package_lock", LessonPackageRepository, "lock"),
+            ("find_for_member_session", BookingRepository, "find_for_member_session"),
+            ("count_occupied", BookingRepository, "count_occupied"),
+            ("has_member_conflict", BookingRepository, "has_member_conflict"),
+            ("waitlist_check", WaitlistService, "has_waiting_for_member_session"),
+            ("reserve_one", LessonPackageRepository, "reserve_one"),
+            ("recheck", OperationRepository, "get_by_request_for_update"),
+        ):
+            _record_calls(monkeypatch, calls, name, cls, method)
         _add_package(booking_env, 16)
         with Session(booking_env.engine) as session, session.begin():
             booking_env.service.book(session, DESK, _book_data(), RID)
         assert calls.count("recheck") == 1
         assert calls.index("recheck") > max(
-            calls.index(n) for n in (
+            _last_index(calls, n) for n in (
                 "member_lock", "session_lock", "package_lock",
                 "find_for_member_session", "count_occupied", "has_member_conflict", "waitlist_check",
             )
@@ -657,38 +656,23 @@ class TestRequestRecheckOrder:
 
     def test_cancel_recheck_after_all_business_checks_and_before_write(self, booking_env, monkeypatch):
         calls: list[str] = []
-
-        def wrap(name, cls, method):
-            original = getattr(cls, method)
-
-            def wrapper(self_repo, *args, **kwargs):
-                calls.append(name)
-                return original(self_repo, *args, **kwargs)
-
-            return wrapper
-
-        monkeypatch.setattr(MemberRepository, "lock", wrap("member_lock", MemberRepository, "lock"))
-        monkeypatch.setattr(SessionRepository, "lock", wrap("session_lock", SessionRepository, "lock"))
-        monkeypatch.setattr(LessonPackageRepository, "lock", wrap("package_lock", LessonPackageRepository, "lock"))
-        monkeypatch.setattr(BookingRepository, "lock", wrap("booking_lock", BookingRepository, "lock"))
-        monkeypatch.setattr(GymEntryRepository, "lock_by_booking",
-                            wrap("entry_check", GymEntryRepository, "lock_by_booking"))
-        monkeypatch.setattr(LessonPackageRepository, "release_one",
-                            wrap("release_one", LessonPackageRepository, "release_one"))
-        original_recheck = OperationRepository.get_by_request_for_update
-
-        def recheck(self_repo, request_id):
-            calls.append("recheck")
-            return original_recheck(self_repo, request_id)
-
-        monkeypatch.setattr(OperationRepository, "get_by_request_for_update", recheck)
+        for name, cls, method in (
+            ("member_lock", MemberRepository, "lock"),
+            ("session_lock", SessionRepository, "lock"),
+            ("package_lock", LessonPackageRepository, "lock"),
+            ("booking_lock", BookingRepository, "lock"),
+            ("entry_check", GymEntryRepository, "lock_by_booking"),
+            ("release_one", LessonPackageRepository, "release_one"),
+            ("recheck", OperationRepository, "get_by_request_for_update"),
+        ):
+            _record_calls(monkeypatch, calls, name, cls, method)
         _add_package(booking_env, 16, reserved=1)
         _add_booking(booking_env, 1, member_id=1, session_id=1, package_id=16)
         with Session(booking_env.engine) as session, session.begin():
             booking_env.service.cancel(session, MEMBER, 1, RID)
         assert calls.count("recheck") == 1
         assert calls.index("recheck") > max(
-            calls.index(n) for n in (
+            _last_index(calls, n) for n in (
                 "member_lock", "session_lock", "package_lock", "booking_lock", "entry_check",
             )
         )
