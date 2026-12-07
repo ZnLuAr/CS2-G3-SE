@@ -452,6 +452,8 @@ svg { display: block; }
 .log-detail__row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-2) var(--s-3); align-items: baseline; font-size: 14px; }
 .log-detail__row dt { font-size: 13px; color: var(--text-2); }
 .log-detail__row dd { margin: 0; overflow-wrap: anywhere; }
+/* 调用帧允许折行：每帧仍是块级、从新的一行开始，路径放不下时在任意点折行；
+   之前是 nowrap，390 宽下超出展开块的部分被卡片圆角裁掉且无法滚动 */
 .log-detail__frame { display: block; white-space: normal; overflow-wrap: anywhere; }
 /* 行的焦点环画向内侧 2px：向外的部分会被上下相邻的行盖住 */
 .log-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
