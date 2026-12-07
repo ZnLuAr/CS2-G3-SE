@@ -533,7 +533,7 @@ test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加
 })
 
 // —— 器械单元追加（七条）——
-// 器械页的对比度配对在各自用例里核对：badge-warn 与 c-updated 等类只在器械页存在，加进上面跑在会员页的 CONTRAST_PAIRS 会找不到元素。
+// 器械页的对比度配对在各自用例里核对：badge-warn 只在器械页存在，加进上面跑在会员页的 CONTRAST_PAIRS 会找不到元素；c-updated 等布局类不引入新颜色，无需量测。
 const EQ_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const EQ_MEMBER = { accountId: '7', role: 'member', memberId: '12', coachId: null }
 const EQ_CREATED = '2026-11-30T02:00:00Z'

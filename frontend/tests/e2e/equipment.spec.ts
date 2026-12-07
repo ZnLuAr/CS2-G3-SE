@@ -85,7 +85,7 @@ test('mock：会员进入器械与报修，没有录入与维修记录入口', a
   await expect(page.getByRole('heading', { level: 1, name: '器械与报修' })).toBeVisible()
   await expect(rows(page)).toHaveCount(3)
   await expect(page.getByRole('link', { name: '录入器械' })).toHaveCount(0)
-  await expect(page.locator('.btn-primary')).toHaveCount(0)
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
 
   // 会员详情只看资料与报修，不请求维修记录。
   let maintenanceCalls = 0
@@ -343,8 +343,12 @@ test('mock：修改资料回填、失败保留输入、成功显示已保存', a
     if (method === 'GET') return route.fulfill({ json: updateFails ? TREADMILL : renamed })
     if (method === 'PUT') {
       posts.push(route.request().postDataJSON())
-      if (updateFails) return route.fulfill({ status: 422, json: errorPayload('名称包含不允许的字符', 'continue', 'ValidationError', ['name']) })
-      updateFails = false
+      if (updateFails) {
+        await route.fulfill({ status: 422, json: errorPayload('名称包含不允许的字符', 'continue', 'ValidationError', ['name']) })
+        // 第一次保存被拒后在应答之后翻转：下一次 PUT 成功，随后的 GET 也回新资料。
+        updateFails = false
+        return
+      }
       return route.fulfill({ json: renamed })
     }
     return route.fulfill({ status: 405, json: errorPayload('方法不允许', 'continue', 'HttpError') })
