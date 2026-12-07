@@ -226,6 +226,16 @@ def test_create_reports_unknown_outcome_without_identifiers(client):
     assert body["message"] == "服务暂时不可用，请联系维护人员检查。"
 
 
+def test_create_reports_unknown_outcome_with_record_id(client):
+    """提交阶段结果未知时新建档案的编号已由 Logic 回填进异常：错误体带 recordId 供前端按编号核实。"""
+    logic().error = OutcomeUnknownError("事务提交结果未知", record_id=17)
+    response = client.post("/api/coaches", headers=auth(ADMIN), json={"name": "林一", "phone": None})
+    assert response.status_code == 503
+    body = response.json()
+    assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
+    assert body["recordId"] == "17" and body["requestId"] is None
+
+
 @pytest.mark.parametrize(("method", "path", "body", "fields"), [
     ("POST", "/api/coaches", {"name": 1, "phone": None}, ["name"]),
     ("POST", "/api/coaches", {"phone": None}, ["name"]),
