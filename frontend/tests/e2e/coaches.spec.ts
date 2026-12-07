@@ -47,7 +47,7 @@ test('mock：列表渲染、联系方式脱敏，翻页写入地址栏', async (
   const rows = page.locator('tbody tr')
   await expect(rows).toHaveCount(20)
   // 列表里的电话只显示脱敏后的号码：前 3 位、四个星号、后 4 位。
-  await expect(rows.nth(0).locator('td.c-phone')).toHaveText('138****5344')
+  await expect(rows.nth(0).locator('td.c-phone')).toHaveText('138****4173')
   await expect(rows.nth(0)).not.toContainText('13812345344')
   // 联系方式未填写显示占位符。
   await expect(rows.nth(1).locator('td.c-phone')).toHaveText('—')

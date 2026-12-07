@@ -754,12 +754,15 @@ async function walkCoachContrastTargets(
   check: (pairs: ReadonlyArray<[string, string]>) => Promise<void>,
   options: { dark?: boolean } = {},
 ): Promise<void> {
-  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[1] }))
+  // 详情按流程返回「当前是否启用」：恢复成功后置为启用，停用回 503 时不改。
+  // 停用待核实的自动核实因此拿到「仍启用」，与目标不一致，停在待核实的警告条，用例才量得到它。
+  let active = false
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: { ...COACH_ROWS[1], isActive: active } }))
   await page.route(COACH_ACTIVE_URL, route => {
     const body = route.request().postDataJSON() as { isActive: boolean }
-    return body.isActive
-      ? route.fulfill({ json: { ...COACH_ROWS[1], isActive: true } })
-      : route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+    if (!body.isActive) return route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+    active = true
+    return route.fulfill({ json: { ...COACH_ROWS[1], isActive: true } })
   })
   await openCoachList(page)
   if (options.dark) await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
