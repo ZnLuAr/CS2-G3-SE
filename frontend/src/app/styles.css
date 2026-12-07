@@ -443,11 +443,12 @@ svg { display: block; }
 /* 教练详情面板：键值与动作纵向排布；复用 .sheet、.kv、.footnote，只补面板自身的网格、内边距与间距 */
 .coach-panel { display: grid; gap: var(--s-3); padding: var(--s-4); }
 .coach-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
-/* 点行或点「新建教练」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
-.coach-panel, .coach-create, .coach-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+/* 点行或点「新建教练」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿。
+   筛选条取同一组间距：新建面板收起后「新建教练」被顶栏盖住时，把筛选条滚回顶栏下方再聚焦（focusCreate） */
+.coach-panel, .coach-create, .coach-edit, .coach-filters { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
 @media (max-width: 719px) {
   /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
-  .coach-panel, .coach-create, .coach-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+  .coach-panel, .coach-create, .coach-edit, .coach-filters { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
   /* 详情面板的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
   .coach-panel__actions .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
   /* 折卡片后放开教练表格姓名格的禁折行：长姓名在这里折行，不盖住也不裁掉同行的状态徽标（限定教练表格，不动会员页） */

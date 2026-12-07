@@ -1,5 +1,5 @@
 <template>
-  <form class="filters" aria-label="筛选教练" @submit.prevent="submit">
+  <form ref="root" class="filters coach-filters" aria-label="筛选教练" @submit.prevent="submit">
     <label class="search">
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="8" cy="8" r="5.25" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M12 12l3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
       <input v-model="keyword" class="input" type="search" placeholder="按姓名搜索" aria-label="姓名" :maxlength="KEYWORD_MAX_LENGTH" />
@@ -71,10 +71,17 @@ function select(value: boolean | 'all'): void {
 }
 
 const createButton = ref<HTMLButtonElement | null>(null)
+const root = ref<HTMLFormElement | null>(null)
 
-/** 新建面板收起后焦点回到「新建教练」：面板里的「取消」随面板卸载，焦点会掉到页面顶部。 */
+/** 新建面板收起后焦点回到「新建教练」：面板里的「取消」随面板卸载，焦点会掉到页面顶部。
+    打开面板时页面滚到面板上沿，收起后按钮可能停在吸顶顶栏下面（焦点环被盖住、看不见）：
+    按钮上沿高于顶栏下沿时先把筛选条滚回顶栏下方（scroll-margin-top 留出间距），再聚焦不滚动。 */
 function focusCreate(): void {
-  createButton.value?.focus()
+  const btn = createButton.value
+  if (!btn) return
+  const topbar = document.querySelector('.topbar')?.getBoundingClientRect()
+  if (topbar && btn.getBoundingClientRect().top < topbar.bottom) root.value?.scrollIntoView({ block: 'start' })
+  btn.focus({ preventScroll: true })
 }
 
 defineExpose({ focusCreate })
