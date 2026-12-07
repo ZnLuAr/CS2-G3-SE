@@ -438,6 +438,8 @@ svg { display: block; }
 }
 
 /* ---------- 经营统计页：分区标题行、指标分组、统计表 ---------- */
+/* 用 page--reports 限定而不是全局 .page > section：会员建档页与会员详情页的 .page 里也有 section，不能连带改动 */
+.page--reports > section { display: grid; gap: var(--s-3); align-content: start; }
 .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
 .section-head .btns { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }

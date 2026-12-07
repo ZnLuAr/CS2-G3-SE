@@ -43,6 +43,7 @@ function mountSection(getRevenue: ReturnType<typeof vi.fn>) {
       to: '2026-01-31',
       owner: 'admin-4',
       exporting: false,
+      notice: null,
     },
   })
   return wrapper
@@ -72,12 +73,12 @@ describe('营收分区（模拟响应）', () => {
       expect(wrapper.get('.updating').attributes('role')).toBe('status')
       expect(wrapper.get('.updating').text()).toBe('正在更新…')
     })
-    // 重新请求挂起：表右上提示可见，表格仍是上一份数据，记分牌三格变骨架条（label「正在加载」、金额与笔数为空）
+    // 重新请求挂起：表右上提示可见，表格仍是上一份数据，记分牌金额与笔数变骨架条（标签仍是三个固定格）
     const rows = wrapper.findAll('tbody tr').map(row => row.text())
     expect(rows).toHaveLength(2)
     expect(rows[0]).toContain('100')
     expect(rows[0]).toContain('10,000.00')
-    expect(wrapper.get('.board__label').text()).toBe('正在加载')
+    expect(wrapper.findAll('.board__label').map(label => label.text())).toEqual(['实收合计', '收款笔数', '日期范围'])
     expect(wrapper.get('.board__big').text()).toBe('')
     expect(wrapper.find('.skeleton').exists()).toBe(true)
 

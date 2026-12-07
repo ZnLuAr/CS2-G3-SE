@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page page--reports">
     <DateRangeForm
       :from="list.from"
       :to="list.to"
