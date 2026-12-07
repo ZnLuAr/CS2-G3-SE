@@ -74,8 +74,10 @@
     </template>
   </section>
 
-  <!-- 编辑态：查看态整块换成表单，预填当前值（原样，不去空白） -->
-  <form v-else ref="root" class="sheet form room-edit" novalidate aria-labelledby="room-edit-title" @submit.prevent="save">
+  <!-- 编辑态：查看态整块换成表单，预填当前值（原样，不去空白）。
+       编辑态沿用查看态的固定编号 room-detail-panel（v-if / v-else 不同时存在，编号始终只标在当前渲染的块上）：
+       打开详情后进入编辑，表格行上的 aria-expanded 与 aria-controls 仍指向这个编号。 -->
+  <form v-else id="room-detail-panel" ref="root" class="sheet form room-edit" novalidate aria-labelledby="room-edit-title" @submit.prevent="save">
     <h2 id="room-edit-title" ref="heading" class="sr-only" tabindex="-1">修改场地资料</h2>
     <NoticeBar v-if="formError" variant="err">{{ formError }}</NoticeBar>
     <p class="form__legend">带 * 的为必填项</p>
