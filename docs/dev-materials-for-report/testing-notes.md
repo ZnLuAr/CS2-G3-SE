@@ -9,11 +9,11 @@
 
 ### [2026-12-07] PR #40 第一轮审计五条修正的验证
 
-- **环境**：Windows 11，独立工作树（分支 `feat/coach-course-catalog`，基线 `3402b40`）；解释器用主检出虚拟环境。本机无 MySQL，集成用例待专用测试环境。
+- **环境**：Windows 11，独立工作树（分支 `feat/coach-course-catalog`，基线 `3402b40`）；解释器用主检出虚拟环境。本机无 MySQL，集成用例在专用测试环境（labs，真实 MySQL 8.4）运行。
 - **单元与 CLI**：四个受影响模块 `python -m unittest tests.unit.test_course_logic tests.unit.test_coach_service tests.unit.test_course_service tests.unit.test_room_service` 85 项通过（新增创建提交未知带编号 1 项、同状态返回锁定行 3 项并改写旧同状态用例、窗口 UTC 比较 1 项）；`pytest tests/unit/test_course_catalog_cli.py -q` 28 项通过（新增 3 项：`9999-12-31` 作范围终点可用、单日无次日经操作边界提示输入错误、处理器层抛 `InvalidInputError`）。收尾 `python -m src.cmd.test unit` 全量通过。
 - **固定服务时钟的原因**：会员可见性以「课次开始晚于服务当前时刻」判定，`get_session` 与 `list_sessions` 都调用 `course_service` 模块内的 `datetime.now(timezone.utc)`；固定日期的种子课次不固定时钟，用例会在种子日期过后随真实时间失效（集成的 12-20、12-25 课次与单元的 2027-01-01 课次）。修正后把 `course_service.datetime` 固定到种子时刻之间：集成 `FROZEN_NOW = 2026-12-10 12:00 UTC`（晚于「过去课次」12-02、早于被测未来课次 12-20 与 12-25，`tests/support/clock.py` 新增参数化替身 `utc_clock_at`）；单元固定在 2026-12-15，介于 `NOW`（已开始）与 `FUTURE`（未开始）之间。「固定时刻之后才可见 / 之前不可见」的对照断言由既有断言覆盖：集成里 99（固定时刻后）会员可见、100（固定时刻前）会员不可见，单元里 `FUTURE` 可见、`NOW` 不可见，无需重复补。
 - **变异核对**：逐处还原修正前写法后对应用例均以断言失败的方式失败——创建回 `raise` 不带编号 → `record_id None != 9`；三服务同状态回读 `get()` → 返回旧快照名称；窗口按墙上时间比较 → 跨 fold 合法窗口被 `InvalidInputError` 打断；CLI 还原整窗换算与无保护的次日加法 → 三项日期用例因 `OverflowError` 失败；单元固定时刻改到 `FUTURE` 之后（等效变异，证明测试时钟而非真实时间驱动断言）→ 会员可见分支抛 `NotFoundError`。还原修正后全部通过。
-- **待专用测试环境**：`tests/integration/test_course_catalog.py` 按 `-k "counts_occupied or member_scope"` 跑两条改时钟的用例，期望全部通过；其中会员可见性断言（99 可见、100 不可见、详情可见）由固定时刻驱动，与运行日期无关。
+- **专用测试环境结果**：全套 `all` 模式在提交 `773ca83` 上 1171 项中 1170 项通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`，周期任务回调占位），用时 787 秒，报告 `20261206-184824-course-r1-773ca83.log`。其中 `tests/integration/test_course_catalog.py` 两条改时钟的用例（`counts_occupied`、`member_scope`）通过：会员可见性断言（99 可见、100 不可见、详情可见）由固定时刻驱动，与运行日期无关。
 
 ### [2026-12-07] 教练、课程模板与场地管理及课次查询验证
 
