@@ -390,6 +390,38 @@ test('mock：新建结果未知带档案编号时按编号核实，一致按成�
   await expect(page).toHaveURL(/\/admin\/coaches$/)
 })
 
+test('mock：新建带编号核实不一致时点取消收起面板，列表按提交的姓名筛选', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const searches: string[] = []
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      // 提交阶段结果未知：错误体带新建档案的编号。
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError', undefined, COACHES[0].id) })
+      return
+    }
+    const keyword = new URL(route.request().url()).searchParams.get('keyword') ?? ''
+    searches.push(keyword)
+    const items = keyword === '陈一' ? [COACHES[0]] : FIRST_PAGE
+    await route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20 } })
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: { ...COACHES[0], name: '别人' } }))
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await page.locator('form.coach-create input[name="name"]').fill('陈一')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  // 自动按错误体里的编号查详情，返回的档案与提交的姓名不一致：停在待核实并说明。
+  await expect(page.locator('form.coach-create .notice--warn')).toContainText('与提交的内容不一致')
+  // 不一致态已经核对过：点「取消」不弹确认，收起前面板先让列表按提交的姓名筛选。
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.locator('form.coach-create')).toHaveCount(0)
+  // 关键词框与地址栏都是提交的姓名，列表按该姓名重新请求。
+  await expect(page.getByLabel('姓名', { exact: true })).toHaveValue('陈一')
+  await expect(page).toHaveURL(/keyword=%E9%99%88%E4%B8%80$/)
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  expect(searches.at(-1)).toBe('陈一')
+})
+
 test('mock：新建被 422 拒绝显示行内错误，焦点移到出错的输入', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.route(LIST_URL, async route => {

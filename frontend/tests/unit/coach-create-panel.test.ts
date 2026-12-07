@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { QueryClient, VueQueryPlugin, onlineManager } from '@tanstack/vue-query'
 import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import CoachCreatePanel from '../../src/features/courses/coaches/components/CoachCreatePanel.vue'
@@ -242,8 +242,72 @@ describe('教练新建面板（模拟响应）', () => {
     await submit(panel)
     expect(panel.get('.notice--warn').text()).toContain('这个编号还没有教练档案')
     expect(panel.emitted('created')).toBeUndefined()
-    // 404 不写进详情缓存。
+    // 404 不写进详情缓存：详情键上没有这条记录，错误只记在核实自己的键上。
     expect(setSpy).not.toHaveBeenCalled()
+    expect(queryClient.getQueryState(['coach', '4', LIN1.id])).toBeUndefined()
+    expect(queryClient.getQueryState(['coach', '4', LIN1.id, 'verify'])?.status).toBe('error')
+  })
+
+  it('离线时按编号核实不挂起：落到暂时无法查询，详情接口只调一次', async () => {
+    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
+    const getCoach = vi.fn().mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+    const { panel, getCoach: fetched } = await mountPanel({ createCoach, getCoach })
+    // 离线是一次性核实查询的必经场景：不写 networkMode: 'always' 的话 fetchQuery 会挂起等联网，
+    // 界面停在「正在按教练编号核对档案…」。这里把离线还原放 finally，后面的用例共用这个单例。
+    onlineManager.setOnline(false)
+    try {
+      await fill(panel, '林一', '13800000000')
+      await submit(panel)
+      expect(panel.get('.notice--warn').text()).toContain('暂时无法查询')
+      expect(fetched).toHaveBeenCalledTimes(1)
+    } finally {
+      onlineManager.setOnline(true)
+    }
+  })
+
+  it('带编号核实停在待核实后点「取消」：先发 verify(提交的姓名) 再发 close；普通表单态只发 close', async () => {
+    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
+    const getCoach = vi.fn().mockResolvedValue({ ...LIN1, name: '林二' })
+    const { panel } = await mountPanel({ createCoach, getCoach })
+    await fill(panel, '林一', '13800000000')
+    await submit(panel)
+    // 核实已得出不一致（核对过），点「取消」不再弹确认：先让列表按姓名筛选，再收起面板。
+    expect(panel.get('.notice--warn').text()).toContain('与提交的内容不一致')
+    await panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    expect(panel.find('dialog').exists()).toBe(false)
+    expect(panel.emitted('verify')).toEqual([['林一']])
+    expect(panel.emitted('close')).toHaveLength(1)
+    // emitted 的键按首次触发插入（还混有 input、submit 等原生事件）：verify 的首次触发在 close 之前。
+    const order = Object.keys(panel.emitted())
+    expect(order.indexOf('verify')).toBeLessThan(order.indexOf('close'))
+
+    // 没有进入待核实的普通表单态点「取消」只收起，不触发列表筛选。
+    const plain = await mountPanel()
+    await plain.panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    expect(plain.panel.emitted('close')).toHaveLength(1)
+    expect(plain.panel.emitted('verify')).toBeUndefined()
+  })
+
+  it('不一致态点「重新提交」：POST 在途期间提示不落到「下方列表已按姓名筛选」', async () => {
+    const createCoach = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
+      .mockReturnValueOnce(new Promise<CoachView>(() => {}))
+    const getCoach = vi.fn().mockResolvedValue({ ...LIN1, name: '林二' })
+    const { panel } = await mountPanel({ createCoach, getCoach })
+    await fill(panel, '林一', '13800000000')
+    await submit(panel)
+    expect(panel.get('.notice--warn').text()).toContain('与提交的内容不一致')
+    // 「重新提交」不再先把编号置回 null：带编号的提示条在 POST 应答前保持原样，
+    // 「下方列表已按姓名筛选」是没有编号且已核对过的分支，不应在这时出现。
+    await panel.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    const warn = panel.get('.notice--warn')
+    expect(warn.text()).not.toContain('下方列表已按姓名筛选')
+    expect(warn.text()).toContain('与提交的内容不一致')
+    // 「重新提交」进入在途：按钮显示正在建档并被禁用。
+    expect(panel.findAll('button').find(button => button.text() === '正在建档…')!.attributes('disabled')).toBeDefined()
   })
 
   it('提交被拒与结果未知后的焦点去向：行内错误到出错的输入，顶部提示到提示条，待核实到「刷新核对」', async () => {

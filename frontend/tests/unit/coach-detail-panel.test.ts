@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { QueryClient, VueQueryPlugin, onlineManager } from '@tanstack/vue-query'
 import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import CoachDetailPanel from '../../src/features/courses/coaches/components/CoachDetailPanel.vue'
@@ -321,6 +321,39 @@ describe('教练详情面板（模拟响应）', () => {
     await confirmActive(gone.panel, '停用教练', '.btn-danger')
     expect(gone.panel.get('.notice--warn').text()).toContain('没有查到这位教练的档案，请返回列表核对')
     expect(gone.panel.findAll('button').find(button => button.text() === '重新提交')).toBeUndefined()
+  })
+
+  it('启停结果未知后核实 404：只停在待核实说明，不渲染「教练资料刷新失败」', async () => {
+    const { panel, queryClient } = await mountDetail({
+      setCoachActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockRejectedValueOnce(failure(404, '教练不存在')),
+    })
+    await confirmActive(panel, '停用教练', '.btn-danger')
+    expect(panel.get('.notice--warn').text()).toContain('没有查到这位教练的档案')
+    // 核实用独立的查询键：404 只记在核实自己的键上，详情键的查询状态不被记成错误，
+    // 已有资料上方不会再多渲染一块「教练资料刷新失败」与「重试」。
+    expect(panel.text()).not.toContain('教练资料刷新失败')
+    expect(queryClient.getQueryState(['coach', '4', LIN1.id])?.status).not.toBe('error')
+    expect(queryClient.getQueryState(['coach', '4', LIN1.id, 'verify'])?.status).toBe('error')
+  })
+
+  it('离线时按编号核实不挂起：落到暂时无法查询，详情接口只再调一次', async () => {
+    const { panel, getCoach } = await mountDetail({
+      setCoachActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。')),
+    })
+    // 初始加载在联网时完成；断网后停用遇到结果未知，一次性核实查询不写 networkMode: 'always'
+    // 会挂起等联网，界面停在「正在查询…」。还原放 finally：后面的用例共用这个单例。
+    onlineManager.setOnline(false)
+    try {
+      await confirmActive(panel, '停用教练', '.btn-danger')
+      const warn = panel.get('.notice--warn')
+      expect(warn.text()).toContain('停用结果待核实')
+      expect(warn.text()).toContain('暂时无法查询')
+      expect(getCoach).toHaveBeenCalledTimes(2)
+    } finally {
+      onlineManager.setOnline(true)
+    }
   })
 
   it('修改结果未知：查到的资料等于提交的输入按成功处理，否则停在待核实', async () => {
