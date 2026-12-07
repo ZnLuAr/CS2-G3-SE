@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 赠卡快照交错并发用例与变异核对（GIFT-01～03）
+
+- **背景**：审计（A1～A3）指出 `replace_gift_rule` 与 `set_gift_rule_active` 锁后仍用锁前快照判断与组装视图。新增三条 MySQL 并发用例守护修正：`test_replace_after_concurrent_deactivate_inherits_disabled`（并发停用先提交，替换的新版本必须为停用）、`test_deactivate_after_concurrent_activate_writes_disabled`（规则原停用，并发启用先提交，之后的停用必须照常写入且最终数据库为停用）、`test_activate_after_concurrent_deactivate_writes_enabled`（规则原启用，并发停用先提交，之后的启用必须照常写入且最终数据库为启用）。单元侧补 5 条替身用例（幂等双向交错、写入方向断言、启用检查奖励产品编号取锁定行）。
+- **窗口缺陷与修正**：第一版窗口只在「后到线程锁前普通读之后等先到者提交」处单向等待，先到线程不等宣布、可能抢先提交；变异 1（新版本继承改回锁前快照行）在专用测试环境通过（报告 `20261207-034813-be7-mut1-35101de-subset.log`，1 passed），证明用例没测到交错。改成双向握手：后到线程首次普通读（快照建立）后 set `snapshot_ready`，先到线程等 `snapshot_ready` 再执行写入，提交后 set `release` 放行后到者取锁。
+- **取锁顺序**：替换/启停事务按课包产品 → 全部规则行 →（启用时）奖励产品根/子表锁；停用事务同一顺序，交错在课包产品行锁，锁序一致不死锁。两线程用不同管理员账号（ADMIN=1、OTHER_ADMIN=2），身份锁不排队。
+- **变异核对**（每条一次最窄子集，临时提交推专用测试环境、跑完回正式提交）：① 替换继承改回 `original.is_active`——`test_replace_after_concurrent_deactivate_inherits_disabled` 失败于 `assert replaced.is_active is False` 的数据库断言（新版本被快照启用状态复活）；② 启停幂等判断改回快照行 `target.is_active`——用例 2 失败于「最终数据库为停用」断言（停用走幂等分支不写入）、用例 3 失败于「最终数据库为启用」断言（启用走幂等分支不写入）。还原后 `git status` 干净。
+- **结果**：`tests/integration/test_gift_rules.py` 整文件 15 项全部通过。
+
 ### [2026-12-07] 赠卡并发用例换操作者与固定窗口，三条变异核对
 
 - **背景**：服务层写入口的身份复核先 `SELECT … FOR UPDATE` 锁操作者自己的账号行并持有到事务结束。原三条并发用例（替换与启停、停赠与启用、停赠与启用-初始停用）两个线程都用 ADMIN(1)，第二个事务在账号行锁上排队到第一个提交，被测的竞争面走不到，用例空转通过。
