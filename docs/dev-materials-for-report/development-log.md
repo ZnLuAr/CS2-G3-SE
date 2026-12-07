@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-07] 持续集成补 Playwright 浏览器测试作业
+
+- **变更内容**：`.github/workflows/ci.yml` 新增「前端（Playwright 浏览器测试）」作业：Node 22 → `npm ci` → `npx playwright install --with-deps chromium` → 运行 `test:e2e`（步骤级追加 `--reporter=list,html`，配置文件保持 `list`、本地行为不变），失败时上传 `playwright-report/` 与 `test-results/`（保留 7 天）；前置「前端变更检测」作业用 `dorny/paths-filter@v3` 判定改动是否涉及 `frontend/**` 或工作流文件（PR 与 dev/main 推送同一条件）。作业固定 `ubuntu-24.04`：`ubuntu-latest` 已指向 26.04，Playwright 1.57 尚不支持给它装系统依赖。`frontend/README.md` 与 `frontend/tests/README.md` 补 CI 覆盖范围、失败产物复现步骤与 Node 版本口径。解决 issue #28。
+- **原因**：浏览器测试此前只在本地 Windows + Edge 通道跑，页面流程回归依赖个人记得执行，CI 缺 Linux Chromium 一环。
+- **遗留问题**：合并后确认分支保护的必需检查不受跳过作业影响（新作业不是必需项）；Playwright 升级支持新 Ubuntu 后，`ubuntu-24.04` 可放回 `ubuntu-latest`。
+
 ### [2026-12-07] 修复测试连接池的会话级设置泄漏
 
 - **变更内容**：测试引擎在连接归还连接池时把 `innodb_lock_wait_timeout` 恢复为服务器默认值（`tests/support/mysql.py`）；新增守护用例 `tests/integration/test_session_settings.py`；`tests/README.md` 补充连接池与会话级设置的说明。审计后补充：归还监听对已失效的连接（SQLAlchemy 以空连接调用 `checkin`）直接返回，监听提到模块级并补 3 条替身单元用例；README 写明恢复范围只有 `innodb_lock_wait_timeout`。
