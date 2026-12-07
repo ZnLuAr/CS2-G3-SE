@@ -328,6 +328,8 @@ def _disable_with_reference_check(
     referenced = LessonPackageGiftRuleRepository(session).lock_active_for_reward(target_id)
 
     locked_root = products.lock(target_id)
+    if locked_root is None:  # pragma: no cover - 本事务前面刚读过该行，仓库没有删除产品的路径
+        raise StorageError("变更健身房卡产品赠送状态失败")
     child = products.lock_duration(target_id)
 
     if child is None:  # pragma: no cover - 外键保证子表存在
