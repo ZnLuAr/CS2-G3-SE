@@ -394,4 +394,3 @@ def _to_duration(row: dict) -> DurationGymCardProduct:
 
 def _to_visit(row: dict) -> VisitGymCardProduct:
     return VisitGymCardProduct(**row)
-
