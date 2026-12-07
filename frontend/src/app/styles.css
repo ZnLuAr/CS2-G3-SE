@@ -484,7 +484,9 @@ svg { display: block; }
 @media (min-width: 720px) and (max-width: 1279px) {
   .course-table td.c-name { max-width: 280px; min-width: 120px; overflow: hidden; text-overflow: ellipsis; }
 }
-/* 720-1023 侧栏收成抽屉但内边距占掉更多比例，280px 仍会溢出：这一段再收窄到 240px（实测六列最小内容宽 710 < 720） */
-@media (min-width: 720px) and (max-width: 1023px) {
+/* 720-1151 名称列限 240：720-1023 侧栏收成抽屉但内边距占掉更多比例，280px 仍会溢出；
+   1024-1151 侧栏加主区后六列最小内容宽 732 超过页面可见宽 712，名称列让出 40px 后表宽 692、余量 18px
+   （1152 起名称列 280 时余量 108，不再需要限宽） */
+@media (min-width: 720px) and (max-width: 1151px) {
   .course-table td.c-name { max-width: 240px; }
 }

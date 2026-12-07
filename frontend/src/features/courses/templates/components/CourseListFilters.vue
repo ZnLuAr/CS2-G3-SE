@@ -11,7 +11,7 @@
     <span class="btns">
       <button v-if="showClear" type="button" class="btn btn-quiet" @click="clear">清除筛选</button>
       <button type="submit" class="btn btn-secondary">搜索</button>
-      <button type="button" class="btn" :class="createPrimary ? 'btn-primary' : 'btn-secondary'" @click="emit('create')">新建模板</button>
+      <button ref="createButton" type="button" class="btn" :class="createPrimary ? 'btn-primary' : 'btn-secondary'" @click="emit('create')">新建模板</button>
     </span>
   </form>
 </template>
@@ -59,4 +59,11 @@ function clear(): void {
 function select(value: 'all' | 'active' | 'archived'): void {
   emit('apply', draft(value === 'active' ? true : value === 'archived' ? false : undefined))
 }
+
+/** 新建面板关闭后把焦点交还「新建模板」按钮（页面在面板卸载后的 nextTick 里调用）。 */
+const createButton = ref<HTMLButtonElement | null>(null)
+function focusCreate(): void {
+  createButton.value?.focus()
+}
+defineExpose({ focusCreate })
 </script>

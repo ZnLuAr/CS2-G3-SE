@@ -117,6 +117,8 @@ describe('课程列表页（模拟响应）', () => {
     expect(rows[0]).toContain('60 分钟')
     expect(rows[1]).toMatch(/^12减脂体能课私教/)
     expect(wrapper.text()).toContain('共 2 个模板')
+    // 分页条下的脚注只在有数据的表格分支出现。
+    expect(wrapper.text()).toContain('时间按浏览器时区显示。')
   })
 
   it('点「搜索」把关键词写回地址栏并回到第 1 页；切分段写 isActive，「全部」不带参数；清除筛选一并清掉输入框里的草稿', async () => {
@@ -153,6 +155,8 @@ describe('课程列表页（模拟响应）', () => {
     const listCourses = vi.fn().mockResolvedValue(reply([], 0))
     const { wrapper } = await mountPage('/admin/courses', { listCourses })
     expect(wrapper.text()).toContain('还没有课程模板')
+    // 空库没有表格与分页条，时区脚注也不出现。
+    expect(wrapper.text()).not.toContain('时间按浏览器时区显示。')
     expect(wrapper.get('.state .btn-primary').text()).toBe('新建模板')
     // 空库且无面板时，筛选条上的「新建模板」降为次按钮，主按钮让给空状态卡。
     const createButton = (): ReturnType<VueWrapper['get']> => wrapper.findAll('button').find(button => button.text() === '新建模板')!
@@ -247,7 +251,8 @@ describe('课程列表页（模拟响应）', () => {
     expect(getCourse).toHaveBeenCalledWith('12', expect.any(AbortSignal))
     const detail = wrapper.findComponent(CourseDetailPanel)
     expect(detail.exists()).toBe(true)
-    expect(wrapper.text()).toContain('课程模板详情')
+    // 查看态的标题是模板名（替身固定返回 COURSE_A）；加载完成前才显示「课程模板详情」占位。
+    expect(wrapper.get('#course-detail-title').text()).toBe('体态纠正私教课')
 
     // 换目标：详情查询键随编号变化，重新请求，不显示旧数据。
     await wrapper.findAll('tbody tr')[0]!.trigger('click')
@@ -259,6 +264,18 @@ describe('课程列表页（模拟响应）', () => {
     await flushPromises()
     expect(wrapper.findComponent(CourseDetailPanel).exists()).toBe(false)
     expect(document.activeElement).toBe(wrapper.findAll('tbody tr')[0]!.element)
+  })
+
+  it('新建面板收起后焦点交还筛选条的「新建模板」', async () => {
+    const { wrapper } = await mountPage('/admin/courses')
+    // 有数据时页面只有筛选条上一枚「新建模板」按钮。
+    await wrapper.findAll('button').find(button => button.text() === '新建模板')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(CourseCreatePanel).exists()).toBe(true)
+    await wrapper.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(CourseCreatePanel).exists()).toBe(false)
+    expect((document.activeElement as HTMLElement | null)?.textContent).toBe('新建模板')
   })
 
   it('创建成功：页面把新模板写进详情缓存并直接进入详情面板，带「模板已创建」提示', async () => {
@@ -277,7 +294,7 @@ describe('课程列表页（模拟响应）', () => {
     expect(queryClient.getQueryData(['course', '4', '9'])).toEqual(created)
     expect(wrapper.findComponent(CourseCreatePanel).exists()).toBe(false)
     expect(wrapper.findComponent(CourseDetailPanel).exists()).toBe(true)
-    expect(wrapper.text()).toContain('课程模板详情')
+    expect(wrapper.get('#course-detail-title').text()).toBe('新增拉伸课')
     expect(wrapper.text()).toContain('「新增拉伸课」已建立，模板编号 9。')
   })
 

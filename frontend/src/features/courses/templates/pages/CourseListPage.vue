@@ -12,6 +12,7 @@
       :filters="activeFilters"
     />
     <CourseListFilters
+      ref="filtersEl"
       :keyword="list.keyword"
       :is-active="list.isActive"
       :show-clear="filtered"
@@ -137,6 +138,7 @@ const detailId = computed(() => (panel.value === 'detail' ? courseId.value : nul
 const createPanelEl = ref<InstanceType<typeof CourseCreatePanel> | null>(null)
 const detailPanelEl = ref<InstanceType<typeof CourseDetailPanel> | null>(null)
 const tableEl = ref<InstanceType<typeof CourseTable> | null>(null)
+const filtersEl = ref<InstanceType<typeof CourseListFilters> | null>(null)
 
 /** 筛选与分页以地址栏为准，刷新和分享链接都能还原同一页。 */
 const list = computed(() => parseListQuery(route.query))
@@ -250,6 +252,8 @@ function onDetailClosed(): void {
 
 function closeCreate(): void {
   panel.value = 'none'
+  // 被聚焦的「取消」按钮随面板卸载，焦点会掉到页面顶部：交还给筛选条上的「新建模板」（与详情面板收起时 focusRow 同一做法）。
+  void nextTick(() => filtersEl.value?.focusCreate())
 }
 
 /** 绕过详情面板自身收起动作换面板（点「新建模板」、点另一行）时，让两条缓存失效，再打开时看到的是最新资料。 */

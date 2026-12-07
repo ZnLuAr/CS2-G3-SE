@@ -296,7 +296,7 @@ test('mock：创建结果未知带模板编号：按编号查详情比对，不�
   await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
 
   // 自动按编号核实：查到的模板与提交内容不一致，停在待核实，不进详情。
-  await expect(page.getByText('按模板编号 23 查到的模板与提交的内容不一致。可以刷新核对，或取消后在列表里按名称搜索这个模板。')).toBeVisible()
+  await expect(page.getByText('按模板编号 23 查到的模板与提交的内容不一致。点「取消」会收起表单，列表按名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两份同名模板。')).toBeVisible()
   await expect(page.getByRole('heading', { name: '课程模板详情' })).toHaveCount(0)
 
   // 重新提交：这次带回的编号查到一致的内容，按成功处理进入详情面板。
