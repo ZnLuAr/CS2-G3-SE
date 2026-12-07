@@ -565,7 +565,7 @@ def test_waitlist_mutex_rejects_book(initialized_mysql_database):
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO waitlist_entries (member_id,session_id,lesson_package_id,status) "
-            "VALUES (10,1,2,'waiting')"
+            "VALUES (10,1,1,'waiting')"
         ))
     logic = _logic(engine)
 
