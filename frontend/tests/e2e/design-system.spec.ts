@@ -634,8 +634,8 @@ async function runContrastStages(page: Page, theme: string): Promise<void> {
     }
     return route.fulfill({ status: 422, json: errorPayload('课程模板无法保存，请稍后再试。', 'continue', 'ValidationError') })
   })
-  await page.getByLabel('课程名称', { exact: true }).fill('对比度用例')
-  await page.getByLabel('默认时长', { exact: true }).fill('60')
+  await page.getByRole('textbox', { name: '课程名称', exact: true }).fill('对比度用例')
+  await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
   await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
   await expect(page.locator('.course-create .field__error')).toBeVisible()
   await measurePresentContrast(page, theme)
@@ -646,7 +646,7 @@ async function runContrastStages(page: Page, theme: string): Promise<void> {
   await measurePresentContrast(page, theme)
   // 提示条与输入框同宽（都在卡片的内边距里），不会被动作按钮挤窄。
   const notice = (await page.locator('.course-create .notice--err').boundingBox())!
-  const input = (await page.getByLabel('课程名称', { exact: true }).boundingBox())!
+  const input = (await page.getByRole('textbox', { name: '课程名称', exact: true }).boundingBox())!
   expect(Math.abs(notice.width - input.width)).toBeLessThan(1)
 }
 
@@ -686,8 +686,8 @@ test('课程新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
   })
   await page.getByRole('button', { name: '新建模板', exact: true }).click()
   await expect(page.locator('form.course-create')).toBeVisible()
-  await page.getByLabel('课程名称', { exact: true }).fill('布局用例')
-  await page.getByLabel('默认时长', { exact: true }).fill('60')
+  await page.getByRole('textbox', { name: '课程名称', exact: true }).fill('布局用例')
+  await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
   await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
   await expect(page.locator('.course-create .notice--err')).toBeVisible()
 
@@ -818,7 +818,8 @@ const COURSE_TAGS = [
 // 分区自己的两对：添加表单的帮助文字（对分区卡片底）与移除时「标签已经不在」的信息提示条（自底对自色）。
 // 帮助文字与信息提示条可以同屏出现，分两次量测与分区状态的推进保持一致。
 const COURSE_TAG_CONTRAST_PAIRS: ReadonlyArray<[foreground: string, background: string]> = [
-  ['.course-tags .field__hint', '.course-tags'],
+  // 分区本身只有分隔线没有底色（透明会被量测当黑色），帮助文字的底色取真正带底色的分区所在面板。
+  ['.course-tags .field__hint', '.course-panel'],
   ['.course-tags .notice--info', '.course-tags .notice--info'],
 ]
 
