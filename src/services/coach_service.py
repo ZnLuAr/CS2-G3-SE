@@ -92,8 +92,8 @@ class CoachService:
         """管理员输入教练编号与布尔状态，锁内复核后返回 CoachView。
 
         先锁定教练行，再以锁定当前读检查 scheduled 课次：停用教练仍被未结束
-        课次使用时抛 InvalidState 并回滚；同目标状态重复启停直接返回当前 View，
-        不写数据也不检查课次。恢复（is_active=True）不做课次检查。
+        课次使用时抛 InvalidState 并回滚；同目标状态重复启停直接以锁定行构造
+        View 返回，不写数据也不检查课次。恢复（is_active=True）不做课次检查。
         停用只改启用状态，历史课次与快照保留。
         异常：PermissionDenied、InvalidInputError、NotFoundError、InvalidState。
         """
@@ -109,7 +109,12 @@ class CoachService:
         if coach is None:
             raise NotFoundError("教练不存在")
         if coach.is_active == is_active:
-            return repository.get(target_id)
+            # 一致性读沿用事务先前快照可能返回旧状态，锁定行才是本次观察到的事实。
+            return CoachView(
+                id=coach.id, name=coach.name, phone=coach.phone,
+                is_active=coach.is_active, created_at=coach.created_at,
+                updated_at=coach.updated_at,
+            )
         if not is_active and SessionRepository(session).has_scheduled_for_coach(target_id):
             raise InvalidState("该教练仍有未结束课次，不能停用")
         return repository.set_active(target_id, is_active)

@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from src.errors import NotFoundError
+from src.errors import InvalidInputError, NotFoundError
 from src.errors.business import InputCancelled
 from src.logging import Operation
 from src.models.contracts import (
@@ -344,3 +344,40 @@ def test_list_sessions_member_is_not_asked_for_filters(monkeypatch):
     assert query.coach_id is None
     assert query.room_id is None
     assert query.window is None
+
+
+# ===== 日期上界 =====
+def test_list_sessions_end_date_at_upper_bound_accepted(monkeypatch):
+    """范围终点只用当天 00:00（不含）：9999-12-31 不计算次日，正常建窗。"""
+    actor = _actor("member")
+    logic = Mock(list_sessions=Mock(return_value=Page(items=[], total=0, page=1, page_size=20)))
+    handler = CourseHandler(logic, lambda: actor, timezone_name="Asia/Shanghai")
+    _input(monkeypatch, ["y", "2026-12-01", "9999-12-31", "0"])
+    handler.list_sessions()
+    query = logic.list_sessions.call_args.args[1]
+    assert query.window.start == datetime(2026, 11, 30, 16, tzinfo=timezone.utc)
+    assert query.window.end == datetime(9999, 12, 30, 16, tzinfo=timezone.utc)
+
+
+def test_get_room_max_date_reports_input_error(monkeypatch):
+    """单日窗口需要次日 00:00：9999-12-31 没有次日，按输入错误提示而不是退出 CLI。"""
+    from src.ui.cli.app import invoke_action
+
+    logic = Mock()
+    logic.get_room.return_value = _room_view()
+    handler = CourseHandler(logic, lambda: _actor(), timezone_name="Asia/Shanghai")
+    _input(monkeypatch, ["5", "y", "9999-12-31"])
+    result = invoke_action(handler.get_room, operation=Operation.ROOM_QUERY.value, actor_id=1)
+    assert result.action == "continue"
+    assert "日期超出可查询范围" in result.message
+    logic.list_sessions.assert_not_called()
+
+
+def test_get_room_max_date_raises_invalid_input_at_handler(monkeypatch):
+    """处理器层直接抛 InvalidInputError：越界日期是可重输的输入错误，不是未知异常。"""
+    logic = Mock()
+    logic.get_room.return_value = _room_view()
+    handler = CourseHandler(logic, lambda: _actor(), timezone_name="Asia/Shanghai")
+    _input(monkeypatch, ["5", "y", "9999-12-31"])
+    with pytest.raises(InvalidInputError, match="日期超出可查询范围"):
+        handler.get_room()

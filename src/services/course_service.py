@@ -124,7 +124,7 @@ class CourseService:
 
         归档模板不做 scheduled 课次检查：已有课次及预约仍可处理和查询，
         「归档后不能据此新排课」由创建课次的入口在锁内重查模板启用状态承接。
-        同目标状态重复启停直接返回当前 View，不写数据。
+        同目标状态重复启停直接以锁定行构造 View 返回，不写数据。
         异常：PermissionDenied、InvalidInputError、NotFoundError。
         """
         current = self._auth.verify_actor(session, actor)
@@ -139,7 +139,13 @@ class CourseService:
         if course is None:
             raise NotFoundError("课程模板不存在")
         if course.is_active == is_active:
-            return repository.get(target_id)
+            # 一致性读沿用事务先前快照可能返回旧状态，锁定行才是本次观察到的事实。
+            return CourseView(
+                id=course.id, name=course.name, description=course.description,
+                kind=course.kind, duration_minutes=course.duration_minutes,
+                is_active=course.is_active, created_at=course.created_at,
+                updated_at=course.updated_at,
+            )
         return repository.set_active(target_id, is_active)
 
     # ===== 课次 =====
@@ -434,8 +440,8 @@ def _normalize_course_input(data: CourseInput) -> CourseInput:
 def _validate_session_query(query: SessionQuery) -> PageRequest:
     """校验课次查询条件，返回规范化后的分页。
 
-    教练、场地与类型编号须为正整数；时间窗口两端须带时区且开始早于结束；
-    状态与类型只接受合同允许的字面量。
+    教练、场地与类型编号须为正整数；时间窗口两端须带时区，按换算后的
+    UTC 值比较开始早于结束；状态与类型只接受合同允许的字面量。
     """
     if not isinstance(query, SessionQuery):
         raise InvalidInputError("课次查询格式不正确")
@@ -444,9 +450,11 @@ def _validate_session_query(query: SessionQuery) -> PageRequest:
     if query.room_id is not None:
         require_positive_id(query.room_id, "场地编号")
     if query.window is not None:
-        require_timestamp(query.window.start)
-        require_timestamp(query.window.end)
-        if query.window.start >= query.window.end:
+        window_start = require_timestamp(query.window.start)
+        window_end = require_timestamp(query.window.end)
+        # 带同一 tzinfo 的两个时刻按墙上时间比较，夏令时回拨的重复小时内会误判，
+        # 因此比较换算后的 UTC 值。
+        if window_start >= window_end:
             raise InvalidInputError("时间窗口须满足开始早于结束")
     if query.status is not None and query.status not in _SESSION_STATUSES:
         raise InvalidInputError("状态筛选不合法")
