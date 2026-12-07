@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from src.config import LogConfig
+from src.db.course_repo import CoachRepository, SessionRepository
 from src.errors import InvalidInputError, InvalidState, NotFoundError, ScheduleConflict
 from src.logic.course_logic import CourseLogic
 from src.models.contracts import (
@@ -291,13 +292,17 @@ def test_has_conflict_ignores_cancelled_sessions(course_logic, initialized_mysql
 
 
 # ===== 排课：并发 =====
-def test_concurrent_create_session_disjoint_resources_both_succeed(course_logic, initialized_mysql_database):
+def test_concurrent_create_session_disjoint_resources_both_succeed(
+    course_logic, initialized_mysql_database, monkeypatch,
+):
     """不同教练与场地的并发排课互不挡道，双方都成功。
 
-    按「教练或场地时段重叠」的非主键条件做锁定读可能不命中任何行，InnoDB
-    退而在扫描范围上加间隙锁；两个不相交事务的间隙锁互相兼容，随后各自的
-    插入落入对方间隙被挡，其中一个事务收到 1213 后由 Logic 内重试成功，
-    用例不感知重试。
+    被测的锁路径：按「教练或场地时段重叠」的非主键条件做锁定读可能不命中
+    任何行，InnoDB 退而在扫描范围上加间隙锁；两个不相交事务的间隙锁互相
+    兼容，随后各自的插入落入对方间隙被挡。屏障包装 SessionRepository.has_conflict，
+    双方都持间隙锁、都未写入时在第二个 Barrier 会合，此后插入互挡，其中一个
+    事务收到 1213 由 Logic 内重试成功。去掉 Logic._create_session_once 里
+    1213 的重试条件后，该事务转成 StorageError("排课失败")，用例失败。
     """
     engine = initialized_mysql_database
     # 教练用种子的 20/21；模板与场地各建独立的一套——共用模板会先被模板行锁
@@ -310,13 +315,28 @@ def test_concurrent_create_session_disjoint_resources_both_succeed(course_logic,
     request_id_a = str(uuid.uuid4())
     request_id_b = str(uuid.uuid4())
 
+    # 两个事务都完成撞期锁定读（已持间隙锁、尚未插入）后才会合继续。
+    holding_gap = threading.Barrier(2)
+    waited = threading.local()
+    original_has_conflict = SessionRepository.has_conflict
+
+    def has_conflict_then_wait(self, **kwargs):
+        found = original_has_conflict(self, **kwargs)
+        if not getattr(waited, "done", False):
+            # 只在首次尝试时等待；1213 回滚的一方重试时不再等。
+            waited.done = True
+            holding_gap.wait(timeout=60)
+        return found
+
+    monkeypatch.setattr(SessionRepository, "has_conflict", has_conflict_then_wait)
+
     def schedule_a():
         return _logic(engine).create_session(
             ADMIN, _session_data(course_a.id, 20, room_a.id), request_id_a)
 
     def schedule_b():
         return _logic(engine).create_session(
-            ADMIN, _session_data(course_b.id, 21, room_b.id), request_id_b)
+            ADMIN2, _session_data(course_b.id, 21, room_b.id), request_id_b)
 
     outcomes = _run_concurrent(schedule_a, schedule_b)
     assert [status for status, _ in outcomes] == ["ok", "ok"]  # 无异常外溢
@@ -332,6 +352,13 @@ def test_concurrent_create_session_disjoint_resources_both_succeed(course_logic,
 
 
 def test_create_session_same_request_id_concurrent_plays_back_winner(course_logic, initialized_mysql_database):
+    """同一请求编号的两路并发排课返回同一结果，只落一条课次与一条操作记录。
+
+    被测的保护是账号行锁：两个线程用同一操作者（合同 12.7.2 要求同一请求
+    编号的操作者一致，不能换人），verify_actor 的账号行锁把第二个事务串行到
+    第一个提交之后，后到者开头的操作记录读取即命中并回放胜者结果——并发竞态
+    落到 operation_records 唯一约束是账号锁之后仍同帧提交时的最后防线。
+    """
     logic_source = course_logic
     engine = initialized_mysql_database
     course, coach_id, room = _catalog(logic_source)
@@ -354,15 +381,26 @@ def test_create_session_same_request_id_concurrent_plays_back_winner(course_logi
 
 
 def test_concurrent_overlapping_create_session_one_wins(course_logic, initialized_mysql_database):
+    """不同请求编号的相同重叠内容并发排课，恰好一节成功。
+
+    被测的锁路径：两个事务锁同一模板、教练、场地三行，资源行锁把后到者
+    串行到先到者提交之后，不需要第二个固定窗口；后到者锁内的撞期锁定读
+    命中先到者的课次，抛 ScheduleConflict。去掉 SessionRepository.has_conflict
+    的撞期检查（恒返回无撞期）后两节都成功，恰好一胜者的断言失败；不去
+    资源行锁——去掉后由间隙锁加 1213 重试得到同一结局，属多层防线。
+    """
     engine = initialized_mysql_database
     course, coach_id, room = _catalog(course_logic)
     data = _session_data(course.id, coach_id, room.id)
 
-    def attempt():
-        # 不同请求编号的相同重叠内容：恰好一节成功，另一节 ScheduleConflict。
+    def attempt_a():
         return _logic(engine).create_session(ADMIN, data, str(uuid.uuid4()))
 
-    outcomes = _run_concurrent(attempt, attempt)
+    def attempt_b():
+        # 不同请求编号的相同重叠内容：恰好一节成功，另一节 ScheduleConflict。
+        return _logic(engine).create_session(ADMIN2, data, str(uuid.uuid4()))
+
+    outcomes = _run_concurrent(attempt_a, attempt_b)
     ok = [value for status, value in outcomes if status == "ok"]
     errors = [value for status, value in outcomes if status == "error"]
     assert len(ok) == 1 and len(errors) == 1
@@ -372,21 +410,54 @@ def test_concurrent_overlapping_create_session_one_wins(course_logic, initialize
                    {"c": coach_id, "s": "2026-12-20 10:00:00", "e": "2026-12-20 11:00:00"}) == 1
 
 
-def test_create_session_vs_coach_deactivation_deadlock_serializes(course_logic, initialized_mysql_database):
-    """排课（courses→coaches→rooms）与停用教练（coaches + 锁定读查 scheduled）并发串行化。
+def test_create_session_vs_coach_deactivation_deadlock_serializes(
+    course_logic, initialized_mysql_database, monkeypatch,
+):
+    """排课与停用教练并发时不出现「停用成功又有新排课」的中间态。
 
-    谁先提交谁生效：排课先提交则停用被拒（锁定读见新课次）；停用先提交则
-    排课在锁内重查启用状态被拒。不出现「停用成功又有新排课」的中间态。
+    被测的锁路径：停用对 course_sessions 的锁定当前读必须看见已提交的新课次。
+    第二个 Barrier 固定窗口：排课线程包装 SessionRepository.has_conflict，
+    返回后（已持教练行锁、未写入）等待；停用线程包装 CoachRepository.lock，
+    调用前（尚未取教练锁）等待——排课与停用两条调用链都会经过教练行锁，
+    threading.local 里按线程角色区分，两边各在指定位置只等一次。会合后排课
+    先插入并提交，停用等到教练锁后以锁定当前读看到新课次被拒。去掉
+    SessionRepository.has_scheduled_for_coach 的检查（恒返回无未结束课次）
+    后停用也成功，恰好一个操作生效的断言失败。
     """
     engine = initialized_mysql_database
     course, coach_id, room = _catalog(course_logic)
     data = _session_data(course.id, coach_id, room.id)
 
+    race = threading.Barrier(2)
+    local = threading.local()
+    original_has_conflict = SessionRepository.has_conflict
+    original_lock_coach = CoachRepository.lock
+
+    def has_conflict_then_wait(self, **kwargs):
+        found = original_has_conflict(self, **kwargs)
+        if getattr(local, "role", "") == "schedule" and not getattr(local, "waited", False):
+            # 排课线程：已持教练行锁、尚未写入。
+            local.waited = True
+            race.wait(timeout=60)
+        return found
+
+    def lock_coach_after_wait(self, target_id):
+        if getattr(local, "role", "") == "deactivate" and not getattr(local, "waited", False):
+            # 停用线程：尚未取教练行锁，只让这一侧在会合前等。
+            local.waited = True
+            race.wait(timeout=60)
+        return original_lock_coach(self, target_id)
+
+    monkeypatch.setattr(SessionRepository, "has_conflict", has_conflict_then_wait)
+    monkeypatch.setattr(CoachRepository, "lock", lock_coach_after_wait)
+
     def schedule():
+        local.role = "schedule"
         return _logic(engine).create_session(ADMIN, data, str(uuid.uuid4()))
 
     def deactivate():
-        return _logic(engine).set_coach_active(ADMIN, coach_id, False)
+        local.role = "deactivate"
+        return _logic(engine).set_coach_active(ADMIN2, coach_id, False)
 
     outcomes = _run_concurrent(schedule, deactivate)
     created = [value for status, value in outcomes if status == "ok" and isinstance(value, SessionView)]
@@ -442,16 +513,26 @@ def test_complete_session_after_settlement(course_logic, initialized_mysql_datab
 
 
 def test_complete_session_idempotent_concurrent(course_logic, initialized_mysql_database):
+    """并发结束同一课次双方都成功，只写一次数据。
+
+    被测的锁路径：两个事务在课次行锁上串行，不需要第二个固定窗口；后到者
+    锁内读到 completed 后由状态复核直接返回当前视图，不再写数据。去掉
+    CourseService.complete_session 里「课次已完成则直接返回」的分支后，后到者
+    重走结算检查并再次写状态，幂等语义的断言失败。
+    """
     engine = initialized_mysql_database
     course, coach_id, room = _catalog(course_logic)
     starts, ends = _past_window()
     _seed_session(engine, session_id=210, course_id=course.id, coach_id=coach_id, room_id=room.id,
                   starts_at=starts, ends_at=ends)
 
-    def finish():
+    def finish_a():
         return _logic(engine).complete_session(ADMIN, 210)
 
-    outcomes = _run_concurrent(finish, finish)
+    def finish_b():
+        return _logic(engine).complete_session(ADMIN2, 210)
+
+    outcomes = _run_concurrent(finish_a, finish_b)
     # 一次 UPDATE 与一次状态复核直接返回并发完成，双方都拿到 completed。
     for status, value in outcomes:
         assert status == "ok", value
