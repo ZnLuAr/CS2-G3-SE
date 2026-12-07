@@ -30,8 +30,8 @@ const DETAIL_URL = /\/api\/coaches\//
 // 启停 POST 的地址；处理器要注册在通用的列表与详情拦截之后（后注册的先匹配）。
 const ACTIVE_URL = /\/api\/coaches\/\d+\/active$/
 
-function errorPayload(message: string, action: string, errorType: string, fields?: string[]) {
-  return { message, action, errorType, requestId: null, recordId: null, ...(fields ? { fields } : {}) }
+function errorPayload(message: string, action: string, errorType: string, fields?: string[], recordId: string | null = null) {
+  return { message, action, errorType, requestId: null, recordId, ...(fields ? { fields } : {}) }
 }
 
 test('mock：列表渲染、联系方式脱敏，翻页写入地址栏', async ({ page }) => {
@@ -179,6 +179,8 @@ test('mock：新建结果未知停在待核实，刷新核对后从列表进入�
   // 结果未知：停在待核实，不自动重发第二个 POST。
   await expect(page.locator('form.coach-create .notice--warn')).toContainText('建档结果待核实')
   expect(posts).toBe(1)
+  // 提交按钮随待核实态一起消失、焦点已掉到页面：面板把焦点放到「刷新核对」。
+  await expect(page.getByRole('button', { name: '刷新核对', exact: true })).toBeFocused()
 
   // 点「刷新核对」：地址栏换成按姓名筛选，列表按新条件返回这位教练。
   await page.getByRole('button', { name: '刷新核对', exact: true }).click()
@@ -268,6 +270,8 @@ test('mock：有未结束课次时停用被拒并说明处理要求', async ({ p
   await expect(page.locator('.coach-panel .notice--err')).toContainText('该教练仍有未结束课次，不能停用。请先到排课管理取消或结束这些课次，再回来停用。')
   await expect(page.locator('.coach-panel .badge')).toHaveText('启用')
   await expect(page.locator('dialog')).toHaveCount(0)
+  // 按钮在请求期间被禁用、确认框关闭时焦点已掉到页面；提示出现后焦点回到「停用教练」。
+  await expect(page.getByRole('button', { name: '停用教练', exact: true })).toBeFocused()
 })
 
 test('mock：恢复需要确认', async ({ page }) => {
@@ -351,4 +355,107 @@ test('mock：非管理员直接访问显示无权访问，不请求教练接口'
   // 页面有 h1「无权访问」与错误态的 h2「无权访问」两级标题，按基线 shell.spec.ts 的写法限定层级。
   await expect(page.getByRole('heading', { level: 1, name: '无权访问' })).toBeVisible()
   expect(coachCalls).toEqual([])
+})
+
+test('mock：新建结果未知带档案编号时按编号核实，一致按成功进入详情', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let posts = 0
+  const detailCalls: string[] = []
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      posts += 1
+      // 提交阶段结果未知：错误体带新建档案的编号。
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError', undefined, COACHES[0].id) })
+      return
+    }
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.route(DETAIL_URL, async route => {
+    detailCalls.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`)
+    await route.fulfill({ json: COACHES[0] })
+  })
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await page.locator('form.coach-create input[name="name"]').fill('陈一')
+  await page.locator('form.coach-create input[name="phone"]').fill(COACHES[0].phone ?? '')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  // 自动按错误体里的编号查详情，返回的档案与提交一致：按成功处理，落到详情并提示已建档。
+  await expect(page.locator('.coach-panel')).toBeVisible()
+  await expect(page.locator('.notice--ok')).toContainText('教练已建档')
+  await expect(page.locator('form.coach-create')).toHaveCount(0)
+  expect(posts).toBe(1)
+  expect(detailCalls.at(-1)).toBe(`GET /api/coaches/${COACHES[0].id}`)
+  // 核实走编号，列表条件不变，地址栏没有被换成按姓名筛选。
+  await expect(page).toHaveURL(/\/admin\/coaches$/)
+})
+
+test('mock：新建被 422 拒绝显示行内错误，焦点移到出错的输入', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({ status: 422, json: errorPayload('教练姓名须为 1 至 100 字', 'continue', 'InvalidInputError', ['name']) })
+      return
+    }
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await page.locator('form.coach-create input[name="name"]').fill('陈一')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .field__error').first()).toContainText('教练姓名须为 1 至 100 字')
+  // 提交按钮在请求期间被禁用、焦点已掉到页面；被拒后焦点移到出错的输入。
+  await expect(page.locator('form.coach-create input[name="name"]')).toBeFocused()
+})
+
+test('mock：1024 与 1440 下各区块右缘一致且无横向滚动', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    const keyword = new URL(route.request().url()).searchParams.get('keyword') ?? ''
+    const items = keyword === '陈一' ? [COACHES[0]] : FIRST_PAGE
+    await route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20 } })
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: COACHES[0] }))
+
+  // 各区块右缘一致（长姓名行在默认态出现，姓名列省略宽度按断点取，表格不把区块撑出内容区）。
+  const readEdges = () => page.evaluate(() => {
+    const selectors = ['.board', '.filters', '.table-block', '.pager', '.footnote']
+    const rights = selectors.map(selector => {
+      const el = document.querySelector(selector)
+      return el ? el.getBoundingClientRect().right : null
+    })
+    const panel = document.querySelector('.coach-panel')
+    if (panel) rights.push(panel.getBoundingClientRect().right)
+    return {
+      rights,
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }
+  })
+
+  for (const width of [1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/admin/coaches')
+    await expect(page.locator('tbody tr')).toHaveCount(20)
+    let edges = await readEdges()
+    expect(edges.scrollWidth, `${width} 默认态无横向滚动`).toBe(edges.clientWidth)
+    expect(Math.max(...edges.rights as number[]) - Math.min(...edges.rights as number[]), `${width} 默认态右缘一致`).toBeLessThanOrEqual(1)
+
+    // 筛选态（筛选条折行、单行结果）再量一次。
+    await page.getByLabel('姓名', { exact: true }).fill('陈一')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('tbody tr')).toHaveCount(1)
+    edges = await readEdges()
+    expect(edges.scrollWidth, `${width} 筛选态无横向滚动`).toBe(edges.clientWidth)
+    expect(Math.max(...edges.rights as number[]) - Math.min(...edges.rights as number[]), `${width} 筛选态右缘一致`).toBeLessThanOrEqual(1)
+
+    // 面板展开在列表上方：右缘与其他区块一致。
+    await page.locator('tbody tr').first().click()
+    await expect(page.locator('.coach-panel')).toBeVisible()
+    edges = await readEdges()
+    expect(Math.max(...edges.rights as number[]) - Math.min(...edges.rights as number[]), `${width} 面板右缘一致`).toBeLessThanOrEqual(1)
+    await page.getByRole('button', { name: '收起', exact: true }).click()
+    await expect(page.locator('.coach-panel')).toHaveCount(0)
+  }
 })

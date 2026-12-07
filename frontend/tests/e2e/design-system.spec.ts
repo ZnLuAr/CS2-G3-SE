@@ -599,7 +599,7 @@ test('教练列表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一�
   }
 })
 
-test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按钮、控件 ≥ 44px、提示条与输入框同宽', async ({ page }) => {
+test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按钮、控件 ≥ 44px、提示条单列与输入同宽两列横跨', async ({ page }) => {
   await signIn(page, COACH_ADMIN)
   await page.route(COACH_LIST_URL, route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: COACH_PAGE })
@@ -646,16 +646,27 @@ test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
   await expect(page.locator('form.coach-create .field__error')).toHaveCount(1)
   for (const width of [1440, 1024, 390]) await checkLayout(width, '创建教练')
 
-  // 结果未知停在待核实：主按钮换成提示条里的「刷新核对」，提示条与输入框同宽。
+  // 结果未知停在待核实：主按钮换成提示条里的「刷新核对」。
   await page.locator('form.coach-create input[name="name"]').fill('陈一')
   await page.getByRole('button', { name: '创建教练', exact: true }).click()
   await expect(page.locator('form.coach-create .notice--warn')).toBeVisible()
   for (const width of [1440, 1024, 390]) {
     await checkLayout(width, '刷新核对')
-    // 提示条与输入框同宽（都在卡片的内边距里），不会被动作按钮挤窄。
     const notice = (await page.locator('form.coach-create .notice').boundingBox())!
     const input = (await page.locator('form.coach-create input[name="name"]').boundingBox())!
-    expect(Math.abs(notice.width - input.width)).toBeLessThan(1)
+    if (width >= 1280) {
+      // 两列布局：提示条横跨主列与说明列，与卡片内容区同宽，比主列里的输入框宽。
+      const content = await page.locator('form.coach-create').evaluate(form => {
+        const element = form as HTMLElement
+        const style = getComputedStyle(element)
+        return element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      })
+      expect(Math.abs(notice.width - content), `${width} 宽提示条横跨两列`).toBeLessThan(1)
+      expect(notice.width - input.width, `${width} 宽提示条宽于主列输入`).toBeGreaterThan(1)
+    } else {
+      // 单列布局：提示条与输入框同宽（都在卡片的内边距里），不会被动作按钮挤窄。
+      expect(Math.abs(notice.width - input.width), `${width} 宽提示条与输入同宽`).toBeLessThan(1)
+    }
   }
 })
 
