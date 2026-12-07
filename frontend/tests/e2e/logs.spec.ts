@@ -43,6 +43,15 @@ const INFO_ENTRY = {
 const PAGE = { items: [ERROR_ENTRY, INFO_ENTRY], total: 3, page: 1, pageSize: 20 }
 const SNAPSHOT_URL = /\/api\/log-snapshots$/
 const ENTRIES_URL = /\/api\/log-snapshots\/[0-9a-f]{32}\/entries/
+// 调用帧路径超过 60 个字符：390 宽下放不下，靠折行验证不溢出。
+const LONG_FRAMES_ENTRY = {
+  ...ERROR_ENTRY,
+  truncated: false,
+  frames: [
+    { filename: 'src/features/logs/domain/services/audit_log_query_service.py', lineNumber: 128, functionName: 'collect_filtered_entries' },
+    { filename: 'src/features/logs/domain/repositories/audit_log_query_repository.py', lineNumber: 64, functionName: 'select_page_by_snapshot' },
+  ],
+}
 
 function errorPayload(message: string, action: string, errorType: string) {
   return { message, action, errorType, requestId: null, recordId: null }
@@ -140,6 +149,54 @@ test('mock：空快照与筛选无结果文案区分；清除筛选还原地址�
   await page.getByRole('button', { name: '清除筛选' }).first().click()
   await expect(page).toHaveURL(/\/admin\/logs$/)
   await expect(page.getByText('日志还是空的')).toBeVisible()
+})
+
+test('mock：390 宽展开长调用帧的条目，调用帧折行不撑出表格与展开块', async ({ page }) => {
+  await openLogs(page, { entries: { items: [LONG_FRAMES_ENTRY, INFO_ENTRY], total: 2, page: 1, pageSize: 20 }, rowCount: 2 })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('tbody tr:not(.log-detail)').first().click()
+  await expect(page.locator('.log-detail')).toBeVisible()
+
+  // 展开行所在的表格不产生横向溢出。
+  const [tableScrollWidth, tableClientWidth] = await page.locator('table').evaluate(
+    table => [table.scrollWidth, table.clientWidth] as const)
+  expect(tableScrollWidth).toBeLessThanOrEqual(tableClientWidth)
+  // 每个调用帧的右缘不超出展开块（.log-detail td）内容盒的右缘。
+  const [frameRights, tdContentRight] = await page.evaluate(() => {
+    const td = document.querySelector('.log-detail td')!
+    const tdStyle = getComputedStyle(td)
+    const contentRight = td.getBoundingClientRect().right
+      - parseFloat(tdStyle.borderRightWidth) - parseFloat(tdStyle.paddingRight)
+    const frames = [...document.querySelectorAll('.log-detail__frame')]
+    return [frames.map(frame => frame.getBoundingClientRect().right), contentRight] as const
+  })
+  expect(frameRights.length).toBe(2)
+  for (const right of frameRights) expect(right).toBeLessThanOrEqual(tdContentRight)
+})
+
+test('mock：表格行支持键盘展开，键盘聚焦带焦点环，回车展开、空格收起', async ({ page }) => {
+  await openLogs(page)
+  const rows = page.locator('tbody tr:not(.log-detail)')
+  // 脚本聚焦第二行后按 Shift+Tab：焦点经键盘回到第一行，行获得键盘焦点环。
+  await rows.nth(1).focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(rows.nth(0)).toBeFocused()
+
+  const focusMetrics = await rows.nth(0).evaluate(row => {
+    const style = getComputedStyle(row)
+    return { outlineStyle: style.outlineStyle, outlineOffset: style.outlineOffset, focusVisible: row.matches(':focus-visible') }
+  })
+  expect(focusMetrics.focusVisible).toBe(true)
+  expect(focusMetrics.outlineStyle).not.toBe('none')
+  expect(focusMetrics.outlineOffset).toBe('-2px')
+
+  await page.keyboard.press('Enter')
+  await expect(rows.nth(0)).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('.log-detail')).toBeVisible()
+
+  await page.keyboard.press(' ')
+  await expect(rows.nth(0)).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('.log-detail')).toHaveCount(0)
 })
 
 test('mock：快照创建失败显示原因与重试，重试成功后进入列表', async ({ page }) => {

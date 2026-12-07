@@ -557,6 +557,21 @@ test('日志页布局 1440 / 390 宽：无横向滚动、一个 h1、行高与�
       for (const value of await heights(page, 'tbody tr:not(.log-detail)')) expect(value).toBeGreaterThanOrEqual(48)
       await expect(page.locator('thead')).toBeHidden()
       await expect(page.getByRole('columnheader', { name: '时间' })).toHaveCount(1)
+      // 快照信息条的键值在窄屏上下排布：单列栅格，值各占一行，标签左缘对齐。
+      const snapshotMetrics = await page.evaluate(() => {
+        const kv = document.querySelector('.log-snapshot .kv')!
+        const columns = getComputedStyle(kv).gridTemplateColumns.split(' ').length
+        const labels = [...kv.querySelectorAll('dt')].map(dt => dt.getBoundingClientRect().left)
+        const values = [...kv.querySelectorAll('dd')].map(dd =>
+          [dd.getBoundingClientRect().height, dd.getClientRects().length] as const)
+        return { columns, labels, values } as const
+      })
+      expect(snapshotMetrics.columns, '390 下快照键值应为单列').toBe(1)
+      for (const [height, lines] of snapshotMetrics.values) {
+        expect(height, '值应与宽屏同样约一行高').toBeLessThan(40)
+        expect(lines, '值不应折行').toBe(1)
+      }
+      expect(new Set(snapshotMetrics.labels).size, '标签左缘对齐').toBe(1)
     }
     for (const selector of ['.btn:not(.btn-quiet)', '.input', '.select', '.pages button']) {
       for (const value of await heights(page, selector)) expect(value, selector).toBeGreaterThanOrEqual(44)
