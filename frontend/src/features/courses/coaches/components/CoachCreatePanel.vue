@@ -5,9 +5,9 @@
       <!-- 错误体带档案编号：按编号查详情比对，提示按核实结果给；没有编号才按姓名筛选人工核对 -->
       <template v-if="pendingRecordId !== null">
         <p v-if="verifyNote === 'checking'">正在按教练编号核对档案…</p>
-        <p v-else-if="verifyNote === 'mismatch'">刚刚查询过，这个编号的档案与提交的内容不一致。可以点「取消」后在列表里按姓名搜索这位教练，确认没有建档再重新提交；重复提交会建出两份档案。</p>
-        <p v-else-if="verifyNote === 'notFound'">这个编号还没有教练档案，建档可能没有完成。稍后再点「刷新核对」；确认没有建档再重新提交，重复提交会建出两份档案。</p>
-        <p v-else>暂时无法查询，请稍后再点「刷新核对」；确认没有建档再重新提交，重复提交会建出两份档案。</p>
+        <p v-else-if="verifyNote === 'mismatch'">刚刚查询过，这个编号的档案与提交的内容不一致。点「取消」会收起表单，列表按这位教练的姓名筛选；在列表里核对，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
+        <p v-else-if="verifyNote === 'notFound'">这个编号还没有教练档案，建档可能没有完成。稍后再点「刷新核对」；或点「取消」收起表单，列表按姓名筛选，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
+        <p v-else>暂时无法查询，请稍后再点「刷新核对」；或点「取消」收起表单，列表按姓名筛选，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
       </template>
       <p v-else-if="!verifyAsked">上次提交没有收到明确结果，档案可能已经建立。请先刷新核对，确认没有建档再重新提交；重复提交会建出两份档案。</p>
       <p v-else>下方列表已按姓名「{{ submitted?.name }}」筛选。列表里有这位教练就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
@@ -40,7 +40,7 @@
     v-if="confirming"
     v-model:open="confirming"
     title="提交结果还没有确认？"
-    message="上次提交的结果还没有确认，教练档案可能已经建立。离开后请先在列表里按姓名核对，再决定是否重新提交。"
+    message="上次提交的结果还没有确认，教练档案可能已经建立。离开后列表会按这位教练的姓名筛选，请先核对，再决定是否重新填写提交。"
     confirm-label="仍然离开"
     danger
     @confirm="resolveConfirm(true)"
@@ -267,13 +267,20 @@ function needsConfirm(): boolean {
   return phase.value === 'unknown' && !verifyAsked.value
 }
 
+/** 收起待核实的面板：先让页面把列表按提交的姓名筛选（带编号的三种核实结果与没有编号的同样处理），再收起。
+    关键词写在地址栏，不随面板卸载丢失，管理员收起后就能直接在列表里核对。 */
+function closeAfterVerify(): void {
+  if (phase.value === 'unknown' && submitted.value) emit('verify', submitted.value.name)
+  emit('close')
+}
+
 async function requestClose(): Promise<boolean> {
   if (!needsConfirm()) {
-    emit('close')
+    closeAfterVerify()
     return true
   }
   const ok = await askConfirm()
-  if (ok) emit('close')
+  if (ok) closeAfterVerify()
   return ok
 }
 
