@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-08] 表格行手形光标按表格启用
+
+- **变更内容**：`.data tbody tr` 共享规则里的 `cursor: pointer` 挪到新修饰类 `.data--row-click tbody tr`；会员列表的表格（`MemberTable.vue`，当前唯一走整行点击的表格）加上该修饰类；`design-system.spec.ts` 新增用例，断言会员列表行的光标计算值为 pointer、不带修饰类的 `.data` 表格行为默认光标。
+- **原因**：共享规则让不走整行点击的表格（体测列表等）也显示手形光标，误导读者以为行可点。
+- **测试**：过滤器运行新增用例通过；Vitest 全量与生产构建通过（数字见测试笔记）。
+
 ### [2026-12-08] 破坏性按钮分两档
 
 - **变更内容**：`styles.css` 的 `.btn-danger` 由实色红改为红字次按钮——纸白底、红字红边，层级与 `.btn-secondary` 相同，悬停换 `--bg` 底、按下换 `--line` 底；实色红（原外观：`--err` 底、`--bg-surface` 字）移到新修饰符 `.btn-danger--solid`。两条都在 `.btn:disabled` 之前，禁用态仍用共享灰底。`ConfirmDialog.vue` 的危险确认按钮改带 `--solid` 修饰符。
