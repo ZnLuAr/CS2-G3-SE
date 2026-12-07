@@ -686,5 +686,54 @@ class GiftDisableTest(ServiceTestBase):
         self.assertTrue(query.is_active)
 
 
+class GiftViewRootRecordTest(ServiceTestBase):
+    """赠送启停返回视图的根记录取锁定行：等锁期间提交的改写不回退到锁前快照。
+
+    把替身的普通读 get 换成返回旧快照根记录（可销售），而 repo.root 是锁定行
+    （已停售）：返回视图若用快照行组装，is_sale_enabled 会是 True。
+    """
+
+    def _prepare_stale_snapshot(self):
+        self.repo.get = lambda product_id: _root(is_sale_enabled=True)
+        self.repo.root = _root(is_sale_enabled=False)
+
+    def test_enable_view_root_uses_locked_row(self):
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, True)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_disable_without_reference_view_root_uses_locked_row(self):
+        self.gift_rules.rules = []
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_disable_when_references_vanish_view_root_uses_locked_row(self):
+        self.gift_rules.rules = [_rule()]
+        self.gift_rules.lock_active_override = []
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_idempotent_disable_view_root_uses_locked_row(self):
+        self.gift_rules.rules = [_rule()]
+        self.repo.child = _duration_child(is_gift_enabled=False)
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertNotIn("set_duration_gift_enabled", self.repo.calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -235,7 +235,8 @@ class GymCardProductService:
         非空说明并发事务刚启用了引用规则，直接抛 InvalidState（此时已持规则锁，
         不回头锁课包产品，避免逆序补锁；空结果上的锁定读会挡住并发的启用事务直到
         本事务提交）。锁定读非空与有引用路径的拒绝消息相同。kind 判断在加锁前完成，
-        不需要锁。
+        不需要锁。返回视图的根记录取锁定行：锁前的普通读只用于判断存在、种类和
+        加锁范围，等锁期间其他事务提交的改写不在快照里。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "变更健身房卡产品赠送状态")
@@ -251,7 +252,7 @@ class GymCardProductService:
             raise InvalidInputError("只有期限卡产品可设置赠送状态")
 
         if flag:
-            return _set_gift(products, root, target_id, True)
+            return _set_gift(products, target_id, True)
 
         trigger_ids = _find_active_reference_triggers(session, target_id)
         if not trigger_ids:
@@ -261,9 +262,9 @@ class GymCardProductService:
                 raise InvalidState(
                     f"仍有 {len(referenced)} 条启用的赠卡规则以该产品为奖励，请先停用相关规则"
                 )
-            return _set_gift(products, root, target_id, False)
+            return _set_gift(products, target_id, False)
 
-        return _disable_with_reference_check(session, products, root, target_id, trigger_ids)
+        return _disable_with_reference_check(session, products, target_id, trigger_ids)
 
 
 def _find_active_reference_triggers(session: Session, reward_product_id: int) -> list[int]:
@@ -291,20 +292,24 @@ def _find_active_reference_triggers(session: Session, reward_product_id: int) ->
 
 def _set_gift(
     products: GymCardProductRepository,
-    root: GymCardProduct,
     target_id: int,
     flag: bool,
 ) -> GymCardProductView:
-    """启用或无引用停用时的单表路径：锁根记录 → 写子表赠送开关 → 回读视图。"""
-    products.lock(target_id)
+    """启用或无引用停用时的单表路径：锁根记录 → 写子表赠送开关 → 回读视图。
+
+    返回视图的根记录取 products.lock 返回的锁定行：锁定读是当前读，能看到等锁
+    期间其他事务提交的销售状态或名称改写；锁前的普通读是快照，不用于组装视图。
+    """
+    locked_root = products.lock(target_id)
+    if locked_root is None:  # pragma: no cover - 本事务前面刚读过该行，仓库没有删除产品的路径
+        raise StorageError("变更健身房卡产品赠送状态失败")
     child = products.set_duration_gift_enabled(target_id, flag)
-    return _to_view(products.get(target_id) or root, child)
+    return _to_view(locked_root, child)
 
 
 def _disable_with_reference_check(
     session: Session,
     products: GymCardProductRepository,
-    root: GymCardProduct,
     target_id: int,
     trigger_ids: list[int],
 ) -> GymCardProductView:
@@ -313,7 +318,8 @@ def _disable_with_reference_check(
     锁序为 lesson_package_product（触发产品按主键升序）→ gift_rule →
     gym_card_product（根记录与期限卡子表）；子表紧随根记录，与锁序要求一致。
     复核时引用已消失则继续停用（锁已取得，直接写入）；赠送资格已被另一事务
-    停用时按幂等取向返回当前视图，不再写入。
+    停用时按幂等取向返回当前视图，不再写入。幂等分支与写入分支返回视图的
+    根记录都取 products.lock 返回的锁定行，不用锁前的快照行。
     """
     package_repo = LessonPackageProductRepository(session)
     for trigger_product_id in trigger_ids:
@@ -321,21 +327,21 @@ def _disable_with_reference_check(
 
     referenced = LessonPackageGiftRuleRepository(session).lock_active_for_reward(target_id)
 
-    products.lock(target_id)
+    locked_root = products.lock(target_id)
     child = products.lock_duration(target_id)
 
     if child is None:  # pragma: no cover - 外键保证子表存在
         raise StorageError("期限卡产品条款缺失")
     if not child.is_gift_enabled:
         # 另一事务已先停用赠送资格：返回当前视图，不重复写入。
-        return _to_view(products.get(target_id) or root, child)
+        return _to_view(locked_root, child)
     if referenced:
         raise InvalidState(
             f"仍有 {len(referenced)} 条启用的赠卡规则以该产品为奖励，请先停用相关规则"
         )
 
     updated = products.set_duration_gift_enabled(target_id, False)
-    return _to_view(products.get(target_id) or root, updated)
+    return _to_view(locked_root, updated)
 
 
 # ---------------- 内部工具 ----------------
