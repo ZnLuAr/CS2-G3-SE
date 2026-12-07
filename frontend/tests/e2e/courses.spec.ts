@@ -194,6 +194,27 @@ test('mock：新建模板：前端校验不发请求，创建成功进入详情�
   await expect(page.getByText('请填写默认时长。')).toBeVisible()
   expect(posts).toHaveLength(0)
 
+  // 校验失败后的滚动把出错字段所在的整块带到视口中部：两种宽度下第一个出错输入框都不被吸顶顶栏盖住。
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.getByRole('textbox', { name: '课程名称', exact: true }).fill('')
+    await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('')
+    await form.getByRole('button', { name: '创建模板', exact: true }).click()
+    await expect(page.getByText('请填写课程名称。')).toBeVisible()
+    const nameCenterHit = await page.getByRole('textbox', { name: '课程名称', exact: true })
+      .evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el
+      })
+    expect(nameCenterHit, `${width} 宽下名称输入框中心不被吸顶顶栏盖住`).toBe(true)
+    const [errorTop, topbarBottom] = await page.getByText('请填写课程名称。').evaluate((el) => {
+      const topbar = document.querySelector('.topbar')
+      return [el.getBoundingClientRect().top, topbar ? topbar.getBoundingClientRect().bottom : 0]
+    })
+    expect(errorTop, `${width} 宽下第一条错误说明在顶栏之下`).toBeGreaterThanOrEqual(topbarBottom)
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
+
   await page.getByRole('textbox', { name: '课程名称', exact: true }).fill('体态纠正私教课')
   await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
   await form.getByRole('button', { name: '创建模板', exact: true }).click()
@@ -270,6 +291,42 @@ test('mock：创建结果待核实：刷新核对按名称筛选列表，重新�
   await page.getByRole('button', { name: '重新提交', exact: true }).click()
   await expect(page.getByRole('heading', { name: '体态纠正私教课', exact: true })).toBeVisible()
   expect(posts).toHaveLength(2)
+})
+
+test('mock：创建结果待核实未核对时离开本页：对话框是离开口径，「仍然离开」到目标页，回来后地址栏无筛选、面板不再出现', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const posts: Record<string, unknown>[] = []
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') {
+      await route.fulfill({ json: { items: COURSES, total: COURSES.length, page: 1, pageSize: 20 } })
+      return
+    }
+    posts.push(route.request().postDataJSON() as Record<string, unknown>)
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
+  await page.goto('/admin/courses')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await page.getByRole('button', { name: '新建模板', exact: true }).click()
+  await page.getByRole('textbox', { name: '课程名称', exact: true }).fill('体态纠正私教课')
+  await page.getByRole('spinbutton', { name: '默认时长', exact: true }).fill('60')
+  await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
+  await expect(page.getByText('创建结果待核实')).toBeVisible()
+
+  // 点侧栏另一个入口离开本页：对话框说明是离开口径，不再提「列表会按名称筛选」。
+  await page.getByRole('link', { name: '排课管理' }).click()
+  const dialog = page.locator('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('离开后请先在列表里按名称核对，再决定是否重新提交。')
+  await expect(dialog).not.toContainText('离开后列表会按这个模板的名称筛选')
+  await dialog.getByRole('button', { name: '仍然离开', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/sessions$/)
+
+  // 回到课程管理页：地址栏没有关键词筛选，待核实的面板不再出现。
+  await page.getByRole('link', { name: '课程管理' }).click()
+  await expect(page).toHaveURL(/\/admin\/courses$/)
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await expect(page.locator('form.course-create')).toHaveCount(0)
+  expect(posts).toHaveLength(1)
 })
 
 test('mock：创建结果未知带模板编号：按编号查详情比对，不一致停在待核实，一致按成功进详情', async ({ page }) => {
