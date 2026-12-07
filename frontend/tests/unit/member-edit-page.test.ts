@@ -59,6 +59,8 @@ const EDIT_OF_BOB = '/front/members/1044/edit'
 const DETAIL = '/front/members/1043'
 /** 侧栏「会员资料」链接指向的会员列表。 */
 const LIST = '/front/members'
+/** 「首页被连续改向两次」用例的中间路由。 */
+const FRONT = '/front'
 /** 核实没得出结论时的提示；离开确认对话框在修改已发出（保存中、核实中、未得出结论）时的正文。 */
 const UNRESOLVED_MESSAGE = '暂时无法确认保存结果，请稍后点“重新确认”；确认前不能再次保存。'
 const SENT_LEAVE_MESSAGE = '这次修改已经发出，返回后页面不再跟进保存结果。'
@@ -120,6 +122,8 @@ async function mountEdit(options: MountOptions = {}): Promise<Harness> {
       { path: '/admin/members', component: { template: '<div>会员管理</div>' } },
       // 首页：应用的全局守卫把它按角色改向（如前台改向会员列表），「已确认的离开被守卫改向」的用例直接 push 到这里。
       { path: '/', name: 'home', component: { template: '<div>首页</div>' } },
+      // 中间路由：「连续改向两次」的用例让全局守卫把 `/` 先改到它、再改到会员列表（redirectTwice），自身不会被渲染。
+      { path: '/front', name: 'front-home', component: { template: '<div>前台首页</div>' } },
       // 全局处理器在登录失效 / 服务不可用时跳去的两页，带路由名，用来核对草稿守卫对它们放行。
       { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
       { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务暂时不可用</div>' } },
@@ -262,6 +266,20 @@ function gateNavigations(router: ReturnType<typeof createRouter>, path: string, 
 function redirectHome(h: Harness) {
   const release = deferred<void>()
   const remove = h.router.beforeEach(async to => { await release.promise; return to.path === '/' ? LIST : true })
+  return { release: () => release.resolve(), remove }
+}
+
+/**
+ * redirectHome 的两跳版：去首页 `/` 的导航同样被 deferred 扣在全局守卫里，放行后 `/` 先改向到中间路由
+ * `/front`，中间路由再被同一守卫改向到会员列表——改向链共两跳，两跳的 `redirectedFrom` 都是最初的 `/` 目标。
+ * 用来核对「已确认的离开被连续改向两次」时每一跳都沿用确认（目标对象不换成改向后的路由，第二跳才认得出来）。
+ */
+function redirectTwice(h: Harness) {
+  const release = deferred<void>()
+  const remove = h.router.beforeEach(async to => {
+    await release.promise
+    return to.path === '/' ? FRONT : to.path === FRONT ? LIST : true
+  })
   return { release: () => release.resolve(), remove }
 }
 
@@ -2728,7 +2746,7 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(h.page.get('.notice--ok .notice__body').text()).toBe(SAVED_STAYED_MESSAGE)
     })
 
-    it('已确认的离开被全局守卫改向、保存还没返回：离开守卫沿用这次确认不问第二遍并把目标换成改向后的路由，导航以中止结束后只读解除', async () => {
+    it('已确认的离开被全局守卫改向、保存还没返回：离开守卫沿用这次确认不问第二遍，导航以中止结束后只读解除', async () => {
       const pending = deferred<MemberView>()
       const h = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
       const homeRedirect = redirectHome(h)
@@ -2778,6 +2796,38 @@ describe('会员资料修改页（模拟响应）', () => {
       await going
       await settle()
       homeRedirect.remove()
+      expect(h.router.currentRoute.value.path).toBe(LIST)
+      expect(h.page.exists()).toBe(false)
+    })
+
+    it('已确认的离开被全局守卫连续改向两次、保存还没返回：改向链上每一跳都沿用这次确认，不弹第二个确认框，保存返回后随导航卸载、路由落在链尾（会员列表）', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
+      const homeRedirect = redirectTwice(h)
+      const gate = gateNavigation(h.router, LIST)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      const { going } = await departHome(h)
+
+      // 保存仍在途时放行改向：第一跳的导航重新跑离开守卫，沿用已确认的离开，不弹出第二个确认框。
+      homeRedirect.release()
+      await settle()
+      expect(h.page.find('dialog').exists()).toBe(false)
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      // 改向链还没走完（链尾的导航仍被扣在 beforeResolve），期间输入保持只读。
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+
+      // 保存返回：页面留在原地等导航结束，不发起回详情去取代它。
+      pending.resolve(RENAMED)
+      await flushPromises()
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe('资料已保存。')
+      expect(h.page.find('dialog').exists()).toBe(false)
+
+      gate.settle(true)
+      await going
+      await settle()
+      homeRedirect.remove()
+      gate.remove()
       expect(h.router.currentRoute.value.path).toBe(LIST)
       expect(h.page.exists()).toBe(false)
     })
