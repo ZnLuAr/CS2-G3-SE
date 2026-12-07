@@ -18,7 +18,11 @@ export const memberRoutes: FeatureRoute[] = [
     path: '/front/members/:memberId', title: '会员详情', description: '查看会员档案与关联业务。', roles: frontRoles, navigation: false,
     page: () => import('./pages/MemberDetailPage.vue'),
   },
-  { path: '/front/members/:memberId/edit', title: '修改资料', description: '修改会员姓名与联系方式。', roles: frontRoles, navigation: false },
+  // 修改资料只从详情页进入：载入原值回填，保存后回详情。
+  {
+    path: '/front/members/:memberId/edit', title: '修改资料', description: '修改会员姓名与联系方式。', roles: frontRoles, navigation: false,
+    page: () => import('./pages/MemberEditPage.vue'),
+  },
   {
     path: '/admin/members', title: '会员管理', description: '管理会员档案与归档状态。', roles: ['admin'],
     page: () => import('./pages/MemberListPage.vue'),
