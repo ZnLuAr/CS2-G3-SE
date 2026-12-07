@@ -6,8 +6,9 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import RoomListPage from '../../src/features/courses/venues/pages/RoomListPage.vue'
 import RoomCreatePanel from '../../src/features/courses/venues/components/RoomCreatePanel.vue'
 import RoomDetailPanel from '../../src/features/courses/venues/components/RoomDetailPanel.vue'
+import PaginationBar from '../../src/shared/components/PaginationBar.vue'
 import { appContextKey } from '../../src/app/context'
-import { roomApiKey, type RoomApi, type RoomView } from '../../src/features/courses/venues/api'
+import { roomApiKey, type RoomApi, type RoomListParams, type RoomView } from '../../src/features/courses/venues/api'
 import { ApiError } from '../../src/shared/api/errors'
 
 const CREATED = '2026-12-07T12:00:00Z'
@@ -92,7 +93,7 @@ describe('场地列表页（模拟响应）', () => {
     expect(page.text()).toContain('时间按浏览器时区显示。')
   })
 
-  it('首次加载失败显示替换式错误态，点重试重新请求', async () => {
+  it('首次加载失败显示替换式错误态，点重试重新请求；失败期间不显示页脚的时间说明', async () => {
     const listRooms = vi.fn()
       .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
       .mockResolvedValueOnce(reply([ROOM1]))
@@ -102,10 +103,12 @@ describe('场地列表页（模拟响应）', () => {
     expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
     expect(page.find('tbody').exists()).toBe(false)
     expect(page.find('.board').exists()).toBe(false)
+    expect(page.find('.footnote').exists()).toBe(false)
 
     await alert.get('button').trigger('click')
     await flushPromises()
     expect(page.findAll('tbody tr')).toHaveLength(1)
+    expect(page.find('.footnote').exists()).toBe(true)
     expect(called).toHaveBeenCalledTimes(2)
   })
 
@@ -124,14 +127,24 @@ describe('场地列表页（模拟响应）', () => {
     expect(router.currentRoute.value.query).toEqual({})
   })
 
-  it('页码越界的空结果把地址栏改回第 1 页', async () => {
-    const { page, router, listRooms } = await mountList('/admin/rooms?page=99', vi.fn().mockResolvedValue(reply([], 128, 99, 20)))
-    expect(listRooms).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
+  it('页码越界的空结果把地址栏改回第 1 页并提示；翻页后提示清除', async () => {
+    // 第 99 页返回空结果，其他页返回正常数据：与真实数据一致，回写页码后重取的第 1 页不是空页。
+    const listRooms = vi.fn().mockImplementation((params: RoomListParams) => Promise.resolve(
+      params.page === 99 ? reply([], 128, 99, 20) : reply([ROOM1, ROOM2], 128, params.page, 20),
+    ))
+    const { page, router, listRooms: called } = await mountList('/admin/rooms?page=99', listRooms)
+    expect(called).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
     expect(router.currentRoute.value.query).toEqual({})
-    expect(page.text()).toContain('这一页没有场地记录')
+    // 守卫在渲染前回写页码，空页本身不绘制；提示条说明已回到第 1 页。
+    expect(page.get('.notice--info').text()).toContain('这一页没有场地记录，已回到第 1 页。')
     expect(page.text()).not.toContain('还没有场地档案')
-    // 回到第 1 页后即使仍为空也不再改写地址栏。
-    expect(listRooms).toHaveBeenCalledTimes(2)
+    expect(called).toHaveBeenCalledTimes(2)
+
+    // 用户翻页后提示清除；第 2 页有数据，守卫不再触发。
+    await page.findComponent(PaginationBar).vm.$emit('update:page', 2)
+    await flushPromises()
+    expect(page.find('.notice--info').exists()).toBe(false)
+    expect(router.currentRoute.value.query).toEqual({ page: '2' })
   })
 
   it('点「新建场地」打开新建面板并关掉详情，再点一次收起；面板打开时筛选条上的按钮是次按钮', async () => {
@@ -160,18 +173,24 @@ describe('场地列表页（模拟响应）', () => {
     expect(page.findComponent(RoomCreatePanel).exists()).toBe(false)
   })
 
-  it('点行打开详情面板；再点同一行收起，焦点回到那一行', async () => {
+  it('点行打开详情面板；再点同一行收起，焦点回到那一行；打开的行带 aria-expanded', async () => {
     const { page } = await mountList()
     const row = page.findAll('tbody tr')[0]!
     await row.trigger('click')
     await flushPromises()
     expect(page.findComponent(RoomDetailPanel).exists()).toBe(true)
     expect(page.text()).toContain('场地编号')
+    // 打开的行有 aria-expanded="true"，其他行不输出该属性。
+    expect(row.attributes('aria-expanded')).toBe('true')
+    const otherRow = page.findAll('tbody tr')[1]!
+    expect(otherRow.attributes('aria-expanded')).toBeUndefined()
 
     await row.trigger('click')
     await flushPromises()
     expect(page.findComponent(RoomDetailPanel).exists()).toBe(false)
     expect(document.activeElement).toBe(row.element)
+    // 收起后该行不再输出 aria-expanded。
+    expect(row.attributes('aria-expanded')).toBeUndefined()
   })
 
   it('详情面板发出 refresh-list 时列表重新请求', async () => {
@@ -192,7 +211,7 @@ describe('场地列表页（模拟响应）', () => {
     await flushPromises()
     expect(page.findComponent(RoomDetailPanel).exists()).toBe(true)
     expect(page.get('.notice--ok').text()).toContain('场地已建档')
-    expect(page.get('.notice--ok').text()).toContain('操房 A的档案已建立，场地编号 13')
+    expect(page.get('.notice--ok').text()).toContain('「操房 A」的档案已建立，场地编号 13')
     expect(page.get('.notice--ok').text()).toContain('新场地默认启用')
 
     // 收起再点行打开同一场地：详情没有建档提示。

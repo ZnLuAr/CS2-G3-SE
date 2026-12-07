@@ -21,6 +21,24 @@
       @clear="clearFilters"
       @create="toggleCreate"
     />
+    <!-- 页码越界被守卫改回第 1 页的提示；翻页、改每页条数或改筛选时清除 -->
+    <NoticeBar v-if="pageReset" variant="info">这一页没有场地记录，已回到第 1 页。</NoticeBar>
+    <!-- 新建与详情同一时刻只开一个：两个面板的标题都是 sr-only 标题，叠开会读乱。面板在筛选条之后、列表之前，与合同一致 -->
+    <RoomCreatePanel
+      v-if="showCreate"
+      ref="createPanel"
+      @close="closeCreate"
+      @created="openCreated"
+      @verify="searchForVerify"
+    />
+    <RoomDetailPanel
+      v-else-if="openRoomId"
+      ref="detailPanel"
+      :room-id="openRoomId"
+      :initial-notice="createdNotice"
+      @close="closeDetail"
+      @refresh-list="refetch()"
+    />
     <LoadingState v-if="isPending" message="正在加载场地列表…" />
     <!-- 当前查询还没有自己的结果（首次加载、翻页或改条件）就失败：用替换式的错误态 -->
     <ErrorState
@@ -45,7 +63,7 @@
       <EmptyState
         v-if="settled && data.items.length === 0"
         :title="filtered ? '没有找到符合条件的场地' : emptyWithoutFilters ? '还没有场地档案' : '这一页没有场地记录'"
-        :message="filtered ? '换个关键词或状态再查，或清除筛选查看全部。' : emptyWithoutFilters ? '建立场地档案后，排课时就可以选择它。' : '页码超出了范围，正在回到第 1 页。'"
+        :message="filtered ? '换个关键词或状态再查，或清除筛选查看全部。' : emptyWithoutFilters ? '建立场地档案后，排课时就可以选择它。' : '页码超出了范围，已回到第 1 页。'"
       >
         <template #actions>
           <button v-if="filtered" type="button" class="btn btn-secondary" @click="clearFilters">清除筛选</button>
@@ -57,7 +75,7 @@
           <!-- 重新请求期间浮在筛选条与表格之间间隙的右侧；放在 .sheet 外面，因为 .sheet 为了圆角裁切溢出 -->
           <span v-if="isFetching" class="updating" role="status">正在更新…</span>
           <div class="sheet">
-            <RoomTable ref="table" :rows="data.items" @open="openFromRow" />
+            <RoomTable ref="table" :rows="data.items" :open-id="openRoomId" @open="openFromRow" />
           </div>
         </div>
         <PaginationBar
@@ -71,23 +89,8 @@
         />
       </template>
     </template>
-    <!-- 新建与详情同一时刻只开一个：两个面板的标题都是 sr-only 标题，叠开会读乱 -->
-    <RoomCreatePanel
-      v-if="showCreate"
-      ref="createPanel"
-      @close="closeCreate"
-      @created="openCreated"
-      @verify="searchForVerify"
-    />
-    <RoomDetailPanel
-      v-else-if="openRoomId"
-      ref="detailPanel"
-      :room-id="openRoomId"
-      :initial-notice="createdNotice"
-      @close="closeDetail"
-      @refresh-list="refetch()"
-    />
-    <p class="footnote">时间按浏览器时区显示。</p>
+    <!-- 表格或任一面板渲染时才显示：纯加载与替换式错误态下页面上没有任何时间，这句说明不对应内容 -->
+    <p v-if="data || showCreate || openRoomId" class="footnote">时间按浏览器时区显示。</p>
   </div>
 </template>
 <script setup lang="ts">
@@ -98,6 +101,7 @@ import { useAppContext } from '../../../../app/context'
 import EmptyState from '../../../../shared/components/EmptyState.vue'
 import ErrorState from '../../../../shared/components/ErrorState.vue'
 import LoadingState from '../../../../shared/components/LoadingState.vue'
+import NoticeBar from '../../../../shared/components/NoticeBar.vue'
 import PaginationBar from '../../../../shared/components/PaginationBar.vue'
 import Scoreboard from '../../../../shared/components/Scoreboard.vue'
 import { loadFailureMessage } from '../../../../shared/api/errors'
@@ -136,10 +140,15 @@ const settled = computed(() => data.value !== undefined && !isPlaceholderData.va
 
 /**
  * 地址栏里的页码超出范围（收藏的链接在数据变少后打开、手改地址栏）时回到第 1 页，不停在一张空页上。
+ * 回写页码时置 pageReset，让提示条真的绘制出来（守卫在渲染前跑，不置标记的话空页连同提示都没有机会出现）。
  * 只 watch data：筛选变化不会触发它，页码从 list 读；只对当前查询的完整结果生效，占位的空结果不算。
  */
+const pageReset = ref(false)
 watch(data, (value) => {
-  if (value && settled.value && value.items.length === 0 && list.value.page > 1) writeQuery({ page: 1 })
+  if (value && settled.value && value.items.length === 0 && list.value.page > 1) {
+    pageReset.value = true
+    writeQuery({ page: 1 })
+  }
 }, { immediate: true })
 
 /** 记分牌第三格的筛选摘要，只复述地址栏里已有的条件，每个条件一段。 */
@@ -161,20 +170,24 @@ function writeQuery(next: Partial<RoomListQuery>): void {
   void router.replace({ query: toLocationQuery({ ...list.value, ...next }) })
 }
 
-/** 任何筛选条件变化都回到第一页。 */
+/** 任何筛选条件变化都回到第一页；越界回写产生的提示随之清除。 */
 function applyFilters(draft: RoomFilterDraft): void {
+  pageReset.value = false
   writeQuery({ keyword: draft.keyword, isActive: draft.isActive, page: 1 })
 }
 
 function clearFilters(): void {
+  pageReset.value = false
   writeQuery({ keyword: '', isActive: undefined, page: 1 })
 }
 
 function changePage(page: number): void {
+  pageReset.value = false
   writeQuery({ page })
 }
 
 function changePageSize(pageSize: number): void {
+  pageReset.value = false
   writeQuery({ pageSize, page: 1 })
 }
 
@@ -249,13 +262,14 @@ function openCreated(view: RoomView): void {
   createdNotice.value = {
     variant: 'ok',
     title: '场地已建档',
-    message: `${view.name}的档案已建立，场地编号 ${view.id}。新场地默认启用。`,
+    message: `「${view.name}」的档案已建立，场地编号 ${view.id}。新场地默认启用。`,
   }
   openRoomId.value = view.id
 }
 
 /** 建档待核实的「刷新核对」：地址栏换成提交的名称、清状态、回第 1 页，列表按新键重新请求。 */
 function searchForVerify(name: string): void {
+  pageReset.value = false
   writeQuery({ keyword: name, isActive: undefined, page: 1 })
 }
 
