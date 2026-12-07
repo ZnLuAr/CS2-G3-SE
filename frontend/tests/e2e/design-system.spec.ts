@@ -658,10 +658,12 @@ test('器械详情页（管理员）1024 与 1152 宽：1024～1151 折成单列
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
       [document.documentElement.scrollWidth, document.documentElement.clientWidth])
     expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
-    // 键值列的每个值不窄于 160：1024～1151 折成单列后不再被 160px 的动作栏挤压到竖排。
+    // 键值列的值：1024～1151 折成单列后不窄于 160（不再被 160px 的动作栏挤压到竖排）；
+    // 1152 起恢复两栏，值列回到改动前的宽度（实测基线 126），验收只要求不窄于改动前。
+    const ddFloor = width >= 1152 ? 126 : 160
     for (const value of await page.locator('dl.kv dd').evaluateAll(elements =>
       elements.map(element => element.getBoundingClientRect().width))) {
-      expect(value, `${width} 宽 dl.kv dd`).toBeGreaterThanOrEqual(160)
+      expect(value, `${width} 宽 dl.kv dd`).toBeGreaterThanOrEqual(ddFloor)
     }
     const card = (await page.locator('.asset-card').boundingBox())!
     const sheet = (await page.locator('.sheet.detail').boundingBox())!
@@ -708,9 +710,15 @@ test('器械列表页（管理员）1440 宽：三列同时取合同上限的超
   const [scrollWidth, clientWidth] = await page.evaluate(() =>
     [document.documentElement.scrollWidth, document.documentElement.clientWidth])
   expect(scrollWidth).toBe(clientWidth)
-  // 表确实比面板宽：面板内滚动生效，被截断的超长文本看 title。
-  const [sheetScroll, sheetClient] = await page.locator('.equipment-list-sheet').evaluate(el => [el.scrollWidth, el.clientWidth])
-  expect(sheetScroll).toBeGreaterThan(sheetClient)
+  // 三列超长文本被 .cell-clip 截断在 264px 内，表保持面板宽（overflow-x:auto 只是更窄面板时的兜底），
+  // 被截断的完整值放进 title。
+  const clipped = page.locator('tbody .cell-clip')
+  for (const value of await clipped.evaluateAll(elements =>
+    elements.map(element => element.getBoundingClientRect().width))) {
+    expect(value, '截断列宽').toBeLessThanOrEqual(264)
+  }
+  // 被截断的完整值放进 title：两行的资产编号 .cell-clip 都带完整的 50 字。
+  await expect(page.locator(`tbody .cell-clip[title="${'A'.repeat(50)}"]`)).toHaveCount(2)
   // 筛选条上的「录入器械」与分页的「下一页」都不被超宽的表顶出视口。
   for (const [role, name] of [['link', '录入器械'], ['button', '下一页']] as const) {
     const box = (await page.getByRole(role, { name }).first().boundingBox())!
@@ -731,7 +739,8 @@ test('器械详情页（管理员）390 宽：三枚动作按钮等宽占满列�
     elements.map(element => element.getBoundingClientRect().width))
   expect(widths).toHaveLength(3)
   for (const value of widths) expect(value).toBe(widths[0]!)
-  expect(widths[0]!).toBeGreaterThanOrEqual(300)
+  // 390 视口减去页面与面板的内边距后内容列约 292px，按钮占满整列。
+  expect(widths[0]!).toBeGreaterThanOrEqual(280)
   // 未完成记录的完成时间与操作格标记 is-empty 并在卡片式下整行隐藏（offsetParent 为空即不参与布局）。
   expect(await page.locator('td.c-resolved.is-empty, td.c-action.is-empty')
     .evaluateAll(elements => elements.map(element => (element as HTMLElement).offsetParent === null)))
