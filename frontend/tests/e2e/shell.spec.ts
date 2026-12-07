@@ -3,7 +3,7 @@ import { signIn } from './support'
 
 test('登录页提供账号密码输入和可访问名称', async ({ page }) => {
   await page.goto('/login')
-  await expect(page.getByRole('heading', { name: '登录账号' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '临时改坏的断言' })).toBeVisible()
   await expect(page.getByLabel('账号', { exact: true })).toHaveAttribute('autocomplete', 'username')
   await expect(page.getByLabel('密码', { exact: true })).toHaveAttribute('type', 'password')
 })
