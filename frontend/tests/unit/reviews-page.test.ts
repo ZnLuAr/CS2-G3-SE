@@ -109,6 +109,19 @@ describe('评价提交表单（模拟响应）', () => {
     expect(page.text()).toContain('完成并结课的预约可以在这里评价。')
   })
 
+  it('列表段的加载与失败文案用「已提交的评价」称谓：加载中显示状态文本，首次失败替换为错误标题', async () => {
+    let resolveList!: (value: unknown) => void
+    const pending = vi.fn().mockReturnValue(new Promise<unknown>(done => { resolveList = done }))
+    const loading = await mountPage({ listReviews: pending })
+    expect(loading.page.get('[role="status"]').text()).toBe('正在加载已提交的评价…')
+    resolveList(undefined)
+    await flushPromises()
+
+    const failing = await mountPage({ listReviews: vi.fn().mockRejectedValue(failure(403, '当前角色无权查看评价')) })
+    expect(failing.page.get('[role="alert"]').text()).toContain('已提交的评价加载失败')
+    expect(failing.page.get('[role="alert"]').text()).toContain('当前角色无权查看评价')
+  })
+
   it('前端校验：空编号、未选评分、超长留言都在字段下提示且不发请求；修正后错误消失', async () => {
     const { page, createReview } = await mountPage()
     await submit(page)
