@@ -4111,11 +4111,11 @@ class RoomService:
     ) -> RoomView: ...
 ```
 
-创建、修改和启停仅管理员执行；管理员查询全部资源，其他允许浏览课次的角色只能查询启用资源。创建和修改返回写入后的固定 View，列表返回 `Page[View]`；不存在或对象级越权抛异常，不返回 `None`。同目标状态重复启停返回当前 View。停用教练或场地时，先锁定目标资源，再以锁定当前读检查其 `scheduled` 课次；存在尚未结束的课次时抛 `InvalidState`。停用后的资源保留历史课次和快照。
+创建、修改和启停仅管理员执行；管理员查询全部资源，其他允许浏览课次的角色只能查询启用资源。创建和修改返回写入后的固定 View，列表返回 `Page[View]`；不存在或对象级越权抛异常，不返回 `None`。同目标状态重复启停以锁定行构造 View 返回，不再另行回读。停用教练或场地时，先锁定目标资源，再以锁定当前读检查其 `scheduled` 课次；存在尚未结束的课次时抛 `InvalidState`。停用后的资源保留历史课次和快照。
 
 教练名称为 1～100 字，电话为 `None` 或 1～32 字；课程名称为 1～100 字、说明为 `None` 或 1～1000 字、类型固定为 `private`、时长为 1～150 分钟；场地名称为 1～100 字、位置为 `None` 或 1～200 字。写方法由对应 Logic 开启事务，修改和启停锁定目标行并记录脱敏审计。异常覆盖 `PermissionDenied`、`InvalidInputError` 和 `NotFoundError`。
 
-实现状态：三个服务与 `CoachRepository`、`CourseRepository`、`RoomRepository` 及 `SessionRepository` 的停用前课次检查已按本节实现；写入口带死锁重试一次与提交未知上报，CLI 课程菜单对管理员提供全部维护入口、对其他角色提供查询入口。MySQL 集成用例见 `tests/integration/test_course_catalog.py`，运行结果记入测试笔记。
+实现状态：三个服务与 `CoachRepository`、`CourseRepository`、`RoomRepository` 及 `SessionRepository` 的停用前课次检查已按本节实现；写入口带死锁重试一次与提交未知上报（创建的未知结果携带新记录编号，修改与启停把目标编号传入事务），CLI 课程菜单对管理员提供全部维护入口、对其他角色提供查询入口。MySQL 集成用例见 `tests/integration/test_course_catalog.py`，运行结果记入测试笔记。
 
 #### 13.2.2 `CourseService.create_session`
 
@@ -4131,6 +4131,8 @@ def create_session(
 - **异常**：输入格式错误抛 `InvalidInputError`；资源不存在抛 `NotFoundError`；停用或开始时间已到抛 `InvalidState`；教练或场地撞期抛 `ScheduleConflict`；请求编号冲突抛 `ConflictError`；提交结果不明抛 `OutcomeUnknownError`。
 - **数据变更**：创建一条 `course_sessions`，保存课程名称、类型、时长和固定容量快照；创建一条 `operation_records`，`result_id=course_sessions.id`。
 - **事务**：验证身份后锁教练、课程模板、场地；同类资源按 ID 升序。全部锁取得后生成一次 UTC 当前时刻，重查启用状态、课程时长和冲突，再创建课次。
+
+实现状态：已按本节实现。起止时间差为整分钟的校验在输入预校验完成（超过 150 分钟、非整分钟差抛 `InvalidInputError`），与模板时长的秒级相等复核以锁内读到的时长为准；请求编号在数据库会话开启前规范化，提交结果未知时带 `request_id` 与 `record_id` 重抛。
 
 #### 13.2.3 课次查询
 
@@ -4148,7 +4150,7 @@ def get_session_by_request(
 - `SessionView.occupied_count` 统计 `reserved` 与 `checked_in`；`available_count` 仅对 `scheduled` 课次计算，否则为 0。
 - 列表按 `starts_at ASC, id ASC` 稳定分页。
 
-实现状态：`get_session` 与 `list_sessions` 已按本节实现；会员与教练的范围过滤在服务层应用，仓储列表接收 `scope_coach_id` 与 `bookable_after` 范围参数；教练传入的 `coach_id` 查询条件被覆盖为本人编号，结果恒为本人课表。`get_session_by_request` 仍为占位，随排课单元交付。
+实现状态：`get_session` 与 `list_sessions` 已按本节实现；会员与教练的范围过滤在服务层应用，仓储列表接收 `scope_coach_id` 与 `bookable_after` 范围参数；教练传入的 `coach_id` 查询条件被覆盖为本人编号，结果恒为本人课表。`get_session_by_request` 已实现，核实 `create_session` 与 `cancel_session` 两类操作记录并回放结果。
 
 #### 13.2.4 `CourseService.complete_session`
 
@@ -4160,7 +4162,9 @@ def complete_session(self, session: Session, actor: Actor, session_id: int) -> S
 - **返回**：完成后的 `SessionView`；课次已经完成时返回当前 View。
 - **异常**：课次不存在或教练越权抛 `NotFoundError`；尚未到 `ends_at`、课次已取消或仍有 `reserved/checked_in` 预约抛 `InvalidState`。
 - **数据变更**：仅把 `course_sessions.status` 改为 `completed`。
-- **事务**：锁课次，锁后生成当前时刻，再以锁定当前读检查开放预约。仓储不提交事务。
+- **事务**：锁课次，锁后生成当前时刻，再以锁定当前读检查开放预约。仓储不提交事务。课次已完成时，返回视图的状态与更新时间取锁定行、占用数取开放预约的锁定当前读（`BookingRepository.count_open_for_session`），关联资料沿用事务快照；正常完成时占用数取锁内开放预约检查的结论，不沿用快照回读。
+
+实现状态：已按本节实现；开放预约检查使用 `BookingRepository.has_open_for_session`（统计 `reserved` 与 `checked_in`），结束课次不带请求编号，靠状态复核幂等。
 
 #### 13.2.5 `ReservationLogic.cancel_session` 与 `CourseService.cancel_session`
 

@@ -8,14 +8,12 @@
 ## 测试思路与策略
 
 ### [2026-12-07] 随课次取消幂等分支锁定读回读的验证
-
 - **单元**：`pytest tests/unit/test_booking_service.py` 85 项通过（新增 3 项）。`test_cancel_for_session_replays_with_locking_read` 用 `get` 替身返回过时的 `reserved`（模拟旧快照），断言幂等分支返回 `cancelled` 且课包占用不变；另两条调用顺序断言用包装方法记录调用序列，钉住 `book` 与 `cancel` 的请求编号锁定复核恰好调用一次、排在全部业务行锁与业务检查之后、`reserve_one` / `release_one` 写入之前（合同 12.4.2 的锁序）。收尾提交上契约 12 项 + 9 项、`tests/api` 52 项、`test_menu_operations` 17 项通过。
 - **变异核对**（本地，临时改跑完还原）：① 幂等分支换回普通读 `repo.get` → 锁定读用例失败在 `AssertionError: assert 'reserved' == 'cancelled'`；② 把 `book` / `cancel` 的请求编号锁定复核挪到取齐业务锁之后、业务检查之前 → 两条顺序用例分别失败在 `AssertionError: assert 3 > 7` 与 `assert 4 > 5`（复核先于业务检查命中）。以上失败都落在被守护的路径上，守护有效。
 - **MySQL（labs）**：提交 `136b347` 上运行预约与取消课次两个集成文件子集，27 项全部通过（耗时 33 分 15 秒，无失败无跳过）；服务器报告文件名 `<时间戳>-<审计标签>-subset.log`，标签含单元代号。
 
 
 ### [2026-12-07] 预约、取消预约与取消课次验证（BOOK-01～05、COURSE-03）
-
 - **环境**：Windows 11，独立工作树（分支 `feat/booking`，基于排课分支的首个提交 `3de6651`，排课的仓储、服务与用例入口）；解释器用主检出虚拟环境；MySQL 用例在专用测试环境（labs）按子集运行：预约与取消课次两个集成文件共 27 条；取消课次用例的最终版本一轮 9 条；变异核对每条单独运行。
 - **准备**：Service 单测用类级替身替换仓储，断言锁序调用次序与异常翻译；SQLite 上用 `before_cursor_execute` 钩子剥离 SQL 里的字面 `FOR UPDATE`，让锁定读的夹具（占用清零、候补 `waiting` 行、入场记录直插）能在单元层生效；CLI 测试 monkeypatch `builtins.input` 后 Mock 不回显提示标签，断言提示文案改为把全部输入调用的参数拼接成一段再检索。并发集成用例按写法规则：并发线程用不同操作者账号（身份核验首步锁定操作者账号行，同账号两线程会在账号行锁上排队空转）；竞态窗口用第二个 Barrier 固定（monkeypatch 包原方法 + `threading.local` 只在首次调用处等待），起跑屏障带 60 秒超时，线程 join 上限兜底，避免用例自身挂死。
 - **单元**：`pytest tests/unit/test_booking_service.py` 82 项、`tests/unit/test_reservation_logic.py` 47 项、`tests/unit/test_booking_cli.py` 22 项、`tests/unit/db/test_booking_repo.py` 14 项、`tests/unit/db/test_waitlist_repo.py` 4 项、`tests/contracts` 12 项通过；最终提交上 `src.cmd.test unit` 全量 1252 项通过、147 项按入口 deselect。
@@ -29,6 +27,39 @@
   5. 取消与创建并发用例的「book 胜出」分支最初不可达：课次容量由建表语句 CHECK 固定为 1（私教课一节一人），预置的一笔预约使 book 无论先后拿到课次锁都不可能成功——先拿锁在满员复核被拒，后拿锁读到已取消课次被拒，候选漂移重开连同新预约一起取消的结局从未发生。改为场景 B 不预置预约、课次 6 初始为空：book 先拿到课次锁时有席位可提交，取消侧重取候选发现漂移、回滚重开后把新预约一并取消；cancel 先拿到则 book 抛 `InvalidState`。其间一次尝试把种子容量改成 2 来腾席位，一轮运行里 9 个用例全部在预置数据处失败——3819 `course_sessions_chk_4`，容量 2 违反 CHECK (capacity = 1)，与实现无关；此后把种子逐列对照建表语句的全部 CHECK 复核一遍，确认再无违反。专用环境的运行记录不到这条用例两个结局里走到哪一支；「预约先提交、随后被重开一并取消」的最终状态由候选漂移用例确定性地断言。
 
 
+### [2026-12-07] 排课、按请求编号核实与结束课次验证（COURSE-02、COURSE-10）
+- **环境**：Windows 11，独立工作树（分支 `feat/course-sessions`，基于 dev `3402b40`）；解释器用主检出虚拟环境。MySQL 用例在 labs 推送测试通道执行。
+- **准备**：Service 单测用类级替身仓储按模块替换构造符号，替身记录锁调用次序（`events == ["lock", "now"]` 断言全部业务锁取得后才生成当前时刻）；`payload_hash` 用测试内独立复算的规范载荷 SHA-256 与服务输出比对。Logic 单测仿 `test_member_logic.py`：伪装 1062 唯一冲突与 1213 死锁异常验证双事务回放、同编号重试一次与提交未知上报（`OutcomeUnknownError` 带 `request_id` 与 `record_id`）；排课与结束课次的 `log_failure` 保留已提交结果、业务错误不记日志各有用例。CLI 测试 `monkeypatch` 内置 `input`：排课每个输入位各来一次 `q` 断言 Logic 未被调用、排课打印请求编号且是标准 UUID、结束课次确认前先展示当前课次（「可用名额」出现两次）、拒绝确认不调 Logic；菜单可见性按标签集合断言（管理员三项、教练仅结束课次、会员与前台零项），避开管理员与教练菜单键位撞号。集成用例种子含第二管理员账号，教练统一用 20 号使教练身份权限成立；过去时刻用例动态取当前时刻前 25～26 小时防固定日期时间腐化。
+- **单元**：`python -m unittest tests.unit.test_course_session_service tests.unit.test_course_session_logic` 66 项通过；`pytest tests/unit/test_course_session_cli.py tests/unit/test_course_catalog_cli.py tests/unit/test_menu_operations.py` 53 项；`tests/contracts` 12 项；`tests/api` 52 项；收尾全量 unit 1109 项通过、134 项按入口 deselect。
+- **MySQL（labs）**：`tests/integration/test_course_sessions.py` 14 条（设计全清单）：持久化与操作记录、撞期与相邻时段可排、非整分钟与超模板时长拒绝、停用资源拒绝三态、模板改名不改课次快照、冲突检查忽略已取消课次、同一请求编号并发双事务回放胜者、并发撞期恰一胜者、排课对教练停用串行（恰一方成功且错误全为 `InvalidState`）、结算后结束课次（各预约终态、`updated_at` 刷新、`reserved` 拒绝且状态不变、教练仅限本课）、完成态并发幂等双方成功、按请求编号核实四角色可见性与取消记录、预约 CHECK 约束守住名额统计。结果：第 1 轮 12 过 1 败，第 2 轮 **13 条全部通过**（约 80 秒）。另一条不同模板、教练、场地并发排课都成功的用例（第 14 条）在提交 7236817 追加，在专用测试环境上的运行结果随全量套件运行记录。
+- **并发用例修正与变异核对（提交 7218815）**：五条并发用例此前两个线程共用同一管理员，服务层 `verify_actor` 的账号行锁把第二个事务串行到第一个提交之后，用例没有测到并发。修正后跨资源排课、重叠排课与结束课次幂等一路 `ADMIN` 一路 `ADMIN2`（管理员无档案关联，不在账号行或档案行上排队）；同一请求编号回放按合同 12.7.2 保留同一操作者，docstring 写明被测保护是账号行锁串行；排课对停用教练排课侧 `ADMIN`、停用侧 `ADMIN2`。固定窗口：跨资源排课在 `SessionRepository.has_conflict` 返回后双方会合（都持间隙锁、都未写入）；排课对停用用第二个 Barrier——排课线程在 `has_conflict` 返回后等、停用线程在 `CoachRepository.lock` 调用前等，两条调用链都会经过教练锁包装，`threading.local` 里按线程角色区分等待点；重叠排课与结束课次幂等不需要窗口（资源行锁、课次行锁天然串行）。
+- **变异核对（专用测试环境逐条单独跑）**：
+  1. c1 禁用 `CourseLogic._create_session_once` 的 1213 重试（条件改恒假）→ 跨资源排课一方 `("error", StorageError("排课失败"))`，`["ok", "ok"]` 断言失败。
+  2. c2 去掉 `CourseService.create_session` 开头的操作记录普通读与锁内锁定读两道回放 → 后到者走到撞期检查抛 `ScheduleConflict`，`assert status == "ok"` 失败。
+  3. c3 `SessionRepository.has_conflict` 恒返回无撞期 → 两节都成功，`len(ok) == 1 and len(errors) == 1` 失败。
+  4. c4 `SessionRepository.has_scheduled_for_coach` 恒返回无未结束课次 → 排课与停用都成功（出现「停用成功又有新排课」中间态），`len(created) + len(deactivated) == 1` 失败。
+  5. c5 去掉 `complete_session` 的「已完成直接返回」分支——见下方「正式失败与根因」与修复条目。
+- **正式失败与根因（产品代码缺陷，已修复）**：修正后的正式提交 7218815 在专用测试环境上 13 过 1 败（约 105 秒），失败为 `test_complete_session_idempotent_concurrent` 一方拿到 `scheduled`（`assert 'scheduled' == 'completed'`）。根因：两个管理员并发结束时，后到者的 `verify_actor` 先建立事务快照（课次尚为 scheduled），等到课次行锁后锁定当前读看到 completed 走幂等分支，分支内的 `sessions.get` 是普通一致性读、沿用先前快照，返回过时的 scheduled 视图，违背合同 13.2.4「课次已完成时返回当前 View」。旧版用例两线程同一管理员，账号行锁把后到者整个事务推迟到先者提交之后才开始（快照里已是 completed），该缺陷被空转用例掩盖。
+- **幂等分支修复与补充验证（提交 fa4c716 + b59235e）**：修法为返回视图里课次自身字段取当前读——幂等分支的状态与更新时间取锁定行、占用数取开放预约的锁定当前读（复用既有的 `BookingRepository.count_open_for_session` 共享锁当前读计数，签到消课流程的锁模式不变），关联资料沿用事务快照；正常完成路径占用数取锁内开放预约检查的结论，不沿用 `set_status` 快照回读。不给课程、教练、场地行加锁，锁序不变。单元层：改写 `test_complete_session_idempotent_returns_current_view`（get 故意返回过时快照，断言 status/updated_at/occupied_count 取锁定行与锁定读）与 `test_complete_session_updates_status_only`（断言返回占用数 0 且不多查计数），本地变异（幂等分支临时改回 `return sessions.get(target_id)`）幂等用例以 `scheduled == completed` 失败，还原后 51 项单元通过。
+  c5 变异核对（labs 单独跑该用例）：初版用例不固定时序窗口，变异连续两次存活（两次运行均通过）——旧用例「两个管理员并发」时后到者快照建立与先到者提交的先后仍是竞态，此前 7218815 的失败只是时序碰巧。给用例补固定窗口（提交 b59235e）：先到者写状态前等后到者快照建立（包装 `SessionRepository.set_status` + Barrier），后到者取锁前用独立连接轮询等先到者提交完成（包装 `SessionRepository.lock`）；重跑变异以 `assert 'scheduled' == 'completed'` 失败。修正后的完整文件在新 head b59235e 上 14 条全过（约 88 秒）。
+- **占用计数复用既有共享锁方法（提交 ca7f49e）**：复核裁定 `count_open_for_session` 恢复原共享锁当前读版本（`with_for_update(read=True)`）——该方法本为签到消课流程重算余量而设，同课次并发签到在计数阶段靠共享锁并行；结束课次幂等分支只需要读到最新已提交版本，且事务已持有课次行锁，不新增等待与死锁路径。恢复后单元（排课 51 项 + 签到 66 项）与契约 12 项通过。恢复后的整文件复跑第一次出现 `test_concurrent_create_session_disjoint_resources_both_succeed` 失败（`['ok', 'error']`）：该用例靠 1213 死锁由 Logic 重试一次，输家重试后再撞即异常外溢，属概率性抖动，与本提交无关（该方法不在排课路径上；此前排他锁版本同用例的整文件运行也没出现过）。同一用例单独复跑通过，整文件复跑 14 条全过（约 85 秒）。
+- **跨资源排课用例的重试节拍（提交 6831402）**：上面那次抖动的窗口在用例自身——屏障让双方都持有很宽的间隙锁后互挡，败者回滚立刻重试时，胜者可能还停在二级索引的插入阶段（已插聚簇行与教练索引项、未插场地索引项），败者重试的锁定读又在相邻间隙加锁，双方再次互挡，第二次 1213 就没有重试机会了。修法是给重试加节拍：两个线程的工作函数都包 `try/finally` 置同一个 `threading.Event`，会话工厂包一层按线程计数（`threading.local`），同线程第二次及以后取会话前 `event.wait(timeout=60)`，超时抛 `AssertionError("另一线程未在限时内结束")`；重试因此不再与对方的事务重叠，断言保持 `["ok", "ok"]`、重试次数不变。验证：`-k disjoint_resources` 在专用测试环境连续 3 次运行全部通过（第一次约 90 秒、第二次约 79 秒、第三次约 76 秒，服务器报告文件名 `<时间戳>-<审计标签>-subset.log`，标签含单元代号）；变异核对把 `_create_session_once` 的重试初值临时改为 `False`（不重试）再跑同一子集，以 `AssertionError: assert ['ok', 'error'] == ['ok', 'ok']` 失败（败者首次尝试即抛 `StorageError("排课失败")`），证明用例守护的是重试路径；还原后回到正式提交。
+- **发现与修正**：
+  1. labs 第 1 轮失败定位到测试自身：`test_create_session_rejects_when_time_gap_differs_from_course` 用 60 分 1 秒（非整分钟差）构造输入，被输入预校验「起止时间差必须是整分钟且等于模板时长」拦截，用例却断言锁内复核消息「起止时间差必须等于模板时长」——两条真实校验消息不同、路径不同，单元测试只覆盖了锁内复核路径所以本机全绿。修正为两条断言各测一条路径（非整分钟差 → 输入校验；90 分钟整分钟差 → 锁内复核）。
+  2. 排课幂等回放的 Logic 单测初版用 `instances[0]` 断言目录仓储未被实例化，回放路径确实不实例化任何仓储，改为断言 `instances == []`。
+  3. 管理员菜单键 9 是课程模板详情、教练菜单键 9 是结束课次，键位排他断言在跨角色参数化下不成立，菜单断言改为按标签集合。
+  4. 已知基线 `test_mysql_cli_reaches_login_and_exits`（周期任务回调占位）不在本子集，不受影响。
+
+
+### [2026-12-07] PR #40 第一轮审计五条修正的验证
+- **环境**：Windows 11，独立工作树（分支 `feat/coach-course-catalog`，基线 `3402b40`）；解释器用主检出虚拟环境。本机无 MySQL，集成用例在专用测试环境（labs，真实 MySQL 8.4）运行。
+- **单元与 CLI**：四个受影响模块 `python -m unittest tests.unit.test_course_logic tests.unit.test_coach_service tests.unit.test_course_service tests.unit.test_room_service` 85 项通过（新增创建提交未知带编号 1 项、同状态返回锁定行 3 项并改写旧同状态用例、窗口 UTC 比较 1 项）；`pytest tests/unit/test_course_catalog_cli.py -q` 28 项通过（新增 3 项：`9999-12-31` 作范围终点可用、单日无次日经操作边界提示输入错误、处理器层抛 `InvalidInputError`）。收尾 `python -m src.cmd.test unit` 全量通过。
+- **固定服务时钟的原因**：会员可见性以「课次开始晚于服务当前时刻」判定，`get_session` 与 `list_sessions` 都调用 `course_service` 模块内的 `datetime.now(timezone.utc)`；固定日期的种子课次不固定时钟，用例会在种子日期过后随真实时间失效（集成的 12-20、12-25 课次与单元的 2027-01-01 课次）。修正后把 `course_service.datetime` 固定到种子时刻之间：集成 `FROZEN_NOW = 2026-12-10 12:00 UTC`（晚于「过去课次」12-02、早于被测未来课次 12-20 与 12-25，`tests/support/clock.py` 新增参数化替身 `utc_clock_at`）；单元固定在 2026-12-15，介于 `NOW`（已开始）与 `FUTURE`（未开始）之间。「固定时刻之后才可见 / 之前不可见」的对照断言由既有断言覆盖：集成里 99（固定时刻后）会员可见、100（固定时刻前）会员不可见，单元里 `FUTURE` 可见、`NOW` 不可见，无需重复补。
+- **变异核对**：逐处还原修正前写法后对应用例均以断言失败的方式失败——创建回 `raise` 不带编号 → `record_id None != 9`；三服务同状态回读 `get()` → 返回旧快照名称；窗口按墙上时间比较 → 跨 fold 合法窗口被 `InvalidInputError` 打断；CLI 还原整窗换算与无保护的次日加法 → 三项日期用例因 `OverflowError` 失败；单元固定时刻改到 `FUTURE` 之后（等效变异，证明测试时钟而非真实时间驱动断言）→ 会员可见分支抛 `NotFoundError`。还原修正后全部通过。
+- **专用测试环境结果**：全套 `all` 模式在提交 `773ca83` 上 1171 项中 1170 项通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`，周期任务回调占位），用时 787 秒，报告 `20261206-184824-course-r1-773ca83.log`。其中 `tests/integration/test_course_catalog.py` 两条改时钟的用例（`counts_occupied`、`member_scope`）通过：会员可见性断言（99 可见、100 不可见、详情可见）由固定时刻驱动，与运行日期无关。
+
+
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次查询验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/coach-course-catalog`，基于 dev `87e63ef`）；解释器用主检出虚拟环境。MySQL 用例在 labs 推送测试通道执行。
@@ -39,6 +70,16 @@
   1. Logic 测试初版在子测试间复用同一 `logged` 列表导致累积断言失败：断言前清空；同类问题也出现在按方向记日志的两步用例。
   2. CLI 测试初版用 admin 角色跑「空列表占位符」用例，多问了一次筛选确认导致输入序列错位：改用 member 角色（非管理员不问筛选）。
   3. CSV 更新脚本初版把备注列当作第 9 列（实际第 8 列，第 9 列是层级），断言失败在写文件前发现，未损坏文件；重跑时补 BOM / LF / 224 行 × 12 列断言。
+
+
+### [2026-12-07] 测试连接池的会话级设置泄漏修复与验证
+
+- **环境**：Windows 11，独立工作树（分支 `fix/test-pool-session-settings`，基于 `e1e38a0`）；解释器为项目虚拟环境；MySQL 集成用例在专用测试环境（labs）的 MySQL 8.4 上运行。
+- **现象**：产品基线分支（`feat/product-base`）新增的行锁用例 `test_lock_blocks_second_connection_until_first_commits` 断言「第一连接持锁期间第二连接的锁定读一直等待」，全套运行中 4 个参数化用例的第二连接都以 `OperationalError` 提前结束。在用例里取出异常并打印会话变量后确认：第二连接的 `@@session.innodb_lock_wait_timeout` 是 1、全局值是 50，异常是 `1205 Lock wait timeout exceeded`。
+- **根因**：`tests/integration/` 下 5 个并发用例（`test_course_tags.py`、`test_measurements.py`、`test_reviews.py`、`test_notifications.py`、`test_attendance_closeout.py`）为了观察锁等待超时，在从连接池取出的连接上执行 `SET SESSION innodb_lock_wait_timeout = 1`；用例结束后连接原样回到池里，会话级设置留在连接上，下一个取到这条连接的用例继承 1 秒的锁等待超时。连接按先进先出分发，哪条连接被哪个用例取到取决于此前所有用例的使用顺序，所以既有全套时而通过、时而失败。
+- **修复**：`tests/support/mysql.py` 的 `mysql_engine` fixture 给测试引擎注册 `checkin` 监听，连接归还时执行 `SET SESSION innodb_lock_wait_timeout = DEFAULT`；连接已经断开时恢复失败被忽略，池在下一次取出时丢弃并重建这条连接。新增 `tests/integration/test_session_settings.py` 守护：在一条连接上把超时改成 1 并归还，再把池里的空闲连接全部取出，逐条断言等于全局值。
+- **审计后补充**（提交 `525024f`）：连接被池判定失效后，SQLAlchemy 调用 `checkin` 监听时传入的连接为空，监听原先直接调用 `cursor()` 会抛 `AttributeError`；现在空连接直接返回，池在下一次取出时重建这条连接。监听从 fixture 内部提到模块级，新增 `tests/unit/test_mysql_engine_hygiene.py` 3 条替身用例（空连接跳过、只恢复 `innodb_lock_wait_timeout` 并关闭游标、断连时容忍）。恢复范围只有 `innodb_lock_wait_timeout` 一项，`tests/README.md` 已写明。
+- **验证**：专用测试环境子集（`-k "session_setting or lock"`，含守护用例与 3 个设置短超时的并发用例）：只有守护用例、不加修复时 **1 失败（`assert 1 == 50`）、3 通过**；加上修复 **4 通过**。全套（`all` 模式）：对 `2d439a0` 运行 **1039 通过、1 失败**，691 秒；唯一失败是已知基线 `test_mysql_cli_reaches_login_and_exits`（`bash /tmp/gym-audit-run.sh 2d439a0 test-pool all ''`，报告落盘服务器报告目录）。审计补充后（提交 `525024f`）：`python -B -X utf8 -m src.cmd.test unit` 942 passed（新增 3 条）；去掉空连接分支后新用例以 `AttributeError` 失败，还原后通过；全套 1042 通过、1 失败（已知基线），658 秒。
 
 
 ### [2026-12-06] 会员归档恢复与 CLI 会员菜单验证（MEM-01～04、MEM-06）

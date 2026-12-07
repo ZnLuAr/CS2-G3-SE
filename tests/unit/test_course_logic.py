@@ -361,6 +361,27 @@ class RecordIdTest(CourseLogicTestBase):
         self.logic.create_coach(ADMIN, COACH_DATA)
         self.assertIsNone(self.transactions[0].record_id)
 
+    def test_create_commit_unknown_attaches_created_id(self):
+        """创建无法预先把编号传入事务；提交结果未知时把服务返回的新编号回填到异常。"""
+        cases = [
+            ("_coach_service", lambda: self.logic.create_coach(ADMIN, COACH_DATA), _coach_view(7)),
+            ("_course_service", lambda: self.logic.create_course(ADMIN, COURSE_DATA), _course_view(8)),
+            ("_room_service", lambda: self.logic.create_room(ADMIN, ROOM_DATA), _room_view(9)),
+        ]
+        for attr, call, view in cases:
+            with self.subTest(record_id=view.id):
+                self._fail_commit = True
+                service = _FakeService([view])
+                self._wire(service, attr)
+                with self.assertRaises(OutcomeUnknownError) as ctx:
+                    call()
+                self.assertIsNone(ctx.exception.request_id)
+                self.assertEqual(ctx.exception.record_id, view.id)
+                # 事务本身仍不带编号：编号是在服务返回后才产生的。
+                self.assertIsNone(self.transactions[-1].record_id)
+                self.assertTrue(self.opened[-1].closed)
+                self.assertEqual(self.logged, [])
+
 
 class ReadEntryTest(CourseLogicTestBase):
     def test_read_entrys_share_one_snapshot(self):
@@ -397,15 +418,8 @@ class ReadEntryTest(CourseLogicTestBase):
 
     def test_unimplemented_entries_raise_not_implemented(self):
         # 排课与按请求编号核实已实现，用例见 test_course_session_logic.py；
-        # 结束课次随本单元后续提交实现。
-        for call in (
-            lambda: self.logic.complete_session(ADMIN, 1),
-        ):
-            with self.subTest(entry=call):
-                with self.assertRaises(NotImplementedError):
-                    call()
-        self.assertEqual(self.opened, [])
-        self.assertEqual(self.transactions, [])
+        # 结束课次实现后本类无剩余占位入口。
+        self.assertTrue(hasattr(CourseLogic, "complete_session"))
 
 
 if __name__ == "__main__":

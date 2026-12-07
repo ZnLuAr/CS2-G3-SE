@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 import src.logic.course_logic as course_logic_module
 from src.errors import (
     InvalidInputError,
+    InvalidState,
     OutcomeUnknownError,
     ScheduleConflict,
     StorageError,
@@ -366,6 +367,67 @@ class GetSessionByRequestEntryTest(CourseSessionLogicTestBase):
             self.logic.get_session_by_request(ADMIN, RID)
         self.assertEqual(str(ctx.exception), "查询课次失败")
         self.assertIsInstance(ctx.exception.__cause__, SQLAlchemyError)
+
+
+class CompleteSessionEntryTest(CourseSessionLogicTestBase):
+    def test_complete_session_commits_and_logs_without_request_id(self):
+        service = self._wire([_session_view()])
+
+        result = self.logic.complete_session(ADMIN, 100)
+
+        self.assertEqual(result.id, 7)
+        self.assertEqual(len(self.transactions), 1)
+        # 结束课次不带请求编号：事务只带 record_id 供提交结果未知时核实。
+        self.assertIsNone(self.transactions[0].request_id)
+        self.assertEqual(self.transactions[0].record_id, 100)
+        self.assertTrue(self.opened[0].closed)
+        self.assertEqual(service.calls, [("complete_session", 100)])
+        self.assertEqual(len(self.logged), 1)
+        self.assertEqual(self.logged[0]["operation"], Operation.SESSION_COMPLETE.value)
+        self.assertEqual(self.logged[0]["actor_id"], 1)
+        self.assertEqual(self.logged[0]["result_id"], 7)
+
+    def test_complete_session_deadlock_retries_once(self):
+        self._wire([_deadlock_error(), _session_view()])
+
+        result = self.logic.complete_session(ADMIN, 100)
+
+        self.assertEqual(result.id, 7)
+        self.assertEqual(len(self.transactions), 2)
+        self.assertEqual(self.transactions[0].record_id, 100)
+        self.assertEqual(self.transactions[1].record_id, 100)
+        self.assertEqual(len(self.logged), 1)
+
+    def test_complete_session_sqlalchemy_error_maps_to_storage(self):
+        self._wire([SQLAlchemyError("boom")])
+
+        with self.assertRaises(StorageError) as ctx:
+            self.logic.complete_session(ADMIN, 100)
+        self.assertEqual(str(ctx.exception), "结束课次失败")
+        self.assertIsInstance(ctx.exception.__cause__, SQLAlchemyError)
+        self.assertEqual(self.logged, [])
+
+    def test_complete_session_commit_unknown_propagates_with_record_id(self):
+        self._wire([_session_view()])
+        self._fail_commit = True
+
+        with self.assertRaises(OutcomeUnknownError) as ctx:
+            self.logic.complete_session(ADMIN, 100)
+
+        self.assertIsNone(ctx.exception.request_id)
+        self.assertEqual(ctx.exception.record_id, 100)
+        self.assertEqual(len(self.transactions), 1)
+        self.assertEqual(self.logged, [])
+
+    def test_complete_session_business_error_propagates_without_logging(self):
+        self._wire([InvalidState("课次尚未下课，不能结束")])
+
+        with self.assertRaises(InvalidState):
+            self.logic.complete_session(ADMIN, 100)
+
+        self.assertEqual(self.transactions[0].exited_with, InvalidState)
+        self.assertTrue(self.opened[0].closed)
+        self.assertEqual(self.logged, [])
 
 
 if __name__ == "__main__":

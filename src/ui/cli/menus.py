@@ -134,9 +134,10 @@ def product_menu(handler: ProductHandler) -> list[MenuItem]:
 
 
 def course_menu(handler: CourseHandler) -> list[MenuItem]:
-    """课程菜单：管理员含教练、模板与场地的全部维护入口，其他角色只看查询项。
+    """课程菜单：管理员含教练、模板与场地的全部维护入口及排课收尾，其他角色只看查询项。
 
-    写操作只在 admin 登记编号 1～20；非管理员由服务复核权限，菜单只给查询。
+    写操作只在 admin 登记编号 1～23；结束课次对本课教练开放（编号 9），
+    排课与按请求编号核实只对 admin 显示；非管理员由服务复核权限，菜单只给查询。
     停用与恢复是同一处理器的两个入口，分别传 is_active 布尔值。"""
     if handler.current_role == "admin":
         return [
@@ -160,8 +161,11 @@ def course_menu(handler: CourseHandler) -> list[MenuItem]:
             MenuItem(key="18", label="场地列表", operation=Operation.ROOM_QUERY.value, action=handler.list_rooms),
             MenuItem(key="19", label="停用场地", operation=Operation.ROOM_DEACTIVATE.value, action=lambda: handler.set_room_active(False)),
             MenuItem(key="20", label="恢复场地", operation=Operation.ROOM_ACTIVATE.value, action=lambda: handler.set_room_active(True)),
+            MenuItem(key="21", label="排课", operation=Operation.SESSION_CREATE.value, action=handler.create_session),
+            MenuItem(key="22", label="按请求编号核实课次", operation=Operation.SESSION_QUERY.value, action=handler.get_session_by_request),
+            MenuItem(key="23", label="结束课次", operation=Operation.SESSION_COMPLETE.value, action=handler.complete_session),
         ]
-    return [
+    items = [
         MenuItem(key="1", label="教练详情", operation=Operation.COACH_QUERY.value, action=handler.get_coach),
         MenuItem(key="2", label="教练列表", operation=Operation.COACH_QUERY.value, action=handler.list_coaches),
         MenuItem(key="3", label="课程模板详情", operation=Operation.COURSE_QUERY.value, action=handler.get_course),
@@ -171,6 +175,13 @@ def course_menu(handler: CourseHandler) -> list[MenuItem]:
         MenuItem(key="7", label="场地详情", operation=Operation.ROOM_QUERY.value, action=handler.get_room),
         MenuItem(key="8", label="场地列表", operation=Operation.ROOM_QUERY.value, action=handler.list_rooms),
     ]
+    # 结束课次对本课教练开放；会员与前台在课程菜单里看不到该入口。
+    if handler.current_role == "coach":
+        items.append(MenuItem(
+            key="9", label="结束课次", operation=Operation.SESSION_COMPLETE.value,
+            action=handler.complete_session,
+        ))
+    return items
 
 
 def booking_menu(handler: BookingHandler) -> list[MenuItem]:

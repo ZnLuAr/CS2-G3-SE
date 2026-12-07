@@ -1,19 +1,22 @@
-"""课程目录（教练、课程模板、场地）与课次只读查询的 CLI 交互。
+"""课程目录（教练、课程模板、场地）、课次只读查询与排课收尾的 CLI 交互。
 
-排课、按请求编号核实与结束课次属于排课单元，仍为占位；
+排课、按请求编号核实与结束课次由排课单元交付；取消课次属于后续单元，仍为占位；
 取消输入（q/Q）不调用业务用例，异常交给 CLI 操作边界统一处理。
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from src.errors import InvalidInputError
 from src.logic.course_logic import CourseLogic
 from src.models.contracts import (
-    Actor, CoachInput, CourseInput, CourseKind, DateWindow, NamedQuery, RoomInput, SessionQuery,
+    Actor, CoachInput, CourseInput, CourseKind, DateWindow, NamedQuery, PageRequest, RoomInput,
+    SessionInput, SessionQuery,
 )
 from src.ui.cli import formatters, prompts
 
@@ -45,15 +48,23 @@ class CourseHandler:
         """取得菜单展示使用的当前角色，实际权限由服务复核。"""
         return self._get_actor().role
 
-    def _local_date_window(self, local_date: date) -> DateWindow:
-        """把门店日期换算成当日 [00:00, 次日 00:00) 的 UTC 窗口。"""
+    def _local_day_start(self, local_date: date) -> datetime:
+        """把门店日期换算成当日 00:00 的 UTC 时刻；不计算下一天。"""
         zone = ZoneInfo(self._timezone_name)
         local_start = datetime(local_date.year, local_date.month, local_date.day, tzinfo=zone)
-        next_day = local_date + timedelta(days=1)
-        local_end = datetime(next_day.year, next_day.month, next_day.day, tzinfo=zone)
+        return local_start.astimezone(timezone.utc)
+
+    def _local_date_window(self, local_date: date) -> DateWindow:
+        """把门店日期换算成当日 [00:00, 次日 00:00) 的 UTC 窗口。"""
+        try:
+            next_day = local_date + timedelta(days=1)
+        except OverflowError as exc:
+            # 9999-12-31 没有次日：按输入错误交操作边界提示重输，
+            # 不让 OverflowError 被当成未知异常退出 CLI。
+            raise InvalidInputError("日期超出可查询范围") from exc
         return DateWindow(
-            start=local_start.astimezone(timezone.utc),
-            end=local_end.astimezone(timezone.utc),
+            start=self._local_day_start(local_date),
+            end=self._local_day_start(next_day),
         )
 
     # ===== 教练 =====
@@ -225,9 +236,10 @@ class CourseHandler:
         if prompts.prompt_confirm("限定日期范围？"):
             start_day = prompts.prompt_date("开始日期（含，YYYY-MM-DD，q 取消）：")
             end_day = prompts.prompt_date("结束日期（不含，YYYY-MM-DD，q 取消）：")
+            # 范围两端都只用当天 00:00（终点不含）：不计算次日，9999-12-31 也能作终点。
             window = DateWindow(
-                start=self._local_date_window(start_day).start,
-                end=self._local_date_window(end_day).start,
+                start=self._local_day_start(start_day),
+                end=self._local_day_start(end_day),
             )
         coach_id: int | None = None
         room_id: int | None = None
@@ -323,25 +335,82 @@ class CourseHandler:
         view = self._logic.set_room_active(actor, room_id, is_active)
         print(formatters.format_room(view, timezone_name=self._timezone_name))
 
-    # ===== 排课（后续单元交付，占位） =====
-    def create_session(self) -> None:
-        """组织 CourseService.create_session 的交互步骤。
+    # ===== 排课与收尾 =====
+    def _print_enabled_directory(self, actor: Actor) -> None:
+        """打印启用模板、教练与场地的第一页 20 条，供排课时挑选编号。
 
+        固定 is_active=True：已停用或已归档的条目不能据此新排课；
+        要看更多条目或全部清单时走课程目录的列表菜单翻页。
+        """
+        paging = PageRequest(page=1, page_size=20)
+        print("可选课程模板：")
+        print(formatters.format_courses(
+            self._logic.list_courses(actor, NamedQuery(is_active=True, paging=paging)),
+            timezone_name=self._timezone_name,
+        ))
+        print("可选教练：")
+        print(formatters.format_coaches(
+            self._logic.list_coaches(actor, NamedQuery(is_active=True, paging=paging)),
+            timezone_name=self._timezone_name,
+        ))
+        print("可选场地：")
+        print(formatters.format_rooms(
+            self._logic.list_rooms(actor, NamedQuery(is_active=True, paging=paging)),
+            timezone_name=self._timezone_name,
+        ))
+
+    def create_session(self) -> None:
+        """管理员排课：列启用清单、采集编号与时刻后带请求编号提交并展示结果。
+
+        请求编号在提交前打印并附核实提示：提交结果未知时按编号核实，
+        重复提交同一内容会返回原课次的当前结果。
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.create_session 尚未实现")
+        actor = self._get_actor()
+        self._print_enabled_directory(actor)
+        course_id = prompts.prompt_int("课程模板编号（q 取消）：", minimum=1)
+        coach_id = prompts.prompt_int("教练编号（q 取消）：", minimum=1)
+        room_id = prompts.prompt_int("场地编号（q 取消）：", minimum=1)
+        starts_at = prompts.prompt_datetime("开始时刻（YYYY-MM-DD HH:MM，q 取消）：",
+                                            timezone_name=self._timezone_name)
+        ends_at = prompts.prompt_datetime("结束时刻（YYYY-MM-DD HH:MM，q 取消）：",
+                                          timezone_name=self._timezone_name)
+        request_id = str(uuid.uuid4())
+        print(f"本次排课请求编号：{request_id}")
+        print("如提交后未显示结果，请用该编号在课程菜单中核实。")
+        view = self._logic.create_session(
+            actor,
+            SessionInput(course_id=course_id, coach_id=coach_id, room_id=room_id,
+                         starts_at=starts_at, ends_at=ends_at),
+            request_id,
+        )
+        print(formatters.format_session(view, timezone_name=self._timezone_name))
 
     def get_session_by_request(self) -> None:
-        """采集原请求编号，调用服务只读核实课次并展示结果；异常交操作边界。
+        """按请求编号核实课次并展示其当前结果；只读，不重新排课。
 
-        不重新排课；当前调用抛 NotImplementedError。"""
-        raise NotImplementedError("CourseHandler.get_session_by_request 尚未实现")
+        课次在排课后可能已被结束或取消，展示的是当前状态的 View。
+        输入由 prompts 采集；成功结果交给 formatters 展示。
+        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
+        actor = self._get_actor()
+        request_id = prompts.prompt_text("排课请求编号（q 取消）：")
+        view = self._logic.get_session_by_request(actor, request_id)
+        print(formatters.format_session(view, timezone_name=self._timezone_name))
 
     def complete_session(self) -> None:
-        """采集课次编号并确认后调用收尾服务，展示 SessionView；异常交操作边界。
+        """结束课次：先展示课次当前状态，确认后提交并展示结束后的结果。
 
-        当前调用抛 NotImplementedError。"""
-        raise NotImplementedError("CourseHandler.complete_session 尚未实现")
+        结束后余位不再计算，展示的可用名额为 0。
+        输入由 prompts 采集；成功结果交给 formatters 展示。
+        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
+        actor = self._get_actor()
+        session_id = prompts.prompt_int("课次编号（q 取消）：", minimum=1)
+        current = self._logic.get_session(actor, session_id)
+        print(formatters.format_session(current, timezone_name=self._timezone_name))
+        if not prompts.prompt_confirm("确认结束该课次？"):
+            return
+        result = self._logic.complete_session(actor, session_id)
+        print(formatters.format_session(result, timezone_name=self._timezone_name))
 
     def cancel_session(self) -> None:
         """组织 CourseService.cancel_session 的交互步骤。

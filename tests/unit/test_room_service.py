@@ -263,13 +263,21 @@ class RoomServiceTest(unittest.TestCase):
         self.assertTrue(view.is_active)
         self.assertEqual(_FakeRoomRepo.calls, ["lock", "set_active"])
 
-    def test_set_room_active_idempotent_same_state(self):
-        _FakeRoomRepo.lock_result = _room(is_active=True)
+    def test_set_room_active_idempotent_same_state_returns_locked_row(self):
+        # 同状态分支以锁定行构造 View：一致性读沿用事务先前快照可能返回旧状态，
+        # 替身故意让 get() 与锁定行不同，断言返回的是锁定行的状态。
+        _FakeRoomRepo.lock_result = Room(
+            id=1, name="锁定行场地", location="二楼", is_active=True,
+            created_at=NOW, updated_at=LATER,
+        )
         _FakeRoomRepo.has_scheduled = True
-        _FakeRoomRepo.get_result = _view(is_active=True)
+        _FakeRoomRepo.get_result = _view(name="旧快照场地", is_active=False)
         view = self.service.set_room_active(Mock(), ADMIN, 1, True)
+        self.assertEqual(view.name, "锁定行场地")
+        self.assertEqual(view.location, "二楼")
         self.assertTrue(view.is_active)
-        self.assertEqual(_FakeRoomRepo.calls, ["lock", "get"])
+        # 重复目标状态不写数据、不检查课次，也不再回读。
+        self.assertEqual(_FakeRoomRepo.calls, ["lock"])
 
     def test_set_room_active_missing_raises_not_found(self):
         _FakeRoomRepo.lock_result = None
