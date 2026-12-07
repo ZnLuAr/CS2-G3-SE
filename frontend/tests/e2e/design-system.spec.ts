@@ -641,10 +641,133 @@ test('器械详情页布局（管理员）1440 / 390 宽：资产卡与键值面
       expect(card.width).toBe(sheet.width)
       expect(sheet.y).toBeGreaterThan(card.y)
     }
-    // 维修记录表：行内「完成维修」按钮与行高的触控尺寸。
+    // 维修记录表：行内「完成维修」按钮与行高的触控尺寸；720 起的表格式行高统一 56，容纳时间加小字两行。
     for (const value of await heights(page, '.related-block tbody .btn')) expect(value, '维修表按钮').toBeGreaterThanOrEqual(44)
-    for (const value of await heights(page, '.related-block tbody tr')) expect(value, '维修表行').toBeGreaterThanOrEqual(48)
+    for (const value of await heights(page, '.related-block tbody tr')) expect(value, '维修表行').toBeGreaterThanOrEqual(width >= 720 ? 56 : 48)
   }
+})
+
+test('器械详情页（管理员）1024 与 1152 宽：1024～1151 折成单列后值列不窄于 160，1152 起恢复两栏；维修记录面板内滚动不撑开页面', async ({ page }) => {
+  await signIn(page, EQ_ADMIN)
+  await page.route(EQ_DETAIL_URL, route => route.fulfill({ json: EQ_REPAIRING }))
+  await page.route(EQ_MAINTENANCE_URL, route => route.fulfill({ json: { items: EQ_RECORDS, total: 2, page: 1, pageSize: 20 } }))
+  await page.goto('/equipment/31')
+  await expect(page.locator('dl.kv')).toBeVisible()
+  for (const width of [1024, 1152]) {
+    await page.setViewportSize({ width, height: 768 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    // 键值列的每个值不窄于 160：1024～1151 折成单列后不再被 160px 的动作栏挤压到竖排。
+    for (const value of await page.locator('dl.kv dd').evaluateAll(elements =>
+      elements.map(element => element.getBoundingClientRect().width))) {
+      expect(value, `${width} 宽 dl.kv dd`).toBeGreaterThanOrEqual(160)
+    }
+    const card = (await page.locator('.asset-card').boundingBox())!
+    const sheet = (await page.locator('.sheet.detail').boundingBox())!
+    if (width >= 1152) {
+      // 1152 起恢复共享两栏：键值面板回到资产卡右侧、顶边对齐。
+      expect(sheet.x).toBeGreaterThan(card.x)
+      expect(sheet.y).toBe(card.y)
+    } else {
+      // 1024～1151 提前折成单列：键值面板落到资产卡下方。
+      expect(sheet.y).toBeGreaterThan(card.y)
+    }
+    // 维修记录面板自己滚动：面板右缘不超出视口，表比面板宽时滚到最右仍能看到「完成维修」。
+    const panel = page.locator('.equipment-maintenance-sheet')
+    const panelBox = (await panel.boundingBox())!
+    expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(clientWidth + 0.5)
+    const [sheetScroll, sheetClient] = await panel.evaluate(el => [el.scrollWidth, el.clientWidth])
+    if (sheetScroll > sheetClient) {
+      await panel.evaluate(el => { el.scrollLeft = el.scrollWidth })
+      const finish = (await page.locator('.related-block tbody .btn').first().boundingBox())!
+      expect(finish.x + finish.width).toBeLessThanOrEqual(panelBox.x + sheetClient + 0.5)
+    }
+  }
+})
+
+test('器械列表页（管理员）1440 宽：三列同时取合同上限的超长文本只在面板内滚动，「录入器械」与「下一页」留在视口内', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, EQ_ADMIN)
+  // 两行都取合同上限：资产编号 50 字、名称与位置各 100 字。
+  const longPage = {
+    items: [0, 1].map(index => ({
+      id: String(31 + index),
+      assetCode: 'A'.repeat(50),
+      name: '名'.repeat(100),
+      location: '位'.repeat(100),
+      status: 'available',
+      createdAt: EQ_CREATED,
+      updatedAt: EQ_CREATED,
+    })),
+    total: 45, page: 1, pageSize: 20,
+  }
+  await page.route(EQ_LIST_URL, route => route.fulfill({ json: longPage }))
+  await page.goto('/admin/equipment')
+  await expect(page.locator('tbody tr')).toHaveCount(2)
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(scrollWidth).toBe(clientWidth)
+  // 表确实比面板宽：面板内滚动生效，被截断的超长文本看 title。
+  const [sheetScroll, sheetClient] = await page.locator('.equipment-list-sheet').evaluate(el => [el.scrollWidth, el.clientWidth])
+  expect(sheetScroll).toBeGreaterThan(sheetClient)
+  // 筛选条上的「录入器械」与分页的「下一页」都不被超宽的表顶出视口。
+  for (const [role, name] of [['link', '录入器械'], ['button', '下一页']] as const) {
+    const box = (await page.getByRole(role, { name }).first().boundingBox())!
+    expect(box.x, name).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width, name).toBeLessThanOrEqual(clientWidth)
+  }
+})
+
+test('器械详情页（管理员）390 宽：三枚动作按钮等宽占满列，维修记录卡片没有只含破折号的行', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, EQ_ADMIN)
+  await page.route(EQ_DETAIL_URL, route => route.fulfill({ json: EQ_REPAIRING }))
+  await page.route(EQ_MAINTENANCE_URL, route => route.fulfill({ json: { items: EQ_RECORDS, total: 2, page: 1, pageSize: 20 } }))
+  await page.goto('/equipment/31')
+  await expect(page.locator('.detail-actions')).toBeVisible()
+  // 三枚动作按钮（报修、完成维修、报废）各占满一整行，彼此等宽对齐。
+  const widths = await page.locator('.detail-actions .btn').evaluateAll(elements =>
+    elements.map(element => element.getBoundingClientRect().width))
+  expect(widths).toHaveLength(3)
+  for (const value of widths) expect(value).toBe(widths[0]!)
+  expect(widths[0]!).toBeGreaterThanOrEqual(300)
+  // 未完成记录的完成时间与操作格标记 is-empty 并在卡片式下整行隐藏（offsetParent 为空即不参与布局）。
+  expect(await page.locator('td.c-resolved.is-empty, td.c-action.is-empty')
+    .evaluateAll(elements => elements.map(element => (element as HTMLElement).offsetParent === null)))
+    .toEqual([true, true])
+  // 每行维修记录的可见文本都不是只剩一个「—」。
+  for (const text of await page.locator('.related-block tbody tr')
+    .evaluateAll(elements => elements.map(element => (element as HTMLElement).innerText))) {
+    expect(text.trim()).not.toBe('—')
+  }
+})
+
+test('器械详情页（管理员）待核实态：两枚禁用按钮指向同一条非空说明，页面上没有空的 .action-note', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, EQ_ADMIN)
+  await page.route(EQ_DETAIL_URL, route => route.fulfill({ json: { ...EQ_REPAIRING, status: 'available' } }))
+  await page.route(EQ_MAINTENANCE_URL, route => route.fulfill({ json: { items: EQ_RECORDS, total: 2, page: 1, pageSize: 20 } }))
+  await page.route(/\/api\/equipment\/\d+\/retire$/, route =>
+    route.fulfill({ status: 503, json: eqErrorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') }))
+  await page.goto('/equipment/31')
+  // 可用器械：点「报废」并确认后，接口按结果未知返回，页面进入待核实态。
+  const retire = page.getByRole('button', { name: '报废', exact: true })
+  await expect(retire).toBeEnabled()
+  await retire.click()
+  await page.getByRole('button', { name: '确认报废' }).click()
+  await expect(page.locator('.notice--warn')).toBeVisible()
+  const report = page.getByRole('button', { name: '报修', exact: true })
+  await expect(report).toBeDisabled()
+  await expect(retire).toBeDisabled()
+  // 两枚禁用按钮都引用同一条说明，说明有实际文字。
+  expect(await report.getAttribute('aria-describedby')).toBe('equipment-actions-note')
+  expect(await retire.getAttribute('aria-describedby')).toBe('equipment-actions-note')
+  await expect(page.locator('#equipment-actions-note')).toBeVisible()
+  await expect(page.locator('#equipment-actions-note').innerText().then(text => text.trim())).not.toBe('')
+  // 任何状态下都不渲染空说明：页面里每一处 .action-note 都有文字。
+  expect(await page.locator('.action-note')
+    .evaluateAll(elements => elements.every(element => (element as HTMLElement).innerText.trim() !== ''))).toBe(true)
 })
 
 test('器械详情页（会员）1440 / 390 宽：只有「报修」一个按钮且是主按钮，没有维修记录节', async ({ page }) => {
