@@ -882,16 +882,9 @@ test('课程标签分区布局 1440 / 1024 / 390 宽：添加控件 ≥ 44px、�
   }
 })
 
-test('课程标签分区对比度：浅色主题下帮助文字与信息提示条达到 4.5:1', async ({ page }) => {
+test('课程标签分区对比度：浅色与深色主题下帮助文字与信息提示条达到 4.5:1', async ({ page }) => {
   // .btn 基类的颜色有 0.12 秒过渡：减弱动效下过渡时长为 0，量到的才是稳定后的色值。
   // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await runTagContrastStages(page, '浅色')
-})
-
-test('课程标签分区对比度：深色主题下帮助文字与信息提示条达到 4.5:1', async ({ page }) => {
-  // .btn 基类的颜色有 0.12 秒过渡：减弱动效下过渡时长为 0，量到的才是稳定后的色值。
-  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  await runTagContrastStages(page, '深色')
+  for (const theme of ['浅色', '深色']) await runTagContrastStages(page, theme)
 })
