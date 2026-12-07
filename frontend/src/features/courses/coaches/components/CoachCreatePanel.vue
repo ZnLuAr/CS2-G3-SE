@@ -89,6 +89,8 @@ const submitted = ref<CoachInput | null>(null)
 const pendingRecordId = ref<EntityId | null>(null)
 const verifyNote = ref<VerifyNote>('checking')
 const verifyChecking = ref(false)
+/** 核实流程的代次：每次启动核实或「重新提交」都加一，迟到的上一轮按代次失效，不再动在途标志。 */
+let verifyGeneration = 0
 /** 是否核对过（点过「刷新核对」或按编号核实已得出结果）：核对过之后关闭面板不再弹确认。 */
 const verifyAsked = ref(false)
 
@@ -121,16 +123,20 @@ async function submit(): Promise<void> {
 }
 
 /** 「重新提交」用同一份输入再发一次 POST，之后按提交的三种结果处理。
-    重新提交先作废旧编号的核实：在途的核实返回后因编号已换而被丢弃，在途标志就地清掉，
-    新一轮结果未知带编号时核实不会被旧标志挡在「正在核对」。 */
+    重新提交先作废旧编号的核实：加一代代次让在途的旧核实返回后按代次失效（不动在途标志、不改提示），
+    新一轮结果未知带编号时由 enterUnknown 换上新编号并启动核实，不会被旧标志挡在「正在核对」。 */
 async function resubmit(): Promise<void> {
   const input = submitted.value
   if (!input || resubmitting.value) return
-  pendingRecordId.value = null
-  verifyChecking.value = false
+  const generation = ++verifyGeneration
   resubmitting.value = true
-  await send(input)
-  resubmitting.value = false
+  try {
+    await send(input)
+  } finally {
+    // 只在代次没换时清在途标志：send 期间新一轮核实可能已经加了代次，标志归它。
+    if (verifyGeneration === generation) verifyChecking.value = false
+    resubmitting.value = false
+  }
 }
 
 async function send(input: CoachInput): Promise<void> {
@@ -147,6 +153,7 @@ async function send(input: CoachInput): Promise<void> {
     void queryClient.invalidateQueries({ queryKey: ['coaches', owner] })
     phase.value = 'form'
     verifyAsked.value = false
+    pendingRecordId.value = null
     emit('created', view)
   } catch (error) {
     // 不是 ApiError 的异常（网络错误、超时已由适配层包装，这里是意料之外）：结果按未知处理，没有编号。
@@ -159,9 +166,10 @@ async function send(input: CoachInput): Promise<void> {
       enterUnknown(error.payload.recordId)
       return
     }
-    // 401 由全局处理器回登录页，这里只把提交状态复位。
+    // 401 由全局处理器回登录页，这里只把提交状态复位；编号一并清掉，面板回到普通表单态。
     if (error.status === 401) {
       phase.value = 'form'
+      pendingRecordId.value = null
       return
     }
     rejected(error)
@@ -172,6 +180,7 @@ async function send(input: CoachInput): Promise<void> {
     失败后把焦点移到出错的输入（行内错误时）或表单顶部的提示条，不让焦点停在页面顶部。 */
 function rejected(error: ApiError): void {
   phase.value = 'form'
+  pendingRecordId.value = null
   const fieldNames = error.status === 422 ? invalidFields(error) : []
   const inline: Array<'name' | 'phone'> = []
   for (const field of fieldNames) {
@@ -183,6 +192,8 @@ function rejected(error: ApiError): void {
   // 422 且每个字段都对得上输入框时只显示行内错误；其余情况在表单顶部显示后端说明。
   if (fieldNames.length === 0 || inline.length !== fieldNames.length) formError.value = error.payload.message
   void nextTick(() => {
+    // 管理员已把焦点移到面板外（例如侧栏）就不拉回：迟到的失败不抢焦点。
+    if (!canTakeFocus()) return
     if (inline.length > 0) inputFields.value?.focusField(inline[0])
     else formNotice.value?.focus({ preventScroll: true })
   })
@@ -195,7 +206,8 @@ function enterUnknown(recordId: EntityId | null): void {
   // 提交按钮随 unknown 态一起消失、焦点已掉到页面；提示条出现后把焦点放到「刷新核对」，
   // 有编号的核实在这之后启动：先把焦点放稳，再开始查询。
   void nextTick(() => {
-    verifyButton.value?.focus()
+    // 管理员已把焦点移到面板外（例如侧栏）就不拉回。
+    if (canTakeFocus()) verifyButton.value?.focus()
     if (recordId !== null) void verifyById()
   })
 }
@@ -207,6 +219,7 @@ async function verifyById(): Promise<void> {
   const pending = submitted.value
   const recordId = pendingRecordId.value
   if (!pending || recordId === null || verifyChecking.value) return
+  const generation = ++verifyGeneration
   verifyChecking.value = true
   verifyNote.value = 'checking'
   try {
@@ -232,9 +245,6 @@ async function verifyById(): Promise<void> {
       phase.value = 'form'
       verifyAsked.value = false
       pendingRecordId.value = null
-      // 在途标志在这里显式清掉：finally 按「编号没换」判断，而一致分支刚把编号置回 null，
-      // 不清的话面板实例被复用时（不卸载组件）下一次带编号的结果未知会被入口的在途守卫挡住。
-      verifyChecking.value = false
       void queryClient.invalidateQueries({ queryKey: ['coaches', owner] })
       emit('created', view)
       return
@@ -250,8 +260,8 @@ async function verifyById(): Promise<void> {
     }
     verifyNote.value = 'failed'
   } finally {
-    // 只在没换输入时清在途标志：换了输入时标志已归新的核实流程。
-    if (submitted.value === pending && pendingRecordId.value === recordId) verifyChecking.value = false
+    // 只在代次没换时清在途标志：期间「重新提交」加了代次的话，标志已归新一轮流程。
+    if (verifyGeneration === generation) verifyChecking.value = false
   }
 }
 
@@ -307,6 +317,13 @@ watch(confirming, open => { if (!open) resolveConfirm(false) })
 
 const root = ref<HTMLFormElement | null>(null)
 const heading = ref<HTMLHeadingElement | null>(null)
+
+/** 焦点是否还在页面主体或本面板内：请求在途时管理员可能已把焦点移到别处（例如侧栏），
+    这时迟到的失败或结果不把焦点拉回，只有焦点还在这两处时才移动它。 */
+function canTakeFocus(): boolean {
+  const active = document.activeElement
+  return active === document.body || (active !== null && root.value?.contains(active) === true)
+}
 /** 待核实的「刷新核对」按钮：结果未知后焦点落到这里。 */
 const verifyButton = ref<HTMLButtonElement | null>(null)
 /** 表单顶部的提示条外壳：只在表单顶部有说明时出现，被拒后承接焦点。 */

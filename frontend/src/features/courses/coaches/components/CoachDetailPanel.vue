@@ -300,6 +300,8 @@ function rejectEdit(writeError: ApiError): void {
   // 422 且每个字段都对得上输入框时只显示行内错误；其余情况在表单顶部显示后端说明。
   if (fieldNames.length === 0 || inline.length !== fieldNames.length) formError.value = writeError.payload.message
   void nextTick(() => {
+    // 管理员已把焦点移到面板外（例如侧栏）就不拉回：迟到的失败不抢焦点。
+    if (!canTakeFocus()) return
     if (inline.length > 0) fields.value?.focusField(inline[0])
     else formNotice.value?.focus({ preventScroll: true })
   })
@@ -358,7 +360,8 @@ async function sendActive(isActive: boolean): Promise<void> {
       }
       void refetch()
       // 按钮在请求期间被禁用、确认框关闭时焦点已掉到页面；提示出现后把焦点放回动作按钮。
-      void nextTick(() => activeButton.value?.focus())
+      // 管理员已把焦点移到面板外（例如侧栏）就不拉回。
+      void nextTick(() => { if (canTakeFocus()) activeButton.value?.focus() })
       return
     }
     // 404：重新拉详情，展示按 notFound 规则定——还没有资料时面板整个换成「没有找到这位教练」，
@@ -371,7 +374,8 @@ async function sendActive(isActive: boolean): Promise<void> {
       unknown: () => enterVerify(kind, { target: isActive }),
       rejected: (rejected) => {
         notice.value = { variant: 'err', title: '操作没有成功', message: rejected.payload.message }
-        void nextTick(() => activeButton.value?.focus())
+        // 管理员已把焦点移到面板外（例如侧栏）就不拉回。
+        void nextTick(() => { if (canTakeFocus()) activeButton.value?.focus() })
       },
     })
   } finally {
@@ -390,7 +394,8 @@ function enterVerify(kind: VerifyKind, payload: { input?: CoachInput | null; tar
   mode.value = 'view'
   clearErrors()
   void nextTick(() => {
-    verifyButton.value?.focus()
+    // 管理员已把焦点移到面板外（例如侧栏）就不拉回。
+    if (canTakeFocus()) verifyButton.value?.focus()
     void verifyOnce()
   })
 }
@@ -526,6 +531,13 @@ watch(confirmationOpen, open => { if (!open) confirmation.value = null })
 
 const root = ref<HTMLElement | null>(null)
 const heading = ref<HTMLHeadingElement | null>(null)
+
+/** 焦点是否还在页面主体或本面板内：请求在途时管理员可能已把焦点移到别处（例如侧栏），
+    这时迟到的失败或结果不把焦点拉回，只有焦点还在这两处时才移动它。 */
+function canTakeFocus(): boolean {
+  const active = document.activeElement
+  return active === document.body || (active !== null && root.value?.contains(active) === true)
+}
 const editButton = ref<HTMLButtonElement | null>(null)
 /** 停用 / 恢复按钮与待核实的「刷新核对」按钮：写失败或结果未知后焦点回到这里。 */
 const activeButton = ref<HTMLButtonElement | null>(null)

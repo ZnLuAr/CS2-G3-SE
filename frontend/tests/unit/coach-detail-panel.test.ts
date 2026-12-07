@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { reactive, ref } from 'vue'
@@ -100,6 +100,13 @@ function actionButton(panel: VueWrapper, label: string) {
 }
 
 describe('教练详情面板（模拟响应）', () => {
+  // 多条用例连续 mount 到 document.body 且不卸载：上一条留在面板元素上的焦点会残留给下一条，
+  // 而真实页面里同一时刻只有一个面板（新建与详情互斥）。每条结束后把焦点归位到页面主体。
+  afterEach(() => {
+    // jsdom 里 body 无 tabindex、不是可聚焦区，body.focus() 不会移动焦点；blur 才会把焦点还给页面主体。
+    ;(document.activeElement as HTMLElement | null)?.blur()
+  })
+
   it('按编号请求详情并渲染六个字段；换编号后重新请求；联系方式为空显示占位符', async () => {
     const { panel, getCoach } = await mountDetail()
     expect(getCoach).toHaveBeenCalledWith('13', expect.any(AbortSignal))
@@ -211,6 +218,8 @@ describe('教练详情面板（模拟响应）', () => {
     expect(document.activeElement).toBe(edit.panel.get('.coach-form__notice').element)
 
     // 启停结果未知且核实不一致（停在待核实）：焦点在「刷新核对」按钮上。
+    // 上一场景的面板先卸载：真实页面里新建与详情互斥，不会两个面板并存、焦点停在旧面板上。
+    edit.panel.unmount()
     const pending = await mountDetail({
       setCoachActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
       getCoach: vi.fn().mockResolvedValue(LIN1),
