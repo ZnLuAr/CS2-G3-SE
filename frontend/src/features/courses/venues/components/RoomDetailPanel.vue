@@ -1,5 +1,5 @@
 <template>
-  <section v-if="mode !== 'edit'" ref="root" class="sheet room-panel" aria-labelledby="room-detail-title">
+  <section v-if="mode !== 'edit'" id="room-detail-panel" ref="root" class="sheet room-panel" aria-labelledby="room-detail-title">
     <h2 id="room-detail-title" ref="heading" class="sr-only" tabindex="-1">场地详情</h2>
     <LoadingState v-if="isPending" message="正在加载场地资料…" />
     <ErrorState
@@ -110,7 +110,7 @@ import { formatDateTime } from '../../../../shared/format'
 import { isRoomView, useRoomApi, type RoomInput, type RoomView } from '../api'
 import RoomInputFields from './RoomInputFields.vue'
 import RoomStatusBadge from './RoomStatusBadge.vue'
-import { normalizeRoomInput, type RoomFormErrors } from '../validation'
+import { normalizeRoomInput, sameText, type RoomFormErrors } from '../validation'
 
 /** 修改与启停的结果待核实各自要记的东西：修改比提交的输入，启停比目标状态。 */
 type VerifyKind = 'update' | 'activate' | 'deactivate'
@@ -417,9 +417,9 @@ async function verifyOnce(): Promise<void> {
       return
     }
     queryClient.setQueryData(queryKey.value, view)
-    // 修改比提交的输入，启停比目标状态；一致视为这次写入已经生效，按成功处理。
+    // 修改比提交的输入（sameText 与新建面板同一规则），启停比目标状态；一致视为这次写入已经生效，按成功处理。
     const matches = pending.kind === 'update'
-      ? view.name === pending.input?.name && (view.location ?? null) === (pending.input?.location ?? null)
+      ? sameText(view.name, pending.input?.name ?? null) && sameText(view.location ?? null, pending.input?.location ?? null)
       : view.isActive === pending.target
     if (matches) {
       applied(view, pending.kind === 'update'

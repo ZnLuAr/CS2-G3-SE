@@ -44,7 +44,7 @@ import { ApiError, invalidFields, isUnknownOutcome } from '../../../../shared/ap
 import type { EntityId } from '../../../../shared/api/types'
 import { isRoomView, useRoomApi, type RoomInput, type RoomView } from '../api'
 import RoomInputFields from './RoomInputFields.vue'
-import { normalizeRoomInput, type RoomFormErrors } from '../validation'
+import { normalizeRoomInput, sameText, type RoomFormErrors } from '../validation'
 
 /**
  * 页内新建面板，三个阶段：form 填写、submitting 提交中、unknown 结果待核实。
@@ -189,14 +189,7 @@ function succeeded(view: RoomView): void {
   emit('created', view)
 }
 
-/** 名称与位置都按「去空白、纯空白算没填」的同一规则比对（与详情面板同一口径），避免服务端保留原样空白时误判不一致。 */
-function sameText(a: string | null, b: string | null): boolean {
-  const left = a !== null && a.trim() !== '' ? a.trim() : null
-  const right = b !== null && b.trim() !== '' ? b.trim() : null
-  return left === right
-}
-
-/** 编号查到的场地与提交输入一致：名称与位置都按 sameText 比对。 */
+/** 编号查到的场地与提交输入一致：名称与位置都按 sameText 比对（定义在 validation.ts，与详情面板共用）。 */
 function matchesSubmitted(view: RoomView, input: RoomInput): boolean {
   return sameText(view.name, input.name) && sameText(view.location ?? null, input.location ?? null)
 }

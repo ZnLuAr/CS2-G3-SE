@@ -448,6 +448,11 @@ svg { display: block; }
   .room-table th.c-name, .room-table td.c-name { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
   .room-table th.c-location, .room-table td.c-location { width: 100%; }
 }
+/* 720～1151 的中档宽度名称列上限收到 240（仍是单行省略）：1024 档名称列 280 时位置列只剩约 122，
+   长位置两行截断放不下几个字；让出 40px 后位置列约 162，两行能放下更多内容 */
+@media (min-width: 720px) and (max-width: 1151px) {
+  .room-table td.c-name { max-width: 240px; }
+}
 /* 位置文本的两行截断在所有宽度生效：表格态与 390 折卡片后的长位置都最多两行，完整内容在悬停提示与详情面板里 */
 .room-table .clamp-2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* 当前行（详情面板正打开的那一行）：行内左缘一条 3px 信号条叠在斑马纹上，不改变行高与布局，两主题都随 --signal 取色 */

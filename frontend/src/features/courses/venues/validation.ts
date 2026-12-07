@@ -27,3 +27,13 @@ export function normalizeRoomInput(raw: { name: string; location: string }): { i
   if (errors.name !== undefined || errors.location !== undefined) return { input: null, errors }
   return { input: { name, location: location || null }, errors }
 }
+
+/**
+ * 名称与位置按「去首尾空白、纯空白算没填」的同一规则比对，避免服务端保留原样空白时误判不一致。
+ * 新建面板（按编号核实建档结果）与详情面板（核实修改结果）共用。
+ */
+export function sameText(a: string | null, b: string | null): boolean {
+  const left = a !== null && a.trim() !== '' ? a.trim() : null
+  const right = b !== null && b.trim() !== '' ? b.trim() : null
+  return left === right
+}

@@ -4,6 +4,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import RoomListPage from '../../src/features/courses/venues/pages/RoomListPage.vue'
+import RoomListFilters from '../../src/features/courses/venues/components/RoomListFilters.vue'
 import RoomCreatePanel from '../../src/features/courses/venues/components/RoomCreatePanel.vue'
 import RoomDetailPanel from '../../src/features/courses/venues/components/RoomDetailPanel.vue'
 import PaginationBar from '../../src/shared/components/PaginationBar.vue'
@@ -147,6 +148,27 @@ describe('场地列表页（模拟响应）', () => {
     expect(router.currentRoute.value.query).toEqual({ page: '2' })
   })
 
+  it('越界提示条在改每页条数或改筛选后清除', async () => {
+    const listRooms = vi.fn().mockImplementation((params: RoomListParams) => Promise.resolve(
+      params.page === 99 ? reply([], 128, 99, 20) : reply([ROOM1, ROOM2], 128, params.page, 20),
+    ))
+    // 改每页条数：提示清除，条件回到第 1 页。
+    const resized = await mountList('/admin/rooms?page=99', listRooms)
+    expect(resized.page.get('.notice--info').exists()).toBe(true)
+    await resized.page.findComponent(PaginationBar).vm.$emit('update:page-size', 10)
+    await flushPromises()
+    expect(resized.page.find('.notice--info').exists()).toBe(false)
+    expect(resized.router.currentRoute.value.query).toEqual({ pageSize: '10' })
+
+    // 改筛选：提示同样清除。
+    const filtered = await mountList('/admin/rooms?page=99', listRooms)
+    expect(filtered.page.get('.notice--info').exists()).toBe(true)
+    await filtered.page.findComponent(RoomListFilters).vm.$emit('apply', { keyword: '操房', isActive: undefined })
+    await flushPromises()
+    expect(filtered.page.find('.notice--info').exists()).toBe(false)
+    expect(filtered.router.currentRoute.value.query).toEqual({ keyword: '操房' })
+  })
+
   it('点「新建场地」打开新建面板并关掉详情，再点一次收起；面板打开时筛选条上的按钮是次按钮', async () => {
     const { page } = await mountList()
     // 先打开详情，再点「新建场地」：详情让位给新建面板（两个面板互斥）。
@@ -173,24 +195,29 @@ describe('场地列表页（模拟响应）', () => {
     expect(page.findComponent(RoomCreatePanel).exists()).toBe(false)
   })
 
-  it('点行打开详情面板；再点同一行收起，焦点回到那一行；打开的行带 aria-expanded', async () => {
+  it('点行打开详情面板；再点同一行收起，焦点回到那一行；打开的行带 aria-expanded 与 aria-controls', async () => {
     const { page } = await mountList()
     const row = page.findAll('tbody tr')[0]!
     await row.trigger('click')
     await flushPromises()
     expect(page.findComponent(RoomDetailPanel).exists()).toBe(true)
     expect(page.text()).toContain('场地编号')
-    // 打开的行有 aria-expanded="true"，其他行不输出该属性。
+    // 详情面板有固定编号，打开的行用 aria-controls 指向它。
+    expect(page.find('#room-detail-panel').exists()).toBe(true)
+    // 打开的行有 aria-expanded="true" 与 aria-controls，其他行两个属性都不输出。
     expect(row.attributes('aria-expanded')).toBe('true')
+    expect(row.attributes('aria-controls')).toBe('room-detail-panel')
     const otherRow = page.findAll('tbody tr')[1]!
     expect(otherRow.attributes('aria-expanded')).toBeUndefined()
+    expect(otherRow.attributes('aria-controls')).toBeUndefined()
 
     await row.trigger('click')
     await flushPromises()
     expect(page.findComponent(RoomDetailPanel).exists()).toBe(false)
     expect(document.activeElement).toBe(row.element)
-    // 收起后该行不再输出 aria-expanded。
+    // 收起后该行不再输出这两个属性。
     expect(row.attributes('aria-expanded')).toBeUndefined()
+    expect(row.attributes('aria-controls')).toBeUndefined()
   })
 
   it('详情面板发出 refresh-list 时列表重新请求', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeRoomInput } from '../../src/features/courses/venues/validation'
+import { normalizeRoomInput, sameText } from '../../src/features/courses/venues/validation'
 
 // 增补平面字符在 JS 里占两个 UTF-16 码元，后端按码点计数；校验用 Array.from 对齐。
 const SURROGATE_PAIR = '𝕊' // U+1D54A，一个码点、两个码元
@@ -35,5 +35,15 @@ describe('场地输入校验', () => {
       input: null, errors: { name: '请填写名称。', location: '位置不能超过 200 个字符。' },
     })
     expect(normalizeRoomInput({ name: '操房 A', location: '' })).toEqual({ input: { name: '操房 A', location: null }, errors: {} })
+  })
+
+  it('sameText：去首尾空白后比对，纯空白与 null 互相视为相等，大小写敏感', () => {
+    expect(sameText('操房 A', ' 操房 A ')).toBe(true)
+    expect(sameText('操房 A', '操房 B')).toBe(false)
+    expect(sameText('操房 A', '操房 a')).toBe(false)
+    // 空值口径：纯空白与 null 都算「没填」，互相相等；填了值和没填不相等。
+    expect(sameText(null, '   ')).toBe(true)
+    expect(sameText(null, null)).toBe(true)
+    expect(sameText('3 层东侧', null)).toBe(false)
   })
 })
