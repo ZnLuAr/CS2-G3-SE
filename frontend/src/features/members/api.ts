@@ -1,4 +1,5 @@
 import { inject, type InjectionKey } from 'vue'
+import { ApiError } from '../../shared/api/errors'
 import type { ApiClient } from '../../shared/api/client'
 import { isEntityId, type EntityId, type Page } from '../../shared/api/types'
 
@@ -35,6 +36,17 @@ export function isMemberView(value: unknown): value is MemberView {
     && (archivedAt === null || typeof archivedAt === 'string')
     && typeof createdAt === 'string'
     && typeof updatedAt === 'string'
+}
+
+/** 详情查询的 2xx 响应体不是合同形状的会员对象时抛出的错误：查询进入错误态，页面显示加载失败与重试。 */
+export function malformedMemberView(): ApiError {
+  return new ApiError({
+    message: '服务返回的会员资料格式不正确。',
+    action: 'continue',
+    errorType: 'HttpError',
+    requestId: null,
+    recordId: null,
+  }, 502)
 }
 
 /** 合同 `MemberQuery` 的列表参数；未填写的筛选项不带参数。 */

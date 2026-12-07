@@ -314,3 +314,27 @@ test('mock：浏览器后退同样先确认：从详情点「修改资料」进�
   await expect(page.locator('.notice--ok')).toHaveCount(0)
   expect(api.puts).toEqual([])
 })
+
+test('mock：改了姓名后刷新页面：浏览器弹出 beforeunload 确认，选「留在页面」（dismiss）后导航被中止、输入仍是改过的值；改回原值后刷新不再拦、页面重载', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  const api = await mockMembersApi(page)
+  await openEdit(page)
+  await page.locator('#member-name').fill('林晓棠（已更新）')
+
+  // 触发刷新并等 beforeunload 对话框；dismiss 表示留在页面，这次导航被浏览器中止。被 beforeunload
+  // 中止的导航不会让 Playwright 的 reload 结算，不等它（页面状态由下面的 URL 与输入值断言核对）。
+  const dialogPromise = page.waitForEvent('dialog')
+  void page.reload().catch(() => {})
+  const unloadDialog = await dialogPromise
+  expect(unloadDialog.type()).toBe('beforeunload')
+  await unloadDialog.dismiss()
+  await expect(page).toHaveURL(new RegExp(`${EDIT_PATH}$`))
+  await expect(page.locator('#member-name')).toHaveValue('林晓棠（已更新）')
+  expect(api.puts).toEqual([])
+
+  // 表单干净（改回原值）后刷新：不再拦，页面直接重载并回填原值。
+  await page.locator('#member-name').fill('林晓棠')
+  await page.reload()
+  await expect(page.locator('#member-name')).toHaveValue('林晓棠')
+  await expect(page).toHaveURL(new RegExp(`${EDIT_PATH}$`))
+})
