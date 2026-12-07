@@ -60,9 +60,9 @@
       </dl>
       <div v-if="!pendingVerify" class="room-panel__actions">
         <!-- 「恢复场地」是停用场地详情里唯一的正向动作，做主按钮；「停用场地」按样式表约定用次按钮，不用实色红。
-             停用与恢复用同一个 <button> 元素，只按状态切换文案与类名：确认对话框关闭时焦点还给这个按钮，
-             请求返回后元素没有被替换，焦点仍然留在它上面（两个 v-if/v-else 按钮会互相卸载、焦点丢回 body） -->
-        <button type="button" class="btn" :class="data.isActive ? 'btn-secondary' : 'btn-primary'" :disabled="busy" @click="askToggleActive">
+             停用与恢复用同一个 <button> 元素，只按状态切换文案与类名（两个 v-if/v-else 按钮会互相卸载）；
+             请求在途时按钮禁用，浏览器会把聚焦中的禁用元素的焦点交回 body，成功后由 applied() 把焦点放回它 -->
+        <button ref="toggleButton" type="button" class="btn" :class="data.isActive ? 'btn-secondary' : 'btn-primary'" :disabled="busy" @click="askToggleActive">
           {{ data.isActive ? '停用场地' : '恢复场地' }}
         </button>
         <button ref="editButton" type="button" class="btn btn-secondary" :disabled="busy" @click="startEdit">修改资料</button>
@@ -189,9 +189,10 @@ function applied(view: RoomView, entry: { title: string; message?: string }, opt
   verifyNote.value = 'unchecked'
   mode.value = 'view'
   // 编辑保存成功回到查看态后焦点回到「修改资料」按钮：它刚随查看态一起重新出现。
-  // 启停成功不主动移焦点：停用与恢复是同一个按钮元素（只换文案与类名），请求返回后元素没有被替换，
-  // 确认对话框关闭时还给它的焦点仍然留在按钮上，只是文字变成了另一个方向的动作。
+  // 启停成功后焦点放回状态按钮：请求在途时它被禁用，浏览器在禁用瞬间把焦点交回 body，解除禁用不会自动恢复，
+  // 不主动放回焦点就丢在页面上（停用与恢复是同一个按钮元素，只换文案与类名）。
   if (options.focusEdit) void nextTick(() => editButton.value?.focus())
+  else void nextTick(() => toggleButton.value?.focus())
 }
 
 /** 意料之外的异常与 5xx / verify 都按结果未知处理；401 由全局处理器回登录页。 */
@@ -492,6 +493,7 @@ watch(confirmationOpen, open => { if (!open) confirmation.value = null })
 const root = ref<HTMLElement | null>(null)
 const heading = ref<HTMLHeadingElement | null>(null)
 const editButton = ref<HTMLButtonElement | null>(null)
+const toggleButton = ref<HTMLButtonElement | null>(null)
 const fields = ref<InstanceType<typeof RoomInputFields> | null>(null)
 
 /** 打开面板或换目标后把它滚进视口并把焦点移到面板标题。 */
