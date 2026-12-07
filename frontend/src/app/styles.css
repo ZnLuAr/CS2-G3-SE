@@ -500,10 +500,15 @@ svg { display: block; }
 .session-table td.c-time { line-height: 1.25; }
 .session-table td.c-time small { display: block; font-size: 13px; color: var(--text-2); }
 .session-table td.c-name, .session-table td.c-coach, .session-table td.c-room { white-space: normal; overflow-wrap: anywhere; }
-/* 教练课表的行不可点：鼠标不是手型 */
-.data.session-table--static tbody tr { cursor: default; }
 /* 已取消：红字描边、没有圆点 */
 .badge-off { color: var(--err); border: 1px solid currentColor; padding: 0 7px; }
+/* 课次详情页：左标识区（课程名、日期时段与状态、编号）窄、右字段表宽，比例取黄金分割 */
+.sheet.detail--session { grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); column-gap: var(--s-6); }
+.session-identity { display: grid; gap: var(--s-2); align-content: start; min-width: 0; }
+.session-identity__name { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+.session-identity__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; }
+.session-identity__id { margin: 0; font-size: 13px; color: var(--text-2); }
+@media (max-width: 1023px) { .sheet.detail--session { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 719px) {
   .session-filters { align-items: stretch; }

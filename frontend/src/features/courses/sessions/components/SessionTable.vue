@@ -1,5 +1,5 @@
 <template>
-  <table class="data" :class="mode === 'coach' ? 'session-table session-table--static' : 'session-table'">
+  <table class="data" :class="[mode === 'coach' ? 'session-table session-table--static' : 'session-table', { 'data--row-click': mode === 'member' }]">
     <thead>
       <tr>
         <th class="c-time" scope="col">时间</th>

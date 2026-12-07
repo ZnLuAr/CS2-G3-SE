@@ -71,12 +71,17 @@ function kv(wrapper: VueWrapper): Record<string, string> {
 }
 
 describe('课次详情页（模拟响应）', () => {
-  it('渲染课次的键值面板：状态徽标、时间按浏览器时区、位置为空显示 —', async () => {
+  it('渲染课次的标识区与键值面板：状态徽标、时间按浏览器时区、位置为空显示 —', async () => {
     const { wrapper } = await mountDetail('9001')
     const values = kv(wrapper)
-    expect(values['课次编号']).toBe('9001')
-    expect(values['状态']).toBe('已排课')
-    expect(values['课程']).toContain('体态评估体验课')
+    expect(wrapper.get('.session-identity__name').text()).toContain('体态评估体验课')
+    expect(wrapper.get('.session-identity__meta').text()).toContain('2099-01-05 10:00–11:00')
+    expect(wrapper.get('.session-identity__meta .badge').text()).toBe('已排课')
+    expect(wrapper.get('.session-identity__id').text()).toContain('课次编号')
+    expect(wrapper.get('.session-identity__id .num').text()).toBe('9001')
+    expect(values['课次编号']).toBeUndefined()
+    expect(values['状态']).toBeUndefined()
+    expect(values['课程']).toBeUndefined()
     expect(values['类型']).toBe('私教课')
     expect(values['时长']).toBe('60 分钟')
     expect(values['教练']).toContain('李教练')
@@ -170,6 +175,7 @@ describe('课次详情页（模拟响应）', () => {
     const { wrapper } = await mountDetail('9001')
     expect(wrapper.find('.btn-primary').exists()).toBe(false)
     expect(wrapper.find('.kv a').exists()).toBe(false)
+    expect(wrapper.find('.session-identity__name a').exists()).toBe(false)
     expect(wrapper.find('a.btn').exists()).toBe(false)
   })
 })

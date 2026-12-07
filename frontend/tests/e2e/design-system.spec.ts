@@ -1085,6 +1085,8 @@ for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]]
 
     const rows = await heights(page, 'tbody tr')
     expect(rows).toHaveLength(20)
+    // 会员课表整行可点：行是手形光标（教练课表的行在下一个用例核对为默认光标）。
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('.session-table tbody tr')!).cursor), `${width} 宽`).toBe('pointer')
     if (width >= 720) {
       // 数据里 index 1～3 是长课名、长教练名与长场地名：固定列宽下它们折行变高，
       // 折行由「课表长名称」用例单独核对，这里只断言短名称行恰好 48px。
@@ -1122,6 +1124,8 @@ for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]]
     await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
     // 教练课表的状态分段也是可点控件，分段项 ≥ 42px（含 1px 外框）。
     for (const value of await heights(page, '.seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    // 教练课表的行不可点：默认光标（共享规则四之下不再需要局部覆盖）。
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('.session-table tbody tr')!).cursor), `${width} 宽`).toBe('auto')
     // 窄屏下按列名仍能读到全部五列；「清除筛选」这类次要按钮要达到触控尺寸。
     if (width < 720) {
       for (const name of ['时间', '课程', '场地', '名额', '状态']) {
@@ -1132,13 +1136,24 @@ for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]]
   })
 }
 
-test('课次详情页布局 1440 / 1024 / 900 / 390 宽：无横向滚动、一页一个 h1、没有主按钮、返回链接与键值面板按断点排布', async ({ page }) => {
+test('课次详情页布局 1440 / 1024 / 900 / 390 宽：无横向滚动、一页一个 h1、没有主按钮、两栏 0.618 : 1 且窄屏单列标识区在上', async ({ page }) => {
   await openSessionDetail(page)
   for (const width of [1440, 1024, 900, 390]) {
     await page.setViewportSize({ width, height: 900 })
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
       [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
     expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    // 标识区与字段区的排布：≥1024 两栏并排（1440 另量列宽比 0.618 : 1，容差约 1%），<1024 单列且标识区在字段表上方。
+    const [identityBox, kvBox] = await page.locator('.session-identity, dl.kv').evaluateAll(elements =>
+      elements.map(element => (element as HTMLElement).getBoundingClientRect()))
+    if (width >= 1024) {
+      expect(Math.abs(identityBox.top - kvBox.top), `${width} 宽两栏并排`).toBeLessThan(1)
+      if (width === 1440) {
+        expect(identityBox.width / kvBox.width, '标识区与字段区的列宽比').toBeCloseTo(0.618, 2)
+      }
+    } else {
+      expect(identityBox.bottom, `${width} 宽标识区在字段表上方`).toBeLessThanOrEqual(kvBox.top)
+    }
     await expect(page.locator('h1')).toHaveCount(1)
     await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
     // 窄屏返回链接补足到 44px 触控尺寸。
@@ -1231,7 +1246,11 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
   const detailPairs: ReadonlyArray<[foreground: string, background: string]> = [
     ['dl.kv dt', '.sheet.detail'],
     ['dl.kv dd', '.sheet.detail'],
-    ['dl.kv .badge-ok', '.sheet.detail'],
+    // 状态徽标随标识区移出了键值面板；.badge-ok 自身无背景，底色仍是详情纸面。
+    ['.session-identity__meta .badge-ok', '.sheet.detail'],
+    ['.session-identity__name', '.sheet.detail'],
+    ['.session-identity__meta .num', '.sheet.detail'],
+    ['.session-identity__id', '.sheet.detail'],
     ['.back', 'body'],
     ['.footnote', 'body'],
   ]

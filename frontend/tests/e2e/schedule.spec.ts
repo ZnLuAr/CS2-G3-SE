@@ -167,7 +167,12 @@ test('mock：从课表点行进入课次详情，按课次视图渲染并可返�
   await page.locator('tbody tr').first().click()
   await expect(page).toHaveURL(/\/sessions\/9001$/)
   await expect(page.getByRole('heading', { level: 1, name: '课次详情' })).toBeVisible()
-  await expect(page.locator('.plate.num')).toHaveText('9001')
+  // 标识区：课程名、日期时段与状态徽标、课次编号辅助行
+  const identity = page.locator('.session-identity')
+  await expect(identity.locator('.session-identity__name')).toHaveText('体态评估体验课')
+  await expect(identity.locator('.session-identity__meta .num')).toHaveText('2099-01-05 10:00–11:00')
+  await expect(identity.locator('.session-identity__meta .badge')).toHaveText('已排课')
+  await expect(identity.locator('.session-identity__id .num')).toHaveText('9001')
   const panel = page.locator('.sheet.detail')
   await expect(panel).toContainText('体态评估体验课')
   await expect(panel).toContainText('私教课')

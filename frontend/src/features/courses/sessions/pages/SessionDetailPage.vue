@@ -29,14 +29,16 @@
         @retry="refetch()"
       />
       <section class="detail-block" aria-label="课次信息">
-        <div class="sheet detail">
+        <div class="sheet detail detail--session">
+          <header class="session-identity">
+            <p class="session-identity__name">{{ data.courseName }}</p>
+            <p class="session-identity__meta">
+              <span class="num">{{ sessionTimeParts(data.startsAt, data.endsAt).date }} {{ sessionTimeParts(data.startsAt, data.endsAt).time }}</span>
+              <SessionStatusBadge :status="data.status" />
+            </p>
+            <p class="session-identity__id">课次编号 <span class="num">{{ data.id }}</span></p>
+          </header>
           <dl class="kv">
-            <dt>课次编号</dt>
-            <dd><span class="plate num">{{ data.id }}</span></dd>
-            <dt>状态</dt>
-            <dd><SessionStatusBadge :status="data.status" /></dd>
-            <dt>课程</dt>
-            <dd>{{ data.courseName }}</dd>
             <dt>类型</dt>
             <dd>{{ data.kind === 'private' ? '私教课' : data.kind }}</dd>
             <dt>时长</dt>
@@ -78,6 +80,7 @@ import { ApiError, loadFailureMessage } from '../../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../../shared/api/types'
 import { formatDateTime } from '../../../../shared/format'
 import { invalidCourseSessionResponse, isCourseSessionView, useCourseSessionApi } from '../api'
+import { sessionTimeParts } from '../sessionFormat'
 import SessionStatusBadge from '../components/SessionStatusBadge.vue'
 
 const api = useCourseSessionApi()

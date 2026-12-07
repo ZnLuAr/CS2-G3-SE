@@ -117,6 +117,8 @@ describe('课表页（会员，模拟响应）', () => {
     expect(wrapper.text()).not.toContain('停用')
     expect(wrapper.get('tbody .session-coach-button').text()).toBe('李教练')
     expect(wrapper.get('.name').attributes('href')).toBe('/sessions/9001')
+    // 会员课表整行可点：表格带 data--row-click 修饰类（共享规则据此给行手形光标）。
+    expect(wrapper.get('table').classes()).toContain('data--row-click')
     expect(wrapper.text()).toContain('共 1 节课次')
     expect(wrapper.text()).toContain('时间按浏览器时区显示；日期筛选按门店营业时区计算。')
   })
@@ -350,6 +352,8 @@ describe('教练课表页（模拟响应）', () => {
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/coach/sessions')
     expect(wrapper.get('table').classes()).toContain('session-table--static')
+    // 行不可点是共享规则的默认：教练表不带 data--row-click 修饰类。
+    expect(wrapper.get('table').classes()).not.toContain('data--row-click')
   })
 
   it('教练课表显示名额与三种状态徽标', async () => {
