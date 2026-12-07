@@ -28,7 +28,8 @@
     v-if="confirming"
     v-model:open="confirming"
     title="提交结果还没有确认？"
-    message="上次提交的结果还没有确认，场地可能已经建立。离开后列表会按这个场地的名称筛选，请先核对，再决定是否重新填写提交。"
+    :message="confirmMessage"
+    :cancel-label="confirmKind === 'leave' ? '留在此页' : undefined"
     confirm-label="仍然离开"
     danger
     @confirm="resolveConfirm(true)"
@@ -259,18 +260,31 @@ async function requestClose(): Promise<boolean> {
     closeAfterVerify()
     return true
   }
-  const ok = await askConfirm()
+  const ok = await askConfirm('close')
   if (ok) closeAfterVerify()
   return ok
 }
 
-// 关闭确认：结果待核实时点「取消」、切换面板或离开本页都先弹这个对话框。
+/** 离开本页的确认只决定是否离开：确认后不改地址栏、不收起面板。守卫等待期间 emit('verify') 会让页面
+    router.replace 改地址栏关键词，这个另起的导航会让 vue-router 把正在进行的跳转按「已取消」丢掉，
+    管理员点了「仍然离开」却留在本页；离开时页面随路由卸载，筛选与收起都不需要再做。 */
+async function confirmLeave(): Promise<boolean> {
+  if (!needsConfirm()) return true
+  return askConfirm('leave')
+}
+
+// 关闭确认：结果待核实时点「取消」、切换面板或离开本页都先弹这个对话框；kind 区分收起与离开，两种路径的说明不同。
 const confirming = ref(false)
+const confirmKind = ref<'close' | 'leave'>('close')
+const confirmMessage = computed(() => confirmKind.value === 'leave'
+  ? '上次提交的结果还没有确认，场地可能已经建立。离开后请先在列表里按名称核对，再决定是否重新提交。'
+  : '上次提交的结果还没有确认，场地可能已经建立。离开后列表会按这个场地的名称筛选，请先核对，再决定是否重新填写提交。')
 let resolver: ((ok: boolean) => void) | null = null
 
-function askConfirm(): Promise<boolean> {
+function askConfirm(kind: 'close' | 'leave'): Promise<boolean> {
   // 上一次还没回答的关闭请求按「不离开」处理，只保留最新的一次。
   resolveConfirm(false)
+  confirmKind.value = kind
   confirming.value = true
   return new Promise<boolean>(resolve => { resolver = resolve })
 }
@@ -298,8 +312,8 @@ async function focusPanel(): Promise<void> {
 defineExpose({
   focusPanel,
   requestClose,
-  /** 离开确认与 confirmLeave 同一个判定：结果待核实且没有点过「刷新核对」时先弹确认，页面点行切详情时也用它决定是直接切换还是先确认。 */
-  confirmLeave: requestClose,
+  /** 离开本页的确认：结果待核实且没有点过「刷新核对」时只弹对话框，确认后不做筛选与收起（见 confirmLeave 的注释）。 */
+  confirmLeave,
   /** 是否点过「刷新核对」：核对过的面板可以不经确认直接收起或切换。 */
   hasVerified: () => verifyAsked.value,
 })
