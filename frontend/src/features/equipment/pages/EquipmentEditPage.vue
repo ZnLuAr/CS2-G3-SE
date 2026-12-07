@@ -37,7 +37,7 @@
           <dd>{{ result.location }}</dd>
         </dl>
         <div class="form__actions">
-          <RouterLink class="btn btn-primary" :to="equipmentDetailPath(result.id)">返回器械详情</RouterLink>
+          <RouterLink class="btn btn-primary" :to="equipmentDetailPath(result.id)">查看器械详情</RouterLink>
           <RouterLink class="btn btn-secondary" :to="ADMIN_EQUIPMENT_LIST_PATH">返回器械管理</RouterLink>
         </div>
       </section>
@@ -53,8 +53,8 @@
         <p class="form__legend">带 * 的为必填项</p>
         <div class="field">
           <span class="field__label">资产编号</span>
-          <p class="field__value num">{{ data.assetCode }}</p>
           <span class="field__hint">资产编号建档后不能修改。</span>
+          <p class="field__value num">{{ data.assetCode }}</p>
         </div>
         <FormField id="equipment-name" label="名称" required :hint="panel ? FROZEN_HINT : '1～100 个字符，例如「跑步机 01」。'" :error="errors.name">
           <template #default="{ id, invalid, required, describedby }">
@@ -103,7 +103,7 @@
             <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在保存…' : '保存' }}</button>
           </template>
         </div>
-        <p class="footnote">名称与位置完整提交；保存后以最后一次提交为准。</p>
+        <p class="footnote">只改名称或位置其中一项也可以保存。</p>
       </form>
     </template>
 

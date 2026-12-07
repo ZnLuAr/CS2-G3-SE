@@ -12,14 +12,12 @@
         <p v-if="formError">{{ formError }}</p>
         <p v-if="conflictHint">{{ conflictHint }}</p>
         <template v-if="conflict" #actions>
-          <RouterLink class="btn btn-secondary" :to="equipmentDetailPath(conflict.equipmentId)">
-            查看编号 {{ conflict.assetCode }} 的已有器械
-          </RouterLink>
+          <RouterLink class="btn btn-secondary" :to="equipmentDetailPath(conflict.equipmentId)">查看已有器械</RouterLink>
         </template>
       </NoticeBar>
 
       <p class="form__legend">带 * 的为必填项</p>
-      <FormField id="equipment-asset-code" label="资产编号" required :hint="panel ? FROZEN_HINT : '建档后不能修改；区分大小写。'" :error="errors.assetCode">
+      <FormField id="equipment-asset-code" label="资产编号" required :hint="panel ? FROZEN_HINT : '最多 50 个字符，例如 TM-01；建档后不能修改，区分大小写。'" :error="errors.assetCode">
         <template #default="{ id, invalid, required, describedby }">
           <input
             :id="id"
@@ -82,7 +80,7 @@
           <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在录入…' : '录入器械' }}</button>
         </template>
       </div>
-      <p class="footnote">资产编号区分大小写；建档后不能修改，名称与位置随时可以修改。</p>
+      <p class="footnote">名称与位置建档后随时可以修改。</p>
     </form>
 
     <ConfirmDialog

@@ -108,22 +108,22 @@ describe('器械报修页（模拟响应）', () => {
     expect(admin.page.get('.back').text()).toBe('返回器械详情')
   })
 
-  it('维修中的器械不显示表单：说明已有未完成的维修，主按钮是返回器械详情', async () => {
+  it('维修中的器械不显示表单：说明已有未完成的维修，主按钮是查看器械详情', async () => {
     const { page } = await mountFault({ getEquipment: vi.fn().mockResolvedValue(IN_REPAIR) })
     expect(page.find('form').exists()).toBe(false)
     const empty = page.get('.state--empty')
     expect(empty.get('h2').text()).toBe('这件器械正在维修')
     expect(empty.get('p').text()).toBe('已有未完成的维修记录，完成后再报修。')
-    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['返回器械详情'])
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查看器械详情'])
     expect(page.get('.btn-primary').attributes('href')).toBe('/equipment/9007199254740993')
   })
 
-  it('已报废的器械不显示表单：说明报废的器械不能再提交报修', async () => {
+  it('已报废的器械不显示表单：正文给出下一步（联系前台）', async () => {
     const { page } = await mountFault({ getEquipment: vi.fn().mockResolvedValue(RETIRED) })
     expect(page.find('form').exists()).toBe(false)
     const empty = page.get('.state--empty')
     expect(empty.get('h2').text()).toBe('已报废的器械不能报修')
-    expect(empty.get('p').text()).toBe('报废的器械不能再提交报修。')
+    expect(empty.get('p').text()).toBe('这件器械已报废，不能再报修。如有需要请联系前台。')
   })
 
   it('前端校验：空描述与超过 1000 个字符都在字段下提示，不发请求', async () => {
@@ -170,7 +170,7 @@ describe('器械报修页（模拟响应）', () => {
     expect(page.find('.notice--err').exists()).toBe(false)
   })
 
-  it('409 当前不能报修：显示后端原句并附查看详情链接，提交禁用、字段下说明，输入保留', async () => {
+  it('409 当前不能报修：提示条里保留后端原句与查看详情链接，提交禁用，输入保留；同一句结论不重复出现', async () => {
     const reportFault = vi.fn().mockRejectedValue(failure(409, '这件器械已有未完成的维修，不能重复报修'))
     const { page, queryClient } = await mountFault({ reportFault })
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
@@ -179,10 +179,13 @@ describe('器械报修页（模拟响应）', () => {
     expect(notice.text()).toContain('这件器械已有未完成的维修，不能重复报修')
     expect(notice.get('a').text()).toBe('查看器械详情')
     expect(notice.get('a').attributes('href')).toBe('/equipment/9007199254740993')
-    expect(page.get('#equipment-description-error').text()).toBe('这件器械当前不能报修。')
     expect((page.get('#equipment-description').element as HTMLTextAreaElement).value).toBe('跑带打滑')
     expect(page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     expect(invalidate).toHaveBeenCalled()
+    // 「这件器械当前不能报修。」只在提示条说一次：字段错误与表单脚注都不再重复这句。
+    expect(page.find('#equipment-description-error').exists()).toBe(false)
+    expect(page.findAll('.footnote')).toHaveLength(0)
+    expect(page.text()).not.toContain('这件器械当前不能报修')
 
     // 被拒绝后提交已禁用：再点提交也不发请求。
     await page.get('form').trigger('submit')
@@ -295,7 +298,7 @@ describe('器械报修页（模拟响应）', () => {
     const notice = page.get('.notice--err')
     expect(notice.text()).toContain('器械处于维修中，不能报修')
     expect(notice.get('a').text()).toBe('查看器械详情')
-    expect(page.get('#equipment-description-error').text()).toBe('这件器械当前不能报修。')
+    expect(page.find('#equipment-description-error').exists()).toBe(false)
   })
 
   it('409 且 errorType 缺失时退回按消息文案识别已登记（兜底分支）', async () => {

@@ -81,17 +81,23 @@ async function save(page: VueWrapper): Promise<void> {
 }
 
 describe('修改器械资料页（模拟响应）', () => {
-  it('加载后回填名称与位置，资产编号只读展示；「保存」是本页唯一的主按钮', async () => {
+  it('加载后回填名称与位置，资产编号只读行按「标签 → 说明 → 值」排布；「保存」是本页唯一的主按钮', async () => {
     const { page } = await mountEdit()
     expect(page.get('form').attributes('aria-label')).toBe('修改器械资料')
-    expect(page.get('.field__value').text()).toBe('TM-01')
-    expect(page.text()).toContain('资产编号建档后不能修改。')
+    const readonlyField = page.get('.field')
+    expect(readonlyField.get('.field__label').text()).toBe('资产编号')
+    expect(readonlyField.get('.field__hint').text()).toBe('资产编号建档后不能修改。')
+    expect(readonlyField.get('.field__value').text()).toBe('TM-01')
+    // 只读行与同表单其他字段一致：说明在值的上方（标签 → 说明 → 值）。
+    expect(readonlyField.get('.field__hint').element.previousElementSibling?.textContent).toBe('资产编号')
+    expect(readonlyField.get('.field__value').element.previousElementSibling?.textContent).toBe('资产编号建档后不能修改。')
     expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('跑步机 01')
     expect((page.get('#equipment-location').element as HTMLInputElement).value).toBe('一楼有氧区')
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['保存'])
     expect(page.get('a.btn-secondary').text()).toBe('取消')
     expect(page.get('a.btn-secondary').attributes('href')).toBe('/equipment/9007199254740993')
     expect(page.get('.back').text()).toBe('返回器械详情')
+    expect(page.get('.form .footnote').text()).toBe('只改名称或位置其中一项也可以保存。')
   })
 
   it('回填后未改动：离开不弹确认对话框；有改动时弹出，放弃后才离开', async () => {
@@ -152,7 +158,7 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(result.get('.notice--ok').text()).toContain('资料已保存')
     expect(result.text()).toContain('名称与位置已更新。')
     expect(result.findAll('dl.kv dd').map(dd => dd.text())).toEqual(['跑步机 02', '二楼力量区'])
-    expect(result.findAll('.btn-primary').map(button => button.text())).toEqual(['返回器械详情'])
+    expect(result.findAll('.btn-primary').map(button => button.text())).toEqual(['查看器械详情'])
     expect(result.get('a.btn-primary').attributes('href')).toBe('/equipment/9007199254740993')
     expect(result.get('a.btn-secondary').text()).toBe('返回器械管理')
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })

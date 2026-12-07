@@ -66,7 +66,7 @@
       <!-- 状态不可报修：不显示表单，说明原因并给返回入口 -->
       <EmptyState v-else-if="data.status !== 'available'" :title="stateTitle" :message="stateMessage">
         <template #actions>
-          <RouterLink class="btn btn-primary" :to="backToDetail">返回器械详情</RouterLink>
+          <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
         </template>
       </EmptyState>
 
@@ -114,7 +114,6 @@
             <button type="submit" class="btn btn-primary" :disabled="submitting || conflictLocked">{{ submitting ? '正在提交…' : '提交报修' }}</button>
           </template>
         </div>
-        <p v-if="conflictLocked" class="footnote">这件器械当前不能报修。</p>
       </form>
     </template>
 
@@ -213,7 +212,7 @@ const backToDetail = computed(() => (equipmentId.value ? equipmentDetailPath(equ
 const stateTitle = computed(() => (data.value?.status === 'maintenance' ? '这件器械正在维修' : '已报废的器械不能报修'))
 const stateMessage = computed(() => (data.value?.status === 'maintenance'
   ? '已有未完成的维修记录，完成后再报修。'
-  : '报废的器械不能再提交报修。'))
+  : '这件器械已报废，不能再报修。如有需要请联系前台。'))
 
 const description = ref('')
 const errors = reactive<EquipmentFormErrors>({})
@@ -345,13 +344,12 @@ function rejected(error: ApiError): void {
   else formError.value = error.payload.message
 }
 
-/** 409「当前不能报修」：显示后端原句，提交禁用、字段下说明；重取详情让顶部状态随之更新。 */
+/** 409「当前不能报修」：提示条里已有后端原句与「查看器械详情」，同一句结论不再在字段下与脚注重复。 */
 function rejectConflict(error: ApiError): void {
   phase.value = 'form'
   panel.value = false
   formError.value = error.payload.message
   conflictLocked.value = true
-  errors.description = '这件器械当前不能报修。'
   invalidateEquipment()
 }
 

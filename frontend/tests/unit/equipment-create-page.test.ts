@@ -107,7 +107,8 @@ describe('器械建档页（模拟响应）', () => {
     expect(page.get('a.btn-secondary').text()).toBe('取消')
     expect(page.get('a.btn-secondary').attributes('href')).toBe('/admin/equipment')
     expect(page.get('.back').text()).toBe('返回器械管理')
-    expect(page.get('#equipment-asset-code-hint').text()).toBe('建档后不能修改；区分大小写。')
+    expect(page.get('#equipment-asset-code-hint').text()).toBe('最多 50 个字符，例如 TM-01；建档后不能修改，区分大小写。')
+    expect(page.get('.form .footnote').text()).toBe('名称与位置建档后随时可以修改。')
     expect(page.find('h1').exists()).toBe(false)
   })
 
@@ -182,7 +183,7 @@ describe('器械建档页（模拟响应）', () => {
     // 核对用资产编号查列表，关键词子串匹配后由前端做精确相等。
     expect(listEquipment).toHaveBeenCalledWith({ page: 1, pageSize: 100, keyword: 'TM-01' })
     const link = notice.get('a')
-    expect(link.text()).toBe('查看编号 TM-01 的已有器械')
+    expect(link.text()).toBe('查看已有器械')
     expect(link.attributes('href')).toBe('/equipment/6')
     expect((page.get('#equipment-asset-code').element as HTMLInputElement).value).toBe('TM-01')
     expect(page.get('#equipment-asset-code').attributes('readonly')).toBeUndefined()
@@ -297,7 +298,7 @@ describe('器械建档页（模拟响应）', () => {
     pendingList.resolve({ items: [EXISTING], total: 1, page: 1, pageSize: 100 })
     await flushPromises()
     expect(page.find('.notice').exists()).toBe(false)
-    expect(page.text()).not.toContain('查看编号 TM-01 的已有器械')
+    expect(page.text()).not.toContain('查看已有器械')
   })
 
   it('核对响应的 total 形状不对：停止翻页，按核对失败处理', async () => {
