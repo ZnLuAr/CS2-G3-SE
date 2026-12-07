@@ -76,8 +76,8 @@ test('mock：会员本人评价列表分页与空态', async ({ page }) => {
   recent = true
   await page.getByRole('button', { name: '提交评价', exact: true }).click()
   await expect(page.locator('.result-block')).toContainText('已提交')
-  // 成功面板替换表单位置、列表段保留：点「查看我的评价」滚动到列表，成功面板不退出，刚提交的这条已在列表里。
-  await page.getByRole('button', { name: '查看我的评价', exact: true }).click()
+  // 成功面板替换表单位置、列表段保留：点「查看已提交的评价」滚动到列表，成功面板不退出，刚提交的这条已在列表里。
+  await page.getByRole('button', { name: '查看已提交的评价', exact: true }).click()
   await expect(page.locator('.result-block')).toContainText('已提交')
   await expect(page.locator('tbody tr')).toHaveCount(1)
   await expect(page.locator('.board__big')).toHaveText('1')
@@ -131,12 +131,14 @@ test('mock：核实 404 停在待核实面板，重试用原内容成功', async
 
   await expect(page.locator('.notice--warn')).toContainText('评价结果待核实')
   await expect(page.getByRole('button', { name: '再查一次', exact: true })).toBeVisible()
-  // 面板显示将要重发的原内容：预约编号、评分、留言原文。
+  // 清单上方一句衔接说明；清单按项断言：三个 dd 分别是预约编号、评分、留言原文。
+  await expect(page.locator('.result-block .pending-note')).toHaveText('以下是将要按原内容重新提交的内容。')
   const kv = page.locator('.result-block .kv')
-  await expect(kv).toContainText('预约编号')
-  await expect(kv).toContainText('8')
-  await expect(kv).toContainText('4 星')
-  await expect(kv).toContainText('教练很专业')
+  const values = await kv.locator('dd').allTextContents()
+  expect(values).toHaveLength(3)
+  expect(values[0]).toBe('8')
+  expect(values[1]).toBe('★4 星')
+  expect(values[2]).toBe('教练很专业')
 
   // 按原内容重试：第二次 POST 同请求体，成功。
   first = false
@@ -202,7 +204,7 @@ test('mock：列表加载失败显示原因并重试', async ({ page }) => {
     return failing ? route.fulfill({ status: 403, json: errorPayload('当前角色无权查看评价', 'continue', 'PermissionDenied') }) : route.fulfill({ json: EMPTY_PAGE })
   })
   await page.goto('/reviews')
-  await expect(page.locator('[role="alert"]')).toContainText('我的评价加载失败')
+  await expect(page.locator('[role="alert"]')).toContainText('已提交的评价加载失败')
   failing = false
   await page.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('.state')).toContainText('还没有提交过评价')
@@ -232,6 +234,33 @@ test('mock：长留言在 1440 / 1024 / 390 宽无横向滚动，桌面留言格
       const clipped = await clip.evaluate(el => el.scrollWidth > el.clientWidth)
       expect(clipped, `${width} 宽留言省略`).toBe(true)
     }
+  }
+})
+
+// 多位编号（6 位与 10 位）配 60 字留言：1024 与 1440 宽整页与面板都不撑出横向滚动，留言列仍省略。
+// 旧实现留言列的 max-width 同时是列宽下限，编号变宽后留言列让不出空间、整页横向滚动。
+// 390 卡片下 10 位编号的号牌自身溢出是另一条已知问题，不在本用例断言范围。
+test('mock：多位编号配长留言在 1024 与 1440 宽无横向滚动，留言列仍省略', async ({ page }) => {
+  const comment = '教练很专业，动作讲解细致。'.repeat(5)
+  const rows = [
+    { ...REVIEW, id: '2002', memberId: '400011', sessionId: '900005', coachId: '130017', comment },
+    { ...REVIEW, id: '2003', memberId: '1000000206', sessionId: '3000000015', coachId: '1000000013', comment },
+  ]
+  await signIn(page, COACH)
+  await page.route(LIST_URL, route => route.fulfill({ json: PAGE_OF(rows) }))
+  await page.goto('/coach/reviews')
+  await expect(page.locator('tbody tr')).toHaveCount(rows.length)
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽整页`).toBe(clientWidth)
+    const [panelScroll, panelClient] = await page.locator('.sheet').first().evaluate(el => [el.scrollWidth, el.clientWidth])
+    expect(panelScroll, `${width} 宽面板`).toBe(panelClient)
+    // 每行留言都被裁出省略号。
+    const clippedCount = await page.locator('td.c-comment .comment-clip')
+      .evaluateAll(spans => spans.filter(el => el.scrollWidth > el.clientWidth).length)
+    expect(clippedCount, `${width} 宽留言省略`).toBe(rows.length)
   }
 })
 
