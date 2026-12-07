@@ -55,7 +55,7 @@
         <div class="table-block">
           <!-- 重新请求期间浮在筛选条与表格之间间隙的右侧；放在 .sheet 外面，因为 .sheet 为了圆角裁切溢出 -->
           <span v-if="isFetching" class="updating" role="status">正在更新…</span>
-          <div class="sheet">
+          <div class="sheet equipment-list-sheet">
             <EquipmentTable :rows="data.items" />
           </div>
         </div>
@@ -70,7 +70,8 @@
         />
       </template>
     </template>
-    <p class="footnote">时间按浏览器时区显示。</p>
+    <!-- 页脚说明时区，只在页面上真有时间（表格）时才出现；空态、错误态没有时间可读 -->
+    <p v-if="hasTable" class="footnote">时间按浏览器时区显示。</p>
   </div>
 </template>
 <script setup lang="ts">
@@ -117,6 +118,8 @@ const { data, isPending, isError, error, isFetching, isPlaceholderData, refetch 
 
 /** 当前查询已经拿到自己的结果；翻页或改条件期间 data 是上一页的占位数据，不能拿它下「空库」「越界」这类结论。 */
 const settled = computed(() => data.value !== undefined && !isPlaceholderData.value)
+/** 当前查询的完整结果里有记录（表格在渲染）：空态与错误态不显示时区页脚。 */
+const hasTable = computed(() => settled.value && data.value !== null && data.value.items.length > 0)
 
 /**
  * 地址栏里的页码超出范围（收藏的链接在数据变少后打开、手改地址栏）时回到第 1 页，不停在一张空页上。

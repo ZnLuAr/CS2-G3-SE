@@ -132,6 +132,14 @@ describe('器械详情页（模拟响应）', () => {
     expect(rows[1]).toContain('已完成')
     expect(rows[1]).toContain(formatDateTime(RESOLVED))
     expect(rows[1]).toContain('处理人账号 4')
+
+    // 空值单元格（未完成的完成时间、已完成的操作）带 is-empty 类：窄屏卡片式规则靠它隐藏只含「—」的整行。
+    const openCells = wrapper.findAll('.related-block tbody tr')[0]!.findAll('td')
+    expect(openCells[4]!.classes()).toContain('is-empty')
+    expect(openCells[5]!.classes()).not.toContain('is-empty')
+    const doneCells = wrapper.findAll('.related-block tbody tr')[1]!.findAll('td')
+    expect(doneCells[4]!.classes()).not.toContain('is-empty')
+    expect(doneCells[5]!.classes()).toContain('is-empty')
   })
 
   it('器械状态决定动作可用性：维修中与已报废的禁用原因写在按钮下方', async () => {
@@ -149,6 +157,18 @@ describe('器械详情页（模拟响应）', () => {
     expect(retired.wrapper.get('#equipment-report-note').text()).toBe('已报废的器械不能报修。')
     expect(retiredState['报废']).toBe('disabled')
     expect(retired.wrapper.get('#equipment-retire-note').text()).toBe('这件器械已经报废。')
+  })
+
+  it('按状态禁用时按钮用 aria-describedby 指向自己的说明；正常状态没有说明节点', async () => {
+    const repairing = await mountDetail('/equipment/6', ADMIN, { getEquipment: vi.fn().mockResolvedValue(IN_REPAIR) })
+    const notes = repairing.wrapper.findAll('.detail-actions .action-note')
+    expect(notes.map(note => note.attributes('id'))).toEqual(['equipment-report-note', 'equipment-retire-note'])
+    expect(repairing.wrapper.get('.detail-actions button[aria-describedby="equipment-report-note"]').text()).toBe('报修')
+    expect(repairing.wrapper.get('.detail-actions button[aria-describedby="equipment-retire-note"]').text()).toBe('报废')
+
+    const healthy = await mountDetail('/equipment/9007199254740993', RECEPTIONIST)
+    expect(healthy.wrapper.find('.detail-actions .action-note').exists()).toBe(false)
+    expect(healthy.wrapper.get('.detail-actions button').attributes('aria-describedby')).toBeUndefined()
   })
 
   it('非管理员：只有「报修」一个动作且是主按钮，不请求维修记录，也不渲染维修记录节；报修进入报修路径', async () => {
@@ -313,6 +333,11 @@ describe('器械详情页（模拟响应）', () => {
     const state = buttons(wrapper.get('.detail-actions'))
     expect(state['报修']).toBe('disabled')
     expect(state['报废']).toBe('disabled')
+    // 待核实期间两枚禁用按钮都指向动作栏底部那句非空说明，不再渲染各自按状态的空说明节点。
+    const locked = wrapper.get('.detail-actions')
+    expect(locked.get('#equipment-actions-note').text()).toBe('上次操作结果待核实，核实完成前不能报修或报废，请先刷新核对。')
+    expect(locked.get('button[aria-describedby="equipment-actions-note"]').text()).toBe('报修')
+    expect(locked.findAll('.detail-actions .action-note, .action-note')).toHaveLength(1)
     // 待核实期间「修改资料」降为次按钮，主按钮是提示条里的「刷新核对」。
     expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
 

@@ -86,6 +86,26 @@ describe('器械列表页（模拟响应）', () => {
     expect(wrapper.text()).toContain('时间按浏览器时区显示。')
   })
 
+  it('管理员空库：空状态块里给「录入器械」主按钮，筛选条上的同名按钮降为次按钮；非管理员空库没有动作', async () => {
+    const admin = await mountList('/admin/equipment', ADMIN, vi.fn().mockResolvedValue(reply([], 0)))
+    expect(admin.wrapper.text()).toContain('还没有器械档案')
+    expect(admin.wrapper.text()).toContain('录入第一件器械后，会员、教练和前台就能在这里查询和报修。')
+    expect(admin.wrapper.get('.state a.btn-primary').text()).toBe('录入器械')
+    expect(admin.wrapper.get('.state a.btn-primary').attributes('href')).toBe('/admin/equipment/new')
+    expect(admin.wrapper.findAll('.btn-primary')).toHaveLength(1)
+    expect(admin.wrapper.get('.filters a.btn-secondary').text()).toBe('录入器械')
+    // 空态没有时间可读，时区页脚只在有表格的分支里出现。
+    expect(admin.wrapper.find('.footnote').exists()).toBe(false)
+
+    const member = await mountList('/equipment', MEMBER, vi.fn().mockResolvedValue(reply([], 0)))
+    expect(member.wrapper.text()).toContain('还没有器械档案')
+    expect(member.wrapper.text()).toContain('器械由管理员录入，录入后就可以在这里查询和报修。')
+    expect(member.wrapper.find('.state a').exists()).toBe(false)
+    expect(member.wrapper.find('.filters a').exists()).toBe(false)
+    expect(member.wrapper.findAll('.btn-primary')).toHaveLength(0)
+    expect(member.wrapper.find('.footnote').exists()).toBe(false)
+  })
+
   it('按关键词搜索写入地址栏并回到第一页，请求只带填写了的筛选项', async () => {
     const { wrapper, router, listEquipment } = await mountList('/equipment?page=3')
     expect(listEquipment).toHaveBeenLastCalledWith({ page: 3, pageSize: 20 }, expect.any(AbortSignal))
@@ -119,23 +139,6 @@ describe('器械列表页（模拟响应）', () => {
     expect((wrapper.get('input[aria-label="关键词"]').element as HTMLInputElement).value).toBe('')
     expect(listEquipment).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
     expect(wrapper.get('.board__cell--filter .board__text').text()).toBe('未筛选')
-  })
-
-  it('管理员空库：空状态块里给「录入器械」主按钮，筛选条上的同名按钮降为次按钮；非管理员空库没有动作', async () => {
-    const admin = await mountList('/admin/equipment', ADMIN, vi.fn().mockResolvedValue(reply([], 0)))
-    expect(admin.wrapper.text()).toContain('还没有器械档案')
-    expect(admin.wrapper.text()).toContain('录入第一件器械后，会员、教练和前台就能在这里查询和报修。')
-    expect(admin.wrapper.get('.state a.btn-primary').text()).toBe('录入器械')
-    expect(admin.wrapper.get('.state a.btn-primary').attributes('href')).toBe('/admin/equipment/new')
-    expect(admin.wrapper.findAll('.btn-primary')).toHaveLength(1)
-    expect(admin.wrapper.get('.filters a.btn-secondary').text()).toBe('录入器械')
-
-    const member = await mountList('/equipment', MEMBER, vi.fn().mockResolvedValue(reply([], 0)))
-    expect(member.wrapper.text()).toContain('还没有器械档案')
-    expect(member.wrapper.text()).toContain('器械由管理员录入，录入后就可以在这里查询和报修。')
-    expect(member.wrapper.find('.state a').exists()).toBe(false)
-    expect(member.wrapper.find('.filters a').exists()).toBe(false)
-    expect(member.wrapper.findAll('.btn-primary')).toHaveLength(0)
   })
 
   it('有数据时管理员的筛选条上是本页唯一的主按钮，非管理员没有主按钮；点击行或名称进入器械详情', async () => {
@@ -187,6 +190,8 @@ describe('器械列表页（模拟响应）', () => {
     expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
     expect(wrapper.find('tbody').exists()).toBe(false)
     expect(wrapper.find('.board').exists()).toBe(false)
+    // 替换式错误态没有表格，也不显示时区页脚。
+    expect(wrapper.find('.footnote').exists()).toBe(false)
 
     await wrapper.get('[role="alert"] button').trigger('click')
     await flushPromises()

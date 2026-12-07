@@ -22,14 +22,14 @@
           <span v-if="record.resolvedAt === null" class="badge badge-warn">未完成</span>
           <span v-else class="badge badge-ok">已完成</span>
         </td>
-        <td class="c-resolved">
+        <td class="c-resolved" :class="record.resolvedAt === null ? 'is-empty' : undefined">
           <template v-if="record.resolvedAt !== null">
             <span class="num">{{ formatDateTime(record.resolvedAt) }}</span>
             <span v-if="record.resolvedBy !== null" class="cell-note">处理人账号 <span class="num">{{ record.resolvedBy }}</span></span>
           </template>
           <span v-else class="empty-cell">—</span>
         </td>
-        <td class="c-action">
+        <td class="c-action" :class="record.resolvedAt !== null ? 'is-empty' : undefined">
           <button
             v-if="record.resolvedAt === null"
             type="button"

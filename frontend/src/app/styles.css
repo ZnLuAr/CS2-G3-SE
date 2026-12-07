@@ -79,7 +79,7 @@ html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; font: 14px/1.5 var(--font-cn); color: var(--text); background: var(--bg); font-synthesis: none; -webkit-font-smoothing: antialiased; }
 h1, h2, h3, p { margin: 0; }
 a { color: inherit; text-decoration: none; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 svg { display: block; }
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; font-weight: 600; }
@@ -449,16 +449,21 @@ svg { display: block; }
 .data .c-updated, .data .c-reported, .data .c-resolved { width: 200px; }
 .data .c-action { width: 120px; }
 .data .c-desc { min-width: 240px; }
-/* 单行省略：单元格内容包一层 .cell-clip，超宽时显示省略号，完整值放在 title 里（不写在 td 上，表格自动布局不认单元格的 max-width） */
-.cell-clip { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+/* 单行省略：单元格内容包一层 .cell-clip，超宽时显示省略号，完整值放在 title 里（不写在 td 上，表格自动布局不认单元格的 max-width）；
+   上限 264px：资产编号、名称、位置三列同时取合同上限（50 / 100 / 100 字符）时整表仍放得进 1440 宽的内容区，页面不横向滚动 */
+.cell-clip { display: block; max-width: 264px; overflow: hidden; text-overflow: ellipsis; }
 .data .c-code .cell-clip { max-width: 180px; }
 /* 多行文本：维修记录的故障描述允许折行，最宽 480px */
 .cell-wrap { display: block; max-width: 480px; white-space: normal; overflow-wrap: anywhere; }
 /* 单元格里的小字说明（报修人账号、处理人账号） */
 .cell-note { display: block; font-size: 13px; color: var(--text-2); }
+/* 器械列表面板内滚动：三列超长文本撑开的表宽只在面板里滚动，不把页面顶出横向滚动条 */
+.equipment-list-sheet { overflow-x: auto; }
 /* 只读表格（维修记录）：行不可点，也没有悬停高亮；深色主题的悬停色由既有的 [data-theme="dark"] 规则给出，这里一并覆盖 */
 .data--plain tbody tr { cursor: default; }
 .data--plain tbody tr:hover, [data-theme="dark"] .data--plain tbody tr:hover { background: transparent; }
+/* 维修记录表的行高放到 56px：报修时间格是时间加「报修人」两行小字，完成时间格同款，56 让它们与 44px 的「完成维修」按钮上下各留出空隙 */
+.data--plain tbody td { height: 56px; }
 
 /* 器械详情右侧的动作栏：按钮纵排，禁用原因写在各自按钮下方；≤1023px 时整行 */
 .detail-actions { display: grid; gap: var(--s-2); align-content: start; width: 160px; }
@@ -484,20 +489,34 @@ svg { display: block; }
 .field__value { display: flex; align-items: center; height: var(--ctl-h); padding: 0 var(--s-2); font-size: 16px; color: var(--text-2); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-m); overflow-wrap: anywhere; }
 
 /* 多行输入：沿用 .input 的外观与各状态，只放开高度 */
-.input--area { height: auto; min-height: 132px; padding: var(--s-2); line-height: 1.5; resize: vertical; }
+.input--area { height: auto; min-height: 128px; padding: var(--s-2); line-height: 1.5; resize: vertical; }
 .input--area[aria-invalid="true"] { padding: calc(var(--s-2) - 1px); }
 
 @media (max-width: 1023px) {
   .asset-card { width: 100%; }
   .detail-actions { width: 100%; }
 }
+/* 1024～1151 宽提前把器械详情折成单列：共享断点按 1023 折行，本单元的详情面板右栏在 1024～1151 之间只有 368～496px 宽，
+   还要再放进 160px 的动作栏，键值列的值被压到 0。折行只写在器械分节里，不动共享断点（会员详情同宽下的布局另议）。 */
+@media (min-width: 1024px) and (max-width: 1151px) {
+  .detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .sheet.detail { grid-template-columns: minmax(0, 1fr); }
+  /* 动作栏占满整行，按钮横排（网格 2 列等宽、允许第三枚换行）：1024 下单列面板约 688px 宽，三枚 44px 按钮横排放得下，
+     用网格而不是弹性换行，是为了三枚按钮在两列里等宽对齐，报废待核实时第三枚自然换到第二行占满一列。 */
+  .detail-actions { width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2) var(--s-3); }
+  .detail-actions .action { display: contents; }
+  .detail-actions .action-note { grid-column: 1 / -1; }
+}
 @media (max-width: 719px) {
   /* 卡片式：器械编号、名称、状态留在首行（既有规则），其余列各占整行 */
   .data td.c-code, .data td.c-location, .data td.c-updated, .data td.c-reported, .data td.c-resolved, .data td.c-action { grid-column: 1 / -1; grid-row: auto; }
   .data td.c-code, .data td.c-location, .data td.c-updated, .data td.c-reported, .data td.c-resolved { font-size: 13px; color: var(--text-2); }
-  /* 维修记录表：编号、故障描述、状态在首行 */
+  /* 维修记录表：编号、故障描述、状态在首行；只含「—」的完成时间与操作格整行隐藏，不留孤立的破折号行 */
   .data td.c-desc { grid-row: 1; }
+  .data td.c-resolved.is-empty, .data td.c-action.is-empty { display: none; }
   .data .c-code, .data .c-updated, .data .c-reported, .data .c-resolved, .data .c-action { width: auto; }
   .data .c-desc { min-width: 0; }
   .cell-clip, .data .c-code .cell-clip { max-width: none; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  /* 详情动作按钮占满列宽，三枚等宽对齐右缘 */
+  .detail-actions .btn { width: 100%; }
 }
