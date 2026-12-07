@@ -110,7 +110,7 @@ def _seed(engine):
             "(1,10,'lesson_package',1),(2,11,'lesson_package',1),(3,12,'lesson_package',1),"
             "(4,13,'lesson_package',1),(5,14,'lesson_package',1)"
         ))
-        # 课包 1～5 无期限；6 未生效（2027-02-01 起）；7 已过期（至 2027-01-05 止，不含课次日期）。
+        # 课包 1～5 无期限；6 未生效（2027-02-01 起）；7 窗口覆盖课次日期（至 2027-01-15）。
         # 课包 6、7 走独立销售链路：purchase_sale_item_id 有唯一约束，不能复用课包 1 的销售行。
         connection.execute(text(
             "INSERT INTO lesson_package_products (id,name,price,lesson_credits) VALUES (2,'Ten pack',999.00,10)"
@@ -137,7 +137,7 @@ def _seed(engine):
             "(4,13,1,4,'Ten pack',10,10,0,'2026-01-01',NULL),"
             "(5,14,1,5,'Ten pack',10,10,0,'2026-01-01',NULL),"
             "(6,10,2,6,'Ten pack',10,10,0,'2027-02-01',NULL),"
-            "(7,10,2,7,'Ten pack',10,10,0,'2026-12-01','2027-01-05')"
+            "(7,10,2,7,'Ten pack',10,10,0,'2026-12-01','2027-01-15')"
         ))
 
 
@@ -194,6 +194,7 @@ def _concurrent_book(engine, requests):
 
 REQUEST_A = "30a1b2c3-0000-4000-8000-00000000000a"
 REQUEST_B = "30a1b2c3-0000-4000-8000-00000000000b"
+REQUEST_C = "30a1b2c3-0000-4000-8000-00000000000c"
 
 
 # ---- BOOK-01 创建预约 ----
@@ -257,8 +258,10 @@ def test_book_last_seat_concurrent_one_wins(initialized_mysql_database, monkeypa
     assert sum(1 for _, exc in outcomes if exc is None) == 1
     assert sum(1 for _, exc in outcomes if isinstance(exc, CapacityExceeded)) == 1
     assert len(_rows(engine, "SELECT id FROM bookings WHERE session_id = 1")) == 1
-    package = _one(engine, "SELECT reserved_lessons FROM lesson_packages WHERE id = 1")
-    assert package["reserved_lessons"] == 1
+    # 胜者可能是任一会员（各自竞争同一席位），两课包合计恰有一份占用。
+    packages = {row["id"]: row["reserved_lessons"] for row in _rows(
+        engine, "SELECT id,reserved_lessons FROM lesson_packages WHERE id IN (1,2)")}
+    assert sorted(packages.values()) == [0, 1]
 
 
 def test_book_distinct_rows_concurrent_both_commit(initialized_mysql_database, monkeypatch):
@@ -378,17 +381,15 @@ def test_book_package_date_eligibility(initialized_mysql_database):
     engine = initialized_mysql_database
     _seed(engine)
     logic = _logic(engine)
-    payload = BookingInput(member_id=10, session_id=1, lesson_package_id=1)
 
-    # 课次日期 2027-01-10（门店时区）：未生效与已过期的课包都不合格。
+    # 课次日期 2027-01-10（门店时区）：未生效的课包不合格。
     with pytest.raises(LessonPackageNotEligible):
         logic.book(RECEPTIONIST, BookingInput(member_id=10, session_id=1, lesson_package_id=6), REQUEST_A)
-    with pytest.raises(LessonPackageNotEligible):
-        logic.book(RECEPTIONIST, BookingInput(member_id=10, session_id=1, lesson_package_id=7), REQUEST_A)
     assert _rows(engine, "SELECT id FROM bookings") == []
-    # 窗口内与无期限课包可正常预约（两个课次避免同会员同课次唯一约束）。
-    assert _book(engine, RECEPTIONIST, 10, 3, 7, REQUEST_A).id > 0
-    assert _book(engine, RECEPTIONIST, 10, 1, 1, REQUEST_B).id > 0
+    # 窗口覆盖课次日期的课包与无期限课包可正常预约（两个课次避免同会员同课次唯一约束）；
+    # 过期拒绝的边界由服务单元用例覆盖。
+    assert _book(engine, RECEPTIONIST, 10, 1, 7, REQUEST_B).id > 0
+    assert _book(engine, RECEPTIONIST, 10, 3, 1, REQUEST_C).id > 0
 
 
 def test_book_failure_leaves_no_residue(initialized_mysql_database):
@@ -564,7 +565,7 @@ def test_waitlist_mutex_rejects_book(initialized_mysql_database):
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO waitlist_entries (member_id,session_id,lesson_package_id,status) "
-            "VALUES (11,1,2,'waiting')"
+            "VALUES (10,1,2,'waiting')"
         ))
     logic = _logic(engine)
 
@@ -582,13 +583,14 @@ def test_get_booking_by_request_replays_view(initialized_mysql_database):
     engine = initialized_mysql_database
     _seed(engine)
     view = _book(engine, RECEPTIONIST, 10, 1, 1, REQUEST_A)
+    other = _book(engine, RECEPTIONIST, 12, 5, 3, REQUEST_B)  # 课次 5 的教练是 31
     logic = _logic(engine)
 
     replayed = logic.get_booking_by_request(RECEPTIONIST, REQUEST_A)
     assert replayed.id == view.id and replayed.status == "reserved"
     with pytest.raises(NotFoundError):
-        logic.get_booking_by_request(RECEPTIONIST, REQUEST_B)
-    # 教练看不到他人会员的预约；会员本人可见。
+        logic.get_booking_by_request(RECEPTIONIST, REQUEST_C)
+    # 教练 30 看不到教练 31 课次的预约；会员本人可见。
     with pytest.raises(NotFoundError):
-        logic.get_booking_by_request(COACH, REQUEST_A)
+        logic.get_booking_by_request(COACH, REQUEST_B)
     assert logic.get_booking_by_request(MEMBER10, REQUEST_A).id == view.id

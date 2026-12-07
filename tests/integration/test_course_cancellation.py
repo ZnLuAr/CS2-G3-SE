@@ -508,4 +508,5 @@ def test_cancel_session_vs_book_concurrent(initialized_mysql_database):
         assert _rows(engine, "SELECT id FROM bookings WHERE member_id = 12") == []
         package = _one(engine, "SELECT reserved_lessons FROM lesson_packages WHERE id = 1")
         assert package["reserved_lessons"] == 0
-        assert len(_rows(engine, "SELECT id FROM operation_records WHERE operation = 'cancel_session'")) == 1
+        # 场景 A 与场景 B 各提交一条 cancel_session 操作记录。
+        assert len(_rows(engine, "SELECT id FROM operation_records WHERE operation = 'cancel_session'")) == 2
