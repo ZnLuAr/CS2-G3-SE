@@ -21,7 +21,7 @@
 
 - **变更内容**：按独立审计报告 9 条「应修」补齐健身房卡产品与私教课包产品。`GymCardProductRepository._require_child` 按合同 12.5.4 补「另一张子表也有行」抛 `StorageError`（反向存在性检查放在匹配子表读取之后）；`list` 关键词 LIKE 补 `ESCAPE '\\'`；根表时间转换换共享 `from_db_utc` 并删除仓储内的 `_timestamps`；`Operation` 枚举在产品销售分节后追加 6 个操作名（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`）；`ProductLogic` 7 个写入口改为写事务提交成功后记操作日志，销售与赠送启停按 `enabled` 方向选操作名，详情与列表只读入口不记日志，赠卡 5 个占位入口不动。
 - **原因**：审计发现双子表并存状态在仓储层没有防御、LIKE 未转义导致 `%` `_` `\` 被当作通配符、写入口没有操作日志，与合同 12.5.4、11.1 不符。
-- **测试**：两个产品服务单元文件补「失败后未写入」断言、`lock` 记入调用序列并断言先锁后写、补销售启停非管理员拒绝用例；新增 `tests/unit/test_product_logic.py`（事务边界、方向日志、只读不记日志、日志失败不改变业务结果）；新增 `tests/integration/test_product_repos.py` 9 项（创建回读、同事务回滚、关键词字面量与分页稳定、四组行锁阻塞、真实库删子表行后完整性报错）；变异核对三组（注释 lock、挪校验到写入后、去掉未写入断言）分别 6 / 4 / 1 项用例失败后还原。
+- **测试**：两个产品服务单元文件补「失败后未写入」断言、`lock` 记入调用序列并断言先锁后写、补销售启停非管理员拒绝用例；新增 `tests/unit/test_product_logic.py`（事务边界、方向日志、只读不记日志、日志失败不改变业务结果）；新增 `tests/integration/test_product_repos.py` 9 项（创建回读、同事务回滚、关键词字面量与分页稳定、四组行锁阻塞、真实库删子表行后完整性报错）；变异核对三组（注释 lock、挪校验到写入后、去掉未写入断言）分别 6 / 4 / 1 项用例失败后还原。专用测试环境（labs）全套 `all` 模式在最终提交 `6ef513a` 上 1153 项中 1152 项通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`），报告 `20261206-214212-product-base-5-6ef513a.log`。
 - **遗留问题**：赠送停用的「引用规则检查」待 GIFT-01 交付后接入；CLI 与 Web 入口未接入。
 
 
