@@ -464,6 +464,9 @@ svg { display: block; }
   .coach-create, .coach-edit { max-width: none; grid-template-columns: minmax(0, 1fr) minmax(0, 0.618fr); column-gap: var(--s-3); }
   .coach-create > .notice, .coach-edit > .notice, .coach-create > .coach-form__notice, .coach-edit > .coach-form__notice { grid-column: 1 / -1; }
 }
+
+/* 两列下说明段较短，个别宽度最后一行会只剩一两个字：交给浏览器的均衡断行，不支持的浏览器无变化 */
+.coach-form__aside .footnote { text-wrap: pretty; }
 /* 姓名单行省略：表格在共享规则下不折行，40 个汉字的姓名会把表格撑出内容区（1024 宽整页横向滚动、1440 宽建档时间列被裁）；
    完整姓名放 title 悬停可见。省略宽度按断点取：720～1279 取 256px（本档姓名列 312px，省略宽度加上两侧内边距后
    表格最小内容宽度约 699.58px，不超出 1024 宽的内容盒 712px，各区块右缘与筛选态一致）；1280 以上取 394px
