@@ -14,6 +14,7 @@
 - **修正后量测**（脚本 `tmp/shoot-FE-6-run5.cjs`，量测 `tmp/shots-FE-6-run5/measure.txt`）：1440 宽记分牌三格一行 103px（标签与日期各 1 行，与列表页记分牌同形）；四个分区直接子元素两两间距全部 24px；改日期范围后的三处「正在更新…」（实收 y=401、到课 y=1251、教练 y=1591）下方第一个不透明底都是画布 `rgb(243,242,238)`，不再压记分牌与按钮；`.stat-grid` 在 1024 / 1023 / 720 / 390 / 1279 宽单列、1280 宽三列；数字列表头 `textAlign: right`，表头文字右缘与数值右缘同列对齐；开始时刻的 font-family 是 Barlow Condensed。教练导出成功与失败提示各只有一条 `.notice`，落在教练分区内，失败标题「导出教练统计失败」。截图同目录 14 张（默认态五宽度浅色 + 1440/390 深色 + 三处更新中 + 导出三种 + 1024 权益区）。
 - **说明**：视觉评审的复核由负责人另行安排，本条只记录实现侧验证。
 
+
 ### [2026-12-07] 报表与导出验证（FE-REPORT-01～05）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-reports`，基于 `dev` 的 `87e63ef`）。后端 pytest 用主检出的虚拟环境解释器，前端 Node 25.2.1、Vitest 4.1.12（jsdom，`TZ=Asia/Shanghai`）；`npm ci`、全量 Vitest 与 build 走重型命令闸（本线 3 个槽）。
@@ -22,6 +23,27 @@
 - **两个真 bug 被单测抓到**：`client.ts` 的 `toDownloadError` 用了未 import 的 `ApiError`（jsdom 下 `ReferenceError` 被 Promise 吞掉，错误悄悄变成 resolved）；jsdom 的 Blob 没有 `text()` 方法，读 blob 响应体改用 `FileReader`（浏览器与 jsdom 都支持）。
 - **前端构建**：`npm run build`（vue-tsc 加 vite build）通过；期间修了四处类型错误：mock 适配器签名收窄为 `AxiosPromise`、`ApiStub` 的 `satisfies` 目标、Blob 错误体重建的 `AxiosResponse` 缺 `status`、`ExportParams` 改交叉类型以匹配查询参数的索引签名。
 - **前端浏览器（模拟响应）**：Windows 11，Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）串行（`--workers=1`），先起 `npm run dev`（127.0.0.1:5173）再在另一终端跑 `npx playwright test`；全量 53 项通过（`reports.spec.ts` 9 项：四张报表渲染与默认范围、空数据口径、到课率破折号、筛选翻页回地址栏、导出成功与文件名、超限 422、`route.abort()` 网络失败提示检查网络后重试、403 不影响已加载报表、分区错误态与重试；`design-system.spec.ts` 18 项含报表页布局与「正在更新」提示）。上一遍 52 通过 / 1 失败（`design-system.spec.ts` 的「重新请求期间表格右上方显示『正在更新』」用例）；排查发现两层根因——营收分区的 queryKey 放了 `props.params` 的 setup 时快照，改日期范围后整个分区不重新请求（对照课次、教练分区改用 computed 引用），以及提示条件叠加的 `settled` 在 `keepPreviousData` 重新请求期间恒为假——修正并补营收分区组件测试后本遍全过。e2e 全机互斥锁与重型命令闸配合使用，跑前确认 5173 空闲。
+
+
+### [2026-12-07] 测试连接池的会话级设置泄漏修复与验证
+
+- **环境**：Windows 11，独立工作树（分支 `fix/test-pool-session-settings`，基于 `e1e38a0`）；解释器为项目虚拟环境；MySQL 集成用例在专用测试环境（labs）的 MySQL 8.4 上运行。
+- **现象**：产品基线分支（`feat/product-base`）新增的行锁用例 `test_lock_blocks_second_connection_until_first_commits` 断言「第一连接持锁期间第二连接的锁定读一直等待」，全套运行中 4 个参数化用例的第二连接都以 `OperationalError` 提前结束。在用例里取出异常并打印会话变量后确认：第二连接的 `@@session.innodb_lock_wait_timeout` 是 1、全局值是 50，异常是 `1205 Lock wait timeout exceeded`。
+- **根因**：`tests/integration/` 下 5 个并发用例（`test_course_tags.py`、`test_measurements.py`、`test_reviews.py`、`test_notifications.py`、`test_attendance_closeout.py`）为了观察锁等待超时，在从连接池取出的连接上执行 `SET SESSION innodb_lock_wait_timeout = 1`；用例结束后连接原样回到池里，会话级设置留在连接上，下一个取到这条连接的用例继承 1 秒的锁等待超时。连接按先进先出分发，哪条连接被哪个用例取到取决于此前所有用例的使用顺序，所以既有全套时而通过、时而失败。
+- **修复**：`tests/support/mysql.py` 的 `mysql_engine` fixture 给测试引擎注册 `checkin` 监听，连接归还时执行 `SET SESSION innodb_lock_wait_timeout = DEFAULT`；连接已经断开时恢复失败被忽略，池在下一次取出时丢弃并重建这条连接。新增 `tests/integration/test_session_settings.py` 守护：在一条连接上把超时改成 1 并归还，再把池里的空闲连接全部取出，逐条断言等于全局值。
+- **审计后补充**（提交 `525024f`）：连接被池判定失效后，SQLAlchemy 调用 `checkin` 监听时传入的连接为空，监听原先直接调用 `cursor()` 会抛 `AttributeError`；现在空连接直接返回，池在下一次取出时重建这条连接。监听从 fixture 内部提到模块级，新增 `tests/unit/test_mysql_engine_hygiene.py` 3 条替身用例（空连接跳过、只恢复 `innodb_lock_wait_timeout` 并关闭游标、断连时容忍）。恢复范围只有 `innodb_lock_wait_timeout` 一项，`tests/README.md` 已写明。
+- **验证**：专用测试环境子集（`-k "session_setting or lock"`，含守护用例与 3 个设置短超时的并发用例）：只有守护用例、不加修复时 **1 失败（`assert 1 == 50`）、3 通过**；加上修复 **4 通过**。全套（`all` 模式）：对 `2d439a0` 运行 **1039 通过、1 失败**，691 秒；唯一失败是已知基线 `test_mysql_cli_reaches_login_and_exits`（`bash /tmp/gym-audit-run.sh 2d439a0 test-pool all ''`，报告落盘服务器报告目录）。审计补充后（提交 `525024f`）：`python -B -X utf8 -m src.cmd.test unit` 942 passed（新增 3 条）；去掉空连接分支后新用例以 `AttributeError` 失败，还原后通过；全套 1042 通过、1 失败（已知基线），658 秒。
+
+
+### [2026-12-06] 会员归档恢复与 CLI 会员菜单验证（MEM-01～04、MEM-06）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/member-archive`，基于 `87e63ef`）；解释器为项目虚拟环境；单元与 CLI 用例本机运行，MySQL 集成用例在专用测试环境（labs）的 MySQL 上运行。
+- **单元**：`python -m unittest tests.unit.db.test_member_repo tests.unit.test_member_service tests.unit.test_member_logic`，106 项通过（新增 service `SetMemberStatusTest` 8 项、repo `SetStatusTest` 4 项并删除占位用例、logic `SetMemberStatusTest` 6 项）。覆盖：管理员归档与恢复的参数与返回、前台教练会员（含档案关联的会员本人）被拒、编号与状态值在触库前校验、同状态幂等返回、UPDATE 三列绑定与按主键回读、恢复绑定空归档时刻、行消失抛 `StorageError`、事务带 record_id、方向日志、业务异常不记日志。
+- **CLI 交互**：新建 `tests/unit/test_member_cli.py` 17 项通过（Mock 用例入口 + 模拟输入）。覆盖：建档打印请求编号（标准小写 UUID）与会员编号、空姓名重输、确认不通过不调 Logic、详情与查询入口提示行、列表筛选跨页保持、会员角色免问编号、修改先展示当前值、归档与恢复两条流、菜单按角色可见项与连续编号。
+- **菜单与合同核对**：`tests/unit/test_menu_operations.py` 17 项、`tests/contracts` 12 项、`pytest tests/api/test_members.py` 30 项通过——会员 Web API 回归不受影响（本单元不改 `src/web`）。
+- **MySQL 集成**：`tests/integration/test_member_profile.py` 新增 5 项（文件共 9 项）：归档写入满足 `ck_members_archive_state` 且恢复清空、非管理员与非法输入在真实库上被拒且不落库、归档前后预约卡课包收款逐行一致、两线程并发归档与改资料无死锁无丢失更新、重复归档归档时刻不刷新。专用测试环境按 `-k member_profile` 子集运行：首次对 `1bc2562` 跑 8 过 1 败，修正 seed 后对 `e3d2690` 重跑 **9 项全部通过**（`bash /tmp/gym-audit-run.sh <提交> be5-e3d2690 mysql '-k member_profile'`，约 80 秒，报告落盘服务器报告目录）。已知基线 `test_mysql_cli_reaches_login_and_exits` 不在本子集，不受影响。
+- **发现与修正**：仓储替身的行工厂补了状态与归档时刻参数（归档用例要预置 archived 行）；logic 替身补 `set_member_status` 记录调用；测试里生成归档时刻的断言改用「提交前后区间」而不是替身时钟（服务层 datetime 为方法内局部导入，patch 模块属性打不中）；预置课次的 INSERT 漏了 `course_sessions.capacity`（非空无默认列），首次 labs 运行触发 MySQL 1364 使关联数据保留用例失败，补 `capacity=1` 后通过——教训：本机跑不了 MySQL 时，seed 的每条 INSERT 要逐列对照建表语句里的非空无默认列。
+
 
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 

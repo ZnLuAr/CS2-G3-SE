@@ -24,12 +24,29 @@
 - **测试**：`npx vitest run` 238 项通过（24 个文件，较修正前新增 2 项：教练统计导出提示在分区内、课次统计失败提示标题）；`npm run build` 通过；全量 Edge Playwright 54 项通过（提交 `a47bd52`）。
 - **遗留问题**：720～1023 宽的记分牌格位仍依赖共享 `.board` 的平板档修正（另一条分支），合并后需要重拍。
 
+
 ### [2026-12-07] 报表与导出的 Web 路由与经营统计页（FE-REPORT-01～05）
 
 - **变更内容**：后端新增 `src/web/routers/reports.py`（九条 `GET` 路由：四张报表与五条 `/export/...` CSV 下载），`schemas.py` 增加报表序列化类型（金额两位小数字符串、到课率 4 位小数字符串或 `null`），`main.py` 注册路由并在 CORS 增加 `expose_headers=["Content-Disposition"]`；`tests/api/test_reports.py` 以替身 Logic 覆盖 28 项。前端新增 `features/reports/` 功能域（`api.ts`、`query.ts`、`format.ts`、`download.ts`、9 个组件与页面），路由替身换成真实页面挂到 `/admin/reports`；公共客户端 `client.ts` 增加 `download()`（`responseType: 'blob'`、60 秒超时、Blob 错误体先解析成 JSON 再走统一错误映射、文件名白名单校验与回落），jsdom 的 Blob 没有 `text()` 方法，读响应体走 `FileReader`。
 - **关键口径**：日期窗口在路由层换算——HTTP 收 `YYYY-MM-DD`，按应用配置的门店时区取当天零点组成前含后不含区间；页面「今天」按浏览器本地日期取（默认最近 7 天），页脚注明「统计日期按门店营业时区计算」。导出一次一个：导出中五个按钮全部禁用，反馈条在下一次点击时清空；422 用警告提示条显示后端说明，超时、网络失败、服务不可用各用固定文案。
 - **测试**：Vitest 新增 `download` 27 项、`reports-query` 12 项、`reports-format` 8 项、`reports-page` 19 项、`reports-revenue-section` 2 项（合计 68 项，全量 236 项通过）；Playwright 新增 `reports.spec.ts` 9 项与 `design-system.spec.ts` 报表页布局 1 项，Edge 通道串行全量 53 项通过。功能清单 FE-REPORT 五行改「开发中」并备注待真实联调。
 - **收尾修正**：营收分区重新请求期间的提示修正——浏览器测试发现「正在更新…」在改日期范围后不出现，排查出 queryKey 放了 `props.params` 的 setup 时快照导致整个分区不重新请求（对照课次、教练分区改用 computed 引用），且提示条件叠加的 `settled` 在 `keepPreviousData` 重新请求期间恒为假；权益分区脚注里的同款条件一并修正，补 `reports-revenue-section.test.ts` 2 项。
+
+
+### [2026-12-07] 修复测试连接池的会话级设置泄漏
+
+- **变更内容**：测试引擎在连接归还连接池时把 `innodb_lock_wait_timeout` 恢复为服务器默认值（`tests/support/mysql.py`）；新增守护用例 `tests/integration/test_session_settings.py`；`tests/README.md` 补充连接池与会话级设置的说明。审计后补充：归还监听对已失效的连接（SQLAlchemy 以空连接调用 `checkin`）直接返回，监听提到模块级并补 3 条替身单元用例；README 写明恢复范围只有 `innodb_lock_wait_timeout`。
+- **原因**：并发用例把锁等待超时调到 1 秒后，连接带着这个会话级设置回到池里，后续取到它的用例继承了 1 秒超时；产品仓储的行锁用例因此以 1205（锁等待超时）失败，而且随连接分发顺序时过时不过。
+- **遗留问题**：无。
+
+
+### [2026-12-06] 会员归档与恢复三层及 CLI 会员菜单（MEM-01～04、MEM-06）
+
+- **变更内容**：实现 `MemberRepository.set_status`（行锁内写 status、archived_at、updated_at 三列并按主键回读）、`MemberService.set_member_status`（仅管理员；锁定后复核状态，已是目标状态幂等返回当前视图，非法状态值与编号在触库前拒绝）、`MemberLogic.set_member_status`（单事务提交，提交未知带会员编号核实，成功后归档记 member.deactivate、恢复记 member.activate）；`Operation` 枚举会员分节追加 `MEMBER_QUERY` 与 `MEMBER_SET_STATUS`；`MemberHandler` 实现建档、详情、列表、修改、归档恢复五个处理器并新增按请求编号核实入口，`member_menu` 按角色登记六个菜单项（会员可见详情与列表，前台与管理员可建档修改，仅管理员可归档恢复）。
+- **原因**：MEM-06 三层停在占位；MEM-01～04 的服务与用例层已实现但命令行没有入口，命令行用户无法使用会员功能。
+- **测试**：单元新增 service 8 项、repo 4 项、logic 6 项、CLI 17 项；MySQL 集成新增 5 项（归档恢复写入与约束、权限与非法输入拒绝、归档不动预约卡课包收款、并发归档与改资料、重复归档幂等），在专用测试环境按 `-k member_profile` 运行。
+- **遗留问题**：归档后拒绝新销售、新预约与卡来源入场的校验随预约、销售与入场功能落地后验收；MySQL 集成用例的专用测试环境运行结果以测试笔记为准。
+
 
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
