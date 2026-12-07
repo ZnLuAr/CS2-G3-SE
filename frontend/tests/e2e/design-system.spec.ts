@@ -532,10 +532,11 @@ test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加
   await expect(page.locator('.plate').first()).toHaveCSS('font-family', /Barlow Condensed/)
 })
 
-// ===== 场地管理页（FE-19）：列表、新建面板与详情面板在真实渲染结果上的核对 =====
+// ===== 场地管理页：列表、新建面板与详情面板在真实渲染结果上的核对 =====
 
 const ROOM_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
-// 形状按合同 RoomView；位置用短文本，≥ 720 宽时表格行高才恰为 48。停用的「瑜伽室」给详情面板与对比度用例用。
+// 形状按合同 RoomView。id 4 是长文本场地，只给 390 宽的折行用例用；它会把表格最小宽度与行高撑开（60 字位置在窄列里折几十行），
+// 所以断言行高 48 与无横向滚动的布局用例改用 ROOMS_LAYOUT（只有短文本行，设计 9.4：位置用短文本，≥ 720 时行高恰为 48）。
 const ROOMS = [
   { id: '1', name: '操房 A', location: '3 层东侧', isActive: true, createdAt: CREATED, updatedAt: CREATED },
   { id: '2', name: '泳池', location: null, isActive: true, createdAt: CREATED, updatedAt: CREATED },
@@ -543,6 +544,8 @@ const ROOMS = [
   { id: '4', name: '龙'.repeat(40), location: '海'.repeat(60), isActive: true, createdAt: CREATED, updatedAt: CREATED },
 ]
 const ROOM_PAGE = { items: ROOMS, total: 4, page: 1, pageSize: 20 }
+const ROOMS_LAYOUT = ROOMS.slice(0, 3)
+const ROOM_PAGE_LAYOUT = { items: ROOMS_LAYOUT, total: 3, page: 1, pageSize: 20 }
 const ROOM_LIST_URL = /\/api\/rooms(\?|$)/
 // 详情接口：/api/rooms/ 后面跟编号；与列表的 ROOM_LIST_URL 互不匹配。
 const ROOM_DETAIL_URL = /\/api\/rooms\/\d+$/
@@ -572,9 +575,15 @@ const ROOM_CONTRAST_PAIRS: ReadonlyArray<[foreground: string, background: string
 ]
 
 test('场地列表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1、筛选条控件 ≥ 44px', async ({ page }) => {
+  // 登录与拦截只做一次，三个宽度共用同一个页面状态，循环里只改视口并核对。
+  // 行高 48 与无横向滚动的断言用短文本数据：长文本场地会把表格最小宽度撑过 1024、把位置列挤到折行。
+  await signIn(page, ROOM_ADMIN)
+  await page.route(ROOM_LIST_URL, route => route.fulfill({ json: ROOM_PAGE_LAYOUT }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
   for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
     await page.setViewportSize({ width, height })
-    await openRooms(page)
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
       [document.documentElement.scrollWidth, document.documentElement.clientWidth])
     expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
@@ -602,23 +611,28 @@ test('场地列表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一�
 test('场地新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按钮、控件 ≥ 44px、提示条与输入框同宽', async ({ page }) => {
   // 第一次提交被 422 拒绝且字段对不上（表单顶部错误），第二次提交结果未知（待核实提示条）。
   let rejectWithFields = true
-  await openRooms(page)
+  await signIn(page, ROOM_ADMIN)
+  // 列表 GET 与建档 POST 共用一条拦截，按请求方法区分应答，不在同一地址注册两次。
+  // 列表用短文本数据：1024 宽断言无横向滚动，长文本场地会把表格最小宽度撑过视口。
   await page.route(ROOM_LIST_URL, async route => {
-    if (route.request().method() !== 'POST') return route.fulfill({ json: ROOM_PAGE })
+    if (route.request().method() !== 'POST') return route.fulfill({ json: ROOM_PAGE_LAYOUT })
     return rejectWithFields
       ? route.fulfill({ status: 422, json: errorPayload('请求字段格式不正确', 'continue', 'ValidationError', ['unknownField']) })
       : route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
   })
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
   await page.locator('.filters').getByRole('button', { name: '新建场地', exact: true }).click()
   await expect(page.locator('form.room-create')).toBeVisible()
 
-  const checkLayout = async (width: number) => {
+  // primaryText：空闲态主按钮是「创建场地」；提交结果待核实后表单还在（输入冻结），主按钮让位给「刷新核对」。
+  const checkLayout = async (width: number, primaryText: string) => {
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
       [document.documentElement.scrollWidth, document.documentElement.clientWidth])
     expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
     await expect(page.locator('h1')).toHaveCount(1)
     await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
-    await expect(page.locator('form.room-create .btn-primary')).toHaveText('创建场地')
+    await expect(page.locator('form.room-create .btn-primary')).toHaveText(primaryText)
     for (const value of await heights(page, '.room-create .btn')) expect(value, '.room-create .btn').toBeGreaterThanOrEqual(44)
     expect(await heights(page, '.room-create .input')).toEqual([44, 44])
     // 两个上下排布的字段：名称在位置上方；字段内按「标签 → 帮助 → 输入」，左缘对齐。
@@ -638,14 +652,15 @@ test('场地新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
     }
   }
 
-  // 空提交：名称下出现行内错误，帮助文字让位给错误说明，排布断言在错误态下同样成立。
+  // 空提交：名称下出现行内错误，帮助文字让位给错误说明；位置字段没有错误，它的帮助仍在。
   await page.getByRole('button', { name: '创建场地', exact: true }).click()
   await expect(page.locator('form.room-create .field__error').first()).toBeVisible()
-  await expect(page.locator('form.room-create .field__hint')).toHaveCount(0)
+  await expect(page.locator('form.room-create .field').first().locator('.field__hint')).toHaveCount(0)
+  await expect(page.locator('form.room-create .field').nth(1).locator('.field__hint')).toHaveText('可留空，最多 200 个字符。')
 
   for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 })
-    await checkLayout(width)
+    await checkLayout(width, '创建场地')
   }
 
   // 待核实提示条：与输入框同宽（都在卡片的内边距里），不会被动作按钮挤窄。
@@ -655,7 +670,7 @@ test('场地新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
   await expect(page.locator('.room-create .notice--warn')).toBeVisible()
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
-    await checkLayout(width)
+    await checkLayout(width, '刷新核对')
     const notice = (await page.locator('.room-create .notice').boundingBox())!
     const input = (await page.locator('form.room-create input[name="name"]').boundingBox())!
     expect(Math.abs(notice.width - input.width)).toBeLessThan(1)
@@ -664,8 +679,16 @@ test('场地新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
 })
 
 test('场地详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、动作按钮 ≥ 44px', async ({ page }) => {
-  await openRooms(page)
-  await page.route(ROOM_DETAIL_URL, route => route.fulfill({ json: ROOMS[0] }))
+  // 不用 openRooms：1024 宽断言无横向滚动，长文本场地会把表格最小宽度撑过视口，这里用短文本数据。
+  await signIn(page, ROOM_ADMIN)
+  await page.route(ROOM_LIST_URL, route => route.fulfill({ json: ROOM_PAGE_LAYOUT }))
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  // 详情按编号区分应答：同一条拦截回答两个场地的详情，不在同一地址注册两次。
+  await page.route(ROOM_DETAIL_URL, async route => {
+    const id = route.request().url().match(/\/api\/rooms\/(\d+)$/)![1]!
+    return route.fulfill({ json: ROOMS.find(room => room.id === id)! })
+  })
   await page.locator('tbody tr').first().click()
   await expect(page.locator('.room-panel')).toBeVisible()
 
@@ -683,7 +706,6 @@ test('场地详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、�
   }
 
   // 换到停用的场地：动作行里的「恢复场地」是主按钮。
-  await page.route(ROOM_DETAIL_URL, route => route.fulfill({ json: ROOMS[2] }))
   await page.locator('tbody tr').nth(2).click()
   await expect(page.locator('.room-panel')).toContainText('瑜伽室')
   await expect(page.locator('.room-panel .btn-primary')).toHaveText('恢复场地')
@@ -738,14 +760,22 @@ test('场地管理页焦点环：表格行画墨黑 2px 实线且落在行内，
  */
 async function roomContrastStates(page: Page): Promise<Array<[string, ReadonlyArray<[string, string]>]>> {
   const states: Array<[string, ReadonlyArray<[string, string]>]> = []
+  // PUT（修改资料）固定返回第 1 行；GET 按编号应答：第二段状态切到第 3 行（瑜伽室），详情必须真的换目标。
   await page.route(ROOM_DETAIL_URL, async route => {
     if (route.request().method() === 'PUT') return route.fulfill({ json: ROOMS[0] })
-    return route.fulfill({ json: ROOMS[0] })
+    const id = route.request().url().match(/\/api\/rooms\/(\d+)$/)![1]!
+    return route.fulfill({ json: ROOMS.find(room => room.id === id)! })
   })
   // 后注册的拦截先匹配：启停 POST 返回 503 verify，让详情面板里出现待核实的警告条。
   await page.route(ROOM_ACTIVE_URL, route => route.fulfill({
     status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError'),
   }))
+  // 建档 POST 固定 422 且字段对不上输入框（unknownField）：错误显示在表单顶部的提示条。
+  // 不拦的话 POST 会落进 openRooms 的列表应答，200 的分页形状按「结果未知」处理，顶部错误条出不来。
+  await page.route(ROOM_LIST_URL, async route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: ROOM_PAGE })
+    return route.fulfill({ status: 422, json: errorPayload('请求字段格式不正确', 'continue', 'ValidationError', ['unknownField']) })
+  })
   await page.locator('tbody tr').first().click()
   await expect(page.locator('.room-panel')).toBeVisible()
   states.push([

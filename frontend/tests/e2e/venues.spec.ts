@@ -139,7 +139,8 @@ test('mock：新建的前端校验与提交成功进入详情', async ({ page })
       return
     }
     posts.push(route.request().postDataJSON())
-    await route.fulfill({ json: ROOMS[0] })
+    // 按提交的名称应答：建档成功落到详情面板，面板显示的是服务端返回的档案。
+    await route.fulfill({ json: { ...ROOMS[0], name: '壁球馆' } })
   })
   await page.goto('/admin/venues')
   await expect(page.locator('tbody tr')).toHaveCount(20)
@@ -156,6 +157,7 @@ test('mock：新建的前端校验与提交成功进入详情', async ({ page })
   expect(posts).toEqual([{ name: '壁球馆', location: null }])
   await expect(page.locator('.room-panel')).toBeVisible()
   await expect(page.locator('.notice--ok')).toContainText('场地已建档')
+  // 详情显示的是服务端返回的档案（mock 按提交的名称应答）。
   await expect(page.locator('.room-panel')).toContainText('壁球馆的档案已建立，场地编号 1')
   // 面板是页内的：地址栏不变。
   await expect(page).toHaveURL(/\/admin\/venues$/)
@@ -246,12 +248,13 @@ test('mock：停用需要确认，成功后详情与列表同步刷新', async (
   expect(activeBodies).toEqual([])
 
   // 点「确认停用」：请求体 {isActive: false}，徽标变「停用」，提示「场地已停用」，列表重新请求。
+  // 计数基准放在触发动作之前：列表重取通常在等提示条的断言期间就完成了，之后再取基准会错过这次请求。
+  const before = listRequests.length
   await page.getByRole('button', { name: '停用场地', exact: true }).click()
   await dialog.getByRole('button', { name: '确认停用', exact: true }).click()
   expect(activeBodies).toEqual([{ isActive: false }])
   await expect(page.locator('.room-panel .badge')).toHaveText('停用')
   await expect(page.locator('.notice--ok')).toContainText('场地已停用')
-  const before = listRequests.length
   await expect.poll(() => listRequests.length).toBeGreaterThan(before)
 })
 
@@ -321,13 +324,14 @@ test('mock：修改资料保存后详情与列表同步刷新', async ({ page })
   await expect(page.locator('.room-panel')).toBeVisible()
 
   await page.getByRole('button', { name: '修改资料', exact: true }).click()
+  // 计数基准放在触发动作之前：列表重取通常在等提示条的断言期间就完成了，之后再取基准会错过这次请求。
+  const before = listRequests.length
   await page.locator('form.room-edit input[name="name"]').fill('操房 A2')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   // PUT 请求体是新值；详情显示新名称与「场地资料已保存」，列表重新请求。
   expect(putBody).toEqual({ name: '操房 A2', location: '3 层东侧' })
   await expect(page.locator('.room-panel .kv')).toContainText('操房 A2')
   await expect(page.locator('.notice--ok')).toContainText('场地资料已保存')
-  const before = listRequests.length
   await expect.poll(() => listRequests.length).toBeGreaterThan(before)
 })
 
@@ -351,6 +355,7 @@ test('mock：非管理员直接访问显示无权访问，不请求场地接口'
   await signIn(page, MEMBER)
   await page.goto('/admin/venues')
   await expect(page).toHaveURL(/\/forbidden$/)
-  await expect(page.getByRole('heading', { name: '无权访问' })).toBeVisible()
+  // 页面标题（h1）与错误态标题（h2）同名，按层级限定只取 h1。
+  await expect(page.getByRole('heading', { level: 1, name: '无权访问' })).toBeVisible()
   expect(roomCalls).toEqual([])
 })
