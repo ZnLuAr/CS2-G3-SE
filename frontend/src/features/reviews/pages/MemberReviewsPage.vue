@@ -21,6 +21,7 @@
         </p>
         <p v-else>暂时无法查询这次提交的结果，可以直接重试；如果已经评价过，会提示已评价。</p>
       </NoticeBar>
+      <p v-if="lastInput" class="pending-note">以下是将要按原内容重新提交的内容。</p>
       <dl v-if="lastInput" class="kv">
         <dt>预约编号</dt><dd class="num">{{ lastInput.bookingId }}</dd>
         <dt>评分</dt><dd><span class="rating-badge" aria-hidden="true">★</span><span class="num">{{ lastInput.rating }}</span> 星</dd>
@@ -36,7 +37,7 @@
       </div>
     </section>
 
-    <!-- 成功面板替换表单位置，下方的本人评价列表保留：失效缓存后刚提交的这条出现在面板下方，「查看我的评价」滚动到列表段。 -->
+    <!-- 成功面板替换表单位置，下方的本人评价列表保留：失效缓存后刚提交的这条出现在面板下方，「查看已提交的评价」滚动到列表段。 -->
     <p class="section-title">已提交的评价</p>
     <div ref="listAnchor">
       <ReviewListPanel variant="member" />
@@ -225,7 +226,7 @@ function again(): void {
   formRef.value?.reset()
 }
 
-/** 「查看我的评价」：滚到列表段。 */
+/** 「查看已提交的评价」：滚到列表段。 */
 function browse(): void {
   listAnchor.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }

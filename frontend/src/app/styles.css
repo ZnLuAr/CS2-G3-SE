@@ -358,6 +358,8 @@ svg { display: block; }
 /* 留言多行框：复用 .input 的边框与底色变量，垂直可拉伸 */
 .textarea { height: auto; min-height: 96px; padding: var(--s-1) var(--s-2); resize: vertical; line-height: 1.5; }
 .comment-count { justify-self: end; }
+/* 待核实面板里只读清单上方的一句衔接说明 */
+.pending-note { font-size: 14px; color: var(--text-2); margin: 0 0 var(--s-2); }
 
 /* 评价表格（限定 .review-table，不动 .data 的共享规则）：
    行不可点击（评价没有详情页），悬停底色保留作阅读引导 */

@@ -163,7 +163,7 @@ describe('评价提交表单（模拟响应）', () => {
     expect((page.get('#review-comment-count').element as HTMLElement).textContent).toContain('0 / 1000')
   })
 
-  it('提交成功后列表段保留：「查看我的评价」滚动到列表锚点，成功面板不退出', async () => {
+  it('提交成功后列表段保留：「查看已提交的评价」滚动到列表锚点，成功面板不退出', async () => {
     // jsdom 没有实现 scrollIntoView：记下原值、用替身收集调用，用完恢复原状。
     const originalScrollIntoView = Element.prototype.scrollIntoView
     const scrollIntoView = vi.fn()
@@ -176,7 +176,7 @@ describe('评价提交表单（模拟响应）', () => {
     expect(page.findAll('.section-title').map(title => title.text())).toEqual(['提交评价', '已提交的评价'])
     expect(page.text()).toContain('还没有提交过评价')
 
-    await page.findAll('button').find(button => button.text() === '查看我的评价')!.trigger('click')
+    await page.findAll('button').find(button => button.text() === '查看已提交的评价')!.trigger('click')
     await flushPromises()
     expect(scrollIntoView).toHaveBeenCalledTimes(1)
     expect(page.get('.result-block').text()).toContain('已提交')
@@ -247,6 +247,8 @@ describe('评价提交表单（模拟响应）', () => {
     expect(page.get('.notice--warn').text()).toContain('刚刚查询过')
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['再查一次'])
     expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['按原内容重试'])
+    // 清单上方一句衔接说明，与清单同条件渲染。
+    expect(page.get('.result-block .pending-note').text()).toBe('以下是将要按原内容重新提交的内容。')
     // 面板显示将要重发的原内容：预约编号、评分、留言三项。
     const kv = page.get('.result-block .kv')
     expect(kv.text()).toContain('预约编号')

@@ -201,12 +201,12 @@ function changePageSize(pageSize: number): void {
   writeQuery({ pageSize, page: 1 })
 }
 
-const pendingMessage = computed(() => (props.variant === 'coach' ? '正在加载课次评价…' : props.variant === 'admin' ? '正在加载评价…' : '正在加载我的评价…'))
+const pendingMessage = computed(() => (props.variant === 'coach' ? '正在加载课次评价…' : props.variant === 'admin' ? '正在加载评价…' : '正在加载已提交的评价…'))
 
 function errorTitle(refresh: boolean): string {
   if (props.variant === 'coach') return refresh ? '课次评价刷新失败' : '课次评价加载失败'
   if (props.variant === 'admin') return refresh ? '评价查询刷新失败' : '评价查询加载失败'
-  return refresh ? '我的评价刷新失败' : '我的评价加载失败'
+  return refresh ? '已提交的评价刷新失败' : '已提交的评价加载失败'
 }
 
 /** 空态三分：无筛选的空库、有筛选的无结果、越界页。会员页没有筛选，只有空库一种。 */

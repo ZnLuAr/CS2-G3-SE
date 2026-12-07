@@ -12,7 +12,7 @@
     </dl>
     <div class="form__actions">
       <button type="button" class="btn btn-primary" @click="emit('again')">再评价一条</button>
-      <button type="button" class="btn btn-secondary" @click="emit('browse')">查看我的评价</button>
+      <button type="button" class="btn btn-secondary" @click="emit('browse')">查看已提交的评价</button>
     </div>
   </section>
 </template>
