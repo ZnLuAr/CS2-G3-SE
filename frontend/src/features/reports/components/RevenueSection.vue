@@ -44,8 +44,8 @@
             <thead>
               <tr>
                 <th scope="col">销售类别</th>
-                <th scope="col">笔数</th>
-                <th scope="col">金额（元）</th>
+                <th scope="col" class="c-num">笔数</th>
+                <th scope="col" class="c-num">金额（元）</th>
               </tr>
             </thead>
             <tbody>

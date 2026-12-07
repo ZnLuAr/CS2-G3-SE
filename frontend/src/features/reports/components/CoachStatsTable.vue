@@ -4,8 +4,8 @@
       <tr>
         <th scope="col">教练编号</th>
         <th scope="col">教练</th>
-        <th scope="col">完成课次</th>
-        <th scope="col">到课人次</th>
+        <th scope="col" class="c-num">完成课次</th>
+        <th scope="col" class="c-num">到课人次</th>
       </tr>
     </thead>
     <tbody>

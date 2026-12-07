@@ -4,18 +4,18 @@
       <tr>
         <th scope="col">课次编号</th>
         <th scope="col">开始时刻</th>
-        <th scope="col">待签到</th>
-        <th scope="col">已签到</th>
-        <th scope="col">已消课</th>
-        <th scope="col">缺席</th>
-        <th scope="col">取消</th>
-        <th scope="col">到课率</th>
+        <th scope="col" class="c-num">待签到</th>
+        <th scope="col" class="c-num">已签到</th>
+        <th scope="col" class="c-num">已消课</th>
+        <th scope="col" class="c-num">缺席</th>
+        <th scope="col" class="c-num">取消</th>
+        <th scope="col" class="c-num">到课率</th>
       </tr>
     </thead>
     <tbody>
       <tr v-for="row in rows" :key="row.sessionId">
         <td class="c-id"><span class="plate num">{{ row.sessionId }}</span></td>
-        <td class="c-main">{{ formatDateTime(row.startsAt) }}</td>
+        <td class="c-main num">{{ formatDateTime(row.startsAt) }}</td>
         <td class="c-stat c-num num" data-label="待签到">{{ formatCount(row.reservedCount) }}</td>
         <td class="c-stat c-num num" data-label="已签到">{{ formatCount(row.checkedInCount) }}</td>
         <td class="c-stat c-num num" data-label="已消课">{{ formatCount(row.completedCount) }}</td>
