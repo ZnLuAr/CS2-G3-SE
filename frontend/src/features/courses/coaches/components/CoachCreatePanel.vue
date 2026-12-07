@@ -38,9 +38,10 @@
   </form>
   <ConfirmDialog
     v-if="confirming"
-    v-model:open="confirming"
+    v-model:open="confirmOpen"
     title="提交结果还没有确认？"
-    message="上次提交的结果还没有确认，教练档案可能已经建立。离开后列表会按这位教练的姓名筛选，请先核对，再决定是否重新填写提交。"
+    :message="confirmMessage"
+    :cancel-label="confirming === 'leave' ? '留在此页' : undefined"
     confirm-label="仍然离开"
     danger
     @confirm="resolveConfirm(true)"
@@ -289,31 +290,51 @@ async function requestClose(): Promise<boolean> {
     closeAfterVerify()
     return true
   }
-  const ok = await askConfirm()
+  const ok = await askConfirm('close')
   if (ok) closeAfterVerify()
   return ok
 }
 
-// 关闭确认：结果待核实时点「取消」、切换面板或离开本页都先弹这个对话框。
-const confirming = ref(false)
+/** 离开本页前的确认（页面的路由离开守卫调用）：只决定是否离开，确认通过后什么都不做——
+    不改地址栏也不收起面板。离开守卫还在等这个确认的期间改地址栏会另起一次导航，
+    把正在进行的跳转按「已取消」丢掉，管理员点了「仍然离开」却留在本页；
+    面板与草稿随路由切换自然卸载，不需要先收起。 */
+async function confirmLeave(): Promise<boolean> {
+  if (!needsConfirm()) return true
+  return askConfirm('leave')
+}
+
+// 关闭确认：结果待核实时面板内收起与离开本页都先弹这个对话框，两条路径的说明不同。
+const confirming = ref<'close' | 'leave' | null>(null)
 let resolver: ((ok: boolean) => void) | null = null
 
-function askConfirm(): Promise<boolean> {
+/** 收起后列表会按姓名筛好（管理员回来就能核对）；离开本页则要管理员自己回来按姓名搜索。 */
+const confirmMessage = computed(() => confirming.value === 'leave'
+  ? '上次提交的结果还没有确认，教练可能已经建档。离开后请先在列表里按姓名核对，再决定是否重新提交。'
+  : '上次提交的结果还没有确认，教练档案可能已经建立。离开后列表会按这位教练的姓名筛选，请先核对，再决定是否重新填写提交。')
+
+// 对话框的 open 双向绑定：confirming 记录的是来源，关掉（Esc、点遮罩、取消按钮）都按「不离开」收场。
+const confirmOpen = computed({
+  get: () => confirming.value !== null,
+  set: (open: boolean) => { if (!open) resolveConfirm(false) },
+})
+
+function askConfirm(kind: 'close' | 'leave'): Promise<boolean> {
   // 上一次还没回答的关闭请求按「不离开」处理，只保留最新的一次。
   resolveConfirm(false)
-  confirming.value = true
+  confirming.value = kind
   return new Promise<boolean>(resolve => { resolver = resolve })
 }
 
 function resolveConfirm(ok: boolean): void {
-  confirming.value = false
+  confirming.value = null
   const resolve = resolver
   resolver = null
   resolve?.(ok)
 }
 
-// 对话框被关闭（Esc、点遮罩、「取消」）都视为不离开。
-watch(confirming, open => { if (!open) resolveConfirm(false) })
+// 对话框被关闭（Esc、点遮罩、取消按钮）都视为不离开。
+watch(confirming, kind => { if (kind === null) resolveConfirm(false) })
 
 const root = ref<HTMLFormElement | null>(null)
 const heading = ref<HTMLHeadingElement | null>(null)
@@ -337,5 +358,5 @@ async function focusPanel(): Promise<void> {
   heading.value?.focus({ preventScroll: true })
 }
 
-defineExpose({ focusPanel, requestClose, confirmLeave: requestClose })
+defineExpose({ focusPanel, requestClose, confirmLeave })
 </script>

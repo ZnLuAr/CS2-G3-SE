@@ -19,8 +19,14 @@ function reply(items: CoachView[], total = items.length, page = 1, pageSize = 20
   return { items, total, page, pageSize }
 }
 
-// jsdom 27 没有实现 scrollIntoView：打开面板时把它滚进视口的一步打桩成空操作。
+// jsdom 没有实现 <dialog> 的 showModal / close：打桩让 showModal 加 open 属性、close 去掉并派发 close 事件，和浏览器一致。
+// jsdom 27 也没有实现 scrollIntoView：打开面板时把它滚进视口的一步打桩成空操作。
 beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
   Element.prototype.scrollIntoView = function scrollIntoView() {}
 })
 
@@ -215,6 +221,49 @@ describe('教练列表页（模拟响应）', () => {
     await flushPromises()
     expect(page.findComponent(CoachDetailPanel).exists()).toBe(true)
     expect(page.find('.notice--ok').exists()).toBe(false)
+  })
+
+  it('待核实的面板在离开本页时：确认只决定是否离开，不筛选列表也不收起面板', async () => {
+    // createCoach 未配置应答（返回 undefined）：2xx 形状不对按结果未知处理，停在无编号的待核实。
+    const { page, router } = await mountList('/admin/coaches', vi.fn().mockResolvedValue(reply([LIN1])))
+    await createButton(page).trigger('click')
+    await flushPromises()
+    const form = page.getComponent(CoachCreatePanel)
+    await form.findAll('input')[0]!.setValue('林三')
+    await form.get('form').trigger('submit')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('建档结果待核实')
+
+    // 离开守卫等确认期间改地址栏会另起导航、取消正在进行的跳转：离开路径的确认不能发 verify。
+    // 组件引用在离开前取好：确认离开后列表页随路由卸载，findComponent 不再找得到它。
+    const panel = page.getComponent(CoachCreatePanel)
+    void router.push('/elsewhere')
+    await flushPromises()
+    const dialog = page.get('dialog')
+    expect(dialog.text()).toContain('离开后请先在列表里按姓名核对')
+    expect(dialog.text()).toContain('留在此页')
+    await dialog.get('.btn-danger').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/elsewhere')
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(panel.emitted('verify')).toBeUndefined()
+    expect(panel.emitted('close')).toBeUndefined()
+
+    // 「留在此页」：跳转被取消，面板与待核实提示都还在。
+    const staying = await mountList('/admin/coaches', vi.fn().mockResolvedValue(reply([LIN1])))
+    await createButton(staying.page).trigger('click')
+    await flushPromises()
+    const stayingForm = staying.page.getComponent(CoachCreatePanel)
+    await stayingForm.findAll('input')[0]!.setValue('林三')
+    await stayingForm.get('form').trigger('submit')
+    await flushPromises()
+    void staying.router.push('/elsewhere')
+    await flushPromises()
+    await staying.page.get('dialog').get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(staying.router.currentRoute.value.path).toBe('/admin/coaches')
+    expect(staying.page.findComponent(CoachCreatePanel).exists()).toBe(true)
+    expect(staying.page.get('.notice--warn').text()).toContain('建档结果待核实')
   })
 
   it('新建面板发出 verify(姓名) 时地址栏变成按姓名筛选、回第 1 页并清掉状态', async () => {
