@@ -12,7 +12,7 @@
     <tbody>
       <tr v-for="coach in rows" :key="coach.id" tabindex="0" @click="rowOpen(coach, $event)" @keydown.enter.prevent="rowOpen(coach, $event)">
         <td class="c-id"><span class="plate num">{{ coach.id }}</span></td>
-        <td class="c-name">{{ coach.name }}</td>
+        <td class="c-name"><span class="name-clip" :title="coach.name">{{ coach.name }}</span></td>
         <td class="c-phone" :class="coach.phone ? 'num' : 'empty-cell'">{{ maskPhone(coach.phone) }}</td>
         <td class="c-status"><CoachStatusBadge :active="coach.isActive" /></td>
         <td class="c-created num">{{ formatDateTime(coach.createdAt) }}</td>

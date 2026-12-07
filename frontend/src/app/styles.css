@@ -452,4 +452,16 @@ svg { display: block; }
   .coach-panel__actions .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
   /* 折卡片后放开教练表格姓名格的禁折行：长姓名在这里折行，不盖住也不裁掉同行的状态徽标（限定教练表格，不动会员页） */
   .coach-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+  /* 同一区间放开姓名省略：窄屏姓名折行显示，不做单行截断 */
+  .coach-table .c-name .name-clip { max-width: none; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+}
+/* 姓名单行省略：表格在共享规则下不折行，40 个汉字的姓名会把表格撑出内容区（1024 宽整页横向滚动、1440 宽建档时间列被裁）；
+   限 280px 内截断并显示省略号，完整姓名放 title 悬停可见。 */
+.coach-table .c-name .name-clip { display: block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+/* 720～1279 宽内容区约 728px：收窄教练表格的固定列宽，姓名列保留剩余空间（不小于 120px），建档时间列完整可见 */
+@media (min-width: 720px) and (max-width: 1279px) {
+  .coach-table .c-id { width: 120px; }
+  .coach-table .c-phone { width: 160px; }
+  .coach-table .c-status { width: 100px; }
+  .coach-table .c-created { width: 150px; }
 }

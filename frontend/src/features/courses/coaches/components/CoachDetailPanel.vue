@@ -344,7 +344,8 @@ async function sendActive(isActive: boolean): Promise<void> {
       void refetch()
       return
     }
-    // 404：重新拉详情，面板变成「没有找到这位教练」。
+    // 404：重新拉详情，展示按 notFound 规则定——还没有资料时面板整个换成「没有找到这位教练」，
+    // 已有资料则保留资料、只在上方显示「教练资料刷新失败」与重试。
     if (writeError instanceof ApiError && writeError.status === 404) {
       void refetch()
       return

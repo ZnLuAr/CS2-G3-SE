@@ -1,6 +1,6 @@
 <template>
   <form ref="root" class="sheet form coach-create" novalidate aria-labelledby="coach-create-title" @submit.prevent="submit">
-    <h2 id="coach-create-title" class="sr-only" tabindex="-1">新建教练</h2>
+    <h2 id="coach-create-title" ref="heading" class="sr-only" tabindex="-1">新建教练</h2>
     <NoticeBar v-if="phase === 'unknown'" variant="warn" title="建档结果待核实">
       <p v-if="!verifyAsked">上次提交没有收到明确结果，档案可能已经建立。请先刷新核对，确认没有建档再重新提交；重复提交会建出两份档案。</p>
       <p v-else>下方列表已按姓名「{{ submitted?.name }}」筛选。列表里有这位教练就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
