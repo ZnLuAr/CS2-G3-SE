@@ -531,3 +531,47 @@ test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加
   await expect(page.locator('.board__big')).toHaveCSS('font-family', /Barlow Condensed/)
   await expect(page.locator('.plate').first()).toHaveCSS('font-family', /Barlow Condensed/)
 })
+
+test('低调按钮：清除筛选在两个主题下底色透明，文字对页面底色达到 4.5:1', async ({ page }) => {
+  // .btn 基类的颜色有 0.12 秒过渡，主题切换也走过渡：在减弱动效下量测，避免量到中途值。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  // 带一个筛选条件让「清除筛选」出现。
+  await openList(page, '/front/members?keyword=%E4%BC%9A%E5%91%98')
+  const clear = page.locator('.filters .btn-quiet')
+  await expect(clear).toHaveText('清除筛选')
+
+  for (const theme of ['light', 'dark'] as const) {
+    // 深色主题必须在导航之后设置：初始化脚本运行时 <html> 还没有解析出来。
+    await page.evaluate(value => {
+      if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+      else delete document.documentElement.dataset.theme
+    }, theme)
+    await expect(clear).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    // 底色透明后，可读性由文字对页面底色的对比度保证；筛选条与页面容器都没有自己的底色，量到 body。
+    const label = `${theme === 'dark' ? '深色' : '浅色'}：`
+    expect(await contrast(page, '.filters .btn-quiet', 'body'), `${label}清除筛选文字对页面底色`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('窄屏记分牌：筛选摘要放不下时「筛选」标签不折行', async ({ page }) => {
+  // 两个条件（长关键字 + 状态）把摘要压成两行：390 宽下摘要可用约 295px，两段合计放不下，
+  // 第二段折到下一行——修正前的缺陷正是这时触发（标签被挤到不足一行后跟着折成两行）。
+  // 记分牌高度随内容增高（实测两个条件 145px、一个条件 111px，修正前后相同），
+  // 增高来自摘要本身折成两行，不给整条加高度上限。
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openList(page, '/front/members?keyword=%E5%81%A5%E8%BA%AB%E6%95%99%E7%BB%83%E5%BC%A0%E4%BC%9F%E6%98%8E%E7%94%B2&status=archived')
+  const cell = page.locator('.board__cell--filter')
+  await expect(cell.locator('.board__text')).toHaveText(['关键词「健身教练张伟明甲」', '状态 已归档'])
+  const rowHeight = (await heights(page, '.board__cell--filter .board__row'))[0]
+  expect(rowHeight, '摘要确实折成两行').toBeGreaterThanOrEqual(36)
+
+  const label = page.locator('.board__cell--filter .board__label')
+  await expect(label).toHaveCSS('white-space', 'nowrap')
+  await expect(label).toHaveCSS('flex-shrink', '0')
+  const box = (await label.boundingBox())!
+  expect(box.height, '标签保持一行 12px 字').toBeLessThanOrEqual(20)
+  expect(box.width, '「筛选」两字').toBeGreaterThanOrEqual(24)
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(scrollWidth).toBe(clientWidth)
+})
