@@ -17,7 +17,14 @@
 
 ## 日志
 
-### [2026-12-07] 课程模板路由族与课程管理页（FE-COURSE-01、04、05、06 第一段）
+### [2026-12-07] 课程模板详情里的课程标签分区（FE-COURSE-04 第二段）
+
+- **变更内容**：新增 `CourseTagSection.vue` 挂在课程详情面板查看态：标签分页留在分区内存（换目标模板回第 1 页，当前页空自动回最后一页）、添加表单按 `COURSE_TAG_PATTERN` 前端校验、移除走确认对话框；添加与移除结果未知（503 `verify`、网络中断、2xx 响应体形状不对）时按全量标签列表自动比对（每页 100 条、最多 20 页，取满 2000 条不判定），一致按成功处理、不一致停在「结果待核实」，提示条里的「刷新核对」在 `holdsPrimary` 时是分区主按钮；重复添加（409）与 `removed: false` 按结果已明确处理并退出待核实。详情面板在模板写操作待核实期间卸载分区，标签接口 404 时整个面板转「没有找到这个模板」；`design-decisions.md` 在「不带记录编号的写操作」决策下补记标签的比对办法。
+- **测试**：Vitest 全量 242 项通过（新增 `course-tag-section.test.ts` 18 项，两个既有测试的 api 替身补标签方法）；`npm run build` 通过。浏览器用例 `courses.spec.ts` 追加 5 项（共 19 项）、`design-system.spec.ts` 追加标签分区布局与对比度 2 项（课程页共 10 项），已写、未运行。
+- **原因**：FE-COURSE-04 的标签管理部分是课程管理页最后一块，复用第一段的待核实状态机模式。
+- **遗留问题**：两段浏览器用例待真实运行；标签分区与排课推荐（按标签匹配）的联动待推荐功能上线后验证。
+
+
 
 - **变更内容**：`src/web/routers/courses.py` 新增课程模板路由族 `/api/courses`（列表、创建、详情、编辑与状态动作 `POST /{id}/active`），`schemas.py` 加 `CourseInputRequest`、`CourseActiveRequest`、`CourseResponse`、`CoursePageResponse`，`main.py` 注册；`tests/api/test_courses.py` 用替身 Logic 覆盖路由装配、角色可见范围与参数边界。前端新增课程管理页 `/admin/courses`：列表（名称关键词、状态分段、每页条数同步地址栏，越界回第 1 页）、新建面板（前端校验不发请求、422 行内与表单级、结果待核实时按名称筛选列表核对）、详情面板（修改、归档恢复、结果未知按模板编号核实比对），路由仅管理员、其余角色转无权访问页；`styles.css` 末尾追加课程管理分节。
 - **测试**：`pytest tests/api` 111 项通过（基线 52，新增 59）；Vitest 224 项通过、零未处理错误（基线 168，新增 56：courses-api 12、course-list-query 6、course-validation 5、course-create-panel 8、course-detail-panel 17、course-list-page 8）；`npm run build` 通过。浏览器用例 `courses.spec.ts` 14 项、`design-system.spec.ts` 课程管理页 8 项已写、未运行。

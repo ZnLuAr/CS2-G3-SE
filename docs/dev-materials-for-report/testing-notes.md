@@ -7,6 +7,19 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 课程标签分区验证（第二段）
+
+- **环境**：同第一段（独立工作树 `feat/web-courses`，Vitest jsdom 与 `npm run build` 在工作树 `frontend/` 运行，不连 MySQL、不占用 5173）。
+- **准备**：`course-tag-section.test.ts` 直接挂载分区组件，`provide` 四个标签方法（`listCourseTags`、`addCourseTag`、`removeCourseTag`、`listAllCourseTags`）的 `vi.fn()` 对象；对话框打桩沿用第一段写法。结果未知用例通过让全量列表返回「含 / 不含目标标签」控制比对结论，2000 条上限用恰好 2000 个标签的数组验证。
+- **前端单元**：`npm test`（Vitest）全量 242 项通过、零未处理错误（第一段基线 224，新增 18 项）。
+- **前端构建**：`npm run build` 通过。
+- **浏览器用例（已写、未运行）**：`courses.spec.ts` 追加 5 项（标签分区翻页与换目标回第 1 页、添加格式校验与成功、409 重复提示、移除确认与 `removed: false` 与 403 保留、添加结果待核实按全量比对与 409 退出），共 19 项；`design-system.spec.ts` 追加标签分区布局（三宽度触控与表格行高、分区标题是唯一 h3）与标签分区对比度（浅色与深色）2 项，课程页共 10 项。
+- **发现与修正**：
+  1. `resubmit` 遇 409（重复添加，说明上一次已生效）没有退出待核实，错误提示条被待核实警告条遮住：409 分支补 `setPending(null)`，并用单元测试固定「重新提交遇 409 → 退出待核实」。
+  2. 「刷新失败保留表格」的单元用例先写成换每页条数（查询键变化走挂起态而非刷新），改用 `refetchQueries` 让同一条查询真的失败一次。
+  3. `npm run build` 类型检查抓出 3 处：`FormField` 的 `error` 属性不接受 `null`（改 `?? undefined`）、两个浏览器用例的 `new Response(409)` 构造参数错误（改 `new Response(null, { status })`）。
+- **未运行**：浏览器用例累计 29 项（14 + 8 + 5 + 2；两段任务都只写不跑）；真实 API 联调 0 项。
+
 ### [2026-12-07] 课程模板路由族与课程管理页验证（第一段）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-courses`，基线 `3402b40`）；后端解释器用主检出虚拟环境，路由测试用替身 Logic、不连 MySQL；前端 Vitest（jsdom）与 `npm run build` 在工作树 `frontend/` 运行。
