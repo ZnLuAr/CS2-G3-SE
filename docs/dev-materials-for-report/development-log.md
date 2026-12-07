@@ -24,12 +24,19 @@
 - **原因**：FE-COURSE-04 的标签管理部分是课程管理页最后一块，复用第一段的待核实状态机模式。
 - **遗留问题**：两段浏览器用例待真实运行；标签分区与排课推荐（按标签匹配）的联动待推荐功能上线后验证。
 
-
+### [2026-12-07] 课程模板路由族与课程管理页（FE-COURSE-01、04、05、06 第一段）
 
 - **变更内容**：`src/web/routers/courses.py` 新增课程模板路由族 `/api/courses`（列表、创建、详情、编辑与状态动作 `POST /{id}/active`），`schemas.py` 加 `CourseInputRequest`、`CourseActiveRequest`、`CourseResponse`、`CoursePageResponse`，`main.py` 注册；`tests/api/test_courses.py` 用替身 Logic 覆盖路由装配、角色可见范围与参数边界。前端新增课程管理页 `/admin/courses`：列表（名称关键词、状态分段、每页条数同步地址栏，越界回第 1 页）、新建面板（前端校验不发请求、422 行内与表单级、结果待核实时按名称筛选列表核对）、详情面板（修改、归档恢复、结果未知按模板编号核实比对），路由仅管理员、其余角色转无权访问页；`styles.css` 末尾追加课程管理分节。
 - **测试**：`pytest tests/api` 111 项通过（基线 52，新增 59）；Vitest 224 项通过、零未处理错误（基线 168，新增 56：courses-api 12、course-list-query 6、course-validation 5、course-create-panel 8、course-detail-panel 17、course-list-page 8）；`npm run build` 通过。浏览器用例 `courses.spec.ts` 14 项、`design-system.spec.ts` 课程管理页 8 项已写、未运行。
 - **原因**：功能清单 FE-COURSE-01、04、05、06 的三层与 CLI 已交付，本段补 Web 路由与管理页面。
 - **遗留问题**：详情面板的「具体课次入口」待排课管理上线后补充；创建事务不带记录编号，结果未知时由管理员按名称筛选列表核对；两段浏览器用例待真实运行。
+
+### [2026-12-07] PR #40 第一轮自动审计的五条修正
+
+- **变更内容**：① `CourseLogic` 的三个创建方法在提交结果未知时把服务返回的新记录编号回填到 `OutcomeUnknownError`（沿用 `member_logic` / `auth_logic` 的既有做法；创建的编号在服务返回前未知，无法像修改与启停那样预先传入事务）；② 三个目录服务的同目标状态启停分支不再 `repository.get()` 回读，改为直接用锁定行构造 View 返回——REPEATABLE READ 下普通一致性读沿用事务先前快照，锁定行才是本次观察到的事实；③ `list_sessions` 的时间窗口起止改为比较 `require_timestamp` 归一化后的 UTC 值，夏令时回拨的重复小时内不再按墙上时间误判（跨 fold 合法窗口被拒、反向窗口漏拒）；④ CLI 课表浏览的日期范围两端只计算当天 00:00（不含终点不需要次日），单日窗口遇到 `9999-12-31` 无次日时抛 `InvalidInputError` 交操作边界提示重输，不再让 `OverflowError` 当未知异常退出 CLI；⑤ 固定日期的可见性用例（集成两条、单元一条）把 `course_service.datetime` 固定到种子时刻之间的固定时刻（`tests/support/clock.py` 新增参数化的 `utc_clock_at`），用例不再随真实时间在种子日期过后失效。
+- **原因**：PR #40 第一轮自动审计提出五条意见（一条 Major 关于测试时钟、四条 Minor），逐条对照代码核实后场景均成立，全部采纳。
+- **测试**：单元新增 5 项（创建提交未知带编号、三服务同状态返回锁定行、窗口 UTC 比较）并改写三条同状态旧用例，CLI 新增 3 项日期上界用例；每处修正做过变异核对（还原旧写法对应用例以断言失败的方式失败）。本机全量 `src.cmd.test unit` 通过；专用测试环境（labs，真实 MySQL）全套 `all` 模式在提交 `773ca83` 上 1171 项中 1170 项通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`），报告 `20261206-184824-course-r1-773ca83.log`。
+- **遗留问题**：无新增。
 
 
 ### [2026-12-07] 教练、课程模板与场地管理及课次只读查询
@@ -37,6 +44,13 @@
 - **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。
 - **原因**：交付功能清单 COACH-01/03/04/05、COURSE-01/04/05/06/07/08/09/11 与 COURSE-10 的查询部分；为排课功能提供锁序与课次查询合同。
 - **遗留问题**：创建、取消与结束课次（COURSE-02、COURSE-03、COURSE-10）仍为占位，随后续排课与预约的功能交付；账号与教练档案的关联由 AUTH-05 的 `AuthService.link_coach` 承接。
+
+
+### [2026-12-07] 修复测试连接池的会话级设置泄漏
+
+- **变更内容**：测试引擎在连接归还连接池时把 `innodb_lock_wait_timeout` 恢复为服务器默认值（`tests/support/mysql.py`）；新增守护用例 `tests/integration/test_session_settings.py`；`tests/README.md` 补充连接池与会话级设置的说明。审计后补充：归还监听对已失效的连接（SQLAlchemy 以空连接调用 `checkin`）直接返回，监听提到模块级并补 3 条替身单元用例；README 写明恢复范围只有 `innodb_lock_wait_timeout`。
+- **原因**：并发用例把锁等待超时调到 1 秒后，连接带着这个会话级设置回到池里，后续取到它的用例继承了 1 秒超时；产品仓储的行锁用例因此以 1205（锁等待超时）失败，而且随连接分发顺序时过时不过。
+- **遗留问题**：无。
 
 
 ### [2026-12-06] 会员归档与恢复三层及 CLI 会员菜单（MEM-01～04、MEM-06）

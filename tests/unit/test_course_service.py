@@ -8,6 +8,7 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 import src.services.course_service as course_service_module
 from src.errors import AuthenticationError, InvalidInputError, NotFoundError, PermissionDenied
@@ -17,10 +18,14 @@ from src.models.contracts import (
 )
 from src.models.course import Course
 from src.services.course_service import CourseService
+from tests.support.clock import utc_clock_at
 
 NOW = datetime(2026, 12, 1, 3, 0, 0, tzinfo=timezone.utc)
 LATER = datetime(2026, 12, 2, 3, 0, 0, tzinfo=timezone.utc)
 FUTURE = datetime(2027, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+# 会员可见性以「课次开始晚于服务当前时刻」判定；固定在 NOW 与 FUTURE 之间，
+# 使用例不随真实时间推移失效（FUTURE 始终未开始、NOW 始终已开始）。
+FROZEN_NOW = datetime(2026, 12, 15, 0, 0, 0, tzinfo=timezone.utc)
 
 ADMIN = Actor(account_id=1, role="admin", member_id=None, coach_id=None)
 MEMBER = Actor(account_id=2, role="member", member_id=10, coach_id=None)
@@ -295,12 +300,20 @@ class CourseServiceTest(unittest.TestCase):
         self.assertFalse(view.is_active)
         self.assertEqual(_FakeCourseRepo.calls, ["lock", "set_active"])
 
-    def test_set_course_active_idempotent_same_state(self):
-        _FakeCourseRepo.lock_result = _course(is_active=True)
-        _FakeCourseRepo.get_result = _course_view(is_active=True)
+    def test_set_course_active_idempotent_same_state_returns_locked_row(self):
+        # 同状态分支以锁定行构造 View：一致性读沿用事务先前快照可能返回旧状态，
+        # 替身故意让 get() 与锁定行不同，断言返回的是锁定行的状态。
+        _FakeCourseRepo.lock_result = Course(
+            id=1, name="锁定行课", description=None, kind="private", duration_minutes=60,
+            is_active=True, created_at=NOW, updated_at=LATER,
+        )
+        _FakeCourseRepo.get_result = _course_view(name="旧快照课", is_active=False)
         view = self.service.set_course_active(Mock(), ADMIN, 1, True)
+        self.assertEqual(view.name, "锁定行课")
+        self.assertEqual(view.duration_minutes, 60)
         self.assertTrue(view.is_active)
-        self.assertEqual(_FakeCourseRepo.calls, ["lock", "get"])
+        # 重复目标状态不写数据，也不再回读。
+        self.assertEqual(_FakeCourseRepo.calls, ["lock"])
 
     def test_set_course_active_missing_raises_not_found(self):
         _FakeCourseRepo.lock_result = None
@@ -309,6 +322,11 @@ class CourseServiceTest(unittest.TestCase):
 
     # ===== 课次：详情可见性 =====
     def test_get_session_visibility_by_role(self):
+        # 服务时钟固定在 FROZEN_NOW：断言只依赖种子时刻，与运行日期无关。
+        with patch.object(course_service_module, "datetime", utc_clock_at(FROZEN_NOW)):
+            self._check_session_visibility()
+
+    def _check_session_visibility(self):
         # 会员：未开始 scheduled 可见。
         _FakeSessionRepo.get_result = _session_view(status="scheduled", starts_at=FUTURE)
         view = self.service.get_session(Mock(), MEMBER, 100)
@@ -425,6 +443,26 @@ class CourseServiceTest(unittest.TestCase):
         self.assertEqual(query.status, "scheduled")
         self.assertIsNone(scope_coach_id)
         self.assertIsNone(bookable_after)
+
+    def test_list_sessions_window_compared_as_utc(self):
+        """窗口起止按换算后的 UTC 比较：夏令时回拨的重复小时内不按墙上时间误判。"""
+        new_york = ZoneInfo("America/New_York")
+        # 2026-11-01 01:45 fold=0 → 05:45 UTC，01:15 fold=1 → 06:15 UTC：
+        # 墙上时间 start > end，但 UTC 顺序合法，是跨重复半小时的合法窗口。
+        fold_start = datetime(2026, 11, 1, 1, 45, tzinfo=new_york, fold=0)
+        fold_end = datetime(2026, 11, 1, 1, 15, tzinfo=new_york, fold=1)
+        self.service.list_sessions(
+            Mock(), ADMIN,
+            SessionQuery(window=DateWindow(start=fold_start, end=fold_end), paging=PageRequest()),
+        )
+        self.assertEqual(len(_FakeSessionRepo.calls), 1)
+        # 反向窗口（UTC 颠倒、墙上时间看似合法）仍被拒绝，且不触达仓储。
+        with self.assertRaises(InvalidInputError):
+            self.service.list_sessions(
+                Mock(), ADMIN,
+                SessionQuery(window=DateWindow(start=fold_end, end=fold_start), paging=PageRequest()),
+            )
+        self.assertEqual(len(_FakeSessionRepo.calls), 1)
 
     def test_disabled_account_cannot_query(self):
         auth = _FakeAuth(error=AuthenticationError("当前登录身份已失效"))
