@@ -139,8 +139,8 @@ def logic() -> FakeCourseLogic:
     return FakeRuntime.last.logic_bundle.courses
 
 
-def expected_item(utc: bool = True) -> dict:
-    created = "2026-11-21T06:30:00Z" if utc else "2026-11-21T06:30:00Z"
+def expected_item() -> dict:
+    created = "2026-11-21T06:30:00Z"
     return {
         "id": "9001",
         "course": {
@@ -245,6 +245,18 @@ def test_list_rejects_window_start_not_before_end(client, query):
     assert logic().calls == []
 
 
+def test_list_accepts_window_end_on_max_calendar_date(client):
+    """结束日期是最大日历日期 9999-12-31：按门店营业时区（东八区）换成当天零点后不溢出，仍返回 200。"""
+    response = client.get("/api/sessions?start=9999-12-30&end=9999-12-31", headers=auth(ADMIN))
+    assert response.status_code == 200
+    assert response.json()["page"] == 1
+    _, _, query = logic().calls[-1]
+    assert query.window == DateWindow(
+        start=datetime(9999, 12, 30, tzinfo=STORE_TZ),
+        end=datetime(9999, 12, 31, tzinfo=STORE_TZ),
+    )
+
+
 @pytest.mark.parametrize("path", [
     "/api/sessions",
     "/api/sessions/9001",
@@ -303,7 +315,7 @@ def test_coach_schedule_passes_actor_and_path_coach_id_to_logic(client):
     assert response.status_code == 200
     assert response.json()["items"] == [expected_item()]
     name, actor, query = logic().calls[-1]
-    assert name == "list" and actor is COACH or actor == COACH
+    assert name == "list"
     assert actor == COACH
     # 路由不自己做角色判断，也不改路径编号；覆盖发生在服务层（见 scope 用例）。
     assert query.coach_id == BIG_ID and isinstance(query.coach_id, int)
