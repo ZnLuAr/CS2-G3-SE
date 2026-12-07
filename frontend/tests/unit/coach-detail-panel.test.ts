@@ -232,14 +232,16 @@ describe('教练详情面板（模拟响应）', () => {
 
   it('停用与恢复都经确认对话框；取消不发请求；确认后请求体是目标状态，提示分别到位', async () => {
     const active = await mountDetail({ setCoachActive: vi.fn().mockResolvedValue({ ...LIN1, isActive: false }) })
-    // 启用教练的详情里「停用教练」是次按钮（实色红只出现在确认对话框里）。
+    // 启用教练的详情里「停用教练」是红字次按钮，不带实色红（实色红只出现在确认对话框里）。
     const stop = active.panel.findAll('.coach-panel__actions button').find(button => button.text() === '停用教练')!
-    expect(stop.classes()).toContain('btn-secondary')
+    expect(stop.classes()).toContain('btn-danger')
+    expect(stop.classes()).not.toContain('btn-danger--solid')
     await stop.trigger('click')
     await flushPromises()
     const dialog = active.panel.get('dialog')
     expect(dialog.text()).toContain('停用教练？')
     expect(dialog.text()).toContain('将停用林一（教练编号 13）')
+    expect(dialog.get('.btn-danger--solid').text()).toBe('确认停用')
     // 对话框的「取消」是主按钮：不发请求。
     await dialog.get('.btn-primary').trigger('click')
     await flushPromises()

@@ -485,11 +485,12 @@ svg { display: block; }
 .coach-create > .notice--warn, .coach-panel .notice--warn { flex-direction: column; align-items: stretch; }
 .coach-create > .notice--warn .notice__actions, .coach-panel .notice--warn .notice__actions { flex-wrap: wrap; }
 /* 点行或点「新建教练」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿。
-   筛选条取同一组间距：新建面板收起后「新建教练」被顶栏盖住时，把筛选条滚回顶栏下方再聚焦（focusCreate） */
-.coach-panel, .coach-create, .coach-edit, .coach-filters { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+   筛选条取同一组间距：新建面板收起后「新建教练」被顶栏盖住时，把筛选条滚回顶栏下方再聚焦（focusCreate）。
+   表格也取同一组间距：无触发行时收起详情面板把焦点交还表格本身，浏览器把表格顶滚到视口顶会连表头带第一行被顶栏盖住 */
+.coach-panel, .coach-create, .coach-edit, .coach-filters, .coach-table { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
 @media (max-width: 719px) {
   /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
-  .coach-panel, .coach-create, .coach-edit, .coach-filters { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+  .coach-panel, .coach-create, .coach-edit, .coach-filters, .coach-table { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
   /* 详情面板的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
   .coach-panel__actions .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
   /* 折卡片后放开教练表格姓名格的禁折行：长姓名在这里折行，不盖住也不裁掉同行的状态徽标（限定教练表格，不动会员页） */

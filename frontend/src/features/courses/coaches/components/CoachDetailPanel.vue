@@ -64,8 +64,8 @@
         <dd class="num">{{ formatDateTime(data.updatedAt) || '—' }}</dd>
       </dl>
       <div v-if="!pendingVerify" class="coach-panel__actions">
-        <!-- 「恢复教练」是停用教练详情里唯一的正向动作，做主按钮；「停用教练」按样式表约定用次按钮，不用实色红 -->
-        <button v-if="data.isActive" ref="activeButton" type="button" class="btn btn-secondary" :disabled="busy" @click="askDeactivate">停用教练</button>
+        <!-- 「恢复教练」是停用教练详情里唯一的正向动作，做主按钮；「停用教练」是破坏性动作，用红字次按钮；实色红只出现在确认对话框里 -->
+        <button v-if="data.isActive" ref="activeButton" type="button" class="btn btn-danger" :disabled="busy" @click="askDeactivate">停用教练</button>
         <button v-else ref="activeButton" type="button" class="btn btn-primary" :disabled="busy" @click="askActivate">恢复教练</button>
         <button ref="editButton" type="button" class="btn btn-secondary" :disabled="busy" @click="startEdit">修改资料</button>
         <button type="button" class="btn btn-quiet" @click="requestClose">收起</button>

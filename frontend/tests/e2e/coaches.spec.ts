@@ -239,10 +239,15 @@ test('mock：停用需要确认，成功后详情与列表同步刷新', async (
   await expect(page.locator('.coach-panel')).toBeVisible()
 
   // 点「停用教练」先弹确认：正文含姓名与编号；点「取消」不发请求。
-  await page.getByRole('button', { name: '停用教练', exact: true }).click()
+  // 页面上的「停用教练」是红字次按钮，实色红只出现在对话框的「确认停用」上。
+  const pageStop = page.locator('.coach-panel__actions').getByRole('button', { name: '停用教练', exact: true })
+  await expect(pageStop).toHaveClass(/(^|\s)btn-danger(\s|$)/)
+  await expect(pageStop).not.toHaveClass(/btn-danger--solid/)
+  await pageStop.click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: '停用教练？' })).toBeVisible()
   await expect(dialog).toContainText('将停用陈一（教练编号 5）')
+  await expect(dialog.getByRole('button', { name: '确认停用', exact: true })).toHaveClass(/btn-danger--solid/)
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   expect(activeBodies).toEqual([])
 
@@ -563,4 +568,82 @@ test('mock：1024 与 1440 下各区块右缘一致且无横向滚动', async ({
     await page.getByRole('button', { name: '收起', exact: true }).click()
     await expect(page.locator('.coach-panel')).toHaveCount(0)
   }
+})
+
+test('mock：收起新建面板后表头不被吸顶顶栏盖住', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+      return
+    }
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  // 收起后表格（或筛后的表头）要在吸顶顶栏下方完整可见：无触发行时焦点交还表格本身，
+  // 浏览器把表格顶滚到视口顶会连表头带第一行被顶栏盖住，表格取与面板同一组 scroll-margin-top 补偿。
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/admin/coaches')
+    await expect(page.locator('tbody tr')).toHaveCount(20)
+    await page.getByRole('button', { name: '新建教练', exact: true }).click()
+    await expect(page.locator('form.coach-create')).toBeVisible()
+    await page.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(page.locator('form.coach-create')).toHaveCount(0)
+    await expect(page.locator('.filters').getByRole('button', { name: '新建教练', exact: true })).toBeFocused()
+    const belowBar = await page.evaluate(() => {
+      const thead = document.querySelector('.coach-table thead')!.getBoundingClientRect()
+      const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+      return thead.top >= bar.bottom - 0.5
+    })
+    expect(belowBar, `${width} 宽表头上缘不低于顶栏下缘`).toBe(true)
+  }
+})
+
+test('mock：抽屉打开期间弹出离开确认对话框时，Esc 只关对话框、抽屉不动，再按 Esc 才关抽屉', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+      return
+    }
+    await route.fulfill(LIST_RESPONSE)
+  })
+  // 建档提交后结果未知（不带编号）：面板停在待核实态，此时离开本页先弹「提交结果还没有确认？」对话框（原生 <dialog> 的模态模式）。
+  await page.goto('/admin/coaches')
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await page.locator('form.coach-create input[name="name"]').fill('陈一')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .notice--warn')).toContainText('建档结果待核实')
+
+  const menu = page.locator('#menu-button')
+  const main = page.locator('.app__main')
+  const app = page.locator('.app')
+  const isOpen = () => app.evaluate(element => element.classList.contains('is-open'))
+  const isInert = () => main.evaluate(element => element.hasAttribute('inert'))
+  const link = page.locator('#app-sidebar a[href]').nth(1)
+
+  // 抽屉打开后点一条离开本页的侧栏链接：离开确认对话框弹出，路由没变，抽屉还开着。
+  await menu.click()
+  expect(await isInert()).toBe(true)
+  await link.click()
+  const dialog = page.getByRole('dialog', { name: '提交结果还没有确认？' })
+  await expect(dialog).toBeVisible()
+  expect(await isOpen()).toBe(true)
+
+  // 第一次 Esc 只关对话框：焦点回到点开它的那条侧栏链接，抽屉与主区 inert 都不动。
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(await isOpen(), '对话框关闭后抽屉仍打开').toBe(true)
+  expect(await isInert(), '对话框关闭后主区仍 inert').toBe(true)
+  expect(await page.evaluate(() => document.activeElement === document.body), '焦点不在 BODY').toBe(false)
+  await expect(link).toBeFocused()
+
+  // 对话框不在时原行为不变：再按一次 Esc 关抽屉，焦点还给菜单按钮。
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  expect(await isInert()).toBe(false)
+  expect(await isOpen()).toBe(false)
 })

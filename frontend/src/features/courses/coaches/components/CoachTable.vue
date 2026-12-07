@@ -1,5 +1,5 @@
 <template>
-  <table ref="root" class="data coach-table" tabindex="-1">
+  <table ref="root" class="data data--row-click coach-table" tabindex="-1">
     <thead>
       <tr>
         <th class="c-id" scope="col">教练编号</th>
