@@ -263,9 +263,10 @@ class LessonPackageProductService:
         先普通读原规则取得触发产品（不先锁规则行，避免对课包产品逆序补锁），再按
         lesson_package_product → gift_rule → gym_card_product 加锁。新版本继承原版本的
         启用状态，取锁定当前读的行（等锁期间原版本状态可能被并发事务改变）；版本号
-        比较同样用锁内行（版本列不可变，统一取值来源）。停用原版本与写入新版本在
-        同一事务内（先 UPDATE 后 INSERT，避免生成列唯一约束冲突）。对历史版本替换抛
-        ConflictError，越权抛 PermissionDenied。写入由 Logic 统一提交。
+        比较同样用锁内行（版本列不可变，统一取值来源）。锁定读集合里找不到原规则行
+        抛 StorageError。停用原版本与写入新版本在同一事务内（先 UPDATE 后 INSERT，
+        避免生成列唯一约束冲突）。对历史版本替换抛 ConflictError，越权抛
+        PermissionDenied。写入由 Logic 统一提交。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "替换赠卡规则")
@@ -284,7 +285,12 @@ class LessonPackageProductService:
             raise StorageError("触发课包产品缺失")
 
         versions = rules_repo.lock_versions_for_trigger(original.trigger_product_id)
-        locked_original = next(rule for rule in versions if rule.id == target_id)
+        # 当前规则行取自锁定读集合：普通读 original 在等锁前建快照，启用状态是旧值。
+        locked_original = next(
+            (rule for rule in versions if rule.id == target_id), None
+        )
+        if locked_original is None:  # pragma: no cover - 规则行不会被并发删除
+            raise StorageError("赠卡规则不存在")
         new_version = max(rule.version for rule in versions) + 1
         if locked_original.version != new_version - 1:
             raise ConflictError("只能替换最新版本的赠卡规则")
@@ -321,10 +327,11 @@ class LessonPackageProductService:
 
         先普通读目标规则取得触发产品（不先锁规则行，避免对课包产品逆序补锁），再按
         lesson_package_product → gift_rule → gym_card_product 加锁并锁定该触发产品
-        全部规则；幂等判断用锁定当前读的规则行，不用普通读快照。启用时拒绝与另一
-        启用版本并存（ConflictError），并复核触发课包产品可销售、奖励产品为允许赠送
-        的期限卡；停用只锁产品与规则，不锁奖励产品。目标已是该状态时直接返回当前
-        View，不写入（幂等）。越权抛 PermissionDenied。写入由 Logic 统一提交。
+        全部规则；幂等判断、返回视图与后续启用检查的奖励产品编号都取锁定当前读的
+        规则行，不用普通读快照。启用时拒绝与另一启用版本并存（ConflictError），并复核
+        触发课包产品可销售、奖励产品为允许赠送的期限卡；停用只锁产品与规则，不锁
+        奖励产品。目标已是该状态时直接返回当前 View，不写入（幂等）。
+        越权抛 PermissionDenied。写入由 Logic 统一提交。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "启停赠卡规则")
@@ -343,7 +350,11 @@ class LessonPackageProductService:
             raise StorageError("触发课包产品缺失")
 
         versions = rules_repo.lock_versions_for_trigger(target.trigger_product_id)
-        locked_target = next(rule for rule in versions if rule.id == target_id)
+        # 当前规则行取自锁定读集合：幂等判断、返回视图与后续启用检查都用它，
+        # 普通读 target 是等锁前的快照，启用状态在等锁期间可能已被并发事务改变。
+        locked_target = next((rule for rule in versions if rule.id == target_id), None)
+        if locked_target is None:  # pragma: no cover - 规则行不会被并发删除
+            raise StorageError("赠卡规则不存在")
 
         # 幂等判断用锁定当前读的行：普通读是等锁前的快照，锁内状态可能已被并发事务改变。
         if not flag:
@@ -365,10 +376,10 @@ class LessonPackageProductService:
             raise InvalidState("触发课包产品已停售，不能启用赠卡规则")
 
         card_products = GymCardProductRepository(session)
-        root = card_products.lock(target.reward_gym_card_product_id)
+        root = card_products.lock(locked_target.reward_gym_card_product_id)
         if root is None or root.kind != "duration":
             raise InvalidState("奖励产品不存在或已不可赠送")
-        child = card_products.lock_duration(target.reward_gym_card_product_id)
+        child = card_products.lock_duration(locked_target.reward_gym_card_product_id)
         if child is None:  # pragma: no cover - 外键保证子表存在
             raise StorageError("期限卡产品条款缺失")
         if not child.is_gift_enabled:
