@@ -17,6 +17,14 @@
 
 ## 日志
 
+### [2026-12-07] 课程模板路由族与课程管理页（FE-COURSE-01、04、05、06 第一段）
+
+- **变更内容**：`src/web/routers/courses.py` 新增课程模板路由族 `/api/courses`（列表、创建、详情、编辑与状态动作 `POST /{id}/active`），`schemas.py` 加 `CourseInputRequest`、`CourseActiveRequest`、`CourseResponse`、`CoursePageResponse`，`main.py` 注册；`tests/api/test_courses.py` 用替身 Logic 覆盖路由装配、角色可见范围与参数边界。前端新增课程管理页 `/admin/courses`：列表（名称关键词、状态分段、每页条数同步地址栏，越界回第 1 页）、新建面板（前端校验不发请求、422 行内与表单级、结果待核实时按名称筛选列表核对）、详情面板（修改、归档恢复、结果未知按模板编号核实比对），路由仅管理员、其余角色转无权访问页；`styles.css` 末尾追加课程管理分节。
+- **测试**：`pytest tests/api` 111 项通过（基线 52，新增 59）；Vitest 224 项通过、零未处理错误（基线 168，新增 56：courses-api 12、course-list-query 6、course-validation 5、course-create-panel 8、course-detail-panel 17、course-list-page 8）；`npm run build` 通过。浏览器用例 `courses.spec.ts` 14 项、`design-system.spec.ts` 课程管理页 8 项已写、未运行。
+- **原因**：功能清单 FE-COURSE-01、04、05、06 的三层与 CLI 已交付，本段补 Web 路由与管理页面。
+- **遗留问题**：详情面板的「具体课次入口」待排课管理上线后补充；创建事务不带记录编号，结果未知时由管理员按名称筛选列表核对；两段浏览器用例待真实运行。
+
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次只读查询
 
 - **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。
