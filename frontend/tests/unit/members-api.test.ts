@@ -64,6 +64,22 @@ describe('会员 API 适配', () => {
     await api.getMemberByRequest('550e8400-e29b-41d4-a716-446655440000')
     expect(request).toHaveBeenCalledWith({ method: 'GET', url: '/members/by-request/550e8400-e29b-41d4-a716-446655440000' })
   })
+
+  it('修改资料 PUT 只把姓名与联系方式发到 /members/{id}，不带请求编号，留空的联系方式显式为 null，可选的取消信号透传', async () => {
+    const request = vi.fn().mockResolvedValue({ id: '9007199254740993' })
+    const api = createMemberApi({ request } as unknown as ApiClient)
+    await api.updateMember('9007199254740993', { name: '林晓棠（已更新）', phone: '13900000002' })
+    expect(request).toHaveBeenCalledWith({
+      method: 'PUT', url: '/members/9007199254740993', data: { name: '林晓棠（已更新）', phone: '13900000002' },
+    })
+    await api.updateMember('9007199254740993', { name: '沈一心', phone: null })
+    expect(request.mock.calls[1]![0].data).toEqual({ name: '沈一心', phone: null })
+    const controller = new AbortController()
+    await api.updateMember('9007199254740993', { name: '沈一心', phone: null }, controller.signal)
+    expect(request.mock.calls[2]![0]).toEqual({
+      method: 'PUT', url: '/members/9007199254740993', data: { name: '沈一心', phone: null }, signal: controller.signal,
+    })
+  })
 })
 
 describe('列表查询参数与地址栏互转', () => {
