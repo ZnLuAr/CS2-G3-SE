@@ -48,7 +48,7 @@ export function createCoachApi(client: ApiClient) {
       client.request<Page<CoachView>>({ method: 'GET', url: '/coaches', params, signal }),
     getCoach: (coachId: EntityId, signal?: AbortSignal) =>
       client.request<CoachView>({ method: 'GET', url: `/coaches/${coachId}`, signal }),
-    /** 教练的写操作不带请求编号：结果未知时，修改与启停按教练编号核实，建档按姓名查列表核对。命令不接取消信号。 */
+    /** 教练的写操作不带请求编号：结果未知时，修改与启停按教练编号核实；建档错误体带记录编号的按编号查详情比对，没有编号的按姓名查列表核对。命令不接取消信号。 */
     createCoach: (input: CoachInput) =>
       client.request<CoachView>({ method: 'POST', url: '/coaches', data: input }),
     updateCoach: (coachId: EntityId, input: CoachInput) =>
