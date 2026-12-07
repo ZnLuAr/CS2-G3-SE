@@ -671,10 +671,11 @@ test('器械详情页（维修中，管理员）：报修与报废禁用、禁�
   await expect(page.getByText('维修中：这件器械已有未完成的维修，完成后再报修。')).toBeVisible()
   await expect(page.getByText('器械有未完成的维修，先完成维修再报废。')).toBeVisible()
 
-  // 禁用说明画在键值面板（.sheet.detail）上；维修中徽章画在浅色面板上：两个主题都量一次。
+  // 禁用说明与键值面板里的状态徽章都画在键值面板（.sheet.detail）上：两个主题各量一次。
+  // 卡片头部的徽章画在深色栏（on-dark）上，不在此处量。
   const checkContrast = async (theme: string) => {
     expect(await contrast(page, '.action-note', '.sheet.detail'), `${theme}：.action-note`).toBeGreaterThanOrEqual(4.5)
-    expect(await contrast(page, '.badge-warn', '.sheet'), `${theme}：.badge-warn`).toBeGreaterThanOrEqual(4.5)
+    expect(await contrast(page, 'dl.kv .badge-warn', '.sheet.detail'), `${theme}：.badge-warn`).toBeGreaterThanOrEqual(4.5)
   }
   await checkContrast('浅色')
   await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })

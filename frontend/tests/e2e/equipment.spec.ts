@@ -365,7 +365,11 @@ test('mock：修改资料回填、失败保留输入、成功显示已保存', a
 
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.getByRole('region', { name: '保存结果' }).locator('.notice__title')).toHaveText('资料已保存')
-  expect(posts).toEqual([{ name: '跑步机 01（东）', location: '一楼有氧区' }])
+  // 第一次 PUT 被 422 拒绝、第二次成功，两次提交体相同。
+  expect(posts).toEqual([
+    { name: '跑步机 01（东）', location: '一楼有氧区' },
+    { name: '跑步机 01（东）', location: '一楼有氧区' },
+  ])
 })
 
 test('mock：会员提交报修后显示维修记录与状态', async ({ page }) => {
@@ -448,8 +452,8 @@ test('mock：报废确认后详情与列表显示已报废且维修记录仍可�
   await dialog.getByRole('button', { name: '确认报废' }).click()
   await expect(page.locator('.notice--info')).toContainText('器械已报废')
   await expect(page.locator('dl.kv .badge')).toHaveText('已报废')
-  // 维修记录一节仍然在；回列表后第一行显示已报废。
-  await expect(page.getByText('维修记录')).toBeVisible()
+  // 报废说明句里也含「维修记录」，这里只认标题；回列表后第一行显示已报废。
+  await expect(page.getByRole('heading', { name: '维修记录' })).toBeVisible()
   await page.getByRole('link', { name: '返回器械管理' }).click()
   await expect(page).toHaveURL(/\/admin\/equipment$/)
   await expect(rows(page).nth(0).locator('.badge')).toHaveText('已报废')
