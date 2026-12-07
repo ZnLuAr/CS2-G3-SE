@@ -207,6 +207,8 @@ function changePageSize(pageSize: number): void {
 
 async function openCreate(): Promise<void> {
   if (panel.value === 'create') return
+  // 详情面板的保存、归档、恢复或核实在途时不切换目标：迟到的结果随面板卸载会丢，与面板内按钮的禁用一致。
+  if (detailPanelEl.value?.isBusy) return
   // 详情面板开着时直接换面板：待核实的详情面板收起时让两条缓存失效，再打开时看到的是最新资料。
   dismissDetail()
   panel.value = 'create'
@@ -215,8 +217,12 @@ async function openCreate(): Promise<void> {
   createPanelEl.value?.focusPanel()
 }
 
-/** 点行打开详情；新建面板待核实时先问过面板（点过「刷新核对」的视为已核对，直接放行）。 */
+/**
+ * 点行打开详情；详情面板在途时不切换，新建面板提交或核实在途时被面板拦下
+ * （没有编号且点过「刷新核对」的视为已核对，直接放行）。
+ */
 async function openRow(id: string): Promise<void> {
+  if (detailPanelEl.value?.isBusy) return
   if (panel.value === 'create') {
     const allow = await createPanelEl.value?.openRow()
     if (!allow) return

@@ -42,7 +42,14 @@ interface Harness {
   getCourse: ReturnType<typeof vi.fn>
 }
 
-async function mountPanel(options: { getCourse?: ReturnType<typeof vi.fn>; courseId?: string; initialNotice?: { title: string; message: string } | null } = {}): Promise<Harness> {
+async function mountPanel(options: {
+  getCourse?: ReturnType<typeof vi.fn>
+  courseId?: string
+  initialNotice?: { title: string; message: string } | null
+  listCourseTags?: ReturnType<typeof vi.fn>
+  removeCourseTag?: ReturnType<typeof vi.fn>
+  listAllCourseTags?: ReturnType<typeof vi.fn>
+} = {}): Promise<Harness> {
   const getCourse = options.getCourse ?? vi.fn().mockResolvedValue(COURSE)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })
   const wrapper = mount(CourseDetailPanel, {
@@ -56,11 +63,11 @@ async function mountPanel(options: { getCourse?: ReturnType<typeof vi.fn>; cours
           getCourse,
           updateCourse: vi.fn().mockResolvedValue(UPDATED_COURSE),
           setCourseActive: vi.fn().mockResolvedValue(ARCHIVED),
-          // 查看态会挂出课程标签分区：给它一个空页替身，标签行为在 course-tag-section.test.ts 里专门覆盖。
-          listCourseTags: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
+          // 查看态会挂出课程标签分区：默认给一个空页替身，标签行为在 course-tag-section.test.ts 里专门覆盖。
+          listCourseTags: options.listCourseTags ?? vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
           addCourseTag: vi.fn(),
-          removeCourseTag: vi.fn(),
-          listAllCourseTags: vi.fn().mockResolvedValue([]),
+          removeCourseTag: options.removeCourseTag ?? vi.fn(),
+          listAllCourseTags: options.listAllCourseTags ?? vi.fn().mockResolvedValue([]),
         } as unknown as CourseApi,
         [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
       },
@@ -163,7 +170,8 @@ describe('课程模板详情面板（模拟响应）', () => {
     expect(getCourse).toHaveBeenCalledTimes(4)
   })
 
-  it('归档：确认对话框写明目标与后果，确认按钮是实色红；成功后详情缓存写入、列表失效、提示条出现、按钮换向', async () => {
+  it('归档：确认对话框写明目标与后果，确认按钮是实色红；返回已归档模板（首次成功或同状态重复提交）都按归档显示，详情缓存写入、列表失效、提示条出现、按钮换向', async () => {
+    // 首次归档成功与「另一个管理员已经归档」的同状态重复提交，服务端都返回当前（已归档）模板，客户端反馈一致。
     const setCourseActive = vi.fn().mockResolvedValue(ARCHIVED)
     const { wrapper, queryClient } = await mountPanel()
     apiOf(wrapper).setCourseActive = setCourseActive
@@ -186,6 +194,7 @@ describe('课程模板详情面板（模拟响应）', () => {
     expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['恢复模板'])
     expect(setQuery).toHaveBeenCalledWith(['course', '4', '7'], ARCHIVED)
     expect(wrapper.emitted('refresh-list')).toHaveLength(1)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('恢复：确认对话框不是危险色，成功后恢复主按钮换回归档次按钮', async () => {
@@ -206,17 +215,17 @@ describe('课程模板详情面板（模拟响应）', () => {
     expect(wrapper.findAll('.btn-primary')).toHaveLength(0)
   })
 
-  it('同状态重复提交（上一次其实已生效）：服务端返回当前模板，页面按返回的状态显示', async () => {
-    // 归档在途时另一个管理员已经归档：返回的还是已归档模板，页面正常显示，不报错。
-    const setCourseActive = vi.fn().mockResolvedValue(ARCHIVED)
-    const { wrapper } = await mountPanel()
-    apiOf(wrapper).setCourseActive = setCourseActive
-    await clickButton(wrapper, '归档模板')
-    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认归档')!.trigger('click')
+  it('修改成功后只写本模板的详情缓存，别的模板的详情缓存不被失效', async () => {
+    const other = { ...COURSE, id: '12', name: '另一门课' }
+    const { wrapper, queryClient } = await mountPanel()
+    queryClient.setQueryData(['course', '4', '12'], other)
+    await clickButton(wrapper, '修改模板')
+    await wrapper.get('input[name="name"]').setValue('体态纠正强化课')
+    await wrapper.get('input[name="durationMinutes"]').setValue('90')
+    await wrapper.get('form.course-edit').trigger('submit')
     await flushPromises()
-    expect(wrapper.get('.notice--ok').text()).toContain('已归档')
-    expect(wrapper.get('.badge').text()).toBe('已归档')
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(queryClient.getQueryData(['course', '4', '7'])).toEqual(UPDATED_COURSE)
+    expect(queryClient.getQueryData(['course', '4', '12'])).toEqual(other)
   })
 
   it('403：顶部显示后端说明原文，状态不变', async () => {
@@ -390,6 +399,63 @@ describe('课程模板详情面板（模拟响应）', () => {
     await clickButton(wrapper, '修改模板')
     await clickButton(wrapper, '取消')
     expect(wrapper.find('.notice--ok').exists()).toBe(false)
+  })
+
+  it('核实查询在途时收起与重新提交都被禁用，查询完成（不一致）后恢复可点', async () => {
+    let resolveVerify!: (value: CourseView) => void
+    const pending = new Promise<CourseView>(done => { resolveVerify = done })
+    const updateCourse = vi.fn().mockRejectedValue(failure(503, '结果待核实', 'OutcomeUnknownError', 'verify'))
+    const getCourse = vi.fn().mockResolvedValueOnce(COURSE).mockReturnValueOnce(pending)
+    const { wrapper } = await mountPanel({ getCourse })
+    apiOf(wrapper).updateCourse = updateCourse
+    await clickButton(wrapper, '修改模板')
+    await wrapper.get('input[name="name"]').setValue('体态纠正强化课')
+    await wrapper.get('input[name="durationMinutes"]').setValue('90')
+    await wrapper.get('form.course-edit').trigger('submit')
+    await flushPromises()
+    // 自动核实进行中：提示条显示查询中，收起与重新提交禁用。
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询课程模板…')
+    const collapse = wrapper.findAll('button').find(button => button.text() === '收起')!
+    const resubmit = wrapper.findAll('button').find(button => button.text() === '重新提交')!
+    expect(collapse.attributes('disabled')).toBeDefined()
+    expect(resubmit.attributes('disabled')).toBeDefined()
+
+    resolveVerify(COURSE)
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('刚刚查询过，资料还是修改前的内容')
+    expect(collapse.attributes('disabled')).toBeUndefined()
+    expect(resubmit.attributes('disabled')).toBeUndefined()
+  })
+
+  it('标签待核实时「恢复模板」让出主按钮；进编辑态再退出后「恢复模板」仍是主按钮', async () => {
+    // 已归档模板 + 一个标签：移除结果未知，全量列表里标签还在，分区停在待核实。
+    const fatLoss = { courseId: '7', tag: 'fat-loss', createdAt: CREATED }
+    const listCourseTags = vi.fn().mockResolvedValue({ items: [fatLoss], total: 1, page: 1, pageSize: 20 })
+    const removeCourseTag = vi.fn().mockRejectedValue(failure(null, '网络错误', 'OutcomeUnknownError'))
+    const listAllCourseTags = vi.fn().mockResolvedValue([fatLoss])
+    const { wrapper } = await mountPanel({
+      getCourse: vi.fn().mockResolvedValue(ARCHIVED),
+      listCourseTags,
+      removeCourseTag,
+      listAllCourseTags,
+    })
+
+    // 初始：已归档、无待核实，「恢复模板」是主按钮。
+    const restore = () => wrapper.findAll('button').find(button => button.text() === '恢复模板')!
+    expect(restore().classes()).toContain('btn-primary')
+
+    await clickButton(wrapper, '移除')
+    await clickButton(wrapper, '确认移除')
+    // 分区待核实：页面的主按钮让渡给分区提示条里的「刷新核对」。
+    expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+    expect(restore().classes()).toContain('btn-secondary')
+
+    // 进编辑态再退出：分区卸载后让渡状态不残留，「恢复模板」回到主按钮。
+    await clickButton(wrapper, '修改模板')
+    expect(wrapper.find('form.course-edit').exists()).toBe(true)
+    await clickButton(wrapper, '取消')
+    expect(wrapper.find('form.course-edit').exists()).toBe(false)
+    expect(restore().classes()).toContain('btn-primary')
   })
 
   it('待核实时收起：不弹确认，直接发出 close 与 refresh-list', async () => {

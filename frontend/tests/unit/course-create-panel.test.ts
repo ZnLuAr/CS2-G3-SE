@@ -1,9 +1,12 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { reactive, ref } from 'vue'
 import CourseCreatePanel from '../../src/features/courses/templates/components/CourseCreatePanel.vue'
+import { appContextKey } from '../../src/app/context'
 import { courseApiKey, type CourseApi, type CourseView } from '../../src/features/courses/templates/api'
 import { ApiError } from '../../src/shared/api/errors'
+import type { Actor, EntityId } from '../../src/shared/api/types'
 
 // jsdom 没有实现 <dialog> 的 showModal / close：打桩让 showModal 加 open 属性、close 去掉并派发 close 事件，和浏览器一致。
 beforeAll(() => {
@@ -18,30 +21,44 @@ beforeAll(() => {
 
 const CREATED = '2026-10-19T02:00:00Z'
 const UPDATED = '2026-10-26T02:00:00Z'
+const ADMIN: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const COURSE: CourseView = { id: '7', name: '体态纠正私教课', description: null, kind: 'private', durationMinutes: 60, isActive: true, createdAt: CREATED, updatedAt: UPDATED }
+/** 提交阶段失败时错误体带回的新模板编号对应的详情（与提交输入一致）。 */
+const RECORD_COURSE: CourseView = { ...COURSE, id: '9' }
 
-function failure(status: number | null, message: string, errorType = 'NetworkError', action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[]) {
-  return new ApiError({ message, action, errorType, requestId: null, recordId: null, fields }, status)
+function failure(
+  status: number | null,
+  message: string,
+  errorType = 'NetworkError',
+  action: 'continue' | 'login' | 'exit' | 'verify' = 'continue',
+  fields?: string[],
+  recordId: EntityId | null = null,
+) {
+  return new ApiError({ message, action, errorType, requestId: null, recordId, fields }, status)
 }
 
 interface Harness {
   wrapper: VueWrapper
   queryClient: QueryClient
   createCourse: ReturnType<typeof vi.fn>
+  getCourse: ReturnType<typeof vi.fn>
 }
 
-async function mountPanel(createCourse: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(COURSE)): Promise<Harness> {
+async function mountPanel(options: { createCourse?: ReturnType<typeof vi.fn>; getCourse?: ReturnType<typeof vi.fn> } = {}): Promise<Harness> {
+  const createCourse = options.createCourse ?? vi.fn().mockResolvedValue(COURSE)
+  const getCourse = options.getCourse ?? vi.fn().mockResolvedValue(COURSE)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = mount(CourseCreatePanel, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient }]],
       provide: {
-        [courseApiKey as symbol]: { createCourse } as unknown as CourseApi,
+        [courseApiKey as symbol]: { createCourse, getCourse } as unknown as CourseApi,
+        [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
       },
     },
   })
   await flushPromises()
-  return { wrapper, queryClient, createCourse }
+  return { wrapper, queryClient, createCourse, getCourse }
 }
 
 /** 填入合法输入并提交；说明留空（规范化后是 null）。 */
@@ -60,7 +77,6 @@ async function clickButton(wrapper: VueWrapper, label: string): Promise<void> {
 }
 
 interface PanelVm {
-  requestClose: () => Promise<boolean>
   confirmLeave: () => Promise<boolean>
   openRow: () => Promise<boolean>
 }
@@ -90,7 +106,7 @@ describe('新建课程模板面板（模拟响应）', () => {
 
   it('前端校验不通过：字段下提示，不发请求，输入保留', async () => {
     const createCourse = vi.fn()
-    const { wrapper } = await mountPanel(createCourse)
+    const { wrapper } = await mountPanel({ createCourse })
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.text()).toContain('请填写课程名称。')
@@ -107,11 +123,11 @@ describe('新建课程模板面板（模拟响应）', () => {
     expect((wrapper.get('input[name="name"]').element as HTMLInputElement).value).toBe('体态纠正私教课')
   })
 
-  it('提交中：按钮变「正在创建…」并禁用、输入只读；成功发出 created 与规范化输入，表单清空', async () => {
+  it('提交中：按钮变「正在创建…」并禁用、输入只读、点行与路由离开被拦下；成功发出 created，表单清空', async () => {
     let resolve!: (value: CourseView) => void
     const pending = new Promise<CourseView>(done => { resolve = done })
     const createCourse = vi.fn().mockReturnValue(pending)
-    const { wrapper } = await mountPanel(createCourse)
+    const { wrapper } = await mountPanel({ createCourse })
     await wrapper.get('input[name="name"]').setValue(' 体态纠正私教课 ')
     await wrapper.get('textarea[name="description"]').setValue('   ')
     await wrapper.get('input[name="durationMinutes"]').setValue('60')
@@ -122,6 +138,11 @@ describe('新建课程模板面板（模拟响应）', () => {
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('input[name="name"]').attributes('readonly')).toBeDefined()
     expect(wrapper.findAll('button').every(button => button.attributes('disabled') !== undefined)).toBe(true)
+
+    // 提交在途：页面点行与路由离开都被面板拦下，不弹确认对话框（迟到的结果不丢失）。
+    await expect(asVm(wrapper).openRow()).resolves.toBe(false)
+    await expect(asVm(wrapper).confirmLeave()).resolves.toBe(false)
+    expect(wrapper.find('dialog').exists()).toBe(false)
 
     resolve(COURSE)
     await flushPromises()
@@ -136,7 +157,7 @@ describe('新建课程模板面板（模拟响应）', () => {
       .mockRejectedValueOnce(failure(422, '请求字段格式不正确', 'InvalidInputError', 'continue', ['kind']))
       .mockRejectedValueOnce(failure(403, '只有管理员能创建课程模板', 'PermissionDenied'))
       .mockResolvedValueOnce(COURSE)
-    const { wrapper } = await mountPanel(createCourse)
+    const { wrapper } = await mountPanel({ createCourse })
     await fillAndSubmit(wrapper)
     expect(wrapper.text()).toContain('课程名称须为 1 至 100 字')
     expect(wrapper.find('.notice--err').exists()).toBe(false)
@@ -158,16 +179,17 @@ describe('新建课程模板面板（模拟响应）', () => {
     expect(createCourse).toHaveBeenCalledTimes(4)
   })
 
-  it('结果未知（503 verify、网络错误、2xx 但响应体不是模板）：进入待核实、输入只读；「刷新核对」发出 verify(name) 并改提示正文', async () => {
+  it('结果未知且没有编号（503 verify 不带编号、网络错误、2xx 但响应体不是模板）：进入待核实；「刷新核对」交给页面按名称筛选', async () => {
     const createCourse = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify'))
       .mockRejectedValueOnce(new TypeError('adapter crashed'))
       .mockResolvedValueOnce(null)
-    const { wrapper } = await mountPanel(createCourse)
+    const { wrapper, getCourse } = await mountPanel({ createCourse })
     await fillAndSubmit(wrapper)
     const warn = wrapper.get('.notice--warn')
     expect(warn.text()).toContain('创建结果待核实')
-    expect(warn.text()).toContain('上次提交没有收到明确结果，模板可能已经建立。请先刷新核对，确认没有创建再重新提交；重复提交会建出两份同名模板。')
+    expect(warn.text())
+      .toContain('上次提交没有收到明确结果，模板可能已经建立。请先「刷新核对」把列表按名称筛选，人工核对后再决定；重复提交会建出两份同名模板。')
     expect(wrapper.get('input[name="name"]').attributes('readonly')).toBeDefined()
     expect((wrapper.get('input[name="name"]').element as HTMLInputElement).value).toBe(' 体态纠正私教课 ')
     expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
@@ -177,6 +199,53 @@ describe('新建课程模板面板（模拟响应）', () => {
     expect(wrapper.emitted('verify')).toEqual([['体态纠正私教课']])
     expect(wrapper.get('.notice--warn').text())
       .toContain('下方列表已按名称「体态纠正私教课」筛选。列表里有这个模板就点开查看；确认没有，再用「重新提交」按原内容再提交一次。')
+    // 没有编号时不查详情。
+    expect(getCourse).not.toHaveBeenCalled()
+  })
+
+  it('结果未知且带编号：自动按编号查详情，与提交内容一致按成功处理（发出 created，面板回到填写态）', async () => {
+    const createCourse = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify', undefined, '9'))
+      .mockResolvedValueOnce(COURSE)
+    const getCourse = vi.fn().mockResolvedValue(RECORD_COURSE)
+    const { wrapper } = await mountPanel({ createCourse, getCourse })
+    await fillAndSubmit(wrapper)
+
+    expect(getCourse).toHaveBeenCalledWith('9', expect.any(AbortSignal))
+    expect(wrapper.emitted('created')).toEqual([[RECORD_COURSE]])
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    expect((wrapper.get('input[name="name"]').element as HTMLInputElement).value).toBe('')
+    expect(wrapper.get('button[type="submit"]').text()).toBe('创建模板')
+  })
+
+  it('结果未知且带编号：查到的模板与提交内容不一致时停在待核实，可「刷新核对」再查', async () => {
+    const createCourse = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify', undefined, '9'))
+    const getCourse = vi.fn().mockResolvedValue({ ...RECORD_COURSE, durationMinutes: 90 })
+    const { wrapper } = await mountPanel({ createCourse, getCourse })
+    await fillAndSubmit(wrapper)
+
+    expect(wrapper.emitted('created')).toBeUndefined()
+    expect(wrapper.get('.notice--warn').text())
+      .toContain('按模板编号查到的模板与提交的内容不一致，请在列表里核对这个模板后再决定是否重新提交。')
+
+    await clickButton(wrapper, '刷新核对')
+    expect(getCourse).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.notice--warn').text()).toContain('内容不一致')
+    expect(wrapper.emitted('created')).toBeUndefined()
+    expect(wrapper.emitted('verify')).toBeUndefined()
+  })
+
+  it('结果未知且带编号：按编号查不到（404）停在待核实并提示提交大概率没有生效', async () => {
+    const createCourse = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify', undefined, '9'))
+    const getCourse = vi.fn().mockRejectedValue(failure(404, '课程模板不存在', 'NotFoundError'))
+    const { wrapper } = await mountPanel({ createCourse, getCourse })
+    await fillAndSubmit(wrapper)
+
+    expect(wrapper.emitted('created')).toBeUndefined()
+    expect(wrapper.get('.notice--warn').text())
+      .toContain('按模板编号没有查到这份模板，这次提交大概率没有生效。确认后可用「重新提交」按原内容再试。')
+    // 编号查不到时重新提交仍是出路：按钮没有被隐藏。
+    expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['取消', '重新提交'])
   })
 
   it('「重新提交」用同一份输入再发一次，结果未知继续核实、成功转 created', async () => {
@@ -185,7 +254,7 @@ describe('新建课程模板面板（模拟响应）', () => {
       .mockResolvedValueOnce(null)
       .mockRejectedValueOnce(new TypeError('adapter crashed'))
       .mockResolvedValueOnce(COURSE)
-    const { wrapper } = await mountPanel(createCourse)
+    const { wrapper } = await mountPanel({ createCourse })
     await fillAndSubmit(wrapper)
     await clickButton(wrapper, '重新提交')
     await flushPromises()
@@ -204,12 +273,12 @@ describe('新建课程模板面板（模拟响应）', () => {
     }
   })
 
-  it('关闭：待核实时 requestClose 先弹确认，「仍然离开」放行、「留在此页」留下；confirmLeave 复用同一个确认；填写中直接放行', async () => {
+  it('关闭：待核实时点行与路由离开先弹确认，「仍然离开」放行、「留在此页」留下；点过「刷新核对」后点行直接放行', async () => {
     const createCourse = vi.fn().mockRejectedValue(new TypeError('adapter crashed'))
-    const { wrapper } = await mountPanel(createCourse)
+    const { wrapper } = await mountPanel({ createCourse })
     await fillAndSubmit(wrapper)
 
-    const first = asVm(wrapper).requestClose()
+    const first = asVm(wrapper).openRow()
     await flushPromises()
     const dialog = wrapper.get('dialog')
     expect(dialog.get('.dialog__title').text()).toBe('提交结果还没有确认？')
@@ -221,7 +290,7 @@ describe('新建课程模板面板（模拟响应）', () => {
     await dialog.findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
     await expect(first).resolves.toBe(true)
 
-    const second = asVm(wrapper).requestClose()
+    const second = asVm(wrapper).openRow()
     await flushPromises()
     await wrapper.get('dialog').findAll('button').find(button => button.text() === '留在此页')!.trigger('click')
     await expect(second).resolves.toBe(false)
@@ -233,21 +302,21 @@ describe('新建课程模板面板（模拟响应）', () => {
     await wrapper.get('dialog').findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
     await expect(third).resolves.toBe(true)
 
-    // 点过「刷新核对」再点表格的行：视为已经核对过，直接放行。
+    // 没有编号且点过「刷新核对」：视为管理员已经核对过，点行直接放行。
     await clickButton(wrapper, '刷新核对')
     await expect(asVm(wrapper).openRow()).resolves.toBe(true)
     expect(wrapper.find('dialog').exists()).toBe(false)
 
-    // 填写中的面板：requestClose 直接放行，不弹对话框。
+    // 填写中的面板：点行与路由离开直接放行，不弹对话框。
     const fresh = await mountPanel()
-    await expect(asVm(fresh.wrapper).requestClose()).resolves.toBe(true)
     await expect(asVm(fresh.wrapper).openRow()).resolves.toBe(true)
+    await expect(asVm(fresh.wrapper).confirmLeave()).resolves.toBe(true)
     expect(fresh.wrapper.find('dialog').exists()).toBe(false)
   })
 
   it('待核实时点「取消」也先弹确认，「仍然离开」后发出 close', async () => {
     const createCourse = vi.fn().mockRejectedValue(new TypeError('adapter crashed'))
-    const { wrapper } = await mountPanel(createCourse)
+    const { wrapper } = await mountPanel({ createCourse })
     await fillAndSubmit(wrapper)
     await clickButton(wrapper, '取消')
     const dialog = wrapper.get('dialog')

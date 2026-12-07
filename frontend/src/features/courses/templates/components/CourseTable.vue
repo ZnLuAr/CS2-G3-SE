@@ -21,7 +21,8 @@
         @keydown.space.prevent="emit('open', course.id, course)"
       >
         <td class="c-id num">{{ course.id }}</td>
-        <td class="c-name name">{{ course.name }}</td>
+        <!-- 名称列限宽省略：悬停用 title 显示全名，完整内容也可以点行进详情查看。 -->
+        <td class="c-name name" :title="course.name">{{ course.name }}</td>
         <td>{{ COURSE_KIND_LABELS[course.kind] }}</td>
         <td><span class="num">{{ course.durationMinutes }}</span> 分钟</td>
         <td class="c-status"><CourseStatusBadge :active="course.isActive" /></td>

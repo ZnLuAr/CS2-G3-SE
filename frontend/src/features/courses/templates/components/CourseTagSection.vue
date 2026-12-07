@@ -68,7 +68,7 @@
               <td class="c-tag">{{ item.tag }}</td>
               <td class="c-tagged num">{{ formatDateTime(item.createdAt) }}</td>
               <td class="c-act">
-                <button type="button" class="btn btn-quiet" :disabled="frozen" @click="askRemove(item.tag)">移除</button>
+                <button type="button" class="btn btn-quiet" :disabled="frozen" :aria-label="`移除标签 ${item.tag}`" @click="askRemove(item.tag)">移除</button>
               </td>
             </tr>
           </tbody>
@@ -96,7 +96,7 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, onUnmounted, ref, useId, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import ConfirmDialog from '../../../../shared/components/ConfirmDialog.vue'
 import EmptyState from '../../../../shared/components/EmptyState.vue'
@@ -160,15 +160,6 @@ watch(data, next => {
   if (next && next.items.length === 0 && next.total > 0 && page.value > 1) {
     page.value = Math.max(1, Math.ceil(next.total / pageSize.value))
   }
-})
-
-// 换目标模板：页码回第 1 页，提示条与待核实状态清掉（待核实属于上一个模板）。
-watch(() => props.courseId, () => {
-  page.value = 1
-  notice.value = null
-  sectionError.value = null
-  addFieldError.value = null
-  setPending(null)
 })
 
 // 用户改动输入后，行内错误说明不再对应输入内容，先清掉。
@@ -341,6 +332,8 @@ function setPending(kind: TagPendingKind | null, tag = ''): void {
   tagPendingKind.value = kind
   pendingTag.value = tag
   verifyNote.value = 'unchecked'
+  // 分区已卸载（例如编辑态替换查看态）时，在途请求的回调不再让渡主按钮：父组件在进编辑态时已经重置。
+  if (unmounted) return
   if (kind) {
     void verifyTarget()
     if (!wasPending) emit('pending-change', true)
@@ -459,11 +452,7 @@ function onPageSize(size: number): void {
   page.value = 1
 }
 
-defineExpose({
-  focusSection: () => {
-    const title = document.getElementById('course-tags-title')
-    title?.focus()
-    title?.scrollIntoView({ block: 'nearest' })
-  },
-})
+// 卸载后 setPending 不再向父组件发让渡事件；这里只翻标志位，不发事件。
+let unmounted = false
+onUnmounted(() => { unmounted = true })
 </script>

@@ -2,7 +2,12 @@
   <form class="sheet form course-create" novalidate aria-labelledby="course-create-title" @submit.prevent="submit">
     <h2 id="course-create-title" class="sr-only" tabindex="-1">新建课程模板</h2>
     <NoticeBar v-if="phase === 'unknown'" variant="warn" title="创建结果待核实">
-      <p v-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，模板可能已经建立。请先刷新核对，确认没有创建再重新提交；重复提交会建出两份同名模板。</p>
+      <p v-if="verifyNote === 'unchecked' && pendingRecordId !== null">提交没有收到明确结果，模板可能已经建立（模板编号 {{ pendingRecordId }}）。请先「刷新核对」按编号查询，确认没有创建再「重新提交」；重复提交会建出两份同名模板。</p>
+      <p v-else-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，模板可能已经建立。请先「刷新核对」把列表按名称筛选，人工核对后再决定；重复提交会建出两份同名模板。</p>
+      <p v-else-if="verifyNote === 'querying'">正在按模板编号核对…</p>
+      <p v-else-if="verifyNote === 'not-found'">按模板编号没有查到这份模板，这次提交大概率没有生效。确认后可用「重新提交」按原内容再试。</p>
+      <p v-else-if="verifyNote === 'mismatch'">按模板编号查到的模板与提交的内容不一致，请在列表里核对这个模板后再决定是否重新提交。</p>
+      <p v-else-if="verifyNote === 'failed'">暂时无法查询，请稍后再点「刷新核对」。</p>
       <p v-else-if="verifyNote === 'filtered'">下方列表已按名称「{{ submittedName }}」筛选。列表里有这个模板就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
     </NoticeBar>
     <NoticeBar v-else-if="formError" variant="err">{{ formError }}</NoticeBar>
@@ -12,9 +17,9 @@
 
     <div class="form__actions">
       <template v-if="phase === 'unknown'">
-        <button type="button" class="btn btn-secondary" @click="cancel">取消</button>
-        <button type="button" class="btn btn-secondary" @click="resubmit">重新提交</button>
-        <button type="button" class="btn btn-primary" @click="emitVerify">刷新核对</button>
+        <button type="button" class="btn btn-secondary" :disabled="verifying" @click="cancel">取消</button>
+        <button type="button" class="btn btn-secondary" :disabled="verifying" @click="resubmit">重新提交</button>
+        <button type="button" class="btn btn-primary" :disabled="verifying" @click="emitVerify">{{ verifying ? '正在查询…' : '刷新核对' }}</button>
       </template>
       <template v-else>
         <button type="button" class="btn btn-secondary" :disabled="submitting" @click="cancel">取消</button>
@@ -37,20 +42,29 @@
 </template>
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useQueryClient } from '@tanstack/vue-query'
 import ConfirmDialog from '../../../../shared/components/ConfirmDialog.vue'
 import NoticeBar from '../../../../shared/components/NoticeBar.vue'
 import { ApiError, invalidFields, isUnknownOutcome } from '../../../../shared/api/errors'
+import type { EntityId } from '../../../../shared/api/types'
+import { useAppContext } from '../../../../app/context'
 import { isCourseView, useCourseApi, type CourseInput, type CourseView } from '../api'
 import { normalizeCourseInput, type CourseFormErrors, type CourseFormValues } from '../validation'
 import CourseInputFields from './CourseInputFields.vue'
 
 /**
- * 新建面板的三个阶段：form 填写、submitting 提交中、unknown 结果待核实（创建事务不带核实编号，靠人工按名称核对）。
- * 关闭与离开的确认经 requestClose / confirmLeave 由父组件调用。
+ * 新建面板的三个阶段：form 填写、submitting 提交中、unknown 结果待核实。
+ * 创建在提交阶段失败时，后端把新模板的编号回填进 503 verify 错误体：有编号的面板自己按编号查询详情，
+ * 与提交内容比对，一致就按成功处理；没有编号的（网络错误、超时、服务返回前失败）交给页面按名称筛选列表人工核对。
+ * 关闭与离开的确认经 confirmLeave / openRow 由父组件调用。
  */
 type Phase = 'form' | 'submitting' | 'unknown'
 
 const api = useCourseApi()
+const queryClient = useQueryClient()
+const { auth } = useAppContext()
+// 页面挂载时路由守卫已经恢复了身份；换账号会卸载整个课程管理页并清空缓存，所以账号只在 setup 读一次。
+const owner = auth.actor?.accountId ?? 'anonymous'
 const emit = defineEmits<{ close: []; created: [view: CourseView]; verify: [name: string] }>()
 
 const emptyValues = (): CourseFormValues => ({ name: '', description: '', durationMinutes: '' })
@@ -61,10 +75,13 @@ const phase = ref<Phase>('form')
 /** 提交时定稿的规范化输入；「重新提交」用同一份输入再发一次。 */
 let submitted: CourseInput | null = null
 const submittedName = ref('')
-/** 待核实提示条的说明：unchecked 刚进入，filtered 已按名称刷新列表。 */
-const verifyNote = ref<'unchecked' | 'filtered'>('unchecked')
+/** 提交阶段失败时错误体带回的新模板编号；网络错误、超时、服务返回前失败时为 null。 */
+const pendingRecordId = ref<EntityId | null>(null)
+/** 待核实提示条的说明：unchecked 刚进入，querying 正在按编号核对，filtered 已按名称刷新列表，mismatch 编号查到但内容不一致，not-found 编号查不到，failed 查询本身失败。 */
+const verifyNote = ref<'unchecked' | 'querying' | 'filtered' | 'mismatch' | 'not-found' | 'failed'>('unchecked')
 
 const submitting = computed(() => phase.value === 'submitting')
+const verifying = computed(() => verifyNote.value === 'querying')
 const busy = computed(() => phase.value !== 'form')
 const frozen = computed(() => phase.value !== 'form')
 
@@ -83,6 +100,7 @@ function reset(): void {
   phase.value = 'form'
   submitted = null
   submittedName.value = ''
+  pendingRecordId.value = null
   verifyNote.value = 'unchecked'
 }
 
@@ -113,19 +131,26 @@ async function send(input: CourseInput): Promise<void> {
     const course = await api.createCourse(input)
     // 2xx 但响应体不是课程模板：结果按未知处理，停在待核实，不能带着它进成功态。
     if (!isCourseView(course)) {
-      enterUnknown()
+      enterUnknown(null)
       return
     }
     succeeded(course)
   } catch (error) {
     // 接口适配把请求失败都包成 ApiError；走到这里的是意料之外的异常，结果同样按未知处理。
     if (!(error instanceof ApiError)) {
-      enterUnknown()
+      enterUnknown(null)
       return
     }
-    // 结果未知（网络错误、超时、503 verify）：不自动重发，创建靠人工按名称核对。
+    // 结果未知（网络错误、超时、503 verify）：不自动重发。提交阶段失败的 503 带回新模板的编号，按编号核实；
+    // 没有编号的（服务返回前失败、网络错误、超时）没有可查的编号，交给页面按名称筛选。
     if (isUnknownOutcome(error)) {
-      enterUnknown()
+      const recordId = error.payload.recordId
+      if (recordId !== null) {
+        enterUnknown(recordId)
+        await verifyByRecord(recordId, input)
+        return
+      }
+      enterUnknown(null)
       return
     }
     // 401 由全局处理器回登录页。
@@ -148,9 +173,49 @@ function rejected(error: ApiError): void {
   if (fields.length === 0 || inline.length !== fields.length) formError.value = error.payload.message
 }
 
-function enterUnknown(): void {
+function enterUnknown(recordId: EntityId | null): void {
   phase.value = 'unknown'
+  pendingRecordId.value = recordId
   verifyNote.value = 'unchecked'
+}
+
+/** 名称与说明都按「去空白、纯空白算没填」的同一规则比对（与详情面板同一口径），避免服务端保留原样空白时误判不一致。 */
+function sameText(a: string | null, b: string | null): boolean {
+  const left = a !== null && a.trim() !== '' ? a.trim() : null
+  const right = b !== null && b.trim() !== '' ? b.trim() : null
+  return left === right
+}
+
+/** 编号查到的模板与提交输入一致：名称、说明按 sameText，默认时长严格相等。 */
+function matchesSubmitted(course: CourseView, input: CourseInput): boolean {
+  return sameText(course.name, input.name)
+    && sameText(course.description, input.description)
+    && course.durationMinutes === input.durationMinutes
+}
+
+/** 按提交阶段失败带回的模板编号重新查询一次详情（绕过 30 秒新鲜期），与提交内容比对后确认成功或停在待核实。 */
+async function verifyByRecord(recordId: EntityId, input: CourseInput): Promise<void> {
+  if (verifying.value) return
+  verifyNote.value = 'querying'
+  try {
+    // 核实查询用独立的键：查不到（404）不能写进详情缓存，详情键里没有这条记录（与详情面板同一口径）。
+    const course = await queryClient.fetchQuery({
+      queryKey: ['course', owner, recordId, 'verify'],
+      queryFn: ({ signal }) => api.getCourse(recordId, signal),
+      staleTime: 0,
+      retry: false,
+    })
+    // 2xx 但响应体不是课程模板：这次查询不算数，按查询失败处理，停在待核实。
+    if (!isCourseView(course)) {
+      verifyNote.value = 'failed'
+      return
+    }
+    if (matchesSubmitted(course, input)) succeeded(course)
+    else verifyNote.value = 'mismatch'
+  } catch (cause) {
+    // 编号查不到说明这次写入没有落地（提交已回滚），重新提交是安全的；查询本身失败也停在待核实。
+    verifyNote.value = cause instanceof ApiError && cause.status === 404 ? 'not-found' : 'failed'
+  }
 }
 
 function succeeded(course: CourseView): void {
@@ -159,16 +224,22 @@ function succeeded(course: CourseView): void {
   emit('created', course)
 }
 
-/** 结果待核实时的「刷新核对」：交给页面把地址栏改成按提交名称筛选。 */
-function emitVerify(): void {
+/** 结果待核实时的「刷新核对」：带模板编号的面板自己按编号查询比对；没有编号的交给页面把地址栏改成按提交名称筛选。 */
+async function emitVerify(): Promise<void> {
+  const recordId = pendingRecordId.value
+  const input = submitted
+  if (recordId !== null && input) {
+    await verifyByRecord(recordId, input)
+    return
+  }
   verifyNote.value = 'filtered'
   emit('verify', submittedName.value)
 }
 
-/** 「重新提交」用同一份输入再发一次，之后按提交与反馈的同样路径处理。 */
+/** 「重新提交」用同一份输入再发一次，之后按提交与反馈的同样路径处理（带编号的会再走一次按编号核实）。 */
 async function resubmit(): Promise<void> {
-  // 待核实阶段没有在途请求，submitting 恒为假；这里只挡住意外的并发调用。
-  if (!submitted || submitting.value) return
+  // 核实在途时不重发；待核实阶段没有其他在途请求，这里只挡住意外的并发调用。
+  if (!submitted || verifying.value) return
   phase.value = 'submitting'
   await send(submitted)
 }
@@ -178,7 +249,7 @@ const confirming = ref(false)
 let closeResolver: ((leave: boolean) => void) | null = null
 
 function cancel(): void {
-  if (submitting.value) return
+  if (submitting.value || verifying.value) return
   if (phase.value === 'unknown') {
     void requestClose().then(leave => { if (leave) emit('close') })
     return
@@ -186,8 +257,12 @@ function cancel(): void {
   emit('close')
 }
 
-/** 面板内的关闭请求（取消按钮、点行、再点新建）：待核实时先弹确认，返回是否真的关闭。 */
+/**
+ * 面板内的关闭请求（取消按钮、点行）：提交在途与核实在途时不离开，与取消按钮的禁用一致；
+ * 结果待核实先弹确认，返回是否真的关闭。
+ */
 function requestClose(): Promise<boolean> {
+  if (submitting.value || verifying.value) return Promise.resolve(false)
   if (phase.value !== 'unknown') return Promise.resolve(true)
   resolveLeave(false)
   confirming.value = true
@@ -199,9 +274,9 @@ function confirmLeave(): Promise<boolean> {
   return requestClose()
 }
 
-/** 点表格的行打开详情：点过「刷新核对」的视为管理员已经核对过，直接放行；其余与 requestClose 相同。 */
+/** 点表格的行打开详情：没有编号且点过「刷新核对」的视为管理员已经核对过，直接放行；其余与 requestClose 相同。 */
 function openRow(): Promise<boolean> {
-  if (phase.value === 'unknown' && verifyNote.value === 'filtered') return Promise.resolve(true)
+  if (phase.value === 'unknown' && pendingRecordId.value === null && verifyNote.value === 'filtered') return Promise.resolve(true)
   return requestClose()
 }
 
@@ -221,7 +296,6 @@ defineExpose({
     title?.focus()
     title?.scrollIntoView({ block: 'nearest' })
   },
-  requestClose,
   confirmLeave,
   openRow,
 })

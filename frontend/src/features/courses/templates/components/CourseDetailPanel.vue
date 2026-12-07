@@ -65,7 +65,7 @@
           <button type="button" class="btn btn-primary" :disabled="busy" @click="refreshVerify">{{ verifying ? '正在查询…' : '刷新核对' }}</button>
           <!-- 核实查不到模板时说明这次写入没有落地，重新提交没有意义，只留刷新核对 -->
           <button v-if="verifyNote !== 'not-found'" type="button" class="btn btn-secondary" :disabled="busy" @click="resubmit">重新提交</button>
-          <button type="button" class="btn btn-quiet" @click="close">收起</button>
+          <button type="button" class="btn btn-quiet" :disabled="busy" @click="close">收起</button>
         </template>
         <template v-else>
           <!-- 已归档模板的恢复是唯一的正向动作，用主按钮；归档用描边次按钮，实色红只出现在确认对话框里 -->
@@ -163,12 +163,6 @@ const panelError = ref<string | null>(null)
 const tagPending = ref(false)
 /** 标签接口返回 404（模板不存在或越权）：整个面板转「没有找到这个模板」。 */
 const tagNotFound = ref(false)
-
-// 换目标模板时清掉上一个模板留下的面板级状态；分区自己会重置它的分页与待核实状态。
-watch(() => props.courseId, () => {
-  tagNotFound.value = false
-  tagPending.value = false
-})
 
 // useQuery 返回一组 ref，解构后在模板里直接使用；查询键带上当前账号，取消信号交给接口适配。
 const { data, isPending, isError, error, refetch } = useQuery({
@@ -340,6 +334,8 @@ function enterEdit(): void {
   if (!course || writing.value) return
   notice.value = null
   panelError.value = null
+  // 编辑态替换查看态时标签分区被卸载，收不到它离开待核实的通知，这里直接重置主按钮让渡状态。
+  tagPending.value = false
   editOriginal = { name: course.name, description: course.description ?? '', durationMinutes: String(course.durationMinutes) }
   Object.assign(editValues, editOriginal)
   clearEditErrors()
@@ -411,8 +407,9 @@ function handleUpdateError(cause: unknown, input: CourseInput): void {
   }
   // 401 由全局处理器回登录页。
   if (cause.status === 401) return
-  // 目标模板不存在：重新拉详情，面板变成「没有找到这个模板」。
+  // 目标模板不存在：切回查看态再重新拉详情，让查看态里的「没有找到这个模板」渲染出来。
   if (cause.status === 404) {
+    mode.value = 'view'
     void refetch()
     return
   }
@@ -562,5 +559,7 @@ defineExpose({
     title?.focus()
     title?.scrollIntoView({ block: 'nearest' })
   },
+  // 页面在点行与「新建模板」前检查：保存、归档、恢复或核实在途时不切换目标，与面板内按钮的禁用一致。
+  isBusy: busy,
 })
 </script>

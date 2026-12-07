@@ -139,7 +139,7 @@ describe('课程标签分区（模拟响应）', () => {
     expect(listAllCourseTags).not.toHaveBeenCalled()
   })
 
-  it('空模板显示空状态；移除或翻页取回后当前页为空时自动回到最后一页', async () => {
+  it('空模板显示空状态', async () => {
     const { wrapper } = await mountSection({ listCourseTags: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }) })
     expect(wrapper.get('.state--empty').text()).toContain('这个模板还没有标签')
     expect(wrapper.get('.state--empty').text()).toContain('添加标签后，推荐课程时可以按标签匹配。')
@@ -373,22 +373,21 @@ describe('课程标签分区（模拟响应）', () => {
     expect(yielded.wrapper.get('.notice--warn').text()).toContain('移除结果待核实')
   })
 
-  it('换目标模板：分页回到第 1 页并重新请求', async () => {
-    // 25 个标签两页：先翻到第 2 页，再换目标看页码是否回 1。
-    const listCourseTags = vi.fn().mockImplementation((_courseId: string, params: { page: number }) =>
-      Promise.resolve({
-        items: Array.from({ length: params.page === 1 ? 20 : 5 }, (_, index) => tag('7', `tag-${params.page}-${index}`)),
-        total: 25,
-        page: params.page,
-        pageSize: 20,
-      }))
-    const { wrapper, listCourseTags: list } = await mountSection({ listCourseTags, courseId: '7' })
+  it('分区卸载后，在途请求的回调不再发 pending-change（父组件已在进编辑态时重置让渡）', async () => {
+    let reject!: (cause: unknown) => void
+    // 添加请求一直挂在途：卸载后再让它以结果未知失败。
+    const addCourseTag = vi.fn().mockReturnValue(new Promise<never>((_, rej) => { reject = rej }))
+    const { wrapper } = await mountSection({ addCourseTag, listAllCourseTags: vi.fn().mockResolvedValue([]) })
 
-    await clickButton(wrapper, '下一页')
-    expect(list).toHaveBeenLastCalledWith('7', { page: 2, pageSize: 20 }, expect.any(AbortSignal))
-
-    await wrapper.setProps({ courseId: '12', courseName: '减脂体能课' })
+    await wrapper.get('input').setValue('core-strength')
+    wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(list).toHaveBeenLastCalledWith('12', { page: 1, pageSize: 20 }, expect.any(AbortSignal))
+    expect(wrapper.emitted('pending-change')).toBeUndefined()
+
+    // 卸载分区（对应详情面板进编辑态替换查看态），随后在途请求失败。
+    wrapper.unmount()
+    reject(failure(null, '网络错误', { errorType: 'NetworkError' }))
+    await flushPromises()
+    expect(wrapper.emitted('pending-change')).toBeUndefined()
   })
 })

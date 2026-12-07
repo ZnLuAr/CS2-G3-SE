@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
-import { ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import CourseListPage from '../../src/features/courses/templates/pages/CourseListPage.vue'
 import CourseCreatePanel from '../../src/features/courses/templates/components/CourseCreatePanel.vue'
@@ -32,8 +32,8 @@ function reply(items: CourseView[], total = items.length, page = 1, pageSize = 2
   return { items, total, page, pageSize }
 }
 
-function failure(status: number | null, message: string, errorType = 'NetworkError', action: 'continue' | 'login' | 'exit' | 'verify' = 'continue') {
-  return new ApiError({ message, action, errorType, requestId: null, recordId: null }, status)
+function failure(status: number | null, message: string, errorType = 'NetworkError', action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', recordId: string | null = null) {
+  return new ApiError({ message, action, errorType, requestId: null, recordId }, status)
 }
 
 interface Harness {
@@ -42,11 +42,13 @@ interface Harness {
   queryClient: QueryClient
   listCourses: ReturnType<typeof vi.fn>
   getCourse: ReturnType<typeof vi.fn>
+  createCourse: ReturnType<typeof vi.fn>
 }
 
-async function mountPage(url = '/admin/courses', options: { listCourses?: ReturnType<typeof vi.fn>; getCourse?: ReturnType<typeof vi.fn> } = {}): Promise<Harness> {
+async function mountPage(url = '/admin/courses', options: { listCourses?: ReturnType<typeof vi.fn>; getCourse?: ReturnType<typeof vi.fn>; createCourse?: ReturnType<typeof vi.fn> } = {}): Promise<Harness> {
   const listCourses = options.listCourses ?? vi.fn().mockResolvedValue(reply([COURSE_A, COURSE_B]))
   const getCourse = options.getCourse ?? vi.fn().mockResolvedValue(COURSE_A)
+  const createCourse = options.createCourse ?? vi.fn().mockResolvedValue(COURSE_A)
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -69,17 +71,18 @@ async function mountPage(url = '/admin/courses', options: { listCourses?: Return
         [courseApiKey as symbol]: {
           listCourses,
           getCourse,
+          createCourse,
           listCourseTags: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
           addCourseTag: vi.fn(),
           removeCourseTag: vi.fn(),
           listAllCourseTags: vi.fn().mockResolvedValue([]),
         } as unknown as CourseApi,
-        [appContextKey as symbol]: { auth: { actor: ref(ADMIN) }, fatalMessage: ref<string | null>(null) },
+        [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
       },
     },
   })
   await flushPromises()
-  return { wrapper, router, queryClient, listCourses, getCourse }
+  return { wrapper, router, queryClient, listCourses, getCourse, createCourse }
 }
 
 async function go(harness: Harness, url: string): Promise<void> {
@@ -255,6 +258,64 @@ describe('课程列表页（模拟响应）', () => {
     expect(document.activeElement).toBe(wrapper.findAll('tbody tr')[0]!.element)
   })
 
+  it('创建成功：页面把新模板写进详情缓存并直接进入详情面板，带「模板已创建」提示', async () => {
+    const created: CourseView = { ...COURSE_A, id: '9', name: '新增拉伸课' }
+    const createCourse = vi.fn().mockResolvedValue(created)
+    // 详情面板按编号 9 请求详情：返回同一份模板，避免替身把别的模板写进缓存。
+    const { wrapper, queryClient } = await mountPage('/admin/courses', { createCourse, getCourse: vi.fn().mockResolvedValue(created) })
+    await wrapper.findAll('button').find(button => button.text() === '新建模板')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('input[name="name"]').setValue('新增拉伸课')
+    await wrapper.get('input[name="durationMinutes"]').setValue('60')
+    await wrapper.get('form.course-create').trigger('submit')
+    await flushPromises()
+    expect(createCourse).toHaveBeenCalledWith({ name: '新增拉伸课', description: null, kind: 'private', durationMinutes: 60 })
+    // 详情缓存写入服务端返回的模板；新建面板关闭，详情面板打开并带提示。
+    expect(queryClient.getQueryData(['course', '4', '9'])).toEqual(created)
+    expect(wrapper.findComponent(CourseCreatePanel).exists()).toBe(false)
+    expect(wrapper.findComponent(CourseDetailPanel).exists()).toBe(true)
+    expect(wrapper.text()).toContain('课程模板详情')
+    expect(wrapper.text()).toContain('「新增拉伸课」已建立，模板编号 9。')
+  })
+
+  it('创建结果待核实（没有编号）点「刷新核对」：地址栏改成按提交名称筛选，页码回第 1 页', async () => {
+    // 41 条两页，初始在第 2 页：核实后页码写回第 1 页，只留关键词条件。
+    const createCourse = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify'))
+    const { wrapper, router } = await mountPage('/admin/courses?page=2', {
+      createCourse,
+      listCourses: vi.fn().mockResolvedValue(reply([COURSE_A], 41, 2, 20)),
+    })
+    await wrapper.findAll('button').find(button => button.text() === '新建模板')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('input[name="name"]').setValue('体态纠正私教课')
+    await wrapper.get('input[name="durationMinutes"]').setValue('60')
+    await wrapper.get('form.course-create').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('创建结果待核实')
+
+    await wrapper.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ keyword: '体态纠正私教课' })
+  })
+
+  it('创建结果未知且带编号、按编号核实一致：直接进入新模板的详情面板', async () => {
+    const created: CourseView = { ...COURSE_A, id: '9', name: '新增拉伸课' }
+    const createCourse = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify', '9'))
+    const getCourse = vi.fn().mockResolvedValue(created)
+    const { wrapper, queryClient } = await mountPage('/admin/courses', { createCourse, getCourse })
+    await wrapper.findAll('button').find(button => button.text() === '新建模板')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('input[name="name"]').setValue('新增拉伸课')
+    await wrapper.get('input[name="durationMinutes"]').setValue('60')
+    await wrapper.get('form.course-create').trigger('submit')
+    await flushPromises()
+    // 面板按编号核实：查到的新模板与提交内容一致，页面按成功处理。
+    expect(getCourse).toHaveBeenCalledWith('9', expect.any(AbortSignal))
+    expect(queryClient.getQueryData(['course', '4', '9'])).toEqual(created)
+    expect(wrapper.findComponent(CourseDetailPanel).exists()).toBe(true)
+    expect(wrapper.text()).toContain('「新增拉伸课」已建立，模板编号 9。')
+  })
+
   it('新建面板结果待核实时离开先弹确认，确认后才离开；详情 404 显示「没有找到这个模板」', async () => {
     const { wrapper, router, getCourse } = await mountPage('/admin/courses', { getCourse: vi.fn().mockRejectedValue(failure(404, '课程模板不存在', 'NotFoundError')) })
     await wrapper.findAll('tbody tr')[0]!.trigger('click')
@@ -270,6 +331,7 @@ describe('课程列表页（模拟响应）', () => {
     const pending = await mountPage('/admin/courses', {
       listCourses: vi.fn().mockResolvedValue(reply([], 0)),
       getCourse,
+      createCourse: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify')),
     })
     await pending.wrapper.get('.state .btn-primary').trigger('click')
     await flushPromises()
