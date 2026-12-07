@@ -774,7 +774,7 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
     ['.btn-secondary', '.btn-secondary'],
     ['.footnote', 'body'],
   ]
-  // .session-scope 只在教练课表渲染，且自身没有背景：底色就是页面背景。
+  // .session-scope 只在教练课表渲染（记分牌与筛选条之间的独立段落），且自身没有背景：底色就是页面背景。
   const coachOnly: ReadonlyArray<[foreground: string, background: string]> = [
     ['tbody tr .badge-off', '.sheet'],
     ['.session-scope', 'body'],

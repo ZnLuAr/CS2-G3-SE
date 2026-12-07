@@ -31,7 +31,6 @@
         @click="select(option.value)"
       >{{ option.label }}</button>
     </div>
-    <p v-if="withStatus" class="session-scope">只显示本人授课的课次。</p>
     <!-- 教练筛选生效时显示可移除的筛选标签；移除后教练条件清掉、日期条件不变 -->
     <span v-if="coachTagId" class="session-coach-tag">
       <template v-if="coachTagName">教练：{{ coachTagName }}</template>

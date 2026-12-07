@@ -10,6 +10,8 @@
       :page-size="list.pageSize"
       :filters="activeFilters"
     />
+    <!-- 教练课表的范围说明：页面头部没有现成的说明位，放在记分牌与筛选条之间，不占筛选条宽度 -->
+    <p v-if="mode === 'coach'" class="session-scope">只显示本人授课的课次。</p>
     <SessionFilters
       :start="list.start"
       :end="list.end"
