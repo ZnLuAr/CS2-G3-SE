@@ -1,0 +1,736 @@
+"""销售事务的 MySQL 集成用例：CARD-02、CARD-08、PKG-04 与 SALE-01 的服务部分。
+
+在真实 MySQL 上验证：一笔销售的订单、项目、付款、卡或课包同事务写入；
+期限卡接续日期；同请求编号的顺序重放与并发提交；赠卡同事务与日期接续；
+失败回滚；按请求编号核实的回放、可见性与类型冲突；订单详情与列表范围。
+
+本机没有 MySQL，推送前经 labs 推送测试通道在服务器上执行；
+编写阶段只以 pytest --collect-only 核对用例可收集。
+
+并发用例两条，均照 tests/integration/test_member_idempotency.py 的既有模式：
+两个线程用不同的前台账号；竞态窗口固定在预查未命中之后的 Barrier（带超时，
+超时消息写明等待的是哪一步）。每条用例的变异点与预期失败断言写在 docstring。
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, timezone
+from threading import Barrier, Lock, local
+from zoneinfo import ZoneInfo
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from src.config import LogConfig
+from src.db.operation_repo import OperationRepository
+from src.db.payment_repo import PaymentRepository
+from src.errors import ConflictError, InvalidState, NotFoundError, StorageError
+from src.logic.sales_logic import SalesLogic
+from src.models.contracts import (
+    Actor,
+    GymCardSaleInput,
+    LessonPackageSaleInput,
+    PageRequest,
+    SaleOrderQuery,
+)
+from src.services.auth_service import AuthService
+from src.services.sales_service import SalesService
+
+
+REQUEST_ID = "6f1c1c2a-8f8f-4f6a-9d2b-2a7f4c0f5e11"
+OTHER_REQUEST_ID = "37c9f611-4d1a-4d18-8cd0-6b0e73e90d31"
+ACTOR1 = Actor(account_id=1, role="receptionist", member_id=None, coach_id=None)
+ACTOR2 = Actor(account_id=2, role="receptionist", member_id=None, coach_id=None)
+ZONE = "Asia/Shanghai"
+
+
+def _today() -> date:
+    """门店当天：与被测服务同一时区，从当前时刻取得。"""
+    return datetime.now(timezone.utc).astimezone(ZoneInfo(ZONE)).date()
+
+
+def _logic(engine) -> SalesLogic:
+    service = SalesService(AuthService(log_config=LogConfig()), timezone_name=ZONE)
+    return SalesLogic(lambda: Session(engine), service)
+
+
+def _seed_base(engine, *, members=(7, 8)) -> None:
+    """两个前台账号、会员与三类卡产品：365 天立即生效、10 次次卡、30 天接续。
+
+    各列对照 sql/001_initial_schema.sql：accounts(id, username, password_hash,
+    role)、members(id, name, phone, status)、gym_card_products(id, kind, name,
+    price)、duration_gym_card_products(product_id, kind, valid_days,
+    start_policy)、visit_gym_card_products(product_id, kind, total_entries)。
+    """
+    member_rows = ", ".join(
+        f"({member_id}, 'Sale member {member_id}', NULL, 'active')" for member_id in members
+    )
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO accounts (id, username, password_hash, role) VALUES "
+            "(1, 'sale_front1', 'unused', 'receptionist'), "
+            "(2, 'sale_front2', 'unused', 'receptionist')"
+        ))
+        connection.execute(text(
+            f"INSERT INTO members (id, name, phone, status) VALUES {member_rows}"
+        ))
+        connection.execute(text(
+            "INSERT INTO gym_card_products (id, kind, name, price) VALUES "
+            "(1, 'duration', 'Year card', 1999.00), "
+            "(2, 'visit', 'Entry card', 500.00), "
+            "(3, 'duration', 'Season card', 699.00)"
+        ))
+        connection.execute(text(
+            "INSERT INTO duration_gym_card_products (product_id, kind, valid_days, start_policy) "
+            "VALUES (1, 'duration', 365, 'immediate'), (3, 'duration', 30, 'append')"
+        ))
+        connection.execute(text(
+            "INSERT INTO visit_gym_card_products (product_id, kind, total_entries) "
+            "VALUES (2, 'visit', 10)"
+        ))
+
+
+def _seed_lesson_product(engine, product_id=4, *, name="PT pack") -> None:
+    """课包产品：10 课时、180 天有效期。（id, name, price, lesson_credits, valid_days）"""
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO lesson_package_products (id, name, price, lesson_credits, valid_days) "
+            "VALUES (:id, :name, 3000.00, 10, 180)"
+        ), {"id": product_id, "name": name})
+
+
+def _seed_gift_rule(engine, *, trigger_product_id, reward_product_id,
+                    reward_quantity, activation_policy) -> None:
+    """启用中的赠卡规则（不含生成列 active_trigger_product_id）。"""
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO lesson_package_gift_rules "
+            "(trigger_product_id, reward_gym_card_product_id, reward_quantity, "
+            "activation_policy, version, is_active) "
+            "VALUES (:trigger, :reward, :quantity, :policy, 1, TRUE)"
+        ), {
+            "trigger": trigger_product_id, "reward": reward_product_id,
+            "quantity": reward_quantity, "policy": activation_policy,
+        })
+
+
+def _seed_existing_duration_card(engine, *, member_id, product_id, valid_from, valid_days) -> None:
+    """一张已购期限卡：完整购买来源链路（订单、项目、卡项目、卡根、期限子行）。
+
+    列对照 sale_orders(id, member_id, kind, total_amount, sold_at, operator_id)、
+    sale_items(id, sale_order_id, member_id, kind, product_name, quantity,
+    unit_price, line_amount)、gym_card_sale_items(sale_item_id, member_id, kind,
+    gym_card_product_id)、gym_cards(id, member_id, product_id, kind,
+    purchase_sale_item_id, name)、duration_gym_cards(gym_card_id, member_id,
+    kind, valid_days, start_policy, valid_from, valid_until)；CHECK 要求
+    DATEDIFF(valid_until, valid_from) = valid_days。
+    """
+    valid_until = valid_from + timedelta(days=valid_days)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO sale_orders (id, member_id, kind, total_amount, sold_at, operator_id) "
+            "VALUES (400, :member_id, 'gym_card', 699.00, '2026-01-01 09:00:00', 1)"
+        ), {"member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO sale_items (id, sale_order_id, member_id, kind, product_name, "
+            "quantity, unit_price, line_amount) "
+            "VALUES (401, 400, :member_id, 'gym_card', 'Season card', 1, 699.00, 699.00)"
+        ), {"member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO gym_card_sale_items (sale_item_id, member_id, kind, gym_card_product_id) "
+            "VALUES (401, :member_id, 'gym_card', :product_id)"
+        ), {"member_id": member_id, "product_id": product_id})
+        connection.execute(text(
+            "INSERT INTO gym_cards (id, member_id, product_id, kind, purchase_sale_item_id, name) "
+            "VALUES (402, :member_id, :product_id, 'duration', 401, 'Season card')"
+        ), {"member_id": member_id, "product_id": product_id})
+        connection.execute(text(
+            "INSERT INTO duration_gym_cards (gym_card_id, member_id, kind, valid_days, "
+            "start_policy, valid_from, valid_until) "
+            "VALUES (402, :member_id, 'duration', :valid_days, 'append', :valid_from, :valid_until)"
+        ), {
+            "member_id": member_id, "valid_days": valid_days,
+            "valid_from": valid_from.isoformat(), "valid_until": valid_until.isoformat(),
+        })
+
+
+def _counts(engine, table) -> int:
+    with engine.connect() as connection:
+        return connection.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar_one()
+
+
+def _synchronize_on_first_miss(barrier):
+    """预查未命中后同步一次的 monkeypatch 目标工厂（照 member 幂等用例）。
+
+    两个线程都先错过预查，再在 Barrier 上会合，保证唯一键竞态同时发生。
+    """
+    thread_state = local()
+    original_get = OperationRepository.get_by_request
+
+    def synchronize_first_miss(repository, request_id):
+        record = original_get(repository, request_id)
+        if record is None and not getattr(thread_state, "synchronized", False):
+            thread_state.synchronized = True
+            barrier.wait(timeout=15, message="等待另一线程完成预查未命中")
+        return record
+
+    return synchronize_first_miss
+
+
+def test_sell_gym_card_creates_single_order_item_payment_and_card(initialized_mysql_database):
+    """一笔售卡恰好写一行订单、一行项目、一行付款、一行卡与一条操作记录。"""
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    logic = _logic(engine)
+    today = _today()
+
+    result = logic.sell_gym_card(
+        ACTOR1, GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"), REQUEST_ID,
+    )
+
+    assert result.order.kind == "gym_card"
+    assert result.order.total_amount == 1999.00
+    assert result.item.product_name == "Year card"
+    assert result.payment.method == "cash"
+    assert result.card.kind == "duration"
+    assert result.card.valid_from == today
+    assert result.card.valid_until == today + timedelta(days=365)
+
+    with engine.connect() as connection:
+        order = connection.execute(text(
+            "SELECT id, member_id, kind, total_amount, operator_id FROM sale_orders"
+        )).one()
+        item = connection.execute(text(
+            "SELECT kind, product_name, quantity, unit_price, line_amount FROM sale_items"
+        )).one()
+        card_item = connection.execute(text(
+            "SELECT gym_card_product_id FROM gym_card_sale_items"
+        )).one()
+        payment = connection.execute(text(
+            "SELECT amount, method, operator_id FROM payments"
+        )).one()
+        card = connection.execute(text(
+            "SELECT kind, purchase_sale_item_id, gift_grant_id, name FROM gym_cards"
+        )).one()
+        duration = connection.execute(text(
+            "SELECT valid_days, start_policy, valid_from, valid_until FROM duration_gym_cards"
+        )).one()
+        operation = connection.execute(text(
+            "SELECT operation, actor_id, result_id FROM operation_records"
+        )).one()
+
+    assert order.member_id == 7 and order.kind == "gym_card"
+    assert float(order.total_amount) == 1999.00 and order.operator_id == 1
+    assert item.kind == "gym_card" and item.product_name == "Year card"
+    assert item.quantity == 1 and float(item.unit_price) == 1999.00
+    assert float(item.line_amount) == 1999.00
+    assert card_item.gym_card_product_id == 1
+    assert float(payment.amount) == 1999.00 and payment.method == "cash"
+    assert card.kind == "duration" and card.gift_grant_id is None
+    assert card.purchase_sale_item_id is not None
+    assert item.product_name == card.name
+    assert duration.valid_days == 365 and duration.start_policy == "immediate"
+    assert duration.valid_from == today
+    assert duration.valid_until == today + timedelta(days=365)
+    assert operation.operation == "sell_gym_card" and operation.actor_id == 1
+    assert operation.result_id == order.id
+
+
+def test_immediate_and_append_examples(initialized_mysql_database):
+    """立即生效从门店当天开始；接续排在该会员现有期限卡之后，互不重叠。"""
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    today = _today()
+    # 会员 8 已有一张 30 天接续卡，10 天后到期；再买一张接续卡应从到期日接着排。
+    _seed_existing_duration_card(
+        engine, member_id=8, product_id=3,
+        valid_from=today - timedelta(days=20), valid_days=30,
+    )
+    logic = _logic(engine)
+
+    immediate = logic.sell_gym_card(
+        ACTOR1, GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"), REQUEST_ID,
+    )
+    append = logic.sell_gym_card(
+        ACTOR1, GymCardSaleInput(member_id=8, gym_card_product_id=3, method="cash"), OTHER_REQUEST_ID,
+    )
+
+    assert immediate.card.valid_from == today
+    assert immediate.card.valid_until == today + timedelta(days=365)
+    existing_end = today + timedelta(days=10)
+    assert append.card.valid_from == existing_end
+    assert append.card.valid_until == existing_end + timedelta(days=30)
+    # 接续卡与已有卡的日期正好衔接，不重叠、不留空隙。
+    with engine.connect() as connection:
+        rows = connection.execute(text(
+            "SELECT valid_from, valid_until FROM duration_gym_cards d "
+            "JOIN gym_cards c ON c.id = d.gym_card_id "
+            "WHERE c.member_id = 8 ORDER BY valid_from"
+        )).all()
+    assert [row.valid_from for row in rows] == [today - timedelta(days=20), existing_end]
+    assert rows[0].valid_until == rows[1].valid_from
+
+
+def test_same_request_id_replay_does_not_double_charge(initialized_mysql_database):
+    """顺序重试同一请求编号：返回原结果，各表不追加行，只扣一次款。"""
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    logic = _logic(engine)
+    data = GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash")
+
+    first = logic.sell_gym_card(ACTOR1, data, REQUEST_ID)
+    second = logic.sell_gym_card(ACTOR1, data, REQUEST_ID)
+
+    assert second == first
+    assert second.order.id == first.order.id
+    assert _counts(engine, "sale_orders") == 1
+    assert _counts(engine, "sale_items") == 1
+    assert _counts(engine, "payments") == 1
+    assert _counts(engine, "gym_cards") == 1
+    assert _counts(engine, "operation_records") == 1
+
+
+def test_concurrent_same_request_id_single_commit(initialized_mysql_database, monkeypatch):
+    """并发同编号：后到事务撞唯一键（1062）回滚并回放冲突，只有一单一笔款。
+
+    变异点：把 SalesLogic 里 1062 触发的换新事务重试改成直接抛 StorageError。
+    预期失败断言：败者线程的异常类型从 ConflictError 变为 StorageError，
+    「败者是 ConflictError」的断言必然失败，而不是超时或其他异常。
+    """
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    logic = _logic(engine)
+    barrier = Barrier(2, timeout=15)
+    monkeypatch.setattr(
+        OperationRepository, "get_by_request", _synchronize_on_first_miss(barrier),
+    )
+
+    original_once = logic._sell_gym_card_once
+    failures = []
+    failures_lock = Lock()
+
+    def count_duplicate_failures(actor, data, request_id):
+        try:
+            return original_once(actor, data, request_id)
+        except IntegrityError as exc:
+            with failures_lock:
+                failures.append(exc.orig.args[0])
+            raise
+
+    monkeypatch.setattr(logic, "_sell_gym_card_once", count_duplicate_failures)
+
+    monkeypatch.setattr(logic, "_sell_gym_card_once", count_with_real_type)
+
+    def sell(index):
+        actor, member_id, product_id = (
+            (ACTOR1, 7, 1) if index == 0 else (ACTOR2, 8, 2)
+        )
+        data = GymCardSaleInput(member_id=member_id, gym_card_product_id=product_id, method="cash")
+        try:
+            return logic.sell_gym_card(actor, data, REQUEST_ID)
+        except ConflictError as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(sell, index) for index in range(2)]
+        results = [future.result(timeout=30) for future in futures]
+
+    # 两个线程都确实撞上了 operation_records 的唯一键，后到事务被整体回滚。
+    assert failures == [1062]
+    winners = [result for result in results if not isinstance(result, ConflictError)]
+    losers = [result for result in results if isinstance(result, ConflictError)]
+    assert len(winners) == 1 and len(losers) == 1
+    with engine.connect() as connection:
+        order_rows = connection.execute(text(
+            "SELECT member_id FROM sale_orders"
+        )).all()
+        payment_count, operation_count = connection.execute(text(
+            "SELECT (SELECT COUNT(*) FROM payments), "
+            "(SELECT COUNT(*) FROM operation_records WHERE request_id = :request_id)"
+        ), {"request_id": REQUEST_ID}).one()
+        card_members = connection.execute(text(
+            "SELECT member_id FROM gym_cards"
+        )).all()
+    assert len(order_rows) == 1 and order_rows[0].member_id == winners[0].order.member_id
+    assert payment_count == 1
+    assert operation_count == 1
+    assert [row.member_id for row in card_members] == [winners[0].order.member_id]
+
+
+def test_append_sales_dates_do_not_overlap_under_concurrency(initialized_mysql_database, monkeypatch):
+    """并发接续销售同一会员：members 行锁串行化，后到者锁内读到最新到期日接续。
+
+    变异点：把 GymCardRepository.latest_term_end_locked 的 FOR UPDATE 去掉，
+    改成普通一致性读。预期失败断言：后到线程沿用等锁前的一致性读快照读不到
+    先到线程刚提交的卡，接续日期重叠，「第二张的生效日等于第一张的到期日」
+    断言必然失败，而不是超时或其他异常。
+    """
+    engine = initialized_mysql_database
+    _seed_base(engine, members=(7,))
+    logic = _logic(engine)
+    barrier = Barrier(2, timeout=15)
+    monkeypatch.setattr(
+        OperationRepository, "get_by_request", _synchronize_on_first_miss(barrier),
+    )
+    today = _today()
+
+    def sell(index):
+        actor = ACTOR1 if index == 0 else ACTOR2
+        request_id = REQUEST_ID if index == 0 else OTHER_REQUEST_ID
+        return logic.sell_gym_card(
+            actor, GymCardSaleInput(member_id=7, gym_card_product_id=3, method="cash"),
+            request_id,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(sell, index) for index in range(2)]
+        results = [future.result(timeout=30) for future in futures]
+
+    assert all(not isinstance(result, Exception) for result in results)
+    with engine.connect() as connection:
+        rows = connection.execute(text(
+            "SELECT valid_from, valid_until FROM duration_gym_cards d "
+            "JOIN gym_cards c ON c.id = d.gym_card_id WHERE c.member_id = 7 "
+            "ORDER BY valid_from"
+        )).all()
+    assert len(rows) == 2
+    assert rows[0].valid_from == today
+    assert rows[0].valid_until == today + timedelta(days=30)
+    assert rows[1].valid_from == rows[0].valid_until
+    assert rows[1].valid_until == rows[0].valid_until + timedelta(days=30)
+    assert _counts(engine, "payments") == 2
+
+
+def test_failed_sale_rolls_back_everything(initialized_mysql_database, monkeypatch):
+    """收款阶段失败：订单、项目、卡项目、卡、付款与操作记录全部回滚。"""
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    logic = _logic(engine)
+
+    def broken_create(self, *args, **kwargs):
+        raise SQLAlchemyError("收款写入失败")
+
+    monkeypatch.setattr(PaymentRepository, "create", broken_create)
+
+    with pytest.raises(StorageError):
+        logic.sell_gym_card(
+            ACTOR1, GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"), REQUEST_ID,
+        )
+
+    for table in (
+        "sale_orders", "sale_items", "gym_card_sale_items", "payments",
+        "gym_cards", "duration_gym_cards", "operation_records",
+    ):
+        assert _counts(engine, table) == 0
+
+
+def test_archived_member_rejected(initialized_mysql_database):
+    """归档会员拒绝新销售，不写任何行。"""
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "UPDATE members SET status = 'archived', archived_at = '2026-12-01 08:00:00' "
+            "WHERE id = 8"
+        ))
+    logic = _logic(engine)
+
+    with pytest.raises(InvalidState) as caught:
+        logic.sell_gym_card(
+            ACTOR1, GymCardSaleInput(member_id=8, gym_card_product_id=1, method="cash"), REQUEST_ID,
+        )
+    assert "已归档" in caught.value.message
+    assert caught.value.message == "会员档案已归档，不能办理新销售"
+
+    assert _counts(engine, "sale_orders") == 0
+    assert _counts(engine, "payments") == 0
+    assert _counts(engine, "gym_cards") == 0
+    assert _counts(engine, "operation_records") == 0
+
+
+def test_sale_disabled_product_rejected(initialized_mysql_database):
+    """停售产品拒绝销售。is_sale_enabled 列对照 gym_card_products 建表行。"""
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO gym_card_products (id, kind, name, price, is_sale_enabled) "
+            "VALUES (9, 'visit', 'Old entry card', 300.00, FALSE)"
+        ))
+        connection.execute(text(
+            "INSERT INTO visit_gym_card_products (product_id, kind, total_entries) "
+            "VALUES (9, 'visit', 5)"
+        ))
+    logic = _logic(engine)
+
+    with pytest.raises(InvalidState) as caught:
+        logic.sell_gym_card(
+            ACTOR1, GymCardSaleInput(member_id=7, gym_card_product_id=9, method="cash"), REQUEST_ID,
+        )
+    assert caught.value.message == "产品已停售"
+    assert _counts(engine, "sale_orders") == 0
+    assert _counts(engine, "operation_records") == 0
+
+
+def test_gift_grants_and_cards_same_transaction(initialized_mysql_database):
+    """有启用规则：订单、付款、课包、两条赠送记录与两张赠卡同事务；无规则：无赠送行。
+
+    赠卡不产生第二笔付款；赠送记录快照列对照 gift_grants 建表行。
+    """
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    _seed_lesson_product(engine, 4, name="PT pack with gift")
+    _seed_gift_rule(
+        engine, trigger_product_id=4, reward_product_id=1,
+        reward_quantity=2, activation_policy="append",
+    )
+    _seed_lesson_product(engine, 5, name="PT pack plain")
+    today = _today()
+    logic = _logic(engine)
+
+    with_gift = logic.sell_lesson_package(
+        ACTOR1, LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="card"),
+        REQUEST_ID,
+    )
+
+    assert len(with_gift.gift_grants) == 2
+    assert len(with_gift.gifted_cards) == 2
+    assert _counts(engine, "payments") == 1  # 赠卡没有第二笔付款
+    assert _counts(engine, "gift_grants") == 2
+    assert _counts(engine, "lesson_packages") == 1
+    with engine.connect() as connection:
+        grants = connection.execute(text(
+            "SELECT trigger_product_id, gift_rule_id, gift_rule_version, activation_policy, "
+            "reward_product_name, reward_valid_days, sequence, member_id, trigger_sale_item_id "
+            "FROM gift_grants ORDER BY sequence"
+        )).all()
+    rule_id = grants[0].gift_rule_id
+    assert [grant.sequence for grant in grants] == [1, 2]
+    assert all(grant.member_id == 7 for grant in grants)
+    assert all(grant.trigger_product_id == 4 for grant in grants)
+    assert all(grant.gift_rule_version == 1 for grant in grants)
+    assert all(grant.activation_policy == "append" for grant in grants)
+    assert all(grant.reward_product_name == "Year card" for grant in grants)
+    assert all(grant.reward_valid_days == 365 for grant in grants)
+    assert grants[0].trigger_sale_item_id == grants[1].trigger_sale_item_id
+    assert with_gift.gifted_cards[0].valid_from == today
+    assert with_gift.gifted_cards[0].valid_until == today + timedelta(days=365)
+    assert with_gift.gifted_cards[1].valid_from == with_gift.gifted_cards[0].valid_until
+    assert with_gift.gifted_cards[1].valid_until == (
+        with_gift.gifted_cards[0].valid_until + timedelta(days=365)
+    )
+    assert all(card.origin.gift_grant_id is not None for card in with_gift.gifted_cards)
+
+    without_gift = logic.sell_lesson_package(
+        ACTOR1, LessonPackageSaleInput(member_id=8, lesson_package_product_id=5, method="card"),
+        OTHER_REQUEST_ID,
+    )
+
+    assert without_gift.gift_grants == ()
+    assert without_gift.gifted_cards == ()
+    assert _counts(engine, "payments") == 2
+    assert _counts(engine, "gift_grants") == 2  # 仍是第一次销售的赠送行
+    assert _counts(engine, "lesson_packages") == 2
+    assert _counts(engine, "gym_cards") == 2  # 仍是第一次销售的两张赠卡
+
+
+def test_gifted_card_dates_sequence(initialized_mysql_database):
+    """append 规则一次赠三张：逐张接续，序号与日期链对应，快照一致。"""
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    _seed_lesson_product(engine, 4)
+    _seed_gift_rule(
+        engine, trigger_product_id=4, reward_product_id=3,
+        reward_quantity=3, activation_policy="append",
+    )
+    today = _today()
+    logic = _logic(engine)
+
+    result = logic.sell_lesson_package(
+        ACTOR1, LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="cash"),
+        REQUEST_ID,
+    )
+
+    assert len(result.gifted_cards) == 3
+    starts = [card.valid_from for card in result.gifted_cards]
+    ends = [card.valid_until for card in result.gifted_cards]
+    assert starts == [today, today + timedelta(days=30), today + timedelta(days=60)]
+    assert ends == [today + timedelta(days=30), today + timedelta(days=60), today + timedelta(days=90)]
+    assert [grant.sequence for grant in result.gift_grants] == [1, 2, 3]
+    assert [card.origin.gift_grant_id for card in result.gifted_cards] == [
+        grant.id for grant in result.gift_grants
+    ]
+    with engine.connect() as connection:
+        policies = connection.execute(text(
+            "SELECT d.start_policy FROM duration_gym_cards d "
+            "JOIN gym_cards c ON c.id = d.gym_card_id WHERE c.gift_grant_id IS NOT NULL"
+        )).scalars().all()
+    assert policies == ["append", "append", "append"]
+
+
+def test_gift_rule_reward_not_gift_enabled_rejected(initialized_mysql_database):
+    """锁内复核奖励产品可赠：停赠产品的启用规则拒绝销售并整体回滚。
+
+    is_gift_enabled 列对照 duration_gym_card_products 建表行；规则行直接
+    SQL 插入以构造「规则仍引用停赠产品」的现场。
+    """
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    _seed_lesson_product(engine, 4)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO gym_card_products (id, kind, name, price) VALUES "
+            "(6, 'duration', 'Gift30 disabled', 100.00)"
+        ))
+        connection.execute(text(
+            "INSERT INTO duration_gym_card_products (product_id, kind, valid_days, "
+            "start_policy, is_gift_enabled) VALUES (6, 'duration', 30, 'append', FALSE)"
+        ))
+    _seed_gift_rule(
+        engine, trigger_product_id=4, reward_product_id=6,
+        reward_quantity=1, activation_policy="immediate",
+    )
+    logic = _logic(engine)
+
+    with pytest.raises(InvalidState) as caught:
+        logic.sell_lesson_package(
+            ACTOR1, LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="cash"),
+            REQUEST_ID,
+        )
+    assert caught.value.message == "启用的赠卡规则引用了不允许赠送的健身房卡产品"
+
+    for table in (
+        "sale_orders", "sale_items", "lesson_package_sale_items", "payments",
+        "lesson_packages", "gift_grants", "gym_cards", "operation_records",
+    ):
+        assert _counts(engine, table) == 0
+
+
+def test_get_sale_by_request_replays_committed_result(initialized_mysql_database):
+    """核实入口回放已提交结果；非创建者与未知编号统一按查无结果处理。"""
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    _seed_lesson_product(engine, 4)
+    logic = _logic(engine)
+
+    card_result = logic.sell_gym_card(
+        ACTOR1, GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"), REQUEST_ID,
+    )
+    package_result = logic.sell_lesson_package(
+        ACTOR1, LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="card"),
+        OTHER_REQUEST_ID,
+    )
+
+    assert logic.get_gym_card_sale_by_request(ACTOR1, REQUEST_ID) == card_result
+    assert logic.get_lesson_package_sale_by_request(ACTOR1, OTHER_REQUEST_ID) == package_result
+    assert package_result.gift_grants == ()
+
+    with pytest.raises(NotFoundError):
+        logic.get_gym_card_sale_by_request(ACTOR2, REQUEST_ID)
+    with pytest.raises(NotFoundError):
+        logic.get_lesson_package_sale_by_request(
+            ACTOR2, "5d4c02f8-90ab-4c1e-9b6f-2f7c8d3a10e4",
+        )
+
+
+def test_get_sale_by_request_conflict_on_operation_mismatch(initialized_mysql_database):
+    """编号被其他操作占用：核实抛冲突，不泄露占用内容。
+
+    operation_records 各列对照建表行；payload_hash 须匹配 64 位十六进制
+    的 CHECK 约束，这里用全 0。
+    """
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO operation_records (request_id, actor_id, operation, payload_hash, result_id) "
+            "VALUES (:request_id, 1, 'create_member', :payload_hash, 7)"
+        ), {
+            "request_id": REQUEST_ID,
+            "payload_hash": "0" * 64,
+        })
+    logic = _logic(engine)
+
+    with pytest.raises(ConflictError) as caught:
+        logic.get_gym_card_sale_by_request(ACTOR1, REQUEST_ID)
+    assert caught.value.message == "该请求编号对应其他操作"
+    with pytest.raises(ConflictError):
+        logic.get_lesson_package_sale_by_request(ACTOR1, REQUEST_ID)
+
+
+def test_sale_order_detail_and_list(initialized_mysql_database):
+    """详情一次装齐订单、项目、付款、卡与课包；列表稳定倒序且会员只看本人。
+
+    会员与教练账号及关联的种子列对照 accounts(id, username, password_hash,
+    role)、member_account_links(account_id, member_id, linked_at, linked_by)、
+    coaches(id, name)、coach_account_links(account_id, coach_id, linked_at,
+    linked_by)。
+    """
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    _seed_lesson_product(engine, 4)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO accounts (id, username, password_hash, role) VALUES "
+            "(3, 'sale_member1', 'unused', 'member'), (4, 'sale_coach1', 'unused', 'coach')"
+        ))
+        connection.execute(text(
+            "INSERT INTO member_account_links (account_id, member_id, linked_at, linked_by) "
+            "VALUES (3, 7, '2026-12-01 08:00:00', 1)"
+        ))
+        connection.execute(text(
+            "INSERT INTO coaches (id, name) VALUES (5, 'Sale coach')"
+        ))
+        connection.execute(text(
+            "INSERT INTO coach_account_links (account_id, coach_id, linked_at, linked_by) "
+            "VALUES (4, 5, '2026-12-01 08:00:00', 1)"
+        ))
+    logic = _logic(engine)
+    member_actor = Actor(account_id=3, role="member", member_id=7, coach_id=None)
+    coach_actor = Actor(account_id=4, role="coach", member_id=None, coach_id=None)
+
+    card_result = logic.sell_gym_card(
+        ACTOR1, GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"), REQUEST_ID,
+    )
+    package_result = logic.sell_lesson_package(
+        ACTOR1, LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="card"),
+        OTHER_REQUEST_ID,
+    )
+
+    card_detail = logic.get_sale_order(ACTOR1, card_result.order.id)
+    assert card_detail.order.id == card_result.order.id
+    assert len(card_detail.items) == 1
+    assert card_detail.payment.id == card_result.payment.id
+    assert len(card_detail.gym_cards) == 1
+    assert card_detail.lesson_packages == ()
+    assert card_detail.gift_grants == ()
+
+    package_detail = logic.get_sale_order(ACTOR1, package_result.order.id)
+    assert len(package_detail.lesson_packages) == 1
+    assert package_detail.lesson_packages[0].total_lessons == 10
+    assert package_detail.gym_cards == ()
+
+    page = logic.list_sale_orders(ACTOR1, SaleOrderQuery(paging=PageRequest(page=1, page_size=20)))
+    assert page.total == 2
+    assert [item.id for item in page.items] == [
+        package_result.order.id, card_result.order.id,
+    ]
+
+    own = logic.list_sale_orders(member_actor, SaleOrderQuery(paging=PageRequest()))
+    assert own.total == 2
+    assert logic.get_sale_order(member_actor, card_result.order.id).order.id == card_result.order.id
+
+    # 会员显式传他人编号与查不存在的订单是同一句话，不泄露存在性。
+    with pytest.raises(NotFoundError) as caught:
+        logic.list_sale_orders(
+            member_actor, SaleOrderQuery(member_id=8, paging=PageRequest()),
+        )
+    assert caught.value.message == "订单不存在"
+    with pytest.raises(NotFoundError):
+        logic.get_sale_order(member_actor, card_result.order.id + 100)
+
+    with pytest.raises(PermissionDenied):
+        logic.get_sale_order(coach_actor, card_result.order.id)
+    with pytest.raises(PermissionDenied):
+        logic.list_sale_orders(coach_actor, SaleOrderQuery(paging=PageRequest()))
