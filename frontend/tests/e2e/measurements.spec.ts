@@ -113,7 +113,7 @@ test('mock：教练过渡入口在「我的教学」分组可导航，输入会�
   await expect(page.getByText('教练课表上线前，请从会员的预约记录中获取会员编号。')).toBeVisible()
   await expect(listCalls()).toHaveLength(0)
   // 输入合法编号进入完整页面，列表请求带上这个编号。
-  await page.getByLabel('会员编号').fill('12')
+  await page.getByRole('textbox', { name: '会员编号' }).fill('12')
   await page.getByRole('button', { name: '进入', exact: true }).click()
   await expect(page).toHaveURL(/\/coach\/members\/12\/measurements$/)
   await expect(page.getByText('会员 12')).toBeVisible()
@@ -229,9 +229,11 @@ test('mock：提交在途时经地址栏换会员，迟到的提交结果不写�
   await page.getByLabel('测量时间').fill('2026-12-06T10:00')
   await page.getByLabel('身高').fill('172')
   await page.getByLabel('体重').fill('65.5')
+  // 先注册等待再点击：请求可能比点击返回后的注册更快发出。
+  const postPromise = page.waitForRequest(request => request.method() === 'POST' && request.url().includes('/api/measurements'))
   await page.getByRole('button', { name: '保存体测记录' }).click()
   // POST 已真实发出并挂在拦截里。
-  await page.waitForRequest(request => request.method() === 'POST' && request.url().includes('/api/measurements'))
+  await postPromise
   // 经地址栏直跳另一名会员：整页导航，旧实例销毁；随后放行迟到的成功应答。
   await page.goto('/coach/members/34/measurements')
   releasePost()
@@ -253,7 +255,8 @@ test('mock：会员体测页对比区自动选最早最晚发参，结果板展�
   })
   await page.goto('/measurements')
   // 选项按 (measuredAt, id) 升序后最早 = 2026-08-19（编号 9），最晚 = 2026-10-19（编号 7）。
-  await expect(compares).toEqual([['9', '7']])
+  // 自动选择要等列表与选项请求都应答后才发出对比请求，断言普通数组必须带轮询重试。
+  await expect.poll(() => compares).toEqual([['9', '7']])
   const board = page.locator('[aria-label="对比结果"]')
   await expect(board.locator('.board__cell')).toHaveCount(3)
   await expect(board).toContainText('-1.00')

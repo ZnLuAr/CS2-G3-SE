@@ -563,9 +563,9 @@ test('体测录入页布局 1440 / 390 宽：无横向滚动、一页一个 h1 �
     for (const value of await heights(page, '.btn-expand')) expect(value, '.btn-expand').toBeGreaterThanOrEqual(44)
     for (const value of await heights(page, '.compare-selects .select')) expect(value, '.compare .select').toBeGreaterThanOrEqual(44)
     if (width < 720) {
-      // 窄屏对比板三格折成单列。
+      // 窄屏对比板三格折成单列：minmax(0, 1fr) 序列化后带逗号，不能按空格拆分计列数。
       const columns = await page.locator('.compare-board').evaluate(element => getComputedStyle(element).gridTemplateColumns)
-      expect(columns.split(' ')).toHaveLength(1)
+      expect(columns).toBe('minmax(0px, 1fr)')
     } else {
       const columns = await page.locator('.compare-board').evaluate(element => getComputedStyle(element).gridTemplateColumns)
       expect(columns.split(' ')).toHaveLength(3)
