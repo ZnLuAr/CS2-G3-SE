@@ -8,15 +8,43 @@
 ## 测试思路与策略
 
 ### [2026-12-08] 器械分支并入 dev（345f98a）后的合并验证
-
 - **合并冲突解法**：三份开发记录两边条目取并集（同日本分支在前，各删一条孤立标题）；`frontend.md` 第 8 节两段全量基线句各自保留；`frontend/tests/README.md` 浏览器测试段取 dev 超集版、器械用例段保留、结尾段合并；`feature-list.csv`、`styles.css`、`design-system.spec.ts` 自动合并，dev 的样式改动（记分牌与会员修改页表单）与器械分节无交集。
 - **合并提交 `e2019dd` 的验证**：Vitest 384 项通过另有 3 条 `it.todo` 占位（27 个文件）、生产构建通过（均经重型命令闸串行运行）；全量浏览器测试 87 项通过 / 0 失败（约 1.8 分钟；按文件：design-system 32、equipment 21、member-create 8、member-detail 6、member-edit 8、members-list 6、shell 6，其中器械单元 32 项）、`tests/api` 111 项通过；开发记录结构检查与功能清单逐格比对（基线 `4ee3e27`：器械各行与 FE-MEM-03，FE-EQ-03 含第 8 列）通过。
+
 
 ### [2026-12-08] 器械页面第三轮修正的验证（描述列吸收余宽、说明态面板同宽与说明位置断言）
 - **环境**：工作树 `feat/web-equipment`（本轮基线 `99acd66`）；Vitest 与生产构建过重型命令闸串行运行，浏览器用例带过滤器经本机浏览器测试统一入口运行；本轮不拍截图（描述列的新数字已由评审者注入验证，用例断言覆盖后无需再量测）。
 - **描述列吸收余宽**：720～1151 收窄规则补 `width: 100%` 并把区间改为显式的 `min-width: 720px`；描述列宽按评审者注入量测为 720 → 114.7、768 → 162.7、1024 → 138.7、1100 → 214.7（720、1152、390 不变），30 字描述的行数 768 由 6 变 4、1024 由 6 变 5、1100 由 6 变 3；「完成维修」完整可见、表宽等于面板可见宽、页面不横向滚动。既有用例没有描述列宽度或行数的固定值断言，无需调整。
 - **用例**：报修页用例（1440 / 1024 / 390 档）末尾把详情响应改为维修中后 `page.reload()`，在 1440 与 1024 断言 `.fault-page > .state` 与 `.fault-target` 外宽相等（用例标题补「说明态面板同宽」，仍是 11 项、不另起条数）；详情用例的宽度循环加 1100 档（六档），并在 1024～1151 两档补「每条 `.action-note` 顶缘不低于三枚按钮顶缘最大值」的断言。
 - **运行**：`tests/api` 111 项通过（本轮不改 Python）；Vitest 253 项（26 文件）通过；生产构建通过；`design-system.spec.ts -g 器械` 11 项经统一入口一次通过（16.7s，日志在工作树 `tmp/` 下，不入库）；开发记录结构检查脚本通过。全部提交后统一运行全量浏览器测试：75 项通过 / 0 失败（基线 43 项，本单元新增 32 项——`equipment.spec.ts` 21 项、`design-system.spec.ts` 器械核对 11 项），串行约 1.4 分钟；`pytest tests/api` 111 项、功能清单逐格比对（相对合并基线 `4ee3e27` 只有器械七行第 7、9 列变化）、开发记录结构检查与 `git diff --check` 同轮复核通过。
+
+
+### [2026-12-08] 并入 dev 后的全量用例运行记录
+- **环境**：Windows 11，合并提交 `201f4b8`（`fix/web-page-grid` 分支并入 dev `345f98a` 后）；Edge 通道全量浏览器测试串行运行（`--workers=1`）。
+- **全量浏览器测试**：60 项通过 / 0 失败，约 1.1 分钟。按文件：`design-system.spec.ts` 25、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 8、`members-list.spec.ts` 6、`shell.spec.ts` 7。dev `345f98a` 为 55 项，本分支新增 5 项：页面网格两条（长姓名三档视口、短数据宽度一致）、破坏性按钮两档对比度、表格行手形光标、外壳 Esc 跳过模态对话框。
+- **单元与构建**：Vitest 全量 299 项通过，另 3 条 `it.todo`（20 个文件）；生产构建 `npm run build`（`vue-tsc --noEmit` + `vite build`）通过；`pytest tests/api` 52 项通过（dev 侧带入，本分支不含 Python 改动）。
+- **合并说明**：三份开发记录的合并冲突按「两边条目都保留、按条目时间降序取并集」解决，`frontend/tests/README.md` 浏览器段以本分支版为基并入 dev 的会员资料修改页一句；本条目是合并后的数字补记，合并前各轮的数字以各自条目为准。
+
+
+### [2026-12-08] 再并入 dev 后的全量用例运行记录
+- **环境**：Windows 11，合并提交 `f206490`（`fix/web-page-grid` 分支再并入 dev `8922a99` 后）；Edge 通道全量浏览器测试串行运行（`--workers=1`）。
+- **全量浏览器测试**：62 项通过 / 0 失败，约 1.1 分钟。按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 8、`members-list.spec.ts` 6、`shell.spec.ts` 7。dev `8922a99` 为 57 项，本分支新增 5 项与上次并入相同（页面网格两条、破坏性按钮两档对比度、表格行手形光标、抽屉对话框里的 Esc）。
+- **单元与构建**：Vitest 全量 299 项通过，另 3 条 `it.todo`（20 个文件）；生产构建 `npm run build`（`vue-tsc --noEmit` + `vite build`）通过；`pytest tests/api` 52 项通过（dev 侧带入，本分支不含 Python 改动）。
+- **合并说明**：`styles.css` 的 `.btn-danger` 区块保留本分支两档并带上共享样式修正给 `.btn-quiet` 加的透明底；`design-system.spec.ts` 文末 dev 两条在前、本分支四条在后；架构分册第 8 节以 dev 段为主体接本分支追加句；两份开发记录取并集。本条目是合并后的数字补记，之前各轮的数字以各自条目为准。
+
+
+### [2026-12-08] 外壳 Esc 跳过模态对话框的变异核对
+- **修正前实测**：390 视口建档页填姓名后打开抽屉、点侧栏链接弹出「放弃已填写的内容？」对话框，按 Esc 后对话框关闭但抽屉也被外壳一起收起——新用例断言「对话框关闭后抽屉仍打开」失败，期望 `true` 实际 `false`（`.app` 已不带 `is-open`），与界外复核看到的现象一致。
+- **用例**：`shell.spec.ts` 新增一条：建档页填姓名 → 打开抽屉（断言主区 `inert`）→ 点一条离开建档页的侧栏链接（断言对话框可见、`.app` 仍带 `is-open`）→ 第一次 Esc 断言对话框消失、抽屉仍打开、主区仍 `inert`、焦点不在 `BODY` 且落回点开对话框的那条侧栏链接 → 第二次 Esc 断言抽屉关闭、焦点回 `#menu-button`、主区不再 `inert`。
+- **修正后复跑**：`App.vue` 的 `onKeydown` 开头加 `dialog[open]` 早退后同一用例通过（1 passed，Playwright 退出码 0；修正前那次 1 failed，退出码 1）。期间另有一次过滤器词与用例标题没对上的空跑（No tests found），没有产生断言结论。
+- **其余**：Vitest 全量 168 项通过（19 个文件）；生产构建 `npm run build`（`vue-tsc --noEmit` + `vite build`）通过。本分支本轮不含 Python 改动，未运行 pytest 与数据库测试。
+
+
+### [2026-12-08] 表格行手形光标按表格启用的量测
+- **量测**：会员列表行的 `cursor` 计算值为 `pointer`（整行点击的表格带 `.data--row-click` 修饰类）；同一页面临时插入一张不带修饰类的 `.data` 表格，其行 `cursor` 计算值为默认的 `auto`，量完即移除。悬停底色等其他行规则未动，不需另量。
+- **用例**：`design-system.spec.ts` 末尾新增一条，先打开会员列表断言行光标为 pointer，再在 `.table-block` 后临时插入不带修饰类的 `.data` 表格断言行为默认光标（写法参照破坏性按钮对比度用例的临时插入）。
+- **运行**：过滤器运行 `design-system.spec.ts` 匹配「手形光标」的 1 条新增用例通过，Playwright 退出码 0；Vitest 全量 168 项通过（19 个文件）；生产构建 `npm run build`（`vue-tsc --noEmit` + `vite build`）通过。
+- **说明**：本分支本轮不含 Python 改动，未运行 pytest 与数据库测试。
 
 
 ### [2026-12-08] 会员资料修改页第十三轮审计修正的验证（PR #31，对应 CodeRabbit 第十三轮增量审计）
@@ -26,6 +54,12 @@
 - **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过（`afterEach` 的 `from` 参数改名为 `_from` 后无未使用参数报错）。
 - **浏览器测试**：`tmp/push2/e2e_run.sh`（等 5173 监听后 `PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`），55 项通过（基线 55）；开发服务器由脚本结束时 taskkill（后台任务退出码 1 属预期）。本分支不改 e2e 用例。
 
+### [2026-12-08] 破坏性按钮两档的对比度核对
+
+- **令牌量测**：红字次按钮的文字用 `--err`，按 WCAG 2.x 公式对底色 `--bg-surface` 计算：浅色 #B3261E 对 #FFFFFF 为 6.54，深色 #FF8E85 对 #1C1D21 为 7.59；悬停底色 `--bg` 上为 5.84 / 8.37，都 ≥ 4.5:1，红字令牌不需要另选。实色红（文字 `--bg-surface` 对底 `--err`）浅色 6.54、深色 7.59。
+- **用例**：`design-system.spec.ts` 新增一条对比度用例：列表页临时插入一枚不带修饰符的 `.btn-danger`（当前页面还没有破坏性动作入口），沿用文件里的对比度辅助量红字对底色，浅、深各一次，量完移除；再从建档页填姓名后点「返回会员列表」打开「放弃」对话框，断言确认按钮带 `btn-danger--solid` 并量实色红文字对底色，浅、深各一次。单元测试 `form-components.test.ts` 补两档类名断言：危险确认按钮带 `btn-danger--solid`，非危险确认是 `btn-secondary` 且不带 `btn-danger`。
+- **运行**：过滤器运行 `design-system.spec.ts` 匹配「对比度」的 4 条（3 条既有 + 1 条新增）全部通过，Playwright 退出码 0；Vitest 全量 168 项通过（19 个文件）；生产构建 `npm run build`（`vue-tsc --noEmit` + `vite build`）通过。
+- **说明**：本分支本轮不含 Python 改动，未运行 pytest 与数据库测试。
 
 ### [2026-12-07] 器械页面第二轮视觉评审修正的验证（列表横滚、维修表按钮与动作栏三列）
 - **环境**：工作树 `feat/web-equipment`（本轮基线 `a47d060`，修正后 HEAD 为本轮提交）；Vitest 与生产构建过重型命令闸串行运行，浏览器用例带过滤器经本机浏览器测试统一入口运行；取证脚本起临时开发服务器于 5198（带 `--host 127.0.0.1`），用完 taskkill 并确认端口释放。
@@ -82,6 +116,14 @@
 - **浏览器测试**：`tmp/push2/e2e_run.sh`（等 5173 监听后 `PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`），55 项通过（基线 55，1.1 分钟）；开发服务器由脚本结束时 taskkill（后台任务退出码 1 属预期）。本分支不改 e2e 用例。
 - **发现与修正**：
   1. `savedNotice` 的标记只存在模块内存里、不随用例清理：某条以「第二次保存成功回详情」收尾的既有用例会留下标记，「两次确认离开、最新放行成功」用例开头先 `takeMemberSaved('1043')` 读掉遗留，让结尾的断言只看本用例。
+
+### [2026-12-07] 页面网格列宽修正的浏览器用例与量测
+
+- **现象**：会员列表取 93 个汉字的姓名（合同上限 100 个码点内）时，1024 / 1152 / 1280 / 1440 四档视口整页横向滚动（滚动宽都量到 2028），记分牌、筛选条、面板、分页条外宽都被抬到 1747.58；面板自身也被撑宽（`scrollWidth === clientWidth === 1746`，`overflow-x` 为 `hidden`），面板内滚动没有发生。短数据（默认夹具）下无此现象。数字复核：姓名格 14px、字体栈首选 Noto Sans SC（本机实际渲染的计算样式），93 个汉字的文本宽实测 1302px（每字 14px，1em 步进），姓名格含左右内边距 32px 共 1334px；表格布局宽 1745.58 中其余四列虽声明了固定 `width`，面板限宽后被压到各自最小内容宽合计约 411.58，与姓名格相加即得表格宽，整页滚动宽 2028 即表格右缘加面板边框。
+- **用例**：`design-system.spec.ts` 末尾新增两条。用例 A（长姓名夹具，1024 / 1152 / 1280 三档循环）断言视口已切到目标宽度、整页 `scrollWidth === clientWidth`、面板 `scrollWidth > clientWidth` 且 `overflow-x` 计算值为 `auto`、记分牌 / 筛选条 / 分页条外宽等于 `.page` 内容盒宽度、表格右缘超出面板可见右缘；修正前运行该用例失败，失败数字为 1024 档整页滚动宽 2028 对视口 1024。用例 B（默认短数据夹具，1024 / 390 两档）断言记分牌、筛选条、面板、分页条外宽等于 `.page` 内容盒宽度且无页面级横向滚动，修正前后都通过。
+- **中间取证（决定配套规则）**：只加列定义后四档视口整页不再横向滚动，但表格右缘 2026.58 超出面板可见右缘 992（1024 档），面板 `overflow-x` 仍是 `hidden`——内容被裁、无法滚动；据此加配套规则 `.table-block > .sheet { overflow-x: auto; }`，加后面板 `overflow-x` 为 `auto`。
+- **运行**：过滤器运行 `design-system.spec.ts` 的页面网格两条用例：修正前 1 failed 1 passed（Playwright 退出码 1），修正后 2 passed（退出码 0）。Vitest 全量 168 项通过（19 个文件）。生产构建 `npm run build`（`vue-tsc --noEmit` + `vite build`）通过：第一次因用例里两处 `widthOf` 参数缺类型标注被 `vue-tsc` 拦下（TS7006 隐式 any），补上 `(selector: string): number | null` 后重跑通过。长数据四档、短数据三档、1024 深色与筛选条特写的量测文件在工作树 `tmp/` 下（不进仓库）。
+- **说明**：改动是两条纯样式规则，组件脚本不变，未新增单元测试；本分支不含 Python 改动，未运行 pytest 与数据库测试。
 
 ### [2026-12-07] 共享样式修正（低调按钮底色、窄屏记分牌筛选标签）的取证与验证
 - **环境**：Windows 11 独立工作树（分支 `fix/web-shared-styles`，基线 `4ee3e27`），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`，本机未安装 Chromium）真实渲染；开发服务器固定 `--host 127.0.0.1` 起在临时端口，用完关闭。
