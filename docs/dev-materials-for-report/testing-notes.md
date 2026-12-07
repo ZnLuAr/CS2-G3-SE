@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 日志页视觉修正的量测取证与过滤运行（FE-LOG-04 修正轮）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-logs` @ `f3a9dfd`）。临时开发服务器固定端口 5207（`node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5207 --strictPort`，用完 `taskkill` 并 `netstat` 确认释放）；截图脚本 `tmp/shoot-fe2-fix.cjs`（Edge 通道，`page.route()` 拦截快照与条目接口，深色主题在导航之后经 `page.evaluate` 设置并等 400ms——`addInitScript` 里设置对首屏不生效）。
+- **取证方式**：读日志页截图的评审线程四次被接口的内容安全检查拒绝，本轮验收以量测数字为准（截图照拍存档）：三个宽度 × 两个主题，输出 `tmp/shots-FE-2-fix/measure.json`，覆盖状态一（展开长调用帧条目：整页与表格的 `scrollWidth` / `clientWidth`、帧右缘与展开块内容盒右缘、帧高与行数）、状态二（快照键值栅格的计算列宽、三个值的高与 `getClientRects().length`、标签左缘）、状态三（键盘：`outline-style` / `outline-offset` / `:focus-visible`、回车与空格后的 `aria-expanded`、`scrollY` 不变）。
+- **量测结果（要点）**：390 宽展开后表格 356/356、帧右缘 293 = 展开块内容盒右缘（修正前 381/409 对 356，溢出被裁）；1440 / 1024 帧高 22.5 单行（1024 第二帧 45，路径超值列宽折两行）；1440 / 1024 快照键值 `96px 812px` / `96px 396px`、值高 24 各一行（96px 标签列在 1024 不引起折行，按裁定保留）；390 快照键值单列、值高 24 各一行、标签左缘一致；键盘聚焦 `solid / -2px / :focus-visible=true`，回车展开、空格收起，`scrollY` 前后不变。
+- **过滤运行**：经统一入口（抢 e2e 锁与重型闸、固定 5173）跑 `tests/e2e/logs.spec.ts` 8 项通过、`design-system.spec.ts -g 日志` 1 项通过（Playwright 退出码 0，日志在工作树 `tmp/e2e-FE-2-fix-1.log` 与 `tmp/e2e-FE-2-fix-2.log`）；Vitest 190 项通过（21 个文件，`logs-page` 补键盘展开 1 项）；`npm run build` 通过；`pytest tests/api` 77 项通过（不改 Python，项数不变）。全量用例集未随本轮运行。
+- **发现与修正**：量测脚本的初版把深色主题放在量测之后设置，截图文件名与实际主题不符，重写为先设深色再量；`getClientRects().length` 对块级元素恒为 1，调用帧是否折行改以高度判断（22.5 单行 / 45 两行）。
+
 ### [2026-12-07] 管理员日志浏览验证（FE-LOG-04）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-logs`，基于 dev 的 `87e63ef`）。后端 Python + pytest（`tests/api` 替身路由测试）；前端 Node 25、Vitest 4（jsdom，`TZ=Asia/Shanghai` 固定）；浏览器用例只编写未执行（需先起开发服务器，按本笔记 2026-11-30 条目的教训不随本轮跑）。

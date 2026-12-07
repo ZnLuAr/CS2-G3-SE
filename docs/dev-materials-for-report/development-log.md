@@ -17,6 +17,14 @@
 
 ## 日志
 
+### [2026-12-07] 日志页视觉与键盘可达性修正（展开行调用帧折行、窄屏快照键值排布、表格行键盘展开）
+
+- **变更内容**：`styles.css` 的 `.log-detail__frame` 从 `white-space: nowrap` 改为 `normal` 加 `overflow-wrap: anywhere`（390 宽下调用帧超出展开块的部分此前被 `.sheet` 圆角裁掉且无法滚动；每帧仍是块级、从新的一行开始）；`.log-snapshot .kv` 标签列从 `auto` 统一到展开行的 96px 一档（间隙 24px），≤719px 改单列上下排布（390 宽下「快照时间」的值此前只剩 60px 列宽、折成两行且日期断在连字符处）；`LogTable.vue` 的数据行加 `tabindex="0"` 与 `:aria-expanded`，回车与空格（都 `.prevent`）切换展开，表格加 `log-table` 类、行焦点环偏移改向内 2px（向外的部分被相邻行盖住），写法与课程表的行展开一致。
+- **原因**：视觉评审的量测数据显示 390 宽展开行表格 `scrollWidth` 381 / 409 对 `clientWidth` 356，长调用帧信息在页面上看不到；表格行只有 `@click`，键盘用户到不了详情。
+- **测试**：`logs-page.test.ts` 补行可聚焦与键盘切换 1 项（Vitest 合计 190 项通过）；`logs.spec.ts` 补窄屏长调用帧折行与键盘展开 2 项（该文件共 8 项，经统一入口过滤运行 8 项通过）；`design-system.spec.ts` 日志页用例在 390 档补快照键值上下排布断言（过滤运行通过）；`pytest tests/api` 77 项、`npm run build` 通过。取证以量测数字为准（评审读图线程四次被接口内容安全检查中断，负责人不读日志页截图）：390 宽展开两条长调用帧后表格 `scrollWidth` 356 = `clientWidth`，帧右缘 293 不超出展开块内容盒右缘 293；1440 / 1024 下帧高 22.5（1024 第二帧 45，路径超值列宽折两行）；1440 / 1024 的快照键值两值列宽 812 / 396、三个值高 24 各一行（96px 标签列在 1024 不引起折行，保留）；键盘聚焦 `:focus-visible` 为真、`outline-offset` -2px，回车后 `aria-expanded=true`、空格后 `false`，`scrollY` 不变；截图与 `measure.json` 存档于工作树 `tmp/shots-FE-2-fix/`。
+- **文档**：`docs/architecture/frontend.md` 第 159 行补「或在行上按回车 / 空格展开」与行键盘聚焦、展开状态；第 8 节追加句补用例数；`frontend/tests/README.md` 同步。
+- **遗留问题**：评审的界外发现（共享 `.filters` 折行、`.btn-quiet` 32px 高度、失效态记分牌骨架条在炭黑底上几乎不可见、侧栏最底一项深色下偏暗）不在本页文件范围内，未处理。
+
 ### [2026-12-07] 管理员日志浏览纵向切片（FE-LOG-04：`/api/log-snapshots` 路由族 + Web 日志页）
 
 - **变更内容**：后端新增 `src/web/log_snapshots.py`（进程内 `LogSnapshotStore`：每账号一份快照记录，保存为「标识 + 快照」整条替换，读取时按真实时钟判 10 分钟有效期，过期删除本人条目并抛 `ConflictError`，标识不符抛 `NotFoundError`；`get_log_snapshot_store` 依赖与保存处同模块，不动共享 `deps.py`）与 `src/web/routers/logs.py`（`POST /api/log-snapshots` 创建快照、`GET /api/log-snapshots/{snapshotId}/entries` 在快照内筛选分页；`snapshotId` 按 32 位十六进制校验，时间窗口单边提供时抛 `InvalidInputError`）；`schemas.py` 补快照与条目的 HTTP 类型（`operations` 字段是快照内条目操作名的去重升序列表）；`main.py` 在应用生命周期启动时创建保存处。前端新增 `frontend/src/features/logs/` 功能域：`api.ts`（接口适配与响应体形状校验 `isLogSnapshotInfo`）、`snapshotQuery.ts`（地址栏解析与写回：无效值静默回落、单边时间窗口整组丢弃、datetime-local 按浏览器时区转 UTC）、`LogFilters.vue`（七个筛选控件，时间与编号有前端校验）、`LogTable.vue`（六列表格，点击行展开详情）、`LogsPage.vue`（快照查询用 `useQuery` 承载 POST，显式关闭聚焦与重连重取）、`routes.ts`（`/admin/logs`，仅管理员）；`reports/routes.ts` 移除原 `/admin/logs` 占位行，侧栏导航与设计系统样式同步。测试：`tests/api/test_logs.py` 25 项替身路由测试，`logs-api.test.ts` 7 项与 `logs-page.test.ts` 14 项单元测试，`logs.spec.ts` 6 项浏览器用例（mock 接口驱动，只写未执行），`design-system.spec.ts` 补日志页布局与对比度核对项。
