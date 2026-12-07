@@ -1,7 +1,6 @@
 """课程模板路由：列表、创建、归档恢复、编辑与详情。
 
 每条路由只把 HTTP 请求转成 `CourseLogic` 的入参并转换返回类型；角色权限、输入校验和事务由 Service 与 Logic 完成。
-课程标签的路由在 course_tags.py，与本文件共用 /api/courses 前缀，路径不重叠。
 """
 
 from fastapi import APIRouter, Depends, Query
