@@ -35,6 +35,7 @@ from src.errors import (  # noqa: E402
     InvalidState,
     NotFoundError,
     PermissionDenied,
+    StorageError,
 )
 from src.models.contracts import (  # noqa: E402
     Actor,
@@ -128,6 +129,9 @@ class _FakeRepo:
         self.total = 0
         self.list_query = None
         self.calls = []
+        # 列表用例的多行子表：按产品编号存放期限卡与次卡条款。
+        self.duration_terms = {}
+        self.visit_terms = {}
 
     # 写入
     def create_duration(self, terms):
@@ -169,6 +173,7 @@ class _FakeRepo:
         return self.root
 
     def lock(self, product_id):
+        self.calls.append("lock")
         return self.root
 
     def get_duration(self, product_id):
@@ -178,20 +183,22 @@ class _FakeRepo:
         return self.child if self.root.kind == "visit" else None
 
     def lock_duration(self, product_id):
+        self.calls.append("lock_duration")
         return self.get_duration(product_id)
 
     def lock_visit(self, product_id):
+        self.calls.append("lock_visit")
         return self.get_visit(product_id)
 
     def durations(self, product_ids):
-        out = {}
-        if self.root.kind == "duration":
+        out = dict(self.duration_terms)
+        if self.root is not None and self.root.kind == "duration" and self.root.id in product_ids:
             out[self.root.id] = self.child
         return out
 
     def visits(self, product_ids):
-        out = {}
-        if self.root.kind == "visit":
+        out = dict(self.visit_terms)
+        if self.root is not None and self.root.kind == "visit" and self.root.id in product_ids:
             out[self.root.id] = self.child
         return out
 
@@ -290,33 +297,40 @@ class CreateProductTest(ServiceTestBase):
         for role in ("receptionist", "member", "coach"):
             with self.subTest(role=role), self.assertRaises(PermissionDenied):
                 self.service.create_gym_card_product(None, _actor(role), _duration_terms())
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_blank_and_overlong_name(self):
         for bad in ("", "   ", "x" * 101):
             with self.subTest(name=bad), self.assertRaises(InvalidInputError):
                 self.service.create_gym_card_product(None, _actor(), _duration_terms(name=bad))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_price_out_of_range_or_precision(self):
         for bad in (Decimal("0.00"), Decimal("100000000.00"), Decimal("1.001"), 1999):
             with self.subTest(price=bad), self.assertRaises(InvalidInputError):
                 self.service.create_gym_card_product(None, _actor(), _duration_terms(price=bad))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_non_positive_valid_days(self):
         for bad in (0, -1, "365", True):
             with self.subTest(valid_days=bad), self.assertRaises(InvalidInputError):
                 self.service.create_gym_card_product(None, _actor(), _duration_terms(valid_days=bad))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_unknown_start_policy(self):
         with self.assertRaises(InvalidInputError):
             self.service.create_gym_card_product(None, _actor(), _duration_terms(start_policy="later"))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_non_positive_total_entries(self):
         with self.assertRaises(InvalidInputError):
             self.service.create_gym_card_product(None, _actor(), _visit_terms(total_entries=0))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_unknown_terms_type(self):
         with self.assertRaises(InvalidInputError):
             self.service.create_gym_card_product(None, _actor(), object())
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class UpdateProductTest(ServiceTestBase):
@@ -327,7 +341,8 @@ class UpdateProductTest(ServiceTestBase):
 
         self.assertEqual(view.terms.name, "年卡 2027")
         self.assertEqual(view.terms.valid_days, 400)
-        self.assertEqual(self.repo.calls, ["update_duration_terms"])
+        # 写入在产品锁内完成：先 lock 取锁，写入后的根记录用锁定读回读。
+        self.assertEqual(self.repo.calls, ["lock", "update_duration_terms", "lock"])
 
     def test_updates_visit_terms(self):
         self.repo.root = _root(kind="visit")
@@ -335,28 +350,33 @@ class UpdateProductTest(ServiceTestBase):
         view = self.service.update_gym_card_product(None, _actor(), 7, _visit_terms(total_entries=20))
 
         self.assertEqual(view.terms.total_entries, 20)
-        self.assertEqual(self.repo.calls, ["update_visit_terms"])
+        self.assertEqual(self.repo.calls, ["lock", "update_visit_terms", "lock"])
 
     def test_rejects_kind_change(self):
         self.repo.root = _root(kind="duration")
         with self.assertRaises(InvalidInputError):
             self.service.update_gym_card_product(None, _actor(), 7, _visit_terms())
+        # 锁定已发生但没有任何写入。
+        self.assertSequenceEqual(self.repo.calls, ["lock"])
 
     def test_rejects_missing_product(self):
         self.repo.root = None
         with self.assertRaises(NotFoundError):
             self.service.update_gym_card_product(None, _actor(), 7, _duration_terms())
+        self.assertSequenceEqual(self.repo.calls, ["lock"])
 
     def test_rejects_invalid_product_id(self):
         for bad in (0, -1, "7", True):
             with self.subTest(product_id=bad), self.assertRaises(InvalidInputError):
                 self.service.update_gym_card_product(None, _actor(), bad, _duration_terms())
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_non_admin(self):
         with self.assertRaises(PermissionDenied):
             self.service.update_gym_card_product(
                 None, _actor("receptionist"), 7, _duration_terms()
             )
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class GetProductTest(ServiceTestBase):
@@ -374,11 +394,13 @@ class GetProductTest(ServiceTestBase):
         for role in ("member", "coach"):
             with self.subTest(role=role), self.assertRaises(PermissionDenied):
                 self.service.get_gym_card_product(None, _actor(role), 7)
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_missing_product_raises_not_found(self):
         self.repo.root = None
         with self.assertRaises(NotFoundError):
             self.service.get_gym_card_product(None, _actor(), 7)
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class ListProductTest(ServiceTestBase):
@@ -408,54 +430,119 @@ class ListProductTest(ServiceTestBase):
         """paging 被显式置 None 时应抛 InvalidInputError，而不是 AttributeError。"""
         with self.assertRaises(InvalidInputError):
             self.service.list_gym_card_products(None, _actor(), NamedQuery(paging=None))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_invalid_paging(self):
         for paging in (PageRequest(page=0), PageRequest(page=1, page_size=0), PageRequest(page=1, page_size=101)):
             with self.subTest(paging=paging), self.assertRaises(InvalidInputError):
                 self.service.list_gym_card_products(None, _actor(), NamedQuery(paging=paging))
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_rejects_overlong_keyword(self):
         with self.assertRaises(InvalidInputError):
             self.service.list_gym_card_products(
                 None, _actor(), NamedQuery(keyword="x" * 101)
             )
+        self.assertSequenceEqual(self.repo.calls, [])
+
+    def test_list_mixes_duration_and_visit_products(self):
+        """当页两种产品并存时，每行取与自己的 kind 匹配的子表条款。"""
+        self.repo.root = None
+        self.repo.child = None
+        self.repo.rows = [_root(id=7), _root(id=8, kind="visit", name="十次卡", price=Decimal("500.00"))]
+        self.repo.total = 2
+        self.repo.duration_terms = {7: _duration_child(product_id=7)}
+        self.repo.visit_terms = {8: _visit_child(product_id=8, total_entries=20)}
+
+        page = self.service.list_gym_card_products(None, _actor(), NamedQuery(paging=PageRequest()))
+
+        self.assertEqual([type(item) for item in page.items], [DurationGymCardProductView, VisitGymCardProductView])
+        self.assertEqual(page.items[0].terms.valid_days, 365)
+        self.assertEqual(page.items[1].terms.total_entries, 20)
+
+    def test_list_rejects_product_with_both_term_kinds(self):
+        """合同 12.5.4：同一产品两种子表都有行，视为持久化完整性错误。"""
+        self.repo.root = None
+        self.repo.child = None
+        self.repo.rows = [_root(id=7)]
+        self.repo.total = 1
+        self.repo.duration_terms = {7: _duration_child(product_id=7)}
+        self.repo.visit_terms = {7: _visit_child(product_id=7)}
+
+        with self.assertRaises(StorageError) as ctx:
+            self.service.list_gym_card_products(None, _actor(), NamedQuery(paging=PageRequest()))
+
+        self.assertIn("同时存在两种条款", str(ctx.exception))
+
+    def test_list_rejects_product_without_terms(self):
+        """合同 12.5.4：缺少与 kind 匹配的子表，视为持久化完整性错误。"""
+        self.repo.root = None
+        self.repo.child = None
+        self.repo.rows = [_root(id=7)]
+        self.repo.total = 1
+
+        with self.assertRaises(StorageError) as ctx:
+            self.service.list_gym_card_products(None, _actor(), NamedQuery(paging=PageRequest()))
+
+        self.assertIn("条款缺失", str(ctx.exception))
 
     def test_rejects_member_and_coach(self):
         for role in ("member", "coach"):
             with self.subTest(role=role), self.assertRaises(PermissionDenied):
                 self.service.list_gym_card_products(None, _actor(role), NamedQuery())
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 class ToggleTest(ServiceTestBase):
     def test_toggle_sale_enabled(self):
         view = self.service.set_gym_card_product_sale_enabled(None, _actor(), 7, False)
         self.assertFalse(view.is_sale_enabled)
-        self.assertEqual(self.repo.calls, ["set_sale_enabled"])
+        self.assertTrue(view.is_gift_enabled)
+        # 写入在产品锁内完成：先 lock 取锁；写后的条款用锁定读，带回当前值。
+        self.assertEqual(self.repo.calls, ["lock", "set_sale_enabled", "lock_duration"])
+
+    def test_toggle_sale_enabled_on_visit_product_reads_terms_with_lock(self):
+        self.repo.root = _root(kind="visit")
+        self.repo.child = _visit_child()
+
+        view = self.service.set_gym_card_product_sale_enabled(None, _actor(), 7, True)
+
+        self.assertEqual(view.terms.total_entries, 10)
+        self.assertEqual(self.repo.calls, ["lock", "set_sale_enabled", "lock_visit"])
 
     def test_toggle_sale_enabled_requires_bool(self):
         for bad in (0, 1, "true", None):
             with self.subTest(value=bad), self.assertRaises(InvalidInputError):
                 self.service.set_gym_card_product_sale_enabled(None, _actor(), 7, bad)
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_toggle_sale_enabled_missing_product(self):
         self.repo.root = None
         with self.assertRaises(NotFoundError):
             self.service.set_gym_card_product_sale_enabled(None, _actor(), 7, False)
+        self.assertSequenceEqual(self.repo.calls, ["lock"])
+
+    def test_toggle_sale_enabled_requires_admin(self):
+        with self.assertRaises(PermissionDenied):
+            self.service.set_gym_card_product_sale_enabled(None, _actor("receptionist"), 7, True)
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_toggle_gift_enabled_on_duration(self):
         view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
         self.assertFalse(view.is_gift_enabled)
-        self.assertEqual(self.repo.calls, ["set_duration_gift_enabled"])
+        self.assertEqual(self.repo.calls, ["lock", "set_duration_gift_enabled"])
 
     def test_toggle_gift_enabled_rejects_visit_product(self):
         self.repo.root = _root(kind="visit")
         self.repo.child = _visit_child()
         with self.assertRaises(InvalidInputError):
             self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, True)
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_toggle_requires_admin(self):
         with self.assertRaises(PermissionDenied):
             self.service.set_gym_card_product_gift_enabled(None, _actor("receptionist"), 7, True)
+        self.assertSequenceEqual(self.repo.calls, [])
 
 
 def _rule(**overrides):
@@ -498,8 +585,43 @@ class GiftDisableTest(ServiceTestBase):
         view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
 
         self.assertFalse(view.is_gift_enabled)
-        self.assertEqual(self.repo.calls, ["set_duration_gift_enabled"])
-        self.assertEqual(self.gift_rules.locked_for_reward, [])
+        self.assertEqual(self.repo.calls, ["lock", "set_duration_gift_enabled"])
+        self.assertEqual(self.gift_rules.locked_for_reward, [7])
+
+    def test_no_reference_path_checks_locked_references_before_root_lock(self):
+        """无引用停用路径：先以锁定读复核引用，再锁根表写入。"""
+        self.gift_rules.rules = [_rule(is_active=False)]
+
+        lock_order = []
+        original_lock = self.repo.lock
+        self.repo.lock = lambda product_id: (
+            lock_order.append("lock") or original_lock(product_id)
+        )
+        original_locked_for_reward = self.gift_rules.lock_active_for_reward
+
+        def record_locked(reward_product_id):
+            lock_order.append("lock_active_for_reward")
+            return original_locked_for_reward(reward_product_id)
+
+        self.gift_rules.lock_active_for_reward = record_locked
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertFalse(view.is_gift_enabled)
+        self.assertEqual(lock_order, ["lock_active_for_reward", "lock"])
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_no_reference_path_rejects_when_lock_finds_reference(self):
+        """无引用停用路径的锁定复核非空：并发事务刚启用引用规则，拒绝且不写入。"""
+        self.gift_rules.rules = []
+        # 普通查询（list）返回空，模拟快照无引用；锁定读返回一条，模拟复核时引用已出现。
+        self.gift_rules.lock_active_override = [_rule()]
+        with self.assertRaises(InvalidState) as ctx:
+            self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIn("1 条", str(ctx.exception))
+        self.assertNotIn("set_duration_gift_enabled", self.repo.calls)
+        self.assertNotIn("lock", self.repo.calls)
 
     def test_disable_continues_when_references_vanish_before_lock(self):
         """普通查询发现引用，但锁定复核时引用已被另一事务停用：继续停用。"""
@@ -562,6 +684,55 @@ class GiftDisableTest(ServiceTestBase):
         query = self.gift_rules.list_calls[0]
         self.assertEqual(query.reward_gym_card_product_id, 7)
         self.assertTrue(query.is_active)
+
+
+class GiftViewRootRecordTest(ServiceTestBase):
+    """赠送启停返回视图的根记录取锁定行：等锁期间提交的改写不回退到锁前快照。
+
+    把替身的普通读 get 换成返回旧快照根记录（可销售），而 repo.root 是锁定行
+    （已停售）：返回视图若用快照行组装，is_sale_enabled 会是 True。
+    """
+
+    def _prepare_stale_snapshot(self):
+        self.repo.get = lambda product_id: _root(is_sale_enabled=True)
+        self.repo.root = _root(is_sale_enabled=False)
+
+    def test_enable_view_root_uses_locked_row(self):
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, True)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_disable_without_reference_view_root_uses_locked_row(self):
+        self.gift_rules.rules = []
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_disable_when_references_vanish_view_root_uses_locked_row(self):
+        self.gift_rules.rules = [_rule()]
+        self.gift_rules.lock_active_override = []
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_idempotent_disable_view_root_uses_locked_row(self):
+        self.gift_rules.rules = [_rule()]
+        self.repo.child = _duration_child(is_gift_enabled=False)
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertNotIn("set_duration_gift_enabled", self.repo.calls)
 
 
 if __name__ == "__main__":

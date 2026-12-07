@@ -122,8 +122,11 @@ class GymCardProductService:
         else:
             child = products.update_visit_terms(target_id, normalized)
 
-        updated = products.get(target_id)
-        return _to_view(updated or root, child)
+        # 回读用锁定读：更新时刻随本次写入变化，写入未改值时普通读会回到取锁前的快照。
+        updated = products.lock(target_id)
+        if updated is None:  # pragma: no cover - 本事务刚更新过该行
+            raise StorageError("更新健身房卡产品失败")
+        return _to_view(updated, child)
 
     def get_gym_card_product(
         self, session: Session, actor: Actor, product_id: int
@@ -167,17 +170,27 @@ class GymCardProductService:
         products = GymCardProductRepository(session)
         roots, total = products.list(normalized)
 
-        duration_ids = [root.id for root in roots if root.kind == "duration"]
-        visit_ids = [root.id for root in roots if root.kind == "visit"]
-        terms: dict[int, DurationGymCardProduct | VisitGymCardProduct] = {}
-        terms.update(products.durations(duration_ids))
-        terms.update(products.visits(visit_ids))
+        # 两张子表都按当页全部编号批量读取，查询次数与只读匹配子表相同。
+        # 相反种类的子表有行时，与详情路径一样视为持久化完整性错误（12.5.4）；
+        # 子表外键 (product_id, kind) 让这一状态在正常路径上不可达，这是按合同保留的防御。
+        all_ids = [root.id for root in roots]
+        duration_terms = products.durations(all_ids)
+        visit_terms = products.visits(all_ids)
 
         items: list[GymCardProductView] = []
         for root in roots:
-            child = terms.get(root.id)
+            child: DurationGymCardProduct | VisitGymCardProduct | None
+            opposite: DurationGymCardProduct | VisitGymCardProduct | None
+            if root.kind == "duration":
+                child = duration_terms.get(root.id)
+                opposite = visit_terms.get(root.id)
+            else:
+                child = visit_terms.get(root.id)
+                opposite = duration_terms.get(root.id)
             if child is None:  # pragma: no cover - 外键保证子表存在
                 raise StorageError("健身房卡产品条款缺失")
+            if opposite is not None:
+                raise StorageError("健身房卡产品同时存在两种条款")
             items.append(_to_view(root, child))
 
         return Page(
@@ -205,7 +218,7 @@ class GymCardProductService:
             raise NotFoundError("健身房卡产品不存在")
 
         updated = products.set_sale_enabled(target_id, flag)
-        child = _read_terms(products, updated)
+        child = _read_terms(products, updated, locked=True)
         return _to_view(updated, child)
 
     def set_gym_card_product_gift_enabled(
@@ -217,7 +230,13 @@ class GymCardProductService:
         停用时按合同 12.3.2 的两段步骤：先以普通查询解析仍启用、以该产品为奖励的
         赠卡规则；发现引用时在当前事务内按 lesson_package_product → gift_rule →
         gym_card_product 加锁复核（先锁触发课包产品避免逆序补锁），引用仍在则抛
-        InvalidState；引用已消失则继续停用。kind 判断在加锁前完成，不需要锁。
+        InvalidState；引用已消失则继续停用。普通查询无引用时，也在锁定健身卡产品
+        之前以 lock_active_for_reward 锁定读复核一次：普通查询是等锁前的快照，复核
+        非空说明并发事务刚启用了引用规则，直接抛 InvalidState（此时已持规则锁，
+        不回头锁课包产品，避免逆序补锁；空结果上的锁定读会挡住并发的启用事务直到
+        本事务提交）。锁定读非空与有引用路径的拒绝消息相同。kind 判断在加锁前完成，
+        不需要锁。返回视图的根记录取锁定行：锁前的普通读只用于判断存在、种类和
+        加锁范围，等锁期间其他事务提交的改写不在快照里。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "变更健身房卡产品赠送状态")
@@ -233,13 +252,19 @@ class GymCardProductService:
             raise InvalidInputError("只有期限卡产品可设置赠送状态")
 
         if flag:
-            return _set_gift(products, root, target_id, True)
+            return _set_gift(products, target_id, True)
 
         trigger_ids = _find_active_reference_triggers(session, target_id)
         if not trigger_ids:
-            return _set_gift(products, root, target_id, False)
+            # 普通查询无引用也要在写入前以锁定读复核：快照之后可能有事务启用了引用规则。
+            referenced = LessonPackageGiftRuleRepository(session).lock_active_for_reward(target_id)
+            if referenced:
+                raise InvalidState(
+                    f"仍有 {len(referenced)} 条启用的赠卡规则以该产品为奖励，请先停用相关规则"
+                )
+            return _set_gift(products, target_id, False)
 
-        return _disable_with_reference_check(session, products, root, target_id, trigger_ids)
+        return _disable_with_reference_check(session, products, target_id, trigger_ids)
 
 
 def _find_active_reference_triggers(session: Session, reward_product_id: int) -> list[int]:
@@ -267,20 +292,24 @@ def _find_active_reference_triggers(session: Session, reward_product_id: int) ->
 
 def _set_gift(
     products: GymCardProductRepository,
-    root: GymCardProduct,
     target_id: int,
     flag: bool,
 ) -> GymCardProductView:
-    """启用或无引用停用时的单表路径：锁根记录 → 写子表赠送开关 → 回读视图。"""
-    products.lock(target_id)
+    """启用或无引用停用时的单表路径：锁根记录 → 写子表赠送开关 → 回读视图。
+
+    返回视图的根记录取 products.lock 返回的锁定行：锁定读是当前读，能看到等锁
+    期间其他事务提交的销售状态或名称改写；锁前的普通读是快照，不用于组装视图。
+    """
+    locked_root = products.lock(target_id)
+    if locked_root is None:  # pragma: no cover - 本事务前面刚读过该行，仓库没有删除产品的路径
+        raise StorageError("变更健身房卡产品赠送状态失败")
     child = products.set_duration_gift_enabled(target_id, flag)
-    return _to_view(products.get(target_id) or root, child)
+    return _to_view(locked_root, child)
 
 
 def _disable_with_reference_check(
     session: Session,
     products: GymCardProductRepository,
-    root: GymCardProduct,
     target_id: int,
     trigger_ids: list[int],
 ) -> GymCardProductView:
@@ -289,7 +318,8 @@ def _disable_with_reference_check(
     锁序为 lesson_package_product（触发产品按主键升序）→ gift_rule →
     gym_card_product（根记录与期限卡子表）；子表紧随根记录，与锁序要求一致。
     复核时引用已消失则继续停用（锁已取得，直接写入）；赠送资格已被另一事务
-    停用时按幂等取向返回当前视图，不再写入。
+    停用时按幂等取向返回当前视图，不再写入。幂等分支与写入分支返回视图的
+    根记录都取 products.lock 返回的锁定行，不用锁前的快照行。
     """
     package_repo = LessonPackageProductRepository(session)
     for trigger_product_id in trigger_ids:
@@ -297,21 +327,23 @@ def _disable_with_reference_check(
 
     referenced = LessonPackageGiftRuleRepository(session).lock_active_for_reward(target_id)
 
-    products.lock(target_id)
+    locked_root = products.lock(target_id)
+    if locked_root is None:  # pragma: no cover - 本事务前面刚读过该行，仓库没有删除产品的路径
+        raise StorageError("变更健身房卡产品赠送状态失败")
     child = products.lock_duration(target_id)
 
     if child is None:  # pragma: no cover - 外键保证子表存在
         raise StorageError("期限卡产品条款缺失")
     if not child.is_gift_enabled:
         # 另一事务已先停用赠送资格：返回当前视图，不重复写入。
-        return _to_view(products.get(target_id) or root, child)
+        return _to_view(locked_root, child)
     if referenced:
         raise InvalidState(
             f"仍有 {len(referenced)} 条启用的赠卡规则以该产品为奖励，请先停用相关规则"
         )
 
     updated = products.set_duration_gift_enabled(target_id, False)
-    return _to_view(products.get(target_id) or root, updated)
+    return _to_view(locked_root, updated)
 
 
 # ---------------- 内部工具 ----------------
@@ -323,14 +355,27 @@ def _require_admin(current: Actor, action: str) -> None:
 
 
 def _read_terms(
-    products: GymCardProductRepository, root: GymCardProduct
+    products: GymCardProductRepository,
+    root: GymCardProduct,
+    *,
+    locked: bool = False,
 ) -> DurationGymCardProduct | VisitGymCardProduct:
-    """按产品种类读取子表条款；缺失视为数据不一致。"""
-    child = (
-        products.get_duration(root.id)
-        if root.kind == "duration"
-        else products.get_visit(root.id)
-    )
+    """按产品种类读取子表条款；缺失视为数据不一致。
+
+    写路径（启停、修改之后的回读）传 locked=True 用当前读：服务事务的快照在取锁之前
+    已经固定，普通读可能带回另一个管理员在本事务取锁前提交的旧条款。详情与列表不传，
+    只用普通读，不在只读事务里加行锁。
+    """
+    if root.kind == "duration":
+        child = (
+            products.lock_duration(root.id)
+            if locked
+            else products.get_duration(root.id)
+        )
+    else:
+        child = (
+            products.lock_visit(root.id) if locked else products.get_visit(root.id)
+        )
     if child is None:  # pragma: no cover - 外键保证子表存在
         raise StorageError("健身房卡产品条款缺失")
     return child

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.db.support import from_db_utc
 from src.errors.storage import StorageError
 from src.models.contracts import (
     DurationGymCardProductTerms,
@@ -33,6 +34,11 @@ class GymCardProductRepository:
     """健身房卡产品数据访问；只使用传入会话，不提交、不输出提示。
 
     返回 None 的查询由服务转换异常；写入失败交由服务清理事务。
+
+    写入后的回读与 ``lock`` 里对匹配子表的校验都用锁定当前读（``FOR UPDATE``）。
+    服务事务在取产品锁之前已经做过普通读（身份复核），在 REPEATABLE READ 下快照就此固定；
+    写入的值与库里现值相同时行不会被本事务改写，普通读会回到旧快照，回读到过时的开关或条款。
+    调用这些方法时本事务已持有产品行锁，锁定读不会再等待。
     """
 
     def __init__(self, session: Session) -> None:
@@ -92,7 +98,7 @@ class GymCardProductRepository:
     ) -> DurationGymCardProduct:
         """更新期限型产品条款：根表名称与价格、子表天数与生效策略；不自行提交。
 
-        返回：DurationGymCardProduct（回读后的存储值）。
+        返回：DurationGymCardProduct（锁定回读的当前值，理由见类说明）。
         """
         self._update_root(product_id, name=terms.name, price=terms.price)
         self._execute(
@@ -105,7 +111,7 @@ class GymCardProductRepository:
                 "start_policy": terms.start_policy,
             },
         )
-        updated = self._read_duration(product_id)
+        updated = self._read_duration(product_id, for_update=True)
         if updated is None:
             raise StorageError("更新期限卡产品失败")
         return updated
@@ -115,7 +121,7 @@ class GymCardProductRepository:
     ) -> VisitGymCardProduct:
         """更新次卡型产品条款：根表名称与价格、子表总次数；不自行提交。
 
-        返回：VisitGymCardProduct（回读后的存储值）。
+        返回：VisitGymCardProduct（锁定回读的当前值，理由见类说明）。
         """
         self._update_root(product_id, name=terms.name, price=terms.price)
         self._execute(
@@ -123,7 +129,7 @@ class GymCardProductRepository:
             "WHERE product_id = :product_id",
             {"product_id": product_id, "total_entries": terms.total_entries},
         )
-        updated = self._read_visit(product_id)
+        updated = self._read_visit(product_id, for_update=True)
         if updated is None:
             raise StorageError("更新次卡产品失败")
         return updated
@@ -131,13 +137,13 @@ class GymCardProductRepository:
     def set_sale_enabled(self, product_id: int, enabled: bool) -> GymCardProduct:
         """设置产品销售启用状态；不自行提交。
 
-        返回：GymCardProduct（回读后的存储值）。
+        返回：GymCardProduct（锁定回读的当前值，理由见类说明）。
         """
         self._execute(
             "UPDATE gym_card_products SET is_sale_enabled = :enabled WHERE id = :product_id",
             {"product_id": product_id, "enabled": enabled},
         )
-        updated = self.get(product_id)
+        updated = self._read_root(product_id, for_update=True)
         if updated is None:
             raise StorageError("更新产品销售状态失败")
         return updated
@@ -147,14 +153,14 @@ class GymCardProductRepository:
     ) -> DurationGymCardProduct:
         """设置期限型产品赠送启用状态；不自行提交。
 
-        返回：DurationGymCardProduct（回读后的存储值）。
+        返回：DurationGymCardProduct（锁定回读的当前值，理由见类说明）。
         """
         self._execute(
             "UPDATE duration_gym_card_products SET is_gift_enabled = :enabled "
             "WHERE product_id = :product_id",
             {"product_id": product_id, "enabled": enabled},
         )
-        updated = self._read_duration(product_id)
+        updated = self._read_duration(product_id, for_update=True)
         if updated is None:
             raise StorageError("更新产品赠送状态失败")
         return updated
@@ -173,11 +179,11 @@ class GymCardProductRepository:
         return root
 
     def lock(self, product_id: int) -> GymCardProduct | None:
-        """锁定并读取最新根记录，同时校验匹配子表存在；用于服务事务。"""
+        """锁定并读取最新根记录，同时用当前读校验匹配子表存在；用于服务事务。"""
         root = self._read_root(product_id, for_update=True)
         if root is None:
             return None
-        self._require_child(root)
+        self._require_child(root, for_update=True)
         return root
 
     def get_duration(self, product_id: int) -> DurationGymCardProduct | None:
@@ -282,15 +288,31 @@ class GymCardProductRepository:
         row = self._fetch_one(sql, {"product_id": product_id})
         return None if row is None else _to_product(row)
 
-    def _require_child(self, root: GymCardProduct) -> None:
-        """根记录存在时必须能读到同种类子表，否则视为持久化完整性错误。"""
-        child = (
-            self._read_duration(root.id)
-            if root.kind == "duration"
-            else self._read_visit(root.id)
-        )
+    def _require_child(
+        self, root: GymCardProduct, *, for_update: bool = False
+    ) -> None:
+        """按合同 12.5.4 校验子表与根记录一致：缺少匹配子表，或相反种类的子表也有行，
+        都视为持久化完整性错误。
+
+        子表外键 ``(product_id, kind)`` 引用根表 ``(id, kind)``，种类不匹配的并存行
+        在正常路径上插不进去；对另一张子表的反向存在性检查是按合同保留的持久化
+        完整性防御，不依赖外键是否生效。
+
+        ``lock`` 调用时 ``for_update`` 为真：匹配子表用当前读。根记录是锁定读到的
+        最新行，如果子表仍从快照读，快照早于该产品创建提交时（服务在取锁前做过
+        普通读）会把刚提交的子表行判成缺失。反向检查保持普通读，它只是防御，
+        用锁定读会在另一张子表的索引范围上加间隙锁。
+        """
+        if root.kind == "duration":
+            child = self._read_duration(root.id, for_update=for_update)
+            opposite = self._read_visit(root.id)
+        else:
+            child = self._read_visit(root.id, for_update=for_update)
+            opposite = self._read_duration(root.id)
         if child is None:
             raise StorageError("健身房卡产品条款缺失")
+        if opposite is not None:
+            raise StorageError("健身房卡产品同时存在两种条款")
 
     def _read_durations(self, product_ids: list[int]) -> list[DurationGymCardProduct]:
         if not product_ids:
@@ -348,7 +370,7 @@ def _product_filters(query: NamedQuery) -> tuple[str, dict]:
 
     keyword = (query.keyword or "").strip()
     if keyword:
-        conditions.append("name LIKE :keyword")
+        conditions.append("name LIKE :keyword ESCAPE '\\\\'")
         params["keyword"] = f"%{_escape_like(keyword)}%"
 
     if query.is_active is not None:
@@ -365,8 +387,12 @@ def _escape_like(value: str) -> str:
 
 
 def _to_product(row: dict) -> GymCardProduct:
-    """根记录：时间补时区，is_sale_enabled 由 TINYINT 归一为 bool。"""
-    values = _timestamps(row)
+    """根记录：时间列按 UTC 补回时区，is_sale_enabled 由 TINYINT 归一为 bool。"""
+    values = dict(row)
+    for key in ("created_at", "updated_at"):
+        value = values.get(key)
+        if value is not None:
+            values[key] = from_db_utc(value)
     values["is_sale_enabled"] = bool(values.get("is_sale_enabled"))
     return GymCardProduct(**values)
 
@@ -380,16 +406,3 @@ def _to_duration(row: dict) -> DurationGymCardProduct:
 
 def _to_visit(row: dict) -> VisitGymCardProduct:
     return VisitGymCardProduct(**row)
-
-
-def _timestamps(row: dict) -> dict:
-    """把无时区的数据库时间按 UTC 补回时区。"""
-    from datetime import timezone
-
-    values = dict(row)
-    for key in ("created_at", "updated_at"):
-        value = values.get(key)
-        if value is not None and value.tzinfo is None:
-            values[key] = value.replace(tzinfo=timezone.utc)
-    return values
-

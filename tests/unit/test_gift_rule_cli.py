@@ -57,7 +57,7 @@ def test_product_menu_shows_gift_items_for_admin_only():
         Operation.GIFT_RULE_QUERY.value,
         Operation.GIFT_RULE_CREATE.value,
         Operation.GIFT_RULE_REPLACE.value,
-        Operation.GIFT_RULE_ACTIVATE.value,
+        Operation.GIFT_RULE_SET_ACTIVE.value,
     ]
 
 
@@ -222,7 +222,7 @@ def test_handlers_do_not_swallow_exceptions(monkeypatch, action, answers, error)
         logic = Mock()
         logic.get_gift_rule = Mock(side_effect=error)
         handler = _handler(logic, _actor())
-        method = handler.list_gift_rules if False else handler.replace_gift_rule
+        method = handler.replace_gift_rule
         answers = ["11"]
     else:
         logic = Mock(

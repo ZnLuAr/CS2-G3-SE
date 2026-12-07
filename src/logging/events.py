@@ -42,16 +42,27 @@ class Operation(str, Enum):
     # 会员
     MEMBER_CREATE = "member.create"
     MEMBER_UPDATE = "member.update"
+    MEMBER_QUERY = "member.query"
+    MEMBER_SET_STATUS = "member.set_status"
     MEMBER_ACTIVATE = "member.activate"
     MEMBER_DEACTIVATE = "member.deactivate"
 
     # 产品销售
     PRODUCT_SELL = "product.sell"
 
+    # 产品管理（健身房卡产品与私教课包产品的写入口；启停按方向记）
+    PRODUCT_CREATE = "product.create"
+    PRODUCT_UPDATE = "product.update"
+    PRODUCT_SALE_ACTIVATE = "product.sale_activate"
+    PRODUCT_SALE_DEACTIVATE = "product.sale_deactivate"
+    PRODUCT_GIFT_ACTIVATE = "product.gift_activate"
+    PRODUCT_GIFT_DEACTIVATE = "product.gift_deactivate"
+
     # 赠卡规则
     GIFT_RULE_QUERY = "gift_rule.query"
     GIFT_RULE_CREATE = "gift_rule.create"
     GIFT_RULE_REPLACE = "gift_rule.replace"
+    GIFT_RULE_SET_ACTIVE = "gift_rule.set_active"
     GIFT_RULE_ACTIVATE = "gift_rule.activate"
     GIFT_RULE_DEACTIVATE = "gift_rule.deactivate"
 
@@ -61,6 +72,9 @@ class Operation(str, Enum):
     # 教练
     COACH_CREATE = "coach.create"
     COACH_UPDATE = "coach.update"
+    COACH_QUERY = "coach.query"
+    COACH_ACTIVATE = "coach.activate"
+    COACH_DEACTIVATE = "coach.deactivate"
 
     # 课程和排课
     COURSE_CREATE = "course.create"
@@ -68,6 +82,15 @@ class Operation(str, Enum):
     SESSION_CREATE = "session.create"
     SESSION_CANCEL = "session.cancel"
     SESSION_COMPLETE = "session.complete"
+    COURSE_QUERY = "course.query"
+    COURSE_ACTIVATE = "course.activate"
+    COURSE_DEACTIVATE = "course.deactivate"
+    ROOM_CREATE = "room.create"
+    ROOM_UPDATE = "room.update"
+    ROOM_QUERY = "room.query"
+    ROOM_ACTIVATE = "room.activate"
+    ROOM_DEACTIVATE = "room.deactivate"
+    SESSION_QUERY = "session.query"
 
     # 预约
     BOOKING_CREATE = "booking.create"
@@ -91,6 +114,7 @@ class Operation(str, Enum):
     MEASUREMENT_COMPARE = "measurement.compare"
 
     # 器械
+    EQUIPMENT_QUERY = "equipment.query"
     EQUIPMENT_CREATE = "equipment.create"
     EQUIPMENT_UPDATE = "equipment.update"
     EQUIPMENT_REPORT_FAULT = "equipment.report_fault"

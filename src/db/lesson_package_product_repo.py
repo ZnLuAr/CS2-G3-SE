@@ -100,9 +100,11 @@ class LessonPackageProductRepository:
         product_id: int,
         terms: LessonPackageProductTerms,
     ) -> LessonPackageProduct:
-        """更新产品条款；不自行提交，更新后回读整行。
+        """更新产品条款；不自行提交，更新后锁定回读整行。
 
-        返回：LessonPackageProduct。
+        返回：LessonPackageProduct。回读用当前读：服务事务在取锁前做过普通读，快照已固定；
+        写入的值与现值相同时行不被本事务改写，普通读会回到旧快照。本事务已持有产品行锁，
+        锁定读不会再等待。
         """
         self._execute(
             "UPDATE lesson_package_products SET name = :name, price = :price, "
@@ -116,7 +118,7 @@ class LessonPackageProductRepository:
                 "valid_days": terms.valid_days,
             },
         )
-        updated = self.get(product_id)
+        updated = self.lock(product_id)
         if updated is None:
             raise StorageError("更新私教课包产品失败")
         return updated
@@ -124,7 +126,7 @@ class LessonPackageProductRepository:
     def set_sale_enabled(
         self, product_id: int, enabled: bool
     ) -> LessonPackageProduct:
-        """设置产品销售启用状态；不自行提交，更新后回读整行。
+        """设置产品销售启用状态；不自行提交，更新后锁定回读整行（理由同 update_terms）。
 
         返回：LessonPackageProduct。
         """
@@ -133,7 +135,7 @@ class LessonPackageProductRepository:
             "WHERE id = :product_id",
             {"product_id": product_id, "enabled": enabled},
         )
-        updated = self.get(product_id)
+        updated = self.lock(product_id)
         if updated is None:
             raise StorageError("更新私教课包产品销售状态失败")
         return updated

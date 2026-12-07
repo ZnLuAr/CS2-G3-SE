@@ -120,8 +120,24 @@ class MemberLogic:
         return result
 
     def set_member_status(self, actor: Actor, member_id: int, status: MemberStatus) -> MemberView:
-        """设置会员状态；属于 MEM-06，尚未实现。"""
-        raise NotImplementedError("MemberLogic.set_member_status 尚未实现")
+        """归档或恢复会员；同一事务内锁定档案、写入状态并返回最新值。
+
+        提交未知时附上会员编号（record_id）供按编号核实；成功后按方向记日志：
+        归档记 member.deactivate，恢复记 member.activate。
+        只持 members 一行锁且它是全局锁序第一位，不与遵守锁序的事务成环，不做死锁重试。
+        """
+        result = None
+        try:
+            with self._session_factory() as session:
+                with transaction(session, record_id=member_id):
+                    result = self._member_service.set_member_status(session, actor, member_id, status)
+        except SQLAlchemyError as exc:
+            raise StorageError("保存会员状态失败") from exc
+        operation = (
+            Operation.MEMBER_DEACTIVATE if result.status == "archived" else Operation.MEMBER_ACTIVATE
+        )
+        _log_operation(operation, actor, result.id)
+        return result
 
 
 def _log_operation(

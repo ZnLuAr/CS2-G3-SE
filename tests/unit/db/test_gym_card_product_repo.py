@@ -172,6 +172,19 @@ class UpdateTest(unittest.TestCase):
         self.assertIn("UPDATE gym_card_products SET name", session.calls[0][0])
         self.assertEqual(session.calls[0][1]["name"], "年卡 2027")
         self.assertIn("UPDATE duration_gym_card_products", session.calls[1][0])
+        # 写后回读用锁定当前读：写入的值与现值相同时，普通读会回到事务早先的快照。
+        self.assertIn("FROM duration_gym_card_products", session.calls[2][0])
+        self.assertIn("FOR UPDATE", session.calls[2][0])
+
+    def test_update_visit_reads_back_with_lock(self):
+        session = _FakeSession(
+            [_Result(), _Result(), _Result(rows=[_visit_row(total_entries=20)])]
+        )
+        updated = GymCardProductRepository(session).update_visit_terms(7, _visit_terms(total_entries=20))
+
+        self.assertEqual(updated.total_entries, 20)
+        self.assertIn("UPDATE visit_gym_card_products", session.calls[1][0])
+        self.assertIn("FOR UPDATE", session.calls[2][0])
 
     def test_set_sale_enabled_updates_and_reads_back(self):
         session = _FakeSession(
@@ -183,6 +196,16 @@ class UpdateTest(unittest.TestCase):
         sql, params = session.calls[0]
         self.assertIn("UPDATE gym_card_products SET is_sale_enabled", sql)
         self.assertEqual(params, {"product_id": 7, "enabled": False})
+        self.assertIn("FROM gym_card_products", session.calls[1][0])
+        self.assertIn("FOR UPDATE", session.calls[1][0])
+
+    def test_set_duration_gift_enabled_reads_back_with_lock(self):
+        session = _FakeSession([_Result(), _Result(rows=[_duration_row(is_gift_enabled=0)])])
+        updated = GymCardProductRepository(session).set_duration_gift_enabled(7, False)
+
+        self.assertIs(updated.is_gift_enabled, False)
+        self.assertEqual(session.calls[0][1], {"product_id": 7, "enabled": False})
+        self.assertIn("FOR UPDATE", session.calls[1][0])
 
 
 class ReadTest(unittest.TestCase):
@@ -210,6 +233,45 @@ class ReadTest(unittest.TestCase):
         session = _FakeSession([_Result(rows=[_product_row()]), _Result(rows=[_duration_row()])])
         GymCardProductRepository(session).lock(7)
         self.assertIn("FOR UPDATE", session.calls[0][0])
+
+    def test_lock_reads_matching_child_with_for_update(self):
+        """lock 里对匹配子表的校验用当前读：快照早于该产品创建提交时会误判子表缺失。
+
+        对另一张子表的反向检查保持普通读，不在它的索引范围上加间隙锁。
+        """
+        for kind, matching_rows in (("duration", _duration_row()), ("visit", _visit_row())):
+            with self.subTest(kind=kind):
+                session = _FakeSession(
+                    [
+                        _Result(rows=[_product_row(kind=kind)]),
+                        _Result(rows=[matching_rows]),
+                        _Result(),
+                    ]
+                )
+
+                root = GymCardProductRepository(session).lock(7)
+
+                self.assertEqual(root.kind, kind)
+                self.assertEqual(len(session.calls), 3)
+                self.assertIn("FOR UPDATE", session.calls[1][0])
+                self.assertNotIn("FOR UPDATE", session.calls[2][0])
+
+    def test_get_reads_children_without_lock(self):
+        """详情与列表路径的 get 只做普通读，不在只读事务里加行锁。"""
+        session = _FakeSession([_Result(rows=[_product_row()]), _Result(rows=[_duration_row()]), _Result()])
+        GymCardProductRepository(session).get(7)
+
+        self.assertEqual(len(session.calls), 3)
+        self.assertTrue(all("FOR UPDATE" not in sql for sql, _ in session.calls))
+
+    def test_lock_raises_storage_error_when_child_missing(self):
+        """12.5.4：锁定路径上缺少匹配子表，同样视为持久化完整性错误。"""
+        session = _FakeSession([_Result(rows=[_product_row()]), _Result()])
+
+        with self.assertRaises(StorageError):
+            GymCardProductRepository(session).lock(7)
+
+        self.assertIn("FOR UPDATE", session.calls[1][0])
 
     def test_lock_duration_uses_for_update_on_child(self):
         session = _FakeSession([_Result(rows=[_duration_row()])])
@@ -261,6 +323,44 @@ class ReadTest(unittest.TestCase):
         with self.assertRaises(StorageError):
             GymCardProductRepository(session).get(7)
 
+        # 完整性检查只发出读取，失败路径上没有写入语句。
+        self.assertTrue(
+            all("INSERT" not in sql and "UPDATE" not in sql for sql, _ in session.calls)
+        )
+
+    def test_get_raises_storage_error_when_both_children_exist(self):
+        """12.5.4：相反种类的子表也有行（两个子表并存），视为持久化完整性错误。
+
+        子表外键 (product_id, kind) 让这一状态在正常路径上不可达；替身按假想的
+        并存行模拟，覆盖两种根种类分支。
+        """
+        for kind, matching_rows, opposite_rows in (
+            ("duration", _duration_row(), _visit_row()),
+            ("visit", _visit_row(), _duration_row()),
+        ):
+            with self.subTest(kind=kind):
+                session = _FakeSession(
+                    [
+                        _Result(rows=[_product_row(kind=kind)]),
+                        _Result(rows=[matching_rows]),
+                        _Result(rows=[opposite_rows]),
+                    ]
+                )
+
+                with self.assertRaises(StorageError):
+                    GymCardProductRepository(session).get(7)
+
+                # 先读匹配子表，再按 product_id 反向检查另一张子表。
+                self.assertEqual(len(session.calls), 3)
+                self.assertIn(
+                    "duration_gym_card_products" if kind == "duration" else "visit_gym_card_products",
+                    session.calls[1][0],
+                )
+                self.assertIn(
+                    "visit_gym_card_products" if kind == "duration" else "duration_gym_card_products",
+                    session.calls[2][0],
+                )
+
 
 class ListTest(unittest.TestCase):
     def test_list_builds_keyword_filter_paging_and_sort(self):
@@ -273,6 +373,7 @@ class ListTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         count_sql, count_params = session.calls[0]
         self.assertIn("SELECT COUNT(*) FROM gym_card_products", count_sql)
+        self.assertIn(r"LIKE :keyword ESCAPE '\\'", count_sql)
         self.assertEqual(count_params["keyword"], "%50\\%\\_%")
         page_sql, page_params = session.calls[1]
         self.assertIn("ORDER BY name ASC, id ASC", page_sql)
