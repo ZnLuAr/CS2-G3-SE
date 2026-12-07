@@ -309,11 +309,11 @@ def test_concurrent_same_request_id_single_commit(initialized_mysql_database, mo
     等待该 Event，其 FOR UPDATE 阻塞在胜者未提交的行上，胜者提交后读到
     胜者记录，按操作者不同回放 ConflictError。
 
-    变异点：去掉 SalesService._replay_gym_card 的「操作者不同」冲突判断
-    （或整个冲突判断）。预期失败断言：败者拿等锁前的一致性读快照去
-    get_detail，看不到胜者刚提交的订单，得到 StorageError("原请求对应的
-    销售订单不完整，无法回放结果")，「败者是 ConflictError」必然失败，
-    而不是超时或其他异常。
+    变异点：去掉 SalesService._replay_gym_card 的整个冲突判断（操作者、
+    内容摘要与操作名三条件的那个 if）。预期失败断言：败者拿等锁前的
+    一致性读快照去 get_detail，看不到胜者刚提交的订单，得到
+    StorageError("原请求对应的销售订单不完整，无法回放结果")，
+    「败者是 ConflictError」必然失败，而不是超时或其他异常。
     """
     engine = initialized_mysql_database
     _seed_base(engine)
@@ -330,9 +330,8 @@ def test_concurrent_same_request_id_single_commit(initialized_mysql_database, mo
 
     def lock_after_winner_write(repository, request_id):
         if getattr(thread_state, "is_loser", False):
-            operation_committed.wait(
-                timeout=15, message="等待胜者线程写入操作记录",
-            )
+            if not operation_committed.wait(timeout=15):
+                raise AssertionError("等待胜者线程写入操作记录超时")
         return original_for_update(repository, request_id)
 
     def create_then_release(repository, **kwargs):
@@ -424,6 +423,143 @@ def test_append_sales_dates_do_not_overlap_under_concurrency(initialized_mysql_d
     assert rows[1].valid_from == rows[0].valid_until
     assert rows[1].valid_until == rows[0].valid_until + timedelta(days=30)
     assert _counts(engine, "payments") == 2
+
+
+def _hold_lock_review_gap(monkeypatch):
+    """两个事务都在锁定复核返回后到 Barrier 会合（照器械并发报修用例）。
+
+    新库的 operation_records 几乎为空，两个编号的锁定复核（FOR UPDATE
+    未命中）落在同一个唯一索引间隙上；两个事务都取得间隙锁后再各自插入
+    操作记录，插入意向锁与对方的间隙锁互成死锁环，MySQL 以 1213 回滚其一。
+    threading.local 的 done 标记让死锁牺牲者重试（新事务再进锁定复核）时
+    不再等屏障。
+    """
+    holding_gap = Barrier(2)
+    waited = local()
+    original_for_update = OperationRepository.get_by_request_for_update
+
+    def for_update_then_hold(repository, request_id):
+        record = original_for_update(repository, request_id)
+        if not getattr(waited, "done", False):
+            waited.done = True
+            holding_gap.wait(timeout=15)
+        return record
+
+    monkeypatch.setattr(
+        OperationRepository, "get_by_request_for_update", for_update_then_hold,
+    )
+
+
+def test_concurrent_different_request_deadlock_retries_and_both_commit(
+    initialized_mysql_database, monkeypatch,
+):
+    """不同请求编号的并发售卡都提交：间隙锁互等由 1213 重试兜底。
+
+    变异点：去掉 _sell_gym_card_once 的 1213 重试。预期失败断言：被回滚
+    的一方以 StorageError("保存销售订单失败") 收场，「两个线程都返回
+    视图」与「_sell_gym_card_once 共调用 3 次」两条断言失败，而不是
+    超时或其他异常。
+    """
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    logic = _logic(engine)
+    _hold_lock_review_gap(monkeypatch)
+
+    once_calls = []
+    original_once = SalesLogic._sell_gym_card_once
+
+    def counting_once(self, actor, data, request_id):
+        once_calls.append(request_id)
+        return original_once(self, actor, data, request_id)
+
+    monkeypatch.setattr(SalesLogic, "_sell_gym_card_once", counting_once)
+
+    def sell(actor, member_id, product_id, request_id):
+        return logic.sell_gym_card(
+            actor,
+            GymCardSaleInput(member_id=member_id, gym_card_product_id=product_id, method="cash"),
+            request_id,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(sell, ACTOR1, 7, 1, REQUEST_ID)
+        second = executor.submit(sell, ACTOR2, 8, 2, OTHER_REQUEST_ID)
+        # 两个任务都提交后再收结果：先收会阻塞到对方到齐 Barrier 之前。
+        results = [first.result(timeout=30), second.result(timeout=30)]
+
+    # 牺牲者经重试成功：两个结果都是视图，共调用 3 次（胜者 1 + 牺牲者 2）。
+    for result in results:
+        assert result.order.kind == "gym_card"
+    assert len(once_calls) == 3
+    with engine.connect() as connection:
+        order_count, payment_count, card_count = connection.execute(text(
+            "SELECT (SELECT COUNT(*) FROM sale_orders), "
+            "(SELECT COUNT(*) FROM payments), "
+            "(SELECT COUNT(*) FROM gym_cards)"
+        )).one()
+        request_ids = connection.execute(text(
+            "SELECT request_id FROM operation_records"
+        )).scalars().all()
+    assert order_count == 2
+    assert payment_count == 2
+    assert card_count == 2
+    assert set(request_ids) == {REQUEST_ID, OTHER_REQUEST_ID}
+
+
+def test_concurrent_lesson_package_deadlock_retries_and_both_commit(
+    initialized_mysql_database, monkeypatch,
+):
+    """不同请求编号的并发售课包都提交：间隙锁互等由 1213 重试兜底。
+
+    变异点：去掉 _sell_lesson_package_once 的 1213 重试。预期失败断言：
+    被回滚的一方以 StorageError("保存销售订单失败") 收场，「两个线程都
+    返回视图」与「_sell_lesson_package_once 共调用 3 次」两条断言失败，
+    而不是超时或其他异常。
+    """
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    _seed_lesson_product(engine, 4)
+    _seed_lesson_product(engine, 5)
+    logic = _logic(engine)
+    _hold_lock_review_gap(monkeypatch)
+
+    once_calls = []
+    original_once = SalesLogic._sell_lesson_package_once
+
+    def counting_once(self, actor, data, request_id):
+        once_calls.append(request_id)
+        return original_once(self, actor, data, request_id)
+
+    monkeypatch.setattr(SalesLogic, "_sell_lesson_package_once", counting_once)
+
+    def sell(actor, member_id, product_id, request_id):
+        return logic.sell_lesson_package(
+            actor,
+            LessonPackageSaleInput(member_id=member_id, lesson_package_product_id=product_id, method="cash"),
+            request_id,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(sell, ACTOR1, 7, 4, REQUEST_ID)
+        second = executor.submit(sell, ACTOR2, 8, 5, OTHER_REQUEST_ID)
+        results = [first.result(timeout=30), second.result(timeout=30)]
+
+    for result in results:
+        assert result.order.kind == "lesson_package"
+    assert len(once_calls) == 3
+    with engine.connect() as connection:
+        order_count, payment_count, package_count = connection.execute(text(
+            "SELECT (SELECT COUNT(*) FROM sale_orders), "
+            "(SELECT COUNT(*) FROM payments), "
+            "(SELECT COUNT(*) FROM lesson_packages)"
+        )).one()
+        request_ids = connection.execute(text(
+            "SELECT request_id FROM operation_records"
+        )).scalars().all()
+    assert order_count == 2
+    assert payment_count == 2
+    assert package_count == 2
+    assert set(request_ids) == {REQUEST_ID, OTHER_REQUEST_ID}
 
 
 def test_failed_sale_rolls_back_everything(initialized_mysql_database, monkeypatch):
