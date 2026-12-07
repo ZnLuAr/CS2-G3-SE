@@ -7,6 +7,35 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 器械域第一轮审计修正验证（PR #39）
+
+- **环境**：Windows 11 独立工作树（分支 `feat/equipment`，基线 `1cbd49b`），本机虚拟环境；本机无 MySQL，MySQL 集成用例在专用测试环境（labs，真实 MySQL）运行。
+- **单元与契约**：基线 `python -B -X utf8 -m src.cmd.test unit` 1063 passed, 117 deselected；修正后 1070 passed, 118 deselected（新增：用例层 1213 重试 3 例与提交未知带编号 2 例、服务层状态筛选类型 1 例、CLI 提示转义 1 例；仓储替身的 update 用例改写为断言回读语句带 FOR UPDATE，计数不变）。`unittest discover -s tests/contracts -p test_backend_contracts.py` 前后均 9 OK；`pytest tests/contracts -q` 前后均 12 passed。
+- **变异核对**（改回旧逻辑确认对应用例失败，再还原）：① `report_fault` 去掉重试 → 两个 1213 重试用例失败；② `create_equipment` / `report_fault` 不补 `record_id` → 两个提交未知用例失败；③ 状态筛选退回先判成员 → `EquipmentQuery(status=[])` 用例失败；④ 提示语退回不转义 → 提示转义用例失败；⑤ `finish_maintenance` 与 `report_fault` 的锁序对调 → 两个跨仓储锁序用例（父替身统一调用列表）失败；⑥ `update` 回读退回普通 `get()` → 仓储替身的回读语句断言失败。第 6 项最初集成用例本机不可跑，靠补上的 SQL 形状断言在单元层完成核对。
+- **MySQL 集成用例**：18 条就位（原 17 条 + 新增 `test_concurrent_fault_reports_on_different_equipment_both_commit`：空 `maintenance_records` 上两台不同器械并发报修，断言两条都提交且各有一条未解决记录）；同器械并发报修后者被拒的既有用例为 `test_concurrent_fault_reports_leave_single_record`。成对 CHECK 负向用例改为断言错误号 3819 并补对照插入、竞争与锁序断言收紧后，行为预期不变。
+- **专用环境结果**（提交 `404e618`）：`tests/integration/test_equipment.py` 18 passed，109.80 秒；全套 1 failed（已知基线 `test_mysql_cli_reaches_login_and_exits`）/ 1187 passed，746.12 秒。
+- **新并发用例的变异核对**：`report_fault` 去掉重试（`retry_deadlock` 固定为 `False`）时该用例以 1213 失败在 `INSERT INTO maintenance_records`，重试保留时通过。用例的两个线程用会员与教练两个不同操作者，并在 `has_open` 之后用第二个 Barrier 让两个事务都取得间隙锁后再插入，死锁每次必现、不依赖线程时序。
+- **并发用例的两个线程要用不同操作者**：服务层写入口的 `verify_actor` 先锁定操作者自己的账号行（`SELECT ... FOR UPDATE`，锁到事务结束），两个线程用同一个账号时第二个事务在账号行锁上排队，用例声称的竞争面（间隙锁、业务行锁）走不到。本用例第一版两个线程都用教练账号，第二个线程在账号行锁上等到 30 秒客户端读超时（2013），变异与真跑都失败但原因不是死锁；改用不同操作者后两者才分别呈现「1213 死锁」与「通过」。判断并发用例是否有效，要看变异后的失败原因是否就是被守护的那条路径。
+- **并发用例上界的说明**：四条并发用例都有 Barrier 的 60 秒超时，两个线程凑不齐时 Barrier 破裂、用例失败而不是挂住。其中 `test_concurrent_fault_reports_on_different_equipment_both_commit` 与 `test_concurrent_retire_races_fault_report` 另有 `future.result(timeout=60)`：它只在收集结果的线程里抛超时，工作线程继续运行，退出 `with ThreadPoolExecutor` 时仍会等它结束；`test_create_concurrent_same_asset_code_one_wins` 与 `test_concurrent_fault_reports_leave_single_record` 用 `pool.map` 收集结果，没有这一层。卡在数据库调用上的线程最终由测试引擎继承生产引擎的客户端 30 秒读写超时兜底（`create_engine` 的 `connect_args`）。逐用例超时未引入：本机 Windows 无 SIGALRM，pytest-timeout 的 signal 模式不可用、thread 模式只报告不中断；改动 CI 配置影响全部单元，超出本单元范围。
+- **第二轮审计的三条更正**：`_locked_view` 的说明原写「UPDATE 之后普通读看到自己写入的版本」，漏了值没有变化的 UPDATE 不改写行、普通读仍回到快照这一情况，已按此改写；开发日志「遗留问题」原写 `set_status` 与 `finish` 的回读「其余列无并发更新路径」不准确（两处返回整份视图，名称、位置可被并发的修改器械改动），改为写明实际依赖的引擎行为；本条上界说明原写四条用例共用三层上界，改为逐用例写明。只改注释与文档，行为不变；修正后专用测试环境对 `d900986` 重跑 `tests/integration/test_equipment.py`，18 passed，101.79 秒。
+
+
+### [2026-12-07] 器械域 MySQL 集成验证（EQ-01～07）
+
+- **环境**：Windows 11 独立工作树（分支 `feat/equipment`，基线 `87e63ef`）；本机无 MySQL，MySQL 集成用例通过 labs 测试通道在真实 MySQL 8.4 上运行（推非分支 ref（审计标签）后由服务器脚本串行执行 `-k equipment` 子集，跑完删除临时 ref；标签含单元代号，仅用于服务器侧串行排队）。
+- **单元与替身**：服务 61、用例层 22、CLI 18、仓储替身 23 项通过；仓储 SQL 用替身会话逐字核对（LIKE 转义、FOR UPDATE、参数绑定与分页），因为 labs 当时不可达，仓储语句不能只靠集成用例。收尾全量 `python -B -X utf8 -m src.cmd.test unit`：1029 passed, 112 deselected。
+- **集成用例**：17 条（`tests/integration/test_equipment.py`），覆盖资产编号唯一与并发同编号恰一胜、LIKE 通配符按字面、稳定分页与一致性读（断言列表语句不带 FOR UPDATE）、报修记录与状态同事务且注入写入失败全回滚、完成维修成对写入与重复完成幂等、解决字段成对的 CHECK 负向（直接写未成对的行断言数据库拒绝，锁定 schema 不漂移）、历史降序与已修复/未修复区分、报废终态与历史保留、并发报修与并发报废竞争、`before_cursor_execute` 验证锁序。
+- **labs 四轮**：
+  1. 首轮（`8775eb2`）13 条出结果 11 失败：根因是 fixture 只建账号没建 member/coach 档案关联，`verify_actor` 复核失败抛 AuthenticationError；2 个通过的是纯 admin 用例，印证根因。修复为 fixture 预置 `members(10)`/`coaches(20)` 与双向关联、Actor 带编号（`ca0e844`）。
+  2. 首轮第 15 条并发用例挂起 26 分钟占住测试锁，堵住其他分支的测试排队；CPU 时间不涨确认进程死锁后杀进程解锁。根因是测试代码 `pool.submit(retire).result()` 先收结果再提交第二个任务，retire 停在 Barrier(2) 等不到队友；且函数体漏写业务调用，只返回字面量。修复：两个任务都提交后再收结果、三处 Barrier.wait 与 result 都加 60 秒超时兜底（`e5e384b`）。
+  3. 第二轮（`e5e384b`）12 过 4 败：回滚用例的 `set_status` 替身设在类上缺 `self`；并发报废用例漏调业务方法；列表一致性读断言把身份复核的锁账号语句也算进去了（收窄到 `FROM equipment`）；以及一条真实行为问题——报废器械上重复完成维修被幂等返回静默吞掉。
+  4. 第三轮（`888a5cc`）15 过 1 败：复核顺序改过头，正常重复完成时器械已回到 available，先判状态一致性把合法幂等误拒。最终顺序定为报废优先、幂等返回次之、状态一致性最后（`ad5d130`），第四轮 16 条全部通过。
+- **发现与修正**：
+  1. 报废后完成维修的幂等遮蔽：合同写「状态不允许时抛 InvalidState」，但实现先判「记录已完成直接返回」，报废器械上的完成请求被静默吞掉。修正为报废优先于幂等，并补单元用例「记录已完成且器械已报废仍拒绝」。
+  2. 并发测试的模式教训：Barrier 同步的两个任务必须都提交后再收结果，替身方法设在类上要带 `self`，捕获语句的断言要排除身份复核等前置语句。
+- **结果**：labs 第四轮（`ad5d130`）`-k equipment` 当时 16 条全部通过（服务器报告文件名 `<时间戳>-<审计标签>-subset.log`，标签含单元代号）；第五轮对补 CHECK 负向用例后的提交重跑，17 条全部通过。已知基线失败 `test_mysql_cli_reaches_login_and_exits` 不在该子集内。功能清单 EQ-01～07 更新为待验收。
+
+
 ### [2026-12-07] PR #40 第一轮审计五条修正的验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/coach-course-catalog`，基线 `3402b40`）；解释器用主检出虚拟环境。本机无 MySQL，集成用例在专用测试环境（labs，真实 MySQL 8.4）运行。
@@ -36,6 +65,7 @@
 - **修复**：`tests/support/mysql.py` 的 `mysql_engine` fixture 给测试引擎注册 `checkin` 监听，连接归还时执行 `SET SESSION innodb_lock_wait_timeout = DEFAULT`；连接已经断开时恢复失败被忽略，池在下一次取出时丢弃并重建这条连接。新增 `tests/integration/test_session_settings.py` 守护：在一条连接上把超时改成 1 并归还，再把池里的空闲连接全部取出，逐条断言等于全局值。
 - **审计后补充**（提交 `525024f`）：连接被池判定失效后，SQLAlchemy 调用 `checkin` 监听时传入的连接为空，监听原先直接调用 `cursor()` 会抛 `AttributeError`；现在空连接直接返回，池在下一次取出时重建这条连接。监听从 fixture 内部提到模块级，新增 `tests/unit/test_mysql_engine_hygiene.py` 3 条替身用例（空连接跳过、只恢复 `innodb_lock_wait_timeout` 并关闭游标、断连时容忍）。恢复范围只有 `innodb_lock_wait_timeout` 一项，`tests/README.md` 已写明。
 - **验证**：专用测试环境子集（`-k "session_setting or lock"`，含守护用例与 3 个设置短超时的并发用例）：只有守护用例、不加修复时 **1 失败（`assert 1 == 50`）、3 通过**；加上修复 **4 通过**。全套（`all` 模式）：对 `2d439a0` 运行 **1039 通过、1 失败**，691 秒；唯一失败是已知基线 `test_mysql_cli_reaches_login_and_exits`（`bash /tmp/gym-audit-run.sh 2d439a0 test-pool all ''`，报告落盘服务器报告目录）。审计补充后（提交 `525024f`）：`python -B -X utf8 -m src.cmd.test unit` 942 passed（新增 3 条）；去掉空连接分支后新用例以 `AttributeError` 失败，还原后通过；全套 1042 通过、1 失败（已知基线），658 秒。
+
 
 
 ### [2026-12-06] 会员归档恢复与 CLI 会员菜单验证（MEM-01～04、MEM-06）

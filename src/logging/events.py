@@ -98,6 +98,7 @@ class Operation(str, Enum):
     MEASUREMENT_COMPARE = "measurement.compare"
 
     # 器械
+    EQUIPMENT_QUERY = "equipment.query"
     EQUIPMENT_CREATE = "equipment.create"
     EQUIPMENT_UPDATE = "equipment.update"
     EQUIPMENT_REPORT_FAULT = "equipment.report_fault"
