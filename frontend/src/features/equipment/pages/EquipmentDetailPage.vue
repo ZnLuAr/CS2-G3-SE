@@ -51,7 +51,7 @@
         retry-label="重试"
         @retry="refetch()"
       />
-      <section class="detail-block" aria-label="器械资料">
+      <section class="detail-block equipment-detail" aria-label="器械资料">
         <div class="detail-grid">
           <EquipmentCard :equipment="data" />
 

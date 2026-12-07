@@ -498,10 +498,11 @@ svg { display: block; }
   .detail-actions { width: 100%; }
 }
 /* 1024～1151 宽提前把器械详情折成单列：共享断点按 1023 折行，本单元的详情面板右栏在 1024～1151 之间只有 368～496px 宽，
-   还要再放进 160px 的动作栏，键值列的值被压到 0。折行只写在器械分节里，不动共享断点（会员详情同宽下的布局另议）。 */
+   还要再放进 160px 的动作栏，键值列的值被压到 0。折行只作用于器械详情页（.equipment-detail 挂在器械详情的资料区根节点上），
+   不动共享断点，也不影响同样使用 .detail-grid 与 .sheet.detail 的会员详情页（其同宽下的布局另议）。 */
 @media (min-width: 1024px) and (max-width: 1151px) {
-  .detail-grid { grid-template-columns: minmax(0, 1fr); }
-  .sheet.detail { grid-template-columns: minmax(0, 1fr); }
+  .equipment-detail .detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .equipment-detail .sheet.detail { grid-template-columns: minmax(0, 1fr); }
   /* 动作栏占满整行，按钮横排（网格 2 列等宽、允许第三枚换行）：1024 下单列面板约 688px 宽，三枚 44px 按钮横排放得下，
      用网格而不是弹性换行，是为了三枚按钮在两列里等宽对齐，报废待核实时第三枚自然换到第二行占满一列。 */
   .detail-actions { width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2) var(--s-3); }
