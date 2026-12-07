@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from src.config import LogConfig
 from src.db.course_repo import SessionRepository
+from src.db.member_repo import MemberRepository
 from src.errors import CapacityExceeded, InvalidState
 from src.logic.reservation_logic import ReservationLogic
 from src.models.contracts import Actor, BookingInput
@@ -267,9 +268,12 @@ def test_cancel_session_twice_no_double_release(initialized_mysql_database):
 def test_cancel_session_candidates_change_reopens(initialized_mysql_database, monkeypatch):
     """读候选后另一连接插入新预约并提交：写事务重取集合发现漂移，回滚重开后成功。
 
-    Event 编排不依赖线程时序：取消线程读完候选快照后通知主线程，主线程插入新
-    预约并提交后放行；写事务重取集合与快照不一致，整体回滚并从只读步骤重开，
-    重开轮次不再等待（threading.local 只等首次）。持续漂移导致重开名额耗尽抛
+    被测的保护是「候选漂移 → 整体回滚 → 重开后的会员行锁来自新快照」：没有
+    重开时写事务只锁定首次快照里的会员，新预约的会员 12 不会被锁定、其预约也
+    不在取消范围（最终数据碰巧相同，靠重开次数与锁序断言区分）。Event 编排
+    不依赖线程时序：取消线程读完候选快照后通知主线程，主线程插入新预约并提交
+    后放行；写事务重取集合与快照不一致，整体回滚并从只读步骤重开，重开轮次
+    不再等待（threading.local 只等首次）。持续漂移导致重开名额耗尽抛
     ConflictError 的循环逻辑不依赖真实 SQL 时序，已由 tests/unit/test_reservation_
     logic.py 的替身用例覆盖，不在集成层重复制造。
     """
@@ -280,17 +284,32 @@ def test_cancel_session_candidates_change_reopens(initialized_mysql_database, mo
     snapshot_read = Event()
     drift_inserted = Event()
     waited = local()
+    reads: list[int] = []
+    lock_events: list[tuple[str, int]] = []
     original_read = ReservationLogic._read_candidates
+    original_member_lock = MemberRepository.lock
+    original_session_lock = SessionRepository.lock
 
     def read_then_coordinate(self, session_id, request_id):
         result = original_read(self, session_id, request_id)
+        reads.append(session_id)
         if not getattr(waited, "done", False):
             waited.done = True
             snapshot_read.set()
             drift_inserted.wait(60)
         return result
 
+    def member_lock_then_record(self, member_id):
+        lock_events.append(("member", member_id))
+        return original_member_lock(self, member_id)
+
+    def session_lock_then_record(self, session_id):
+        lock_events.append(("session", session_id))
+        return original_session_lock(self, session_id)
+
     monkeypatch.setattr(ReservationLogic, "_read_candidates", read_then_coordinate)
+    monkeypatch.setattr(MemberRepository, "lock", member_lock_then_record)
+    monkeypatch.setattr(SessionRepository, "lock", session_lock_then_record)
     cancel_outcome: list[tuple[object, Exception | None]] = []
 
     def cancel_once():
@@ -315,6 +334,13 @@ def test_cancel_session_candidates_change_reopens(initialized_mysql_database, mo
     thread.join(timeout=60)
     assert cancel_outcome and cancel_outcome[0][1] is None, cancel_outcome
     assert cancel_outcome[0][0].status == "cancelled"
+    # 重开确实发生：候选快照读了两次（首次 + 漂移重开一次）。
+    assert len(reads) == 2, reads
+    # 重开轮次的写事务锁定新快照里的全部预约会员（含新预约的会员 12），
+    # 且会员行锁在课次行锁之前取得；没有重开时会员 12 从未被锁。
+    last_session_lock = max(
+        index for index, (kind, _) in enumerate(lock_events) if kind == "session")
+    assert ("member", 12) in lock_events[:last_session_lock], lock_events
     bookings = {row["id"]: row["status"] for row in _rows(engine, "SELECT id,status FROM bookings")}
     assert bookings == {1: "cancelled", 2: "cancelled"}
     packages = {row["id"]: row["reserved_lessons"] for row in _rows(
