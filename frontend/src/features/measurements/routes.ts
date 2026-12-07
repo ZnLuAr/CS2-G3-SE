@@ -8,8 +8,8 @@ export const measurementRoutes: FeatureRoute[] = [
     roles: ['member'],
     page: () => import('./pages/MemberMeasurementsPage.vue'),
   },
-  // 教练课表（FE-10）上线前的过渡入口：从侧栏「我的教学」点入，输入会员编号进入业务页；
-  // FE-10 接入学员名单入口时由那个单元替换或删除本条并同步 frontend.md §3。
+  // 教练课表功能上线前的过渡入口：从侧栏「我的教学」点入，输入会员编号进入业务页；
+  // 教练课表功能接入学员名单入口时替换或删除本条并同步 frontend.md §3。
   {
     path: '/coach/measurements',
     title: '会员体测',
