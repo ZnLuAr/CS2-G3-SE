@@ -89,7 +89,7 @@
               <div v-if="isAdmin" class="action">
                 <button
                   type="button"
-                  class="btn btn-secondary"
+                  class="btn btn-danger"
                   :disabled="!canRetire"
                   :aria-describedby="!canRetire ? (actionsLocked ? 'equipment-actions-note' : 'equipment-retire-note') : undefined"
                   @click="confirmingRetire = true"

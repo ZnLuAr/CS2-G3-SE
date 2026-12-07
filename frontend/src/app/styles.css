@@ -497,10 +497,6 @@ svg { display: block; }
 /* 器械列表与维修记录的面板内滚动：超长文本撑开的表宽只在面板里滚动，不把页面顶出横向滚动条；
    共享 .sheet 的 overflow:hidden 会让表被裁掉，两个面板各挂一个专用类，只作用于器械单元的页面 */
 .equipment-list-sheet, .equipment-maintenance-sheet { overflow-x: auto; }
-/* 列表所在的网格项收窄到 0：网格项默认 min-width: auto，不折行单元格加 .cell-clip 的上限会给出
-   约 1114px 的最小内容宽，把页面网格的轨道撑到比 1024～1280 的内容区还宽，面板内滚动因此失效；
-   只给器械列表的表格区块挂这个专用类，不动共享的 .table-block 与 .page */
-.equipment-list-block { min-width: 0; }
 /* 只读表格（维修记录）：行不可点，也没有悬停高亮；深色主题的悬停色由既有的 [data-theme="dark"] 规则给出，这里一并覆盖 */
 .data--plain tbody tr { cursor: default; }
 .data--plain tbody tr:hover, [data-theme="dark"] .data--plain tbody tr:hover { background: transparent; }

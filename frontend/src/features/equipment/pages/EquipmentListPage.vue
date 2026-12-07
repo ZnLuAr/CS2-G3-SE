@@ -52,7 +52,7 @@
         </template>
       </EmptyState>
       <template v-else>
-        <div class="table-block equipment-list-block">
+        <div class="table-block">
           <!-- 重新请求期间浮在筛选条与表格之间间隙的右侧；放在 .sheet 外面，因为 .sheet 为了圆角裁切溢出 -->
           <span v-if="isFetching" class="updating" role="status">正在更新…</span>
           <div class="sheet equipment-list-sheet">
