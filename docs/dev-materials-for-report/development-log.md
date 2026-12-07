@@ -17,6 +17,14 @@
 
 ## 日志
 
+### [2026-12-07] 教练管理页（FE-COACH-01、03、04、05 前端）
+
+- **变更内容**：`src/web/routers/coaches.py` 新增教练路由族（列表、创建、详情、编辑与 `/{id}/active`），`schemas.py` 补 `CoachInputRequest` / `CoachActiveRequest` / `CoachResponse` / `CoachPageResponse`，`main.py` 注册；`frontend/src/features/courses/coaches/` 新增页面与组件（列表页、筛选条、表格、新建与详情两个面板、输入字段与状态徽标）、`api.ts`、`listQuery.ts`、`validation.ts`，`routes.ts` 挂 `/admin/coaches`，`createApplication.ts` 装配教练 API，`styles.css` 末尾追加教练分节（行焦点环画内侧、面板网格、窄屏动作行与长姓名折行）；`tests/api/test_coaches.py` 18 函数 54 项替身路由测试，Vitest 新增六个文件 37 项并更新 `navigation.test.ts`；`coaches.spec.ts` 13 条与 `design-system.spec.ts` 追加 8 条浏览器用例（已写、未运行）。
+- **页面行为**：列表筛选与分页同步地址栏（非法值静默回落、页码越界回第 1 页），列表联系方式脱敏、详情显示完整值；新建面板三阶段（form / submitting / unknown），建档成功直接落到详情面板并提示教练编号；详情面板内查看与编辑切换，修改与启停结果未知时按教练编号自动核实并与目标比对；停用被未结束课次拒绝（409）时提示先到排课管理处理再回来停用。
+- **原因**：交付功能清单 FE-COACH-01、03、04、05 的 Web 前端；教练路由族此前是 `src/web` 缺口。
+- **测试**：`pytest tests/api` 106 项通过（基线 52 + 新增 54）；Vitest 205 项通过（25 个文件，基线 168 + 新增 37）；`npm run build` 通过；浏览器用例只写未跑，待后续放行时隙执行。
+
+
 ### [2026-12-07] 教练、课程模板与场地管理及课次只读查询
 
 - **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。
