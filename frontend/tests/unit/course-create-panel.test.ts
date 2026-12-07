@@ -196,8 +196,6 @@ describe('新建课程模板面板（模拟响应）', () => {
       .toContain('上次提交没有收到明确结果，模板可能已经建立。点「刷新核对」把列表按名称筛选，或点「取消」收起表单，列表同样按名称筛选；确认没有再重新填写，重复提交会建出两份同名模板。')
     expect(wrapper.get('input[name="name"]').attributes('readonly')).toBeDefined()
     expect((wrapper.get('input[name="name"]').element as HTMLInputElement).value).toBe(' 体态纠正私教课 ')
-    expect(wrapper.get('.notice--warn').text())
-      .toContain('上次提交没有收到明确结果，模板可能已经建立。点「刷新核对」把列表按名称筛选，或点「取消」收起表单，列表同样按名称筛选；确认没有再重新填写，重复提交会建出两份同名模板。')
     // 待核实的动作在提示条内：主按钮「刷新核对」、次按钮「重新提交」；底部动作行只剩「取消」。
     expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
     expect(wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新提交', '取消'])
@@ -342,23 +340,27 @@ describe('新建课程模板面板（模拟响应）', () => {
     await flushPromises()
     const dialog = wrapper.get('dialog')
     expect(dialog.get('.dialog__title').text()).toBe('提交结果还没有确认？')
+    // 面板内收起（点行、取消）的说明写「列表会按名称筛选」；取消按钮用默认的「取消」。
     expect(dialog.get('.dialog__message').text())
-      .toBe('离开后列表会按这个模板的名称筛选，请先核对，再决定是否重新填写提交。')
-    // 「留在此页」是主按钮，「仍然离开」是实色红。
-    expect(dialog.get('.btn-primary').text()).toBe('留在此页')
+      .toBe('上次提交的结果还没有确认，课程模板可能已经建立。离开后列表会按这个模板的名称筛选，请先核对，再决定是否重新填写提交。')
+    expect(dialog.get('.btn-primary').text()).toBe('取消')
     expect(dialog.get('.btn-danger').text()).toBe('仍然离开')
     await dialog.findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
     await expect(first).resolves.toBe(true)
 
     const second = asVm(wrapper).openRow()
     await flushPromises()
-    await wrapper.get('dialog').findAll('button').find(button => button.text() === '留在此页')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '取消')!.trigger('click')
     await expect(second).resolves.toBe(false)
     expect(wrapper.find('dialog').exists()).toBe(false)
 
     const third = asVm(wrapper).confirmLeave()
     await flushPromises()
     expect(wrapper.get('dialog').get('.dialog__title').text()).toBe('提交结果还没有确认？')
+    // 路由离开只决定是否离开：说明不再提筛选，取消按钮是「留在此页」。
+    expect(wrapper.get('dialog').get('.dialog__message').text())
+      .toBe('上次提交的结果还没有确认，课程模板可能已经建立。离开后请先在列表里按名称核对，再决定是否重新提交。')
+    expect(wrapper.get('dialog').get('.btn-primary').text()).toBe('留在此页')
     await wrapper.get('dialog').findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
     await expect(third).resolves.toBe(true)
 
@@ -381,6 +383,7 @@ describe('新建课程模板面板（模拟响应）', () => {
     await clickButton(wrapper, '取消')
     const dialog = wrapper.get('dialog')
     expect(dialog.get('.dialog__title').text()).toBe('提交结果还没有确认？')
+    expect(dialog.get('.dialog__message').text()).toContain('离开后列表会按这个模板的名称筛选')
     await dialog.findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
     await flushPromises()
     expect(wrapper.emitted('verify')).toEqual([['体态纠正私教课']])

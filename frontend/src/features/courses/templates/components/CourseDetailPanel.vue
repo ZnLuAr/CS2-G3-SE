@@ -352,6 +352,12 @@ function enterEdit(): void {
 function exitEdit(): void {
   mode.value = 'view'
   clearEditErrors()
+  // 「放弃修改」的「取消」按钮随编辑表单卸载，焦点会掉到 body：与打开详情时一样交还给面板标题。
+  void nextTick(() => {
+    const title = document.getElementById('course-detail-title')
+    title?.focus()
+    title?.scrollIntoView({ block: 'nearest' })
+  })
 }
 
 async function submitEdit(): Promise<void> {
@@ -361,10 +367,10 @@ async function submitEdit(): Promise<void> {
   // 前端校验不通过时不发请求，输入保留，焦点不移走。
   if (normalized.input === null) {
     Object.assign(editErrors, normalized.errors)
-    // 校验失败时把第一个出错字段滚进视口：错误说明挂在字段下方，滚到字段就能同时看到说明。
+    // 校验失败时把第一个出错字段所在的整块（标签、输入框、错误说明）滚到视口中部：滚到字段本身会被吸顶顶栏盖住。
     void nextTick(() => {
       const field = (['name', 'description', 'durationMinutes'] as const).find(key => normalized.errors[key])
-      if (field) editFormEl.value?.querySelector(`[name="${field}"]`)?.scrollIntoView({ block: 'nearest' })
+      if (field) editFormEl.value?.querySelector(`[name="${field}"]`)?.closest('.field')?.scrollIntoView({ block: 'center' })
     })
     return
   }

@@ -19,14 +19,9 @@
     <CourseInputFields :values="values" :errors="errors" :readonly="frozen" @update:values="updateValues" />
 
     <div class="form__actions">
-      <!-- 待核实的「刷新核对」「重新提交」在提示条里，底部动作行只剩「取消」。 -->
-      <template v-if="phase === 'unknown'">
-        <button type="button" class="btn btn-secondary" :disabled="verifying" @click="cancel">取消</button>
-      </template>
-      <template v-else>
-        <button type="button" class="btn btn-secondary" :disabled="submitting" @click="cancel">取消</button>
-        <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在创建…' : '创建模板' }}</button>
-      </template>
+      <!-- 待核实的「刷新核对」「重新提交」在提示条里，底部动作行只剩「取消」，提交按钮只在填写态出现。 -->
+      <button type="button" class="btn btn-secondary" :disabled="submitting || verifying" @click="cancel">取消</button>
+      <button v-if="phase !== 'unknown'" type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在创建…' : '创建模板' }}</button>
     </div>
     <p class="footnote">课程模板用于排课时带入默认时长。</p>
   </form>
@@ -35,9 +30,9 @@
     v-if="confirming"
     v-model:open="confirming"
     title="提交结果还没有确认？"
-    message="离开后列表会按这个模板的名称筛选，请先核对，再决定是否重新填写提交。"
+    :message="confirmMessage"
+    :cancel-label="confirmKind === 'leave' ? '留在此页' : undefined"
     confirm-label="仍然离开"
-    cancel-label="留在此页"
     danger
     @confirm="resolveLeave(true)"
   />
@@ -122,10 +117,10 @@ async function submit(): Promise<void> {
   // 前端校验不通过时不发请求，输入保留，焦点不移走。
   if (normalized.input === null) {
     Object.assign(errors, normalized.errors)
-    // 校验失败时把第一个出错字段滚进视口：错误说明挂在字段下方，滚到字段就能同时看到说明。
+    // 校验失败时把第一个出错字段所在的整块（标签、输入框、错误说明）滚到视口中部：滚到字段本身会被吸顶顶栏盖住。
     void nextTick(() => {
       const field = (['name', 'description', 'durationMinutes'] as const).find(key => normalized.errors[key])
-      if (field) formEl.value?.querySelector(`[name="${field}"]`)?.scrollIntoView({ block: 'nearest' })
+      if (field) formEl.value?.querySelector(`[name="${field}"]`)?.closest('.field')?.scrollIntoView({ block: 'center' })
     })
     return
   }
@@ -255,45 +250,65 @@ async function resubmit(): Promise<void> {
   await send(submitted)
 }
 
-// 离开确认：填写中直接关；结果待核实先弹同一个确认对话框。
+// 关闭确认：结果待核实时点「取消」、点行切换与离开本页都先弹这个对话框；kind 区分收起与离开，两种路径的说明不同。
 const confirming = ref(false)
+const confirmKind = ref<'close' | 'leave'>('close')
+const confirmMessage = computed(() => confirmKind.value === 'leave'
+  ? '上次提交的结果还没有确认，课程模板可能已经建立。离开后请先在列表里按名称核对，再决定是否重新提交。'
+  : '上次提交的结果还没有确认，课程模板可能已经建立。离开后列表会按这个模板的名称筛选，请先核对，再决定是否重新填写提交。')
 let closeResolver: ((leave: boolean) => void) | null = null
 
+/** 底部「取消」：填写中直接收起；待核实时先弹确认，确认离开后先让列表按提交的名称筛选再收起（与教练页同一口径）。 */
 function cancel(): void {
   if (submitting.value || verifying.value) return
-  if (phase.value === 'unknown') {
-    void requestClose().then(leave => {
-      if (!leave) return
-      // 与教练页同一口径：收起待核实的面板前先让列表按提交名称筛选，管理员在列表里核对，不用再手动搜一次。
-      if (submittedName.value) emit('verify', submittedName.value)
-      emit('close')
-    })
+  if (phase.value !== 'unknown') {
+    emit('close')
     return
   }
-  emit('close')
+  void requestClose()
 }
 
 /**
  * 面板内的关闭请求（取消按钮、点行）：提交在途与核实在途时不离开，与取消按钮的禁用一致；
- * 结果待核实先弹确认，返回是否真的关闭。
+ * 结果待核实先弹确认，返回是否真的关闭。填写态放行时面板随页面换面板卸载，这里不发 close。
  */
-function requestClose(): Promise<boolean> {
-  if (submitting.value || verifying.value) return Promise.resolve(false)
-  if (phase.value !== 'unknown') return Promise.resolve(true)
-  resolveLeave(false)
-  confirming.value = true
-  return new Promise<boolean>(resolve => { closeResolver = resolve })
+async function requestClose(): Promise<boolean> {
+  if (submitting.value || verifying.value) return false
+  if (phase.value !== 'unknown') return true
+  const leave = await askConfirm('close')
+  if (leave) closeAfterVerify()
+  return leave
 }
 
-/** 路由离开前的拦截复用同一个确认对话框。 */
-function confirmLeave(): Promise<boolean> {
-  return requestClose()
+/** 收起待核实的面板：先让页面把列表按提交的名称筛选（带编号的不一致、查不到、查询失败与没有编号的同样处理），再收起。 */
+function closeAfterVerify(): void {
+  if (submittedName.value) emit('verify', submittedName.value)
+  emit('close')
+}
+
+/**
+ * 路由离开前的拦截只决定是否离开：确认后不改地址栏、不收起面板。守卫等待期间 emit('verify') 会让页面
+ * router.replace 改地址栏关键词，这个另起的导航会让 vue-router 把正在进行的跳转按「已取消」丢掉，
+ * 管理员点了「仍然离开」却留在本页；离开时页面随路由卸载，筛选与收起都不需要再做。
+ */
+async function confirmLeave(): Promise<boolean> {
+  if (submitting.value || verifying.value) return false
+  if (phase.value !== 'unknown') return true
+  return askConfirm('leave')
 }
 
 /** 点表格的行打开详情：没有编号且点过「刷新核对」的视为管理员已经核对过，直接放行；其余与 requestClose 相同。 */
 function openRow(): Promise<boolean> {
   if (phase.value === 'unknown' && pendingRecordId.value === null && verifyNote.value === 'filtered') return Promise.resolve(true)
   return requestClose()
+}
+
+function askConfirm(kind: 'close' | 'leave'): Promise<boolean> {
+  // 上一次还没回答的关闭请求按「不离开」处理，只保留最新的一次。
+  resolveLeave(false)
+  confirmKind.value = kind
+  confirming.value = true
+  return new Promise<boolean>(resolve => { closeResolver = resolve })
 }
 
 function resolveLeave(leave: boolean): void {

@@ -283,6 +283,8 @@ describe('课程模板详情面板（模拟响应）', () => {
     await dialog.findAll('button').find(button => button.text() === '放弃修改')!.trigger('click')
     await flushPromises()
     expect(wrapper.find('form.course-edit').exists()).toBe(false)
+    // 放弃修改回到查看态后，焦点交还面板标题（被点的「放弃修改」按钮随编辑表单卸载）。
+    expect(document.activeElement?.id).toBe('course-detail-title')
     // 回到查看态显示的还是原资料。
     expect((wrapper.get('dl.kv dd:nth-of-type(2)').element as HTMLElement).textContent).toBe('体态纠正私教课')
   })

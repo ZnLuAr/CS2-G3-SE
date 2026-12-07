@@ -467,6 +467,8 @@ svg { display: block; }
 .course-tags__row .input { flex: 1 1 200px; }
 /* 标签表与上方 640 的添加表单对齐：三列缩进同一宽度，操作列不再按剩余空间摊开 */
 .course-tag-table { max-width: 640px; }
+/* 「操作」列只放一个「移除」按钮：固定 120，剩余宽度留给标签列（固定前这列按剩余空间摊到约 200） */
+.course-tag-table :is(th, td):last-child { width: 120px; }
 /* 点行或点「新建模板」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
 .course-panel, .course-create, .course-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
 @media (max-width: 719px) {
@@ -478,6 +480,10 @@ svg { display: block; }
   .course-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
   /* 窄屏键值两列时课程说明每行只有约 10 字：说明独占整行，一行约 18 字 */
   .course-panel__desc { grid-column: 1 / -1; }
+  /* 标签允许 1～32 位：共享的 .data 禁折行会让长标签把面板撑破——窄屏放开标签列折行，
+     时间列固定 120 不再被长标签压没（桌面档标签表在 640 限宽内，长标签已在折行规则之外保持原样） */
+  .course-tag-table td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+  .course-tag-table :is(th, td):nth-child(2) { width: 120px; }
 }
 /* 中窄屏（720-1279）：侧栏加主区后六列全禁折行的最小内容宽度超过可用空间，会把页面撑出横向滚动。
    名称是唯一弹性列：限宽后超出部分省略，行高仍是表格统一的 48px；编号、类型、时长、状态、创建时间列内容固定，保持原样 */

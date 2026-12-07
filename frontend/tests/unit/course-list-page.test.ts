@@ -367,9 +367,63 @@ describe('课程列表页（模拟响应）', () => {
     expect(pending.router.currentRoute.value.path).toBe('/admin/courses')
     const dialog = pending.wrapper.get('dialog')
     expect(dialog.get('.dialog__title').text()).toBe('提交结果还没有确认？')
+    // 离开本页的说明不再提「列表会按名称筛选」——确认后不改地址栏、不收起面板。
+    expect(dialog.text()).toContain('离开后请先在列表里按名称核对，再决定是否重新提交。')
+    expect(dialog.text()).not.toContain('离开后列表会按这个模板的名称筛选')
     await dialog.findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
     await staying
     expect(pending.router.currentRoute.value.path).toBe('/admin/members')
+  })
+
+  it('待核实未核对时离开本页：「仍然离开」跳到目标页，不筛选列表也不发 verify 与 close', async () => {
+    const pending = await mountPage('/admin/courses', {
+      listCourses: vi.fn().mockResolvedValue(reply([], 0)),
+      createCourse: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify')),
+    })
+    await pending.wrapper.get('.state .btn-primary').trigger('click')
+    await flushPromises()
+    await pending.wrapper.get('input[name="name"]').setValue('体态纠正私教课')
+    await pending.wrapper.get('input[name="durationMinutes"]').setValue('60')
+    await pending.wrapper.get('form.course-create').trigger('submit')
+    await flushPromises()
+    expect(pending.wrapper.get('.notice--warn').text()).toContain('创建结果待核实')
+    const panel = pending.wrapper.findComponent(CourseCreatePanel)
+
+    // push 返回的 Promise 在守卫通过前不结束，这里只发起导航，不等它。
+    void pending.router.push('/sessions')
+    await flushPromises()
+    const confirm = pending.wrapper.get('dialog')
+    expect(confirm.exists()).toBe(true)
+
+    // 「仍然离开」：正常跳转，面板不做筛选与收起——守卫等待期间改地址栏会另起一次导航，把这次跳转取消掉。
+    await confirm.findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
+    await flushPromises()
+    expect(pending.router.currentRoute.value.path).toBe('/sessions')
+    expect(pending.router.currentRoute.value.query).toEqual({})
+    expect(panel.emitted('verify')).toBeUndefined()
+    expect(panel.emitted('close')).toBeUndefined()
+  })
+
+  it('待核实未核对时离开本页：「留在此页」停在原地，面板与待核实提示保留', async () => {
+    const pending = await mountPage('/admin/courses', {
+      listCourses: vi.fn().mockResolvedValue(reply([], 0)),
+      createCourse: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify')),
+    })
+    await pending.wrapper.get('.state .btn-primary').trigger('click')
+    await flushPromises()
+    await pending.wrapper.get('input[name="name"]').setValue('体态纠正私教课')
+    await pending.wrapper.get('input[name="durationMinutes"]').setValue('60')
+    await pending.wrapper.get('form.course-create').trigger('submit')
+    await flushPromises()
+
+    void pending.router.push('/sessions')
+    await flushPromises()
+    const confirm = pending.wrapper.get('dialog')
+    await confirm.findAll('button').find(button => button.text() === '留在此页')!.trigger('click')
+    await flushPromises()
+    expect(pending.router.currentRoute.value.path).toBe('/admin/courses')
+    expect(pending.wrapper.findComponent(CourseCreatePanel).exists()).toBe(true)
+    expect(pending.wrapper.get('.notice--warn').text()).toContain('创建结果待核实')
   })
 
   it('身份已清空时离开守卫直接放行：全局处理器接管后的跳转不弹确认对话框', async () => {
