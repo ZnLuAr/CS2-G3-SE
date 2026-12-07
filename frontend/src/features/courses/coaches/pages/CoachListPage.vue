@@ -12,6 +12,7 @@
       :filters="activeFilters"
     />
     <CoachListFilters
+      ref="filters"
       :keyword="list.keyword"
       :is-active="list.isActive"
       :show-clear="filtered"
@@ -190,6 +191,13 @@ let triggerRow: HTMLTableRowElement | null = null
 const createPanel = ref<InstanceType<typeof CoachCreatePanel> | null>(null)
 const detailPanel = ref<InstanceType<typeof CoachDetailPanel> | null>(null)
 const table = ref<InstanceType<typeof CoachTable> | null>(null)
+const filters = ref<InstanceType<typeof CoachListFilters> | null>(null)
+
+/** 新建面板收起后焦点回到筛选条的「新建教练」：面板里的「取消」随面板卸载、焦点会掉到页面顶部，
+    这个按钮是真按钮、在 Tab 序里，聚焦它浏览器只做最小滚动，表格的表头不会被吸顶顶栏盖住。 */
+function focusCreateButton(): void {
+  void nextTick(() => filters.value?.focusCreate())
+}
 
 /** 切换新建面板：面板开着时先走它自己的关闭确认（结果待核实且未核对过要确认），管理员选择留下就不动。 */
 async function toggleCreate(): Promise<void> {
@@ -197,7 +205,7 @@ async function toggleCreate(): Promise<void> {
     const ok = (await createPanel.value?.requestClose()) ?? true
     if (!ok) return
     showCreate.value = false
-    restoreFocus()
+    focusCreateButton()
     return
   }
   openCoachId.value = null
@@ -206,7 +214,7 @@ async function toggleCreate(): Promise<void> {
 
 function closeCreate(): void {
   showCreate.value = false
-  restoreFocus()
+  focusCreateButton()
 }
 
 function openDetail(coachId: EntityId, row: HTMLTableRowElement): void {
@@ -258,7 +266,8 @@ function closeDetail(): void {
   restoreFocus()
 }
 
-/** 面板收起后焦点回到打开它的表格行；行已经不在文档里（翻页、筛选变化）时退回表格容器。 */
+/** 详情面板收起后焦点回到打开它的表格行；行已经不在文档里（翻页、筛选变化）时退回表格容器。
+    只服务详情面板——新建面板没有触发行，收起后由 focusCreateButton 交还给筛选条的「新建教练」。 */
 function restoreFocus(): void {
   void nextTick(() => {
     if (triggerRow?.isConnected) {

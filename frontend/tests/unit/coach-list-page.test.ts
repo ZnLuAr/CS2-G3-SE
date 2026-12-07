@@ -149,6 +149,20 @@ describe('教练列表页（模拟响应）', () => {
     await createButton(page).trigger('click')
     await flushPromises()
     expect(page.findComponent(CoachCreatePanel).exists()).toBe(false)
+    // 再点一次收起后焦点回到筛选条的「新建教练」，不落到表格容器或页面主体。
+    expect(document.activeElement).toBe(createButton(page).element)
+  })
+
+  it('新建面板点「取消」收起后，焦点回到筛选条的「新建教练」', async () => {
+    const { page } = await mountList()
+    await createButton(page).trigger('click')
+    await flushPromises()
+    expect(page.findComponent(CoachCreatePanel).exists()).toBe(true)
+    await page.getComponent(CoachCreatePanel).findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    expect(page.findComponent(CoachCreatePanel).exists()).toBe(false)
+    // 「取消」随面板卸载带走焦点：页面把它交还给筛选条的「新建教练」按钮。
+    expect(document.activeElement).toBe(createButton(page).element)
   })
 
   it('点行打开详情面板；再点同一行收起，焦点回到那一行', async () => {

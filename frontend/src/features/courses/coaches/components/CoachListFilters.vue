@@ -12,6 +12,7 @@
       <button v-if="showClear" type="button" class="btn btn-quiet" @click="clear">清除筛选</button>
       <button type="submit" class="btn btn-secondary">搜索</button>
       <button
+        ref="createButton"
         type="button"
         class="btn"
         :class="createPrimary ? 'btn-primary' : 'btn-secondary'"
@@ -68,4 +69,13 @@ function clear(): void {
 function select(value: boolean | 'all'): void {
   emit('apply', draft(value === 'all' ? undefined : value))
 }
+
+const createButton = ref<HTMLButtonElement | null>(null)
+
+/** 新建面板收起后焦点回到「新建教练」：面板里的「取消」随面板卸载，焦点会掉到页面顶部。 */
+function focusCreate(): void {
+  createButton.value?.focus()
+}
+
+defineExpose({ focusCreate })
 </script>

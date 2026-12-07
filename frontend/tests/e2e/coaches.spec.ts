@@ -415,6 +415,8 @@ test('mock：新建带编号核实不一致时点取消收起面板，列表按�
   // 不一致态已经核对过：点「取消」不弹确认，收起前面板先让列表按提交的姓名筛选。
   await page.getByRole('button', { name: '取消', exact: true }).click()
   await expect(page.locator('form.coach-create')).toHaveCount(0)
+  // 「取消」随面板卸载带走焦点：页面把焦点交还给筛选条的「新建教练」。
+  await expect(page.locator('.filters').getByRole('button', { name: '新建教练', exact: true })).toBeFocused()
   // 关键词框与地址栏都是提交的姓名，列表按该姓名重新请求。
   await expect(page.getByLabel('姓名', { exact: true })).toHaveValue('陈一')
   await expect(page).toHaveURL(/keyword=%E9%99%88%E4%B8%80$/)
