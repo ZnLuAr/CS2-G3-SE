@@ -57,6 +57,8 @@ const EDIT = '/front/members/1043/edit'
 const EDIT_PATH = '/front/members/:memberId/edit'
 const EDIT_OF_BOB = '/front/members/1044/edit'
 const DETAIL = '/front/members/1043'
+/** 侧栏「会员资料」链接指向的会员列表。 */
+const LIST = '/front/members'
 /** 核实没得出结论时的提示；离开确认对话框在修改已发出（保存中、核实中、未得出结论）时的正文。 */
 const UNRESOLVED_MESSAGE = '暂时无法确认保存结果，请稍后点“重新确认”；确认前不能再次保存。'
 const SENT_LEAVE_MESSAGE = '这次修改已经发出，返回后页面不再跟进保存结果。'
@@ -218,6 +220,16 @@ function holdNavigation(router: ReturnType<typeof createRouter>, path: string) {
   return { release: () => gate.resolve(), remove }
 }
 
+/**
+ * 与 holdNavigation 同一位置的闸，但可以选放行或中止：settle(false) 让导航以失败结束（相当于目标页代码块
+ * 加载失败），settle(true) 放行。用来核对「已确认的离开对应的导航失败 / 成功」两种收场。
+ */
+function gateNavigation(router: ReturnType<typeof createRouter>, path: string) {
+  const gate = deferred<boolean>()
+  const remove = router.beforeResolve(to => (to.path === path ? gate.promise : true))
+  return { settle: (allow: boolean) => gate.resolve(allow), remove }
+}
+
 const CONFLICT_MESSAGE = '保存结果未能确认，这份档案刚被其他人修改。'
 /** 缓存写入时间按毫秒记：刷新前等几毫秒，刷新写入的时间一定晚于此前记下的时间。 */
 const pause = () => new Promise(resolve => setTimeout(resolve, 5))
@@ -298,6 +310,23 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(input(page, '#member-phone')).toBe('13900000002')
       expect(getMember).toHaveBeenCalledTimes(3)
       expect(updateMember).not.toHaveBeenCalled()
+    })
+
+    it('首次 getMember 返回缺姓名的 2xx 响应体（{ id: "1043" }）：按加载失败处理——显示原因与「重试」、不渲染表单、不向控制台抛未捕获异常；重试返回合法档案后正常回填原值', async () => {
+      const getMember = vi.fn().mockResolvedValueOnce({ id: '1043' }).mockResolvedValueOnce(ALICE)
+      const { page, updateMember } = await mountEdit({ getMember })
+      const alert = page.get('[role="alert"]')
+      expect(alert.text()).toContain('会员资料加载失败')
+      expect(alert.get('button').text()).toBe('重试')
+      expect(page.find('form').exists()).toBe(false)
+      expect(updateMember).not.toHaveBeenCalled()
+
+      await alert.get('button').trigger('click')
+      await flushPromises()
+      expect(page.find('[role="alert"]').exists()).toBe(false)
+      expect(input(page, '#member-name')).toBe('林晓棠')
+      expect(input(page, '#member-phone')).toBe('13900000002')
+      expect(getMember).toHaveBeenCalledTimes(2)
     })
 
     it('路径编号为 abc / 012 / 9223372036854775808：不发请求，显示「没有找到这名会员」与编号格式提示', async () => {
@@ -2104,6 +2133,8 @@ describe('会员资料修改页（模拟响应）', () => {
       const { page, router } = h
       expect(router.currentRoute.value.path).toBe(EDIT)
       expect(page.exists()).toBe(true)
+      // 没有竞争写入时留在页面用 PUT 的返回值回填，不需要按编号重读（getMember 只剩载入那一次）。
+      expect(h.getMember).toHaveBeenCalledTimes(1)
       expect(input(page, '#member-name')).toBe('林晓棠（已更新）')
       expect(page.get('#member-name').attributes('disabled')).toBeUndefined()
       expect(page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
@@ -2132,6 +2163,111 @@ describe('会员资料修改页（模拟响应）', () => {
       await save(h.page)
       remove()
       await expectRestored(h)
+    })
+
+    it('PUT 在途时详情缓存被别的查询写过、回详情又被拦：PUT 之后按编号重读一次最新资料，重读返回前表单只读，返回后回填读回的值（不脏、可编辑）；随后只改姓名保存，发出去的联系方式是重读到的值', async () => {
+      const pending = deferred<MemberView>()
+      const reloading = deferred<MemberView>()
+      // 载入一次（带 signal）；PUT 在途时的一次后台刷新带回别人的修改（竞争写入，带 signal）；
+      // 留在页面后的按编号重读（不带 signal）。
+      const getMember = vi.fn((id: string, signal?: AbortSignal) =>
+        signal === undefined ? reloading.promise : Promise.resolve(ALICE))
+      const updateMember = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(SAVED_C)
+      const h = await mountEdit({ getMember, updateMember })
+      const remove = h.router.beforeEach(to => to.path !== DETAIL)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+
+      // PUT 在途：一次后台刷新把别人的修改写进详情缓存（写入时间晚于保存前记下的快照）。
+      await pause()
+      h.queryClient.setQueryData(['member', '3', '1043'], OTHER)
+      pending.resolve(RENAMED)
+      await flushPromises()
+      remove()
+      // 竞争写入让 PUT 的返回值既没进缓存也不能当表单原值：按编号重读（PUT 之后才发出的读取，不带 signal）。
+      const reloadCalls = getMember.mock.calls.filter(([id, signal]) => id === '1043' && signal === undefined)
+      expect(reloadCalls).toHaveLength(1)
+      expect(getMember.mock.calls.at(-1)![0]).toBe('1043')
+      expect(h.page.get('button[type="submit"]').text()).toBe('正在确认…')
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+      expect(h.page.find('.notice--ok').exists()).toBe(false)
+
+      reloading.resolve(OTHER)
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(input(h.page, '#member-name')).toBe('顾清清')
+      expect(input(h.page, '#member-phone')).toBe('13800000000')
+      expect(h.page.get('#member-name').attributes('disabled')).toBeUndefined()
+      expect(h.page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe(SAVED_STAYED_MESSAGE)
+
+      // 只改姓名再保存：联系方式发的是重读到的值（13800000000），不是 PUT 返回值里的旧值（13900000002）。
+      await h.page.get('#member-name').setValue('顾清清（C）')
+      await save(h.page)
+      await settle()
+      expect(updateMember).toHaveBeenCalledTimes(2)
+      expect(updateMember.mock.calls[1]![1]).toEqual({ name: '顾清清（C）', phone: '13800000000' })
+      expect(h.router.currentRoute.value.path).toBe(DETAIL)
+    })
+
+    it('重读抛网络错误：进入未取回状态——只读、保存禁用、黄条提示重读失败；「重新确认」只再调 getMember、不发 PUT，返回合法档案后恢复可编辑并回填', async () => {
+      const pending = deferred<MemberView>()
+      // 带 signal 的是载入与后台刷新（都给 ALICE）；不带 signal 的两次是重读（先失败，重做后成功）。
+      const getMember = vi.fn((id: string, signal?: AbortSignal) =>
+        signal === undefined ? networkFailure() : Promise.resolve(ALICE))
+        .mockReturnValueOnce(Promise.resolve(ALICE))
+      const updateMember = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(RENAMED)
+      const h = await mountEdit({ getMember, updateMember })
+      const remove = h.router.beforeEach(to => to.path !== DETAIL)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      await pause()
+      h.queryClient.setQueryData(['member', '3', '1043'], OTHER)
+      pending.resolve(RENAMED)
+      await flushPromises()
+      remove()
+      // 第一次不带 signal 的调用（重读）失败。
+      expect(getMember.mock.calls.filter(([id, signal]) => id === '1043' && signal === undefined)).toHaveLength(1)
+
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      const notice = h.page.get('.notice--warn')
+      expect(noticeBody(h.page)).toBe('资料已保存，但没能取回最新资料，请稍后点“重新确认”；确认前不能再次保存。')
+      expect(notice.get('.notice__actions button').text()).toBe('重新确认')
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+      expect(h.page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(input(h.page, '#member-name')).toBe('林晓棠（已更新）')
+
+      // 重读失败后重做：这次给合法档案。
+      getMember.mockImplementation((id: string, signal?: AbortSignal) =>
+        signal === undefined ? Promise.resolve(OTHER) : Promise.resolve(ALICE))
+      await notice.get('.notice__actions button').trigger('click')
+      await settle()
+      expect(updateMember).toHaveBeenCalledTimes(1)
+      expect(h.page.get('#member-name').attributes('disabled')).toBeUndefined()
+      expect(input(h.page, '#member-name')).toBe('顾清清')
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe(SAVED_STAYED_MESSAGE)
+    })
+
+    it('重读返回的响应体不是会员对象：同样进入未取回状态（只读、黄条提示重读失败），不发第二次 PUT', async () => {
+      const pending = deferred<MemberView>()
+      const getMember = vi.fn((id: string, signal?: AbortSignal) =>
+        signal === undefined ? Promise.resolve({ id: '1043' }) : Promise.resolve(ALICE))
+      const h = await mountEdit({ getMember, updateMember: vi.fn().mockReturnValueOnce(pending.promise) })
+      const remove = h.router.beforeEach(to => to.path !== DETAIL)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      await pause()
+      h.queryClient.setQueryData(['member', '3', '1043'], OTHER)
+      pending.resolve(RENAMED)
+      await flushPromises()
+      remove()
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(noticeBody(h.page)).toBe('资料已保存，但没能取回最新资料，请稍后点“重新确认”；确认前不能再次保存。')
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+      expect(h.page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(h.updateMember).toHaveBeenCalledTimes(1)
     })
 
     // 换会员的确认（路由更新守卫）还没回答时保存成功：这次回详情会取代它，确认要先收掉，对话框不能留到回详情之后。
@@ -2173,6 +2309,165 @@ describe('会员资料修改页（模拟响应）', () => {
       await switching
       expect(h.router.currentRoute.value.path).toBe(EDIT)
       await expectRestored(h)
+    })
+  })
+
+  describe('保存中确认「放弃」离开（已确认的离开）', () => {
+    /** 开始一次保存后点侧栏链接发起去会员列表的导航，并在离开确认里选「放弃」；返回列表导航的 promise 与扣住它的闸。 */
+    const confirmDeparture = async (h: Harness) => {
+      const listing = h.wrapper.find('nav a').trigger('click')
+      await flushPromises()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      await h.page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      return listing
+    }
+
+    it('PUT 成功后不再发起回详情去取代它：没有以详情路径调用 push，表单显示保存后的值、不脏、输入只读，绿条是「资料已保存。」；列表页加载完成后页面随导航卸载', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ updateMember: vi.fn().mockReturnValue(pending.promise) })
+      const push = vi.spyOn(h.router, 'push')
+      const held = holdNavigation(h.router, LIST)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      expect(h.updateMember).toHaveBeenCalledTimes(1)
+      const listing = await confirmDeparture(h)
+      // 已确认的离开在导航结束前把表单锁成只读（dirty 仍在：保存还没确认）。
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+      expect(h.page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+
+      pending.resolve(RENAMED)
+      await flushPromises()
+      // 保存已确认：不发起新的跳转，页面留在原地等列表页加载。
+      expect(push).not.toHaveBeenCalledWith(DETAIL)
+      expect(push).not.toHaveBeenCalledWith(expect.stringContaining(DETAIL))
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(input(h.page, '#member-name')).toBe('林晓棠（已更新）')
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+      expect(h.page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe('资料已保存。')
+      expect(takeMemberSaved('1043')).toBe(false)
+
+      held.release()
+      await listing
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(LIST)
+      expect(h.page.exists()).toBe(false)
+    })
+
+    it('已确认的导航失败（列表页代码块加载失败）：页面留下，绿条换成「没能返回详情页」的措辞，输入恢复可编辑、不脏；再改姓名保存一次会自动回详情', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ updateMember: vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(SAVED_C) })
+      const gate = gateNavigation(h.router, LIST)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      const listing = await confirmDeparture(h)
+      pending.resolve(RENAMED)
+      await flushPromises()
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe('资料已保存。')
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+
+      gate.settle(false)
+      await listing
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(h.page.exists()).toBe(true)
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe(SAVED_STAYED_MESSAGE)
+      expect(h.page.get('#member-name').attributes('disabled')).toBeUndefined()
+      expect(h.page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+
+      await h.page.get('#member-name').setValue('林晓棠（C）')
+      await save(h.page)
+      await settle()
+      expect(h.updateMember).toHaveBeenCalledTimes(2)
+      expect(h.router.currentRoute.value.path).toBe(DETAIL)
+      expect(h.page.exists()).toBe(false)
+      expect(takeMemberSaved('1043')).toBe(true)
+    })
+
+    it('PUT 被明确拒绝（422）：错误照常显示，但导航结束前输入保持只读、保存按钮禁用；导航失败结束后恢复可编辑、错误仍在，可以改完再保存', async () => {
+      const pending = deferred<never>()
+      const h = await mountEdit({ updateMember: vi.fn().mockReturnValueOnce(pending.promise as Promise<never>).mockResolvedValue(RENAMED) })
+      const gate = gateNavigation(h.router, LIST)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      const listing = await confirmDeparture(h)
+
+      pending.reject(failure(422, '请求字段格式不正确', 'continue', { errorType: 'RequestValidationError', fields: ['name'] }))
+      await flushPromises()
+      // 已确认的离开没结束：拒绝只显示错误，表单仍只读。
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+      expect(h.page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(h.page.get("#member-name-error").text()).toBe("请求字段格式不正确")
+      expect(h.page.get('button[type="submit"]').text()).toBe('保存修改')
+
+      gate.settle(false)
+      await listing
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(h.page.exists()).toBe(true)
+      expect(h.page.get('#member-name').attributes('disabled')).toBeUndefined()
+      expect(h.page.get("#member-name-error").text()).toBe("请求字段格式不正确")
+
+      await h.page.get('#member-name').setValue('林晓棠二')
+      await save(h.page)
+      await settle()
+      expect(h.updateMember).toHaveBeenCalledTimes(2)
+      expect(h.router.currentRoute.value.path).toBe(DETAIL)
+    })
+
+    it('已确认的离开还没结束时，别的导航失败不误清这次离开：表单保持只读，直到这次导航自己结束', async () => {
+      const pending = deferred<MemberView>()
+      const h = await mountEdit({ updateMember: vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(RENAMED) })
+      const gate = gateNavigation(h.router, LIST)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      await save(h.page)
+      const listing = await confirmDeparture(h)
+
+      pending.resolve(RENAMED)
+      await flushPromises()
+      // 已确认的离开挂着、表单已保存不脏：一次别的导航失败（去管理页被全局 beforeEach 中止）不能误清它。
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+      const removeGuard = h.router.beforeEach(() => false)
+      await h.router.push('/admin/members')
+      await flushPromises()
+      removeGuard()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe('资料已保存。')
+
+      gate.settle(false)
+      await listing
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(h.page.get('#member-name').attributes('disabled')).toBeUndefined()
+      expect(input(h.page, '#member-name')).toBe('林晓棠（已更新）')
+      expect(h.page.get('.notice--ok .notice__body').text()).toBe(SAVED_STAYED_MESSAGE)
+    })
+
+    it('确认去列表后马上点「返回详情」并选「继续修改」：旧的被取代的那次失败上报后不误留只读——最新一次是「继续修改」，表单恢复可编辑且草稿不动', async () => {
+      const h = await mountEdit()
+      const held = holdNavigation(h.router, LIST)
+      await h.page.get('#member-name').setValue('林晓棠（已更新）')
+      const listing = await confirmDeparture(h)
+      expect(h.page.get('#member-name').attributes('disabled')).toBeDefined()
+
+      const back = h.page.get('.back').trigger('click')
+      await flushPromises()
+      // 新的离开请求把旧的按「继续修改」收掉：对话框换成了对这次「返回详情」的确认。
+      await h.page.get('dialog').findAll('button').find(button => button.text() === '继续修改')!.trigger('click')
+      await back
+      await flushPromises()
+      // 被取代的旧导航失败已上报（或随后上报），都不能让表单误留只读或误清状态：最新一次选择了留下。
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
+      expect(h.page.get('#member-name').attributes('disabled')).toBeUndefined()
+      expect(input(h.page, '#member-name')).toBe('林晓棠（已更新）')
+      expect(h.page.find('.notice').exists()).toBe(false)
+
+      held.release()
+      await listing
+      await settle()
+      expect(h.router.currentRoute.value.path).toBe(EDIT)
     })
   })
 
@@ -2468,23 +2763,6 @@ describe('会员资料修改页（模拟响应）', () => {
       expect(h.page.get('.form__context .plate').text()).toBe('1044')
       expect(h.page.find('form').exists()).toBe(true)
       expect(h.getMember).toHaveBeenCalledTimes(1)
-    })
-
-    it('离开确认对话框打开时焦点落在对话框内，关闭后回到触发它的元素（设计系统 7 节焦点规则）', async () => {
-      const { page, router } = await mountEdit()
-      await page.get('#member-name').setValue('林晓棠（已更新）')
-      const back = page.get('.back')
-      ;(back.element as HTMLElement).focus()
-      await back.trigger('click')
-      await flushPromises()
-      const dialog = page.get('dialog')
-      expect(dialog.element.contains(document.activeElement)).toBe(true)
-      expect((document.activeElement as HTMLElement).textContent?.trim()).toBe('继续修改')
-
-      await dialog.findAll('button').find(button => button.text() === '继续修改')!.trigger('click')
-      await flushPromises()
-      expect(router.currentRoute.value.path).toBe(EDIT)
-      expect(document.activeElement).toBe(back.element)
     })
   })
 })

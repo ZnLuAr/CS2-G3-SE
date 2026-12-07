@@ -35,7 +35,7 @@
           <template v-if="notice.action" #actions>
             <RouterLink v-if="notice.action === 'back-to-list'" class="btn btn-secondary" :to="exit.to">返回会员列表</RouterLink>
             <button v-else-if="notice.action === 'load-latest'" type="button" class="btn btn-secondary" @click="loadLatest">载入最新值</button>
-            <button v-else type="button" class="btn btn-secondary" :disabled="busy" @click="verify()">重新确认</button>
+            <button v-else type="button" class="btn btn-secondary" :disabled="busy" @click="reconfirm()">重新确认</button>
           </template>
         </NoticeBar>
 
@@ -123,8 +123,23 @@ const UNRESOLVED_MESSAGE = '暂时无法确认保存结果，请稍后点“重�
 /** 离开确认对话框的正文：还没发出 PUT 的草稿，离开就是丢掉；已经发出的修改，离开后页面不再跟进结果。 */
 const DRAFT_LEAVE_MESSAGE = '返回后这次修改不会保存。'
 const SENT_LEAVE_MESSAGE = '这次修改已经发出，返回后页面不再跟进保存结果。'
+/** 已确认的离开没能走成时页面进入已保存状态的绿条说明；导航失败后换成下面那句。 */
+const SAVED_MESSAGE = '资料已保存。'
 /** 保存已确认但回详情的跳转没走成（守卫中止或抛错）：绿条说明，表单已是保存后的值。 */
 const SAVED_STAYED_MESSAGE = '资料已保存，但没能返回详情页，可以点顶部“返回详情”。'
+/** 保存已确认、按编号重读最新资料却没能取回（请求失败或响应体不是会员对象）：确认前不能再保存。 */
+const RELOAD_FAILED_MESSAGE = '资料已保存，但没能取回最新资料，请稍后点“重新确认”；确认前不能再次保存。'
+
+/** 详情查询的 2xx 响应体不是合同形状的会员对象时抛出的错误：查询进入错误态，页面显示加载失败与重试。 */
+function malformedMemberView(): ApiError {
+  return new ApiError({
+    message: '服务返回的会员资料格式不正确。',
+    action: 'continue',
+    errorType: 'HttpError',
+    requestId: null,
+    recordId: null,
+  }, 502)
+}
 
 /**
  * 页面阶段：idle 可编辑（含被拒绝、核实后留在表单）；saving 正在发 PUT；verifying 正在按会员编号核实；
@@ -188,9 +203,14 @@ const detailPath = computed(() => (memberId.value ? memberDetailPath(memberId.va
 const detailQueryKey = computed(() => ['member', owner, memberId.value])
 
 // useQuery 返回一组 ref，解构后在模板里直接使用；查询键带上当前账号，取消信号交给接口适配。
+// 2xx 响应体先过 isMemberView：缺 name 这类形状不对的值会在这里让 fill 计算原值时抛错，按加载失败处理。
 const { data, isPending, isError, error, refetch } = useQuery({
   queryKey: detailQueryKey,
-  queryFn: ({ queryKey, signal }) => api.getMember(queryKey[2] as EntityId, signal),
+  queryFn: async ({ queryKey, signal }) => {
+    const view = await api.getMember(queryKey[2] as EntityId, signal)
+    if (!isMemberView(view)) throw malformedMemberView()
+    return view
+  },
   // 编号不合法时根本不发请求，页面直接显示「没有找到这名会员」。
   enabled: computed(() => memberId.value !== undefined),
 })
@@ -208,6 +228,17 @@ const phone = ref('')
 const errors = reactive<MemberFormErrors>({})
 const phase = ref<Phase>('idle')
 const notice = ref<FormNotice | null>(null)
+/**
+ * 用户已在离开确认里选「放弃」的那次导航：从确认到这次导航结束（成功卸载或失败复位）期间为 true，
+ * 输入只读、保存按钮禁用、保存成功后不再发起回详情的跳转取代它（见 departurePath 与 afterEach）。
+ */
+const departing = ref(false)
+/** 已确认的那次离开的目标路径（离开守卫收到的 to.fullPath），afterEach 判断失败是否属于这次离开。 */
+const departurePath = ref('')
+/** 保存已确认但留在页面后按编号重读最新资料：这次重读还没成功时，「重新确认」重做它而不是三方比较核实。 */
+let reloadPending = false
+/** 留在页面时绿条显示的说明：重读成功后仍用它（回详情被拦与已确认离开失败用不同的措辞）。 */
+let reloadMessage = SAVED_MESSAGE
 /** 最近一次发出的提交；结果未知后的核实（自动触发或「重新确认」）都用它比较。 */
 let attempt: Attempt | null = null
 // 保存成功后回详情不再弹离开确认；页面卸载、换到另一名会员或登录账号已变后迟到的响应不写缓存、不碰界面。
@@ -227,15 +258,15 @@ function owns(current: Attempt): boolean {
 const busy = computed(() => phase.value === 'saving' || phase.value === 'verifying')
 /** 核实没得出结论：这次 PUT 可能已经生效，保存按钮禁用、输入只读，只留「重新确认」与离开。 */
 const unresolved = computed(() => phase.value === 'unresolved')
-/** 输入只读：请求在途，或核实未得出结论。 */
-const locked = computed(() => busy.value || unresolved.value)
+/** 输入只读：请求在途、核实未得出结论，或用户已确认离开而导航还没结束。 */
+const locked = computed(() => busy.value || unresolved.value || departing.value)
 /** 原值按提交时的同一口径规范化（去首尾空白、空 → null），才能与输入公平比较。 */
 const original = computed<MemberInput | null>(() => (record.value ? canonicalMemberInput(record.value) : null))
 /** 当前输入的规范化值；不做长度校验，脏标记只看内容有没有变。 */
 const current = computed(() => canonicalMemberInput({ name: name.value, phone: phone.value }))
 const dirty = computed(() => original.value !== null && !sameMemberInput(current.value, original.value))
-// Q1 默认值：未修改时「保存修改」禁用、不发 PUT（避免提交值等于原值时核实结论二义）。
-const canSave = computed(() => !busy.value && !unresolved.value && dirty.value)
+// Q1 默认值：未修改时「保存修改」禁用、不发 PUT（避免提交值等于原值时核实结论二义）；已确认离开期间同样禁用。
+const canSave = computed(() => !busy.value && !unresolved.value && !departing.value && dirty.value)
 const saveLabel = computed(() => (phase.value === 'saving' ? '正在保存…' : phase.value === 'verifying' ? '正在确认…' : '保存修改'))
 /** 保存或核实时发现档案已不存在：表单里的修改已无处保存，返回会员列表不再确认。 */
 const memberGone = computed(() => notice.value?.action === 'back-to-list')
@@ -261,6 +292,7 @@ watch(data, view => { if (view && !dirty.value && !busy.value) fill(view) }, { i
  * 新会员的查询返回后由上面的 watch(data) 回填。在途的旧提交因 attempt 已清空，走「只让原会员的详情失效、不写缓存、不跳转」。
  * 上一名会员的提交还没得出结论时先让它的缓存失效（PUT 可能已经提交）。
  * leaving 一并复位：回详情的跳转还没完成时换会员，之后新会员的草稿仍要离开确认。
+ * departing 与重读标记同样复位：已确认的离开与保存后的重读都属于上一名会员的上下文。
  * 用同步 watch：编号一变就重置，一定先于查询键切换触发的回填，否则回填会被重置清掉。
  */
 function reset(): void {
@@ -273,6 +305,8 @@ function reset(): void {
   notice.value = null
   phase.value = 'idle'
   leaving = false
+  departing.value = false
+  reloadPending = false
 }
 watch(memberId, () => reset(), { flush: 'sync' })
 
@@ -290,8 +324,10 @@ function cacheWriteMark(key: readonly unknown[]): CacheWrite {
 /**
  * 缓存在请求发出后有没有被写过：写入时间与写入次数只要有一个变了就是。两者都只在成功写入缓存时变化，
  * 任一变化都说明期间有别的写入，两个标记完全相同才是没被写过。同一毫秒里的第二次写入（时间相同）
- * 由次数显出来，系统时钟回拨后的写入（时间变小、次数变大）与缓存被清空后重建的取数（时间变新、次数重置）
- * 由另一个标记显出来；把没被写成被写过，后果只是多读一次或改用失效，都是保守方向。
+ * 多数由次数显出来，系统时钟回拨后的写入（时间变小、次数变大）与缓存被清空后重建的取数（时间变新、
+ * 次数重置）多数由另一个标记显出来；两个标记恰好都相同的写入认不出来——重建后的首次写入如果与快照的
+ * 时间、次数都相同（例如同一毫秒里的第 1 次写入），会被当成没被写过，后果是详情缓存短暂留着较旧的值，
+ * 直到下次刷新。把没被写成被写过则只是多读一次或改用失效，都是保守方向。
  */
 function writtenSince(mark: CacheWrite, snapshot: CacheWrite): boolean {
   return mark.at !== snapshot.at || mark.count !== snapshot.count
@@ -345,11 +381,15 @@ async function settleCache(current: Attempt): Promise<CacheWrite> {
  * 请求在途期间详情缓存被别的查询写过（例如窗口重新聚焦触发的后台刷新已经读到保存后的值）时，
  * 手里的这份不覆盖它，同样只失效；列表缓存无论如何都失效（列表里显示姓名与联系方式）。
  * mark 是请求返回后取消在途查询时记下的缓存写入标记，与请求发出前记下的 snapshot 比较（见 writtenSince）。
+ * 返回是否把这份值写进了详情缓存（页面仍拥有这次提交且期间没有别的写入）：留在页面回填表单时用它区分——
+ * 没写进去（有竞争写入）时这份值不能当表单原值，要走按编号重读（见 staySaved）。
  */
-function syncCache(view: MemberView, current: Attempt, mark: CacheWrite): void {
-  if (owns(current) && !writtenSince(mark, current.snapshot)) queryClient.setQueryData(current.key, view)
+function syncCache(view: MemberView, current: Attempt, mark: CacheWrite): boolean {
+  const cached = owns(current) && !writtenSince(mark, current.snapshot)
+  if (cached) queryClient.setQueryData(current.key, view)
   else void queryClient.invalidateQueries({ queryKey: current.key })
   void queryClient.invalidateQueries({ queryKey: ['members', owner] })
+  return cached
 }
 
 /**
@@ -363,13 +403,80 @@ function competesWith(current: Attempt, mark: CacheWrite, view: MemberView): boo
 }
 
 /**
+ * 保存已确认后留在页面时按编号重读一次最新资料（这次读取在保存请求返回之后才发出，读到的是当前值）：
+ * 保存响应没能写进详情缓存（请求在途期间有竞争写入）时，不能拿它回填表当原值——写进缓存的那份可能读得比
+ * 保存早、回来得比保存晚，也可能是别人在保存之后改的，下一次只改姓名的保存会把旧联系方式一起发回去。
+ * 读取期间用 phase = 'verifying'（只读、按钮「正在确认…」）；读到合法档案后照核实的写法先 settleCache 再
+ * syncCache，仍拥有这次提交时用读回的值回填并显示传入的 message。
+ * 重读失败（网络错误等）或响应体不是会员对象：进入 unresolved（只读、不能保存），提示重读失败并提供
+ * 「重新确认」——此时它重做的是这次重读（reloadPending），而不是结果未知的三方比较核实。
+ * 页面已卸载、换会员或换账号后迟到的结果不碰界面、不写缓存（owns）。
+ */
+async function reloadLatest(current: Attempt, message: string): Promise<void> {
+  reloadPending = true
+  reloadMessage = message
+  phase.value = 'verifying'
+  current.snapshot = cacheWriteMark(current.key)
+  let view: unknown
+  try {
+    view = await api.getMember(current.id)
+  } catch {
+    // 重读自己失败只说明暂时取不回最新资料（保存已确认成功，不存在结果未知）；页面已不拥有时不再碰界面。
+    if (owns(current)) reloadFailed()
+    return
+  }
+  if (!isMemberView(view)) {
+    if (owns(current)) reloadFailed()
+    return
+  }
+  const mark = await settleCache(current)
+  syncCache(view, current, mark)
+  if (!owns(current)) return
+  reloadPending = false
+  phase.value = 'idle'
+  fill(view)
+  notice.value = { variant: 'ok', text: reloadMessage, action: null }
+}
+
+/** 重读没能取回最新资料：只读、不能保存，黄条提供「重新确认」（重做重读，见 reloadPending）。 */
+function reloadFailed(): void {
+  phase.value = 'unresolved'
+  notice.value = { variant: 'warn', text: RELOAD_FAILED_MESSAGE, action: 'reverify' }
+}
+
+/**
+ * 保存已确认但页面留在原地（回详情被拦，或已确认的离开导航失败后复位）：统一走这里回填表单。
+ * cached 为 true（保存响应写进了详情缓存）：它就是服务器上的当前值，直接回填。
+ * cached 为 false（期间有竞争写入）：改按编号重读一次再回填（见 reloadLatest），读取期间表单保持只读。
+ * message 是成功后绿条显示的说明：回详情被拦用「没能返回详情页」的措辞，已确认的离开用「资料已保存。」，
+ * 后者在导航失败的 afterEach 复位时会换成前者。
+ */
+async function staySaved(current: Attempt, view: MemberView, cached: boolean, message: string): Promise<void> {
+  if (cached) {
+    phase.value = 'idle'
+    fill(view)
+    notice.value = { variant: 'ok', text: message, action: null }
+    return
+  }
+  await reloadLatest(current, message)
+}
+
+/**
  * 保存已确认：留下「资料已保存」标记后回详情；先置 leaving，离开守卫不再弹确认。
  * 换到另一名会员的确认还没回答时先按「继续修改」收掉：它会被这次回详情取代，不收的话对话框会留到回详情之后。
+ * 用户已确认的离开（departing）还没结束时不再发起回详情去取代它：不留标记、不跳转、leaving 保持 false，
+ * 页面直接进入已保存状态（绿条「资料已保存。」），导航成功随卸载结束；导航失败的 afterEach 复位后，
+ * 当前提示若是 SAVED_MESSAGE 就换成 SAVED_STAYED_MESSAGE。
  * 跳转没落在详情页（守卫改向、中止或抛错）时凭留下标记时拿到的凭证清掉它，不给之后的会话留下上一次的提示，
  * 也不会清掉之后又一次保存留下的标记；页面还挂载着时恢复成「已保存、可以离开」的状态：
  * 表单显示保存后的值（不再脏），顶部用绿条说明没能返回详情。
  */
-async function leaveAsSaved(current: Attempt, view: MemberView): Promise<void> {
+async function leaveAsSaved(current: Attempt, view: MemberView, cached: boolean): Promise<void> {
+  if (departing.value) {
+    // 已确认的离开优先于自动回详情：保存已确认，页面等着那次导航结束，不再发起会取代它的跳转。
+    await staySaved(current, view, cached, SAVED_MESSAGE)
+    return
+  }
   leaving = true
   const mark = markMemberSaved(current.id)
   resolveLeave(false)
@@ -382,9 +489,17 @@ async function leaveAsSaved(current: Attempt, view: MemberView): Promise<void> {
   if (!returned) clearMemberSaved(mark)
   if (returned || !owns(current)) return
   leaving = false
-  phase.value = 'idle'
-  fill(view)
-  notice.value = { variant: 'ok', text: SAVED_STAYED_MESSAGE, action: null }
+  await staySaved(current, view, cached, SAVED_STAYED_MESSAGE)
+}
+
+/** 「重新确认」按钮：上一次保存后的重读还没成功时重做重读（不发 PUT），否则做结果未知的三方比较核实。 */
+function reconfirm(): void {
+  const current = attempt
+  if (current && reloadPending) {
+    void reloadLatest(current, reloadMessage)
+    return
+  }
+  void verify()
 }
 
 /** 后端要求回登录页（401）或退出到服务不可用页（action=exit）的错误：全局处理器已接手，页面不再提示或核实。 */
@@ -449,9 +564,9 @@ async function submit(): Promise<void> {
     return
   }
   const mark = await settleCache(current)
-  syncCache(view, current, mark)
+  const cached = syncCache(view, current, mark)
   if (!owns(current)) return
-  await leaveAsSaved(current, view)
+  await leaveAsSaved(current, view, cached)
 }
 
 /** 明确被拒绝（422 / 403 / 404 等）：回到可编辑状态，输入不动。422 的 fields 都对得上输入框时只显示行内错误，其余在表单顶部说明。 */
@@ -532,8 +647,8 @@ async function verify(): Promise<void> {
     if (contested && round === 0) continue
     const latest = canonicalMemberInput(view)
     if (sameMemberInput(latest, current.sent)) {
-      syncCache(view, current, mark)
-      await leaveAsSaved(current, view)
+      const cached = syncCache(view, current, mark)
+      await leaveAsSaved(current, view, cached)
       return
     }
     // 服务器上现在就是这份值（等于原值，或被别人改了）：同样先取消在途查询再写进详情缓存（缓存已被写过时只失效不覆盖）。
@@ -573,6 +688,8 @@ function loadLatest(): void {
 // 离开确认：有未保存修改时用对话框询问；保存成功后的跳转与档案不存在时的返回不询问。
 const confirming = ref(false)
 let leaveResolver: ((leave: boolean) => void) | null = null
+/** 当前离开确认对应的那次导航的目标 fullPath：用户确认「放弃」时记给 departurePath。 */
+let pendingDeparture = ''
 
 onBeforeRouteLeave((to) => {
   if (leaving || memberGone.value) return true
@@ -581,8 +698,10 @@ onBeforeRouteLeave((to) => {
   // Q4 默认值：保存中与核实中也弹确认（修改资料没有待核实记录，放行会丢掉核实机会）；核实未得出结论时同样确认。
   // 改为直接放行时在这里加 `if (busy.value || unresolved.value) return true`。
   if (!dirty.value && phase.value === 'idle') return true
-  // 上一次还没回答的离开请求按「继续修改」处理，只保留最新的一次。
+  // 上一次还没回答的离开请求按「继续修改」处理，只保留最新的一次；已确认的那次离开也随之作废（新导航开始）。
+  departing.value = false
   resolveLeave(false)
+  pendingDeparture = to.fullPath
   confirming.value = true
   return new Promise<boolean>(resolve => { leaveResolver = resolve })
 })
@@ -593,28 +712,52 @@ onBeforeRouteLeave((to) => {
 onBeforeRouteUpdate((to, from) => {
   if (to.params.memberId === from.params.memberId) return true
   if (leaving || memberGone.value || (!dirty.value && phase.value === 'idle')) return true
+  // 同离开守卫：上一次还没回答的确认按「继续修改」收掉，已确认的那次离开作废，只保留最新的一次。
+  departing.value = false
   resolveLeave(false)
+  pendingDeparture = to.fullPath
   confirming.value = true
   return new Promise<boolean>(resolve => { leaveResolver = resolve })
 })
 
 /**
- * 结束一次离开确认：leave 为 true 是用户确认离开（放弃）。核实未得出结论时确认离开要顺手让原会员的缓存失效——
- * PUT 可能已经提交，而页面上没有在途请求再替它做这件事（同样的失败若在离开后才到，会由核实的不拥有分支失效）；
- * 只打开又关掉对话框不失效。不重发 PUT。
+ * 结束一次离开确认：leave 为 true 是用户确认离开（放弃），此时置起 departing 直到这次导航结束。
+ * 核实未得出结论时确认离开要顺手让原会员的缓存失效——PUT 可能已经提交，而页面上没有在途请求再替它做这件事
+ * （同样的失败若在离开后才到，会由核实的不拥有分支失效）；只打开又关掉对话框不失效。不重发 PUT。
+ * onBeforeUnmount 里那次调用确认的是一次还没提交的导航，页面都要卸载了，不算已确认的离开。
  */
 function resolveLeave(leave: boolean): void {
   confirming.value = false
   const resolve = leaveResolver
   leaveResolver = null
+  if (leave && resolve && !disposed) {
+    departing.value = true
+    departurePath.value = pendingDeparture
+  }
   if (leave) expireIfUnresolved()
   resolve?.(leave)
 }
 
 // 对话框被关闭（Esc、点遮罩、「继续修改」）都视为不离开。
 watch(confirming, open => { if (!open) resolveLeave(false) })
+
+/**
+ * 已确认的离开对应的导航结束（被中止、被别的导航取代或守卫抛错）而页面还在：结束 departing，表单回到
+ * 由阶段决定的可编辑状态；保存确认后的绿条若是「资料已保存。」，换成「没能返回详情页」的措辞。
+ * 比较路径是因为别的导航的失败不能误清这次离开：守卫改向时目标出现在 from 里，所以两边都比；
+ * 导航成功不进这里（failure 为空），随页面卸载清理。
+ */
+const removeAfterEach = router.afterEach((to, from, failure) => {
+  if (!failure || !departing.value) return
+  if (to.fullPath !== departurePath.value && from.fullPath !== departurePath.value) return
+  departing.value = false
+  if (notice.value?.text === SAVED_MESSAGE) notice.value = { variant: 'ok', text: SAVED_STAYED_MESSAGE, action: null }
+})
+
 onBeforeUnmount(() => {
+  removeAfterEach()
   disposed = true
+  departing.value = false
   if (leaveResolver) resolveLeave(true)
   else expireIfUnresolved()
 })
