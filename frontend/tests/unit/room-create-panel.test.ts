@@ -152,14 +152,14 @@ describe('场地新建面板（模拟响应）', () => {
     expect(panel.findAll('button').find(button => button.text() === '创建场地')).toBeUndefined()
   })
 
-  it('「刷新核对」发出 verify(提交的名称)；「重新提交」用同一份输入再发一次', async () => {
+  it('「重新确认」发出 verify(提交的名称)；「重新提交」用同一份输入再发一次', async () => {
     const createRoom = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
       .mockResolvedValueOnce(ROOM1)
     const { panel } = await mountPanel(createRoom)
     await fill(panel, ' 操房 A ', '')
     await submit(panel)
-    await panel.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await panel.findAll('button').find(button => button.text() === '重新确认')!.trigger('click')
     await flushPromises()
     expect(panel.emitted('verify')).toEqual([['操房 A']])
 
@@ -172,13 +172,13 @@ describe('场地新建面板（模拟响应）', () => {
   })
 
   it('提示条按钮按结论切换主次：没有结论主按钮是重新确认；查不到主按钮是重新提交；不一致主按钮是到列表核对且重新提交禁用', async () => {
-    // 没有结论（不带编号的结果未知）：先重新确认一次再决定，主按钮「刷新核对」。
+    // 没有结论（不带编号的结果未知）：先重新确认一次再决定，主按钮「重新确认」。
     const unchecked = await mountPanel(
       vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')),
     )
     await fill(unchecked.panel, '操房 A')
     await submit(unchecked.panel)
-    expect(unchecked.panel.get('.notice--warn .btn-primary').text()).toBe('刷新核对')
+    expect(unchecked.panel.get('.notice--warn .btn-primary').text()).toBe('重新确认')
     expect(unchecked.panel.get('.notice--warn .btn-secondary').text()).toBe('重新提交')
 
     // 查不到（编号核实 404，提交没有落地）：重新提交是安全的，做主按钮。
@@ -190,7 +190,7 @@ describe('场地新建面板（模拟响应）', () => {
     await submit(notFound.panel)
     expect(notFound.panel.get('.notice--warn').text()).toContain('这个编号还没有场地档案')
     expect(notFound.panel.get('.notice--warn .btn-primary').text()).toBe('重新提交')
-    expect(notFound.panel.get('.notice--warn .btn-secondary').text()).toBe('刷新核对')
+    expect(notFound.panel.get('.notice--warn .btn-secondary').text()).toBe('重新确认')
 
     // 不一致（编号查到但内容不同）：主按钮换成「到列表核对」；重新提交会建出两条同名场地，按钮禁用兜底。
     const mismatch = await mountPanel(
@@ -241,7 +241,7 @@ describe('场地新建面板（模拟响应）', () => {
     expect(panel.find('.notice--warn').exists()).toBe(false)
   })
 
-  it('503 verify 带编号但查到的档案与提交不一致：停在待核实；「刷新核对」按编号再查一次', async () => {
+  it('503 verify 带编号但查到的档案与提交不一致：停在待核实；「重新确认」按编号再查一次', async () => {
     const other: RoomView = { id: '9', name: '别的场地', location: null, isActive: true, createdAt: CREATED, updatedAt: CREATED }
     const created: RoomView = { id: '9', name: '壁球馆', location: null, isActive: true, createdAt: CREATED, updatedAt: CREATED }
     const getRoom = vi.fn().mockResolvedValueOnce(other).mockResolvedValueOnce(created)
@@ -253,8 +253,8 @@ describe('场地新建面板（模拟响应）', () => {
     expect(warn.text()).toContain('与提交的内容不一致')
     expect(panel.emitted('created')).toBeUndefined()
 
-    // 待核实时「刷新核对」按编号再查，不再按名称筛列表；这次一致，按成功处理。
-    await panel.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    // 待核实时「重新确认」按编号再查，不再按名称筛列表；这次一致，按成功处理。
+    await panel.findAll('button').find(button => button.text() === '重新确认')!.trigger('click')
     await flushPromises()
     expect(getRoom).toHaveBeenCalledTimes(2)
     expect(panel.emitted('created')).toHaveLength(1)

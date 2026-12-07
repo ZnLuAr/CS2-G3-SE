@@ -267,7 +267,7 @@ function openCreated(view: RoomView): void {
   openRoomId.value = view.id
 }
 
-/** 建档待核实的「刷新核对」：地址栏换成提交的名称、清状态、回第 1 页，列表按新键重新请求。 */
+/** 建档待核实的「重新确认」：地址栏换成提交的名称、清状态、回第 1 页，列表按新键重新请求。 */
 function searchForVerify(name: string): void {
   pageReset.value = false
   writeQuery({ keyword: name, isActive: undefined, page: 1 })

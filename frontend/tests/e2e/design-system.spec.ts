@@ -648,7 +648,7 @@ test('场地新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
   await page.locator('.filters').getByRole('button', { name: '新建场地', exact: true }).click()
   await expect(page.locator('form.room-create')).toBeVisible()
 
-  // primaryText：空闲态主按钮是「创建场地」；提交结果待核实后表单还在（输入冻结），主按钮让位给「刷新核对」。
+  // primaryText：空闲态主按钮是「创建场地」；提交结果待核实后表单还在（输入冻结），主按钮让位给「重新确认」。
   const checkLayout = async (width: number, primaryText: string) => {
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
       [document.documentElement.scrollWidth, document.documentElement.clientWidth])
@@ -693,7 +693,7 @@ test('场地新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
   await expect(page.locator('.room-create .notice--warn')).toBeVisible()
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
-    await checkLayout(width, '刷新核对')
+    await checkLayout(width, '重新确认')
     const notice = (await page.locator('.room-create .notice').boundingBox())!
     const input = (await page.locator('form.room-create input[name="name"]').boundingBox())!
     expect(Math.abs(notice.width - input.width)).toBeLessThan(1)

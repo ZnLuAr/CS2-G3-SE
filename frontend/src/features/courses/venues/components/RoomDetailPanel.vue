@@ -46,7 +46,7 @@
             :class="primaryKind === 'recheck' ? 'btn-primary' : 'btn-secondary'"
             :disabled="verifyChecking"
             @click="verifyOnce()"
-          >{{ verifyChecking ? '正在查询…' : '刷新核对' }}</button>
+          >{{ verifyChecking ? '正在查询…' : '重新确认' }}</button>
           <button
             type="button"
             class="btn"
@@ -411,9 +411,9 @@ const verifyMessage = computed(() => {
     case 'notFound':
       return '没有查到这个场地的档案，请返回列表核对。'
     case 'failed':
-      return '暂时无法查询，请稍后再点「刷新核对」。'
+      return '暂时无法查询，请稍后再点「重新确认」。'
     default:
-      return '上次提交没有收到明确结果。请先刷新核对，再决定是否重新提交。'
+      return '上次提交没有收到明确结果。请先重新确认，再决定是否重新提交。'
   }
 })
 

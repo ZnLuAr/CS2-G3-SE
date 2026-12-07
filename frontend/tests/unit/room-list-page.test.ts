@@ -260,8 +260,8 @@ describe('场地列表页（模拟响应）', () => {
     expect(page.findAll('.seg button').map(button => button.attributes('aria-pressed'))).toEqual(['true', 'false', 'false'])
   })
 
-  it('建档结果待核实且已点过刷新核对时点行：直接切到详情面板，不弹确认', async () => {
-    // 建档返回 503 verify：面板进入待核实；刷新核对之后点行视为已核对，不再弹确认。
+  it('建档结果待核实且已点过重新确认时点行：直接切到详情面板，不弹确认', async () => {
+    // 建档返回 503 verify：面板进入待核实；重新确认之后点行视为已核对，不再弹确认。
     const createRoom = vi.fn().mockRejectedValue(failure(null, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify'))
     const { page } = await mountList('/admin/rooms', vi.fn().mockResolvedValue(reply([ROOM1])), new QueryClient({ defaultOptions: { queries: { retry: false } } }), createRoom)
     await createButton(page).trigger('click')
@@ -271,9 +271,9 @@ describe('场地列表页（模拟响应）', () => {
     await flushPromises()
     expect(page.get('.notice--warn').text()).toContain('建档结果待核实')
 
-    await page.findAll('form.room-create button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await page.findAll('form.room-create button').find(button => button.text() === '重新确认')!.trigger('click')
     await flushPromises()
-    // 刷新核对把地址栏换成按名称筛选，列表重新请求后点行。
+    // 重新确认把地址栏换成按名称筛选，列表重新请求后点行。
     await page.findAll('tbody tr')[0]!.trigger('click')
     await flushPromises()
     expect(page.findComponent(RoomDetailPanel).exists()).toBe(true)

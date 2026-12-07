@@ -282,18 +282,18 @@ describe('场地详情面板（模拟响应）', () => {
     expect(setRoomActive).toHaveBeenCalledTimes(1)
     // 操作按钮让位给待核实提示，不会误点出第二次启停。
     expect(panel.findAll('.room-panel__actions button').map(button => button.text())).toEqual(['收起'])
-    // 核实不一致：重新提交是幂等的（同一目标状态再发一次），做主按钮；「刷新核对」降为次按钮。
+    // 核实不一致：重新提交是幂等的（同一目标状态再发一次），做主按钮；「重新确认」降为次按钮。
     expect(panel.get('.notice--warn .btn-primary').text()).toBe('重新提交')
-    expect(panel.get('.notice--warn .btn-secondary').text()).toBe('刷新核对')
+    expect(panel.get('.notice--warn .btn-secondary').text()).toBe('重新确认')
 
     const failed = await mountDetail({
       setRoomActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
       getRoom: vi.fn().mockResolvedValueOnce(ROOM1).mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。')),
     })
     await confirmActive(failed.panel, '停用场地', '.btn-danger')
-    expect(failed.panel.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再点「刷新核对」')
-    // 查询失败还没有结论：先重新确认一次再决定，主按钮「刷新核对」。
-    expect(failed.panel.get('.notice--warn .btn-primary').text()).toBe('刷新核对')
+    expect(failed.panel.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再点「重新确认」')
+    // 查询失败还没有结论：先重新确认一次再决定，主按钮「重新确认」。
+    expect(failed.panel.get('.notice--warn .btn-primary').text()).toBe('重新确认')
 
     const gone = await mountDetail({
       setRoomActive: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),

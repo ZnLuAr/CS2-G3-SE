@@ -2,12 +2,12 @@
   <form ref="root" class="sheet form room-create" novalidate aria-labelledby="room-create-title" @submit.prevent="submit">
     <h2 id="room-create-title" ref="heading" class="sr-only" tabindex="-1">新建场地</h2>
     <NoticeBar v-if="phase === 'unknown'" variant="warn" title="建档结果待核实" class="room-verify-notice">
-      <p v-if="verifyNote === 'unchecked' && pendingRecordId !== null">提交没有收到明确结果，场地可能已经建立（场地编号 {{ pendingRecordId }}）。请先「刷新核对」按编号查询，确认没有建档再「重新提交」；重复提交会建出两条同名场地。</p>
-      <p v-else-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，档案可能已经建立。请先「刷新核对」把列表按名称筛选，人工核对后再决定；重复提交会建出两条同名场地。</p>
+      <p v-if="verifyNote === 'unchecked' && pendingRecordId !== null">提交没有收到明确结果，场地可能已经建立（场地编号 {{ pendingRecordId }}）。请先「重新确认」按编号查询，确认没有建档再「重新提交」；重复提交会建出两条同名场地。</p>
+      <p v-else-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，档案可能已经建立。请先「重新确认」把列表按名称筛选，人工核对后再决定；重复提交会建出两条同名场地。</p>
       <p v-else-if="verifyNote === 'querying'">正在按场地编号核对…</p>
-      <p v-else-if="verifyNote === 'not-found'">这个编号还没有场地档案，建档可能没有完成。稍后再点「刷新核对」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。</p>
+      <p v-else-if="verifyNote === 'not-found'">这个编号还没有场地档案，建档可能没有完成。稍后再点「重新确认」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。</p>
       <p v-else-if="verifyNote === 'mismatch'">刚刚查询过，这个编号的场地档案与提交的内容不一致。点「到列表核对」会收起表单，列表按名称筛选；在列表里核对，确认没有再重新填写提交；重复提交会建出两条同名场地。</p>
-      <p v-else-if="verifyNote === 'failed'">暂时无法查询。网络恢复后点「刷新核对」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。</p>
+      <p v-else-if="verifyNote === 'failed'">暂时无法查询。网络恢复后点「重新确认」；或点「取消」收起表单，列表按名称筛选，确认没有再重新填写提交。</p>
       <p v-else-if="verifyNote === 'filtered'">下方列表已按名称「{{ submitted?.name }}」筛选。列表里有这个场地就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
       <template #actions>
         <!-- 三个按钮的 DOM 顺序固定（重新确认、重新提交、到列表核对），主次只切换类名：按钮元素不随结论重建，键盘焦点不会掉回页面；
@@ -19,7 +19,7 @@
           :class="primaryKind === 'recheck' ? 'btn-primary' : 'btn-secondary'"
           :disabled="verifying"
           @click="verify()"
-        >{{ verifying ? '正在查询…' : '刷新核对' }}</button>
+        >{{ verifying ? '正在查询…' : '重新确认' }}</button>
         <button
           type="button"
           class="btn"
@@ -98,7 +98,7 @@ const submitted = ref<RoomInput | null>(null)
 const pendingRecordId = ref<EntityId | null>(null)
 /** 待核实提示条的说明：unchecked 刚进入，querying 正在按编号核对，filtered 已按名称刷新列表，mismatch 编号查到但内容不一致，not-found 编号查不到，failed 查询本身失败。 */
 const verifyNote = ref<'unchecked' | 'querying' | 'filtered' | 'mismatch' | 'not-found' | 'failed'>('unchecked')
-/** 是否点过「刷新核对」或按编号核实已有结论：核对过之后关闭面板不再弹确认，管理员已经看过核对结果。 */
+/** 是否点过「重新确认」或按编号核实已有结论：核对过之后关闭面板不再弹确认，管理员已经看过核对结果。 */
 const verifyAsked = ref(false)
 
 const submitting = computed(() => phase.value === 'submitting')
@@ -250,7 +250,7 @@ async function verifyByRecord(recordId: EntityId, input: RoomInput): Promise<voi
 }
 
 /**
- * 结果待核实时的「刷新核对」：带场地编号的面板自己按编号查询比对；没有编号的交给页面把地址栏改成按提交名称筛选。
+ * 结果待核实时的「重新确认」：带场地编号的面板自己按编号查询比对；没有编号的交给页面把地址栏改成按提交名称筛选。
  * 核实有了结论（不一致、查不到、查询失败）视为已核对，收起或切换不再弹确认；查询在途时不重复发。
  */
 async function verify(): Promise<void> {
@@ -292,7 +292,7 @@ const resubmitDisabled = computed(() => resubmitting.value || verifying.value ||
 const resubmitDisabledTitle = computed(() =>
   primaryKind.value === 'to-list' ? '档案与提交的内容不一致，重复提交会建出两条同名场地，请先到列表核对。' : undefined)
 
-/** 是否需要先确认才能关闭：结果待核实且管理员还没有核对过（没点过「刷新核对」、按编号核实也没有出结论）。 */
+/** 是否需要先确认才能关闭：结果待核实且管理员还没有核对过（没点过「重新确认」、按编号核实也没有出结论）。 */
 function needsConfirm(): boolean {
   return phase.value === 'unknown' && !verifyAsked.value
 }
@@ -363,9 +363,9 @@ async function focusPanel(): Promise<void> {
 defineExpose({
   focusPanel,
   requestClose,
-  /** 离开本页的确认：结果待核实且没有点过「刷新核对」时只弹对话框，确认后不做筛选与收起（见 confirmLeave 的注释）。 */
+  /** 离开本页的确认：结果待核实且没有点过「重新确认」时只弹对话框，确认后不做筛选与收起（见 confirmLeave 的注释）。 */
   confirmLeave,
-  /** 是否点过「刷新核对」：核对过的面板可以不经确认直接收起或切换。 */
+  /** 是否点过「重新确认」：核对过的面板可以不经确认直接收起或切换。 */
   hasVerified: () => verifyAsked.value,
 })
 </script>
