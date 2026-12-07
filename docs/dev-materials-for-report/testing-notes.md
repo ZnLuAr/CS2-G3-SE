@@ -1,4 +1,4 @@
-﻿# 测试与调试笔记
+# 测试与调试笔记
 
 > 记录测试策略、发现的问题、定位过程、修复方式。
 > 技术报告需要体现测试如何影响设计，PoC 提交也依赖测试质量——本文档是素材库。
@@ -11,7 +11,7 @@
 
 - **环境**：同 2026-12-07 条目（独立工作树 `feat/web-measurements`）；本轮不拍截图，评审报告第 1～8 条的预期数字改用量测脚本取计算样式与几何（临时开发服务器 127.0.0.1:5198，`page.route` 拦截接口，Playwright Edge headless），结果落 `tmp/shots-measurements/measure-fix1.json`（工作树临时文件，不入库）。
 - **后端替身**：`npx pytest tests/api`，99 项通过（本轮未改 Python，与上一轮一致）。
-- **前端单元**：`npx vitest run`，24 个文件 262 项通过；新增断言：零条记录不渲染对比分节、一条照常渲染，教练数据级 403 撤录入表单与主按钮，入口态渲染成 `form` 元素且 `submit` 触发进入（jsdom 点击 submit 按钮不派发表单提交事件，单元里直接触发 `submit`，真实点击路径由浏览器用例覆盖），成功卡带会员编号，待核实时五个字段帮助位统一为冻结提示。`npm run build` 通过（均经 heavy_slot 串行闸口）。
+- **前端单元**：`npx vitest run`，24 个文件 262 项通过；新增断言：零条记录不渲染对比分节、一条照常渲染，教练数据级 403 撤录入表单与主按钮，入口态渲染成 `form` 元素且 `submit` 触发进入（jsdom 点击 submit 按钮不派发表单提交事件，单元里直接触发 `submit`，真实点击路径由浏览器用例覆盖），成功卡带会员编号，待核实时五个字段帮助位统一为冻结提示。`npm run build` 通过（串行执行）。
 - **量测与评审预期逐条对照**（评审报告编号）：
   1. 390 卡片：身高 / 体重 / 体脂格 `::before` 为「身高 (cm) / 体重 (kg) / 体脂率 (%)」，13px、rgb(102,106,112)（`--text-3`）；「详情」按钮 78×44，与记录编号同一网格行（第一行末列；同行各格因 `align-items: center` 包围盒 y 不同，行归属看 computed `grid-row`）；教练页多「会员编号 」行且在数值行之前；三页横向滚动 0。
   2. 表单网格：图例底→首字段标签 1440 为 16、390 为 24；字段间距 [32,32,32,32]（取「下一字段标签顶 − 上一字段输入框底」）；末输入框→按钮 32；按钮→页脚 32。
@@ -32,7 +32,7 @@
 
 ### [2026-12-07] 体测记录验证（FE-MEASURE-01～03）
 
-- **环境**：Windows 11，独立工作树 `D:/LithiumStudio/cs2-group3-se-fe-measurements`（分支 `feat/web-measurements`，基于 dev 的 `87e63ef`）；后端 pytest（替身数据库）与前端 Node 25.2.1、Vitest 4.1.12（jsdom，`TZ=Asia/Shanghai`）；`npm ci`、全量 vitest、`npm run build` 经 `tmp/push2/tools/heavy_slot.py` 闸口串行执行。
+- **环境**：Windows 11，独立工作树（分支 `feat/web-measurements`，基于 dev 的 `87e63ef`）；后端 pytest（替身数据库）与前端 Node 25.2.1、Vitest 4.1.12（jsdom，`TZ=Asia/Shanghai`）；`npm ci`、全量 vitest、`npm run build` 串行执行。
 - **后端替身**：`npx pytest tests/api`，99 项通过（基线 52 + 新增 47）。覆盖 camelCase 输出、Decimal 字符串转换、naive 时刻 422（无 `fields`）、数值格式 422 的 `fields` 不回显体测值、403 / 404 / 409、503 `verify` 的 `recordId`、`/compare` 先于 `/{id}` 匹配、非法路径编号。
 - **前端单元**：`npx vitest run`，24 个文件 262 项通过（基线 168；新增 `measurements-api` 20、`measurements-query` 25、`measurements-list-page` 12、`measurement-record-form` 25、`measurement-compare` 12，`navigation` 计数同步过渡入口）。覆盖守卫正反例、API 参数与取消信号、数值规范化与进位、地址栏分页、列表页两角色的渲染与错误态、录入表单状态机（校验、成功、422 行内、结果未知双分支）、对比选项排序与差值符号、直跳换会员的重置。
 - **构建**：`npm run build`（`vue-tsc --noEmit` + `vite build`）通过。
