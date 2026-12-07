@@ -293,6 +293,40 @@ test('mock：新建结果未知带编号且不一致时点「取消」，面板�
   await expect.poll(() => new URLSearchParams(listSearches.at(-1)).get('keyword')).toBe('壁球馆')
 })
 
+test('mock：待核实未核对时点侧栏另一入口，仍然离开后跳到目标页，列表没有按名称筛选', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      // 错误体不带回编号（recordId 为 null）：面板停在待核实，靠人工按名称核对。
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+      return
+    }
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建场地', exact: true }).click()
+  await page.locator('form.room-create input[name="name"]').fill('壁球馆')
+  await page.getByRole('button', { name: '创建场地', exact: true }).click()
+  await expect(page.locator('form.room-create .notice--warn')).toContainText('上次提交没有收到明确结果')
+
+  // 点侧栏另一入口：离开确认弹出，正文是离开路径的说明，按钮是「留在此页」与「仍然离开」。
+  await page.getByRole('navigation', { name: '功能导航' }).getByRole('link', { name: '排课管理', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('离开后请先在列表里按名称核对，再决定是否重新提交。')
+  await expect(dialog).not.toContainText('离开后列表会按这个场地的名称筛选')
+  await dialog.getByRole('button', { name: '仍然离开', exact: true }).click()
+  // 正常跳到目标页：离开守卫等待期间不改地址栏，这次导航不会被取消。
+  await expect(page).toHaveURL(/\/admin\/sessions$/)
+
+  // 回到场地页：没有残留的名称筛选，待核实面板也不再出现。
+  await page.getByRole('navigation', { name: '功能导航' }).getByRole('link', { name: '场地管理', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/venues$/)
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  expect(new URL(page.url()).searchParams.get('keyword')).toBeNull()
+  await expect(page.locator('form.room-create')).toHaveCount(0)
+})
+
 test('mock：页码越界回到第 1 页并提示，翻页后提示消失', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.route(LIST_URL, async route => {

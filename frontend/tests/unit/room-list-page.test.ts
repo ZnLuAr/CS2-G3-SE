@@ -305,4 +305,53 @@ describe('场地列表页（模拟响应）', () => {
     expect(page.findComponent(RoomDetailPanel).exists()).toBe(false)
     expect(page.findComponent(RoomCreatePanel).exists()).toBe(true)
   })
+
+  it('待核实未核对时离开本页：仍然离开跳到目标页，不筛选列表也不发 verify', async () => {
+    const createRoom = vi.fn().mockRejectedValue(failure(null, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify'))
+    const { page, router } = await mountList('/admin/rooms', vi.fn().mockResolvedValue(reply([ROOM1])), new QueryClient({ defaultOptions: { queries: { retry: false } } }), createRoom)
+    await createButton(page).trigger('click')
+    await flushPromises()
+    await page.find('form.room-create input[name="name"]').setValue('新场地')
+    await page.find('form.room-create').trigger('submit')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('建档结果待核实')
+
+    // 侧栏、路由跳转这类离开本页的导航：守卫弹确认，说明是离开路径的文案（不再提列表会按名称筛选）。
+    // push 返回的 Promise 在守卫通过前不结束，这里只发起导航，不等它。
+    void router.push('/elsewhere')
+    await flushPromises()
+    const confirm = page.find('dialog')
+    expect(confirm.exists()).toBe(true)
+    expect(confirm.text()).toContain('离开后请先在列表里按名称核对，再决定是否重新提交。')
+    expect(confirm.text()).not.toContain('离开后列表会按这个场地的名称筛选')
+
+    // 「仍然离开」：正常跳转，面板不做筛选与收起——守卫等待期间改地址栏会另起一次导航，把这次跳转取消掉。
+    await confirm.findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/elsewhere')
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(page.emitted('verify')).toBeUndefined()
+  })
+
+  it('待核实未核对时离开本页：留在此页停在原地，面板还在', async () => {
+    const createRoom = vi.fn().mockRejectedValue(failure(null, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify'))
+    const { page, router } = await mountList('/admin/rooms', vi.fn().mockResolvedValue(reply([ROOM1])), new QueryClient({ defaultOptions: { queries: { retry: false } } }), createRoom)
+    await createButton(page).trigger('click')
+    await flushPromises()
+    await page.find('form.room-create input[name="name"]').setValue('新场地')
+    await page.find('form.room-create').trigger('submit')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('建档结果待核实')
+
+    void router.push('/elsewhere')
+    await flushPromises()
+    const confirm = page.find('dialog')
+    expect(confirm.exists()).toBe(true)
+    // 「留在此页」：停在场地管理页，待核实面板保留。
+    await confirm.findAll('button').find(button => button.text() === '留在此页')!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/rooms')
+    expect(page.findComponent(RoomCreatePanel).exists()).toBe(true)
+    expect(page.get('.notice--warn').text()).toContain('建档结果待核实')
+  })
 })

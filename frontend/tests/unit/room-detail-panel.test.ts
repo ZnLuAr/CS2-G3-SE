@@ -139,6 +139,8 @@ describe('场地详情面板（模拟响应）', () => {
   it('进入编辑态焦点在名称输入并预填原值；没有改动点取消直接回查看态；有改动先弹确认，放弃后显示服务端的值', async () => {
     const { panel } = await mountDetail()
     await enterEdit(panel)
+    // 编辑态沿用查看态的固定编号：行上的 aria-controls 指向 room-detail-panel，编辑期间它仍然存在。
+    expect(panel.find('form.room-edit').attributes('id')).toBe('room-detail-panel')
     const nameInput = panel.findAll('input')[0]!
     expect(document.activeElement).toBe(nameInput.element)
     expect((panel.findAll('input')[0]!.element as HTMLInputElement).value).toBe('操房 A')
