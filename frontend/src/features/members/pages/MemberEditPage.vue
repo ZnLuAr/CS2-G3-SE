@@ -96,7 +96,7 @@
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog.vue'
@@ -230,11 +230,13 @@ const phase = ref<Phase>('idle')
 const notice = ref<FormNotice | null>(null)
 /**
  * 用户已在离开确认里选「放弃」的那次导航：从确认到这次导航结束（成功卸载或失败复位）期间为 true，
- * 输入只读、保存按钮禁用、保存成功后不再发起回详情的跳转取代它（见 departurePath 与 afterEach）。
+ * 输入只读、保存按钮禁用、保存成功后不再发起回详情的跳转取代它（见 departureTarget 与 afterEach / onError）。
  */
 const departing = ref(false)
-/** 已确认的那次离开的目标路径（离开守卫收到的 to.fullPath），afterEach 判断失败是否属于这次离开。 */
+/** 已确认的那次离开的目标路径（离开守卫收到的 to.fullPath）：失败复位时给 from 一侧比较用（见 departureTarget）。 */
 const departurePath = ref('')
+/** 已确认的那次离开的目标路由对象（离开守卫收到的 to）：失败复位按它认出失败属于哪一次导航。 */
+let departureTarget: RouteLocationNormalized | null = null
 /** 保存已确认但留在页面后按编号重读最新资料：这次重读还没成功时，「重新确认」重做它而不是三方比较核实。 */
 let reloadPending = false
 /** 留在页面时绿条显示的说明：重读成功后仍用它（回详情被拦与已确认离开失败用不同的措辞）。 */
@@ -306,6 +308,7 @@ function reset(): void {
   phase.value = 'idle'
   leaving = false
   departing.value = false
+  departureTarget = null
   reloadPending = false
 }
 watch(memberId, () => reset(), { flush: 'sync' })
@@ -407,7 +410,8 @@ function competesWith(current: Attempt, mark: CacheWrite, view: MemberView): boo
  * 保存响应没能写进详情缓存（请求在途期间有竞争写入）时，不能拿它回填表当原值——写进缓存的那份可能读得比
  * 保存早、回来得比保存晚，也可能是别人在保存之后改的，下一次只改姓名的保存会把旧联系方式一起发回去。
  * 读取期间用 phase = 'verifying'（只读、按钮「正在确认…」）；读到合法档案后照核实的写法先 settleCache 再
- * syncCache，仍拥有这次提交时用读回的值回填并显示传入的 message。
+ * syncCache，仍拥有这次提交且读数与期间写进缓存的档案对不上时（competesWith：先后无法确定，读数同样不能
+ * 当原值）不回填、进「未取回」，值相同时先后不影响结论，照常回填并显示传入的 message。
  * 重读失败（网络错误等）或响应体不是会员对象：进入 unresolved（只读、不能保存），提示重读失败并提供
  * 「重新确认」——此时它重做的是这次重读（reloadPending），而不是结果未知的三方比较核实。
  * 页面已卸载、换会员或换账号后迟到的结果不碰界面、不写缓存（owns）。
@@ -432,6 +436,11 @@ async function reloadLatest(current: Attempt, message: string): Promise<void> {
   const mark = await settleCache(current)
   syncCache(view, current, mark)
   if (!owns(current)) return
+  // 读数与期间写进缓存的档案对不上：两份值的先后无法确定（与核实的 competesWith 同一口径），读数不能当原值。
+  if (competesWith(current, mark, view)) {
+    reloadFailed()
+    return
+  }
   reloadPending = false
   phase.value = 'idle'
   fill(view)
@@ -447,9 +456,10 @@ function reloadFailed(): void {
 /**
  * 保存已确认但页面留在原地（回详情被拦，或已确认的离开导航失败后复位）：统一走这里回填表单。
  * cached 为 true（保存响应写进了详情缓存）：它就是服务器上的当前值，直接回填。
- * cached 为 false（期间有竞争写入）：改按编号重读一次再回填（见 reloadLatest），读取期间表单保持只读。
+ * cached 为 false（期间有竞争写入）：改按编号重读一次再回填（见 reloadLatest；重读的读数与期间写进缓存的
+ * 档案对不上时进「未取回」，同样不回填），读取期间表单保持只读。
  * message 是成功后绿条显示的说明：回详情被拦用「没能返回详情页」的措辞，已确认的离开用「资料已保存。」，
- * 后者在导航失败的 afterEach 复位时会换成前者。
+ * 后者在导航失败的复位（afterEach 或 onError）时会换成前者。
  */
 async function staySaved(current: Attempt, view: MemberView, cached: boolean, message: string): Promise<void> {
   if (cached) {
@@ -465,8 +475,8 @@ async function staySaved(current: Attempt, view: MemberView, cached: boolean, me
  * 保存已确认：留下「资料已保存」标记后回详情；先置 leaving，离开守卫不再弹确认。
  * 换到另一名会员的确认还没回答时先按「继续修改」收掉：它会被这次回详情取代，不收的话对话框会留到回详情之后。
  * 用户已确认的离开（departing）还没结束时不再发起回详情去取代它：不留标记、不跳转、leaving 保持 false，
- * 页面直接进入已保存状态（绿条「资料已保存。」），导航成功随卸载结束；导航失败的 afterEach 复位后，
- * 当前提示若是 SAVED_MESSAGE 就换成 SAVED_STAYED_MESSAGE。
+ * 页面直接进入已保存状态（绿条「资料已保存。」），导航成功随卸载结束；导航失败（被中止、被取代或抛错）的
+ * 复位（afterEach 或 onError）后，当前提示若是 SAVED_MESSAGE 就换成 SAVED_STAYED_MESSAGE。
  * 跳转没落在详情页（守卫改向、中止或抛错）时凭留下标记时拿到的凭证清掉它，不给之后的会话留下上一次的提示，
  * 也不会清掉之后又一次保存留下的标记；页面还挂载着时恢复成「已保存、可以离开」的状态：
  * 表单显示保存后的值（不再脏），顶部用绿条说明没能返回详情。
@@ -688,8 +698,9 @@ function loadLatest(): void {
 // 离开确认：有未保存修改时用对话框询问；保存成功后的跳转与档案不存在时的返回不询问。
 const confirming = ref(false)
 let leaveResolver: ((leave: boolean) => void) | null = null
-/** 当前离开确认对应的那次导航的目标 fullPath：用户确认「放弃」时记给 departurePath。 */
+/** 当前离开确认对应的那次导航：目标 fullPath 与目标路由对象，用户确认「放弃」时记给 departurePath / departureTarget。 */
 let pendingDeparture = ''
+let pendingTarget: RouteLocationNormalized | null = null
 
 onBeforeRouteLeave((to) => {
   if (leaving || memberGone.value) return true
@@ -702,6 +713,7 @@ onBeforeRouteLeave((to) => {
   departing.value = false
   resolveLeave(false)
   pendingDeparture = to.fullPath
+  pendingTarget = to
   confirming.value = true
   return new Promise<boolean>(resolve => { leaveResolver = resolve })
 })
@@ -716,6 +728,7 @@ onBeforeRouteUpdate((to, from) => {
   departing.value = false
   resolveLeave(false)
   pendingDeparture = to.fullPath
+  pendingTarget = to
   confirming.value = true
   return new Promise<boolean>(resolve => { leaveResolver = resolve })
 })
@@ -733,6 +746,7 @@ function resolveLeave(leave: boolean): void {
   if (leave && resolve && !disposed) {
     departing.value = true
     departurePath.value = pendingDeparture
+    departureTarget = pendingTarget
   }
   if (leave) expireIfUnresolved()
   resolve?.(leave)
@@ -741,21 +755,33 @@ function resolveLeave(leave: boolean): void {
 // 对话框被关闭（Esc、点遮罩、「继续修改」）都视为不离开。
 watch(confirming, open => { if (!open) resolveLeave(false) })
 
+/** 已确认的离开以失败收场而页面还在：结束 departing，表单回到由阶段决定的可编辑状态；保存确认后的绿条若是「资料已保存。」，换成「没能返回详情页」的措辞。 */
+function endDeparture(): void {
+  departing.value = false
+  if (notice.value?.text === SAVED_MESSAGE) notice.value = { variant: 'ok', text: SAVED_STAYED_MESSAGE, action: null }
+}
+
 /**
- * 已确认的离开对应的导航结束（被中止、被别的导航取代或守卫抛错）而页面还在：结束 departing，表单回到
- * 由阶段决定的可编辑状态；保存确认后的绿条若是「资料已保存。」，换成「没能返回详情页」的措辞。
- * 比较路径是因为别的导航的失败不能误清这次离开：守卫改向时目标出现在 from 里，所以两边都比；
- * 导航成功不进这里（failure 为空），随页面卸载清理。
+ * 已确认的离开以失败收场而页面还在时的复位：导航被中止、被别的导航取代或被守卫改向走 afterEach；导航抛错
+ * （守卫或路由组件加载抛出异常）不经过 afterEach，由 router.onError 复位。两处都只认已确认的那一次导航：
+ * 离开守卫收到的目标路由对象与 afterEach / onError 回调里的是同一个对象，按它识别——同一路径先后两次
+ * 确认离开时，较早那次被取代后的失败上报不能误清最新一次；from 一侧仍比路径，守卫改向时目标会出现在
+ * from 里。导航成功不进这两个回调，随页面卸载清理。
  */
 const removeAfterEach = router.afterEach((to, from, failure) => {
   if (!failure || !departing.value) return
-  if (to.fullPath !== departurePath.value && from.fullPath !== departurePath.value) return
-  departing.value = false
-  if (notice.value?.text === SAVED_MESSAGE) notice.value = { variant: 'ok', text: SAVED_STAYED_MESSAGE, action: null }
+  if (to !== departureTarget && from.fullPath !== departurePath.value) return
+  endDeparture()
+})
+
+const removeOnError = router.onError((_error, to) => {
+  if (!departing.value || to !== departureTarget) return
+  endDeparture()
 })
 
 onBeforeUnmount(() => {
   removeAfterEach()
+  removeOnError()
   disposed = true
   departing.value = false
   if (leaveResolver) resolveLeave(true)
