@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-07] 评价页视觉修正的量测取证与两条用例断言缺陷
+
+- **环境**：同上一条（工作树 `feat/web-reviews`，Windows 本地）；取证用独立 Vite 开发服务器（127.0.0.1:5203）加一次性 Playwright 脚本，修正前后各跑一遍，量测（`measure.json`）与前后截图落在工作树 `tmp/` 下的取证目录。
+- **量测取证**：60 字留言在 1440 / 1024 / 390 三个宽度核对整页 `scrollWidth === clientWidth` 与留言格表现。修正前 1440 与 1024 整页 1520 撑出横滚、390 卡片留言格 255px 硬裁；修正后留言列上限 340px（1024 六列内容区 712px，420 会到 786 撑出横滚，按量测定为 340），1440 / 1024 留言省略（承载层 span `scrollWidth > clientWidth`，clip 506/840、308/840），390 折行显示全文（行高 176.5、行内无横滚）。省略量测对象是格内 span 而不是 td：td `overflow: visible` 时 `td.scrollWidth` 不反映子元素的裁切，1440 下 surplus 分配可让格宽超过 max-width（实测 538px），量 td 会得到「未省略」的假象。
+- **用例断言缺陷两条**（`reviews.spec.ts` 390 卡片用例，统一入口两遍各 10/11，失败均为该新用例）：① Chromium 的 `innerText` 不序列化 `::before` 生成内容，用 `row.innerText()` 断言卡片列名永远失败——改按 `getComputedStyle(td, '::before').content` 核对（计算样式实测返回 `"会员 "` 等且 aria 快照里列名可见，视觉本身正常）；② `locator.evaluateAll` 不等待元素出现，`goto` 后立即取格撞上加载骨架行（六个 td 全无 `data-label`）——先等 `tbody tr td.c-comment .comment-clip` 出现再取。修正后该用例逻辑在 5203 上按原样逐步执行 7 项断言全过；两遍额度用完，统一入口的第三遍留给负责人重跑。
+- **评分单选的隐藏方式**：`clip-path: inset(50%)` 会把 1×1 radio 的命中区域一起裁掉，Playwright `.check()` 报「glyph intercepts pointer events」；改 `appearance: none` 只去原生圆点、保留命中区域，`.check()` 无需改动。
+- **回归**：Vitest 22 个文件 190 项通过（两遍：全量确认与提交拆分后的恢复复核）、`npm run build` 通过；`tests/api` 用主检出解释器 88 项通过；统一入口 `design-system.spec.ts -g 评价` 1 项通过。另：design-system 首次启动因调用方把「文件 -g 评价」整体加引号成了一个参数，Playwright 报 No tests found 未执行用例，拆开重传后正常——该次不算用例执行。
+
 ### [2026-12-07] 评价域浏览器用例实测与成功态列表保留修正
 
 - **环境**：同上一条（工作树 `feat/web-reviews`，Vitest 4.1.12 jsdom）；Playwright 全量由负责人统一执行，本条记录其两遍实测结果。
