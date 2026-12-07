@@ -590,7 +590,8 @@ test('体测录入页布局 1440 / 1024 / 390 宽：无横向滚动、一页一�
         const labels = [...document.querySelectorAll('.form label')].map(element => element.getBoundingClientRect())
         const inputs = [...document.querySelectorAll('.form .input')] as HTMLElement[]
         const rects = inputs.map(element => element.getBoundingClientRect())
-        const gaps = rects.slice(1).map((rect, index) => Math.round((labels[index + 1]!.y - rect.bottom) * 10) / 10)
+        // slice(1) 之后的下标从 1 开始：labels[index + 1] 配 rects[index]（上一个输入框），不能配 rect 本身（下一个输入框）。
+        const gaps = rects.slice(1).map((_, index) => Math.round((labels[index + 1]!.y - rects[index]!.bottom) * 10) / 10)
         return { legendOverlap: Math.round((legend.bottom - labels[0]!.y) * 10) / 10, gaps }
       })
       expect(formGeometry.legendOverlap, '图例与首标签重叠量').toBeLessThanOrEqual(0)

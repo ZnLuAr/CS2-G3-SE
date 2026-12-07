@@ -338,26 +338,26 @@ test('mock：会员页 390 卡片数值带列名与单位，按钮在第一行�
   expect(cells.height.y).toBeGreaterThan(cells.idY)
   expect(cells.weight.y).toBeGreaterThan(cells.height.y)
   expect(cells.fat.y).toBeGreaterThan(cells.weight.y)
-  // 展开行不参与卡片列网格：详情块与卡片内容区同宽（卡片盒宽含左右各 1px 边框与 16px 内边距，内容宽从计算样式推导）。
+  // 展开行不参与卡片列网格：详情块与展开行的内容区同宽。卡片（.sheet）本身没有内边距，
+  // 窄屏的 16px 内缩来自卡片行 `.data tbody tr` 的内边距，所以内容宽从展开行的计算样式推导。
   await page.getByRole('button', { name: '详情' }).first().click()
   const expanded = await page.evaluate(() => {
     const row = document.querySelector('tr.expanded-row')!
     const detail = row.querySelector('.expanded-sheet')!.getBoundingClientRect()
-    const card = row.closest('.sheet')!
-    const cardRect = card.getBoundingClientRect()
-    const cs = getComputedStyle(card)
-    const cardContentWidth = Math.round(cardRect.width
+    const rowRect = row.getBoundingClientRect()
+    const cs = getComputedStyle(row)
+    const rowContentWidth = Math.round(rowRect.width
       - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth)
       - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight))
     return {
       display: getComputedStyle(row).display,
       detailWidth: Math.round(detail.width),
-      cardContentWidth,
+      rowContentWidth,
     }
   })
   expect(expanded.display).toBe('block')
-  expect(expanded.cardContentWidth).toBeGreaterThan(0)
-  expect(expanded.detailWidth).toBe(expanded.cardContentWidth)
+  expect(expanded.rowContentWidth).toBeGreaterThan(0)
+  expect(expanded.detailWidth).toBe(expanded.rowContentWidth)
 })
 
 test('mock：教练页 390 卡片补会员编号行，按钮回到第一行', async ({ page }) => {
