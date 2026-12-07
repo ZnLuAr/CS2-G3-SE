@@ -68,7 +68,6 @@
       <div v-else class="room-panel__actions">
         <button type="button" class="btn btn-quiet" @click="requestClose">收起</button>
       </div>
-      <p class="footnote">时间按浏览器时区显示。</p>
     </template>
   </section>
 
@@ -82,7 +81,6 @@
       <button type="button" class="btn btn-secondary" :disabled="saving" @click="cancelEdit">取消</button>
       <button type="submit" class="btn btn-primary" :disabled="saving">{{ saving ? '正在保存…' : '保存' }}</button>
     </div>
-    <p class="footnote">时间按浏览器时区显示。</p>
   </form>
 
   <ConfirmDialog
@@ -178,8 +176,8 @@ function clearErrors(): void {
   formError.value = null
 }
 
-/** 写成功后的统一处理：详情缓存写入服务端返回的档案、列表缓存失效重取、回查看态并提示。 */
-function applied(view: RoomView, entry: { title: string; message?: string }): void {
+/** 写成功后的统一处理：详情缓存写入服务端返回的档案、列表缓存失效重取、回查看态并提示。focusEdit 只在编辑保存成功时为真。 */
+function applied(view: RoomView, entry: { title: string; message?: string }, options: { focusEdit?: boolean } = {}): void {
   queryClient.setQueryData(['room', owner, view.id], view)
   void queryClient.invalidateQueries({ queryKey: ['rooms', owner] })
   emit('refresh-list')
@@ -187,8 +185,9 @@ function applied(view: RoomView, entry: { title: string; message?: string }): vo
   pendingVerify.value = null
   verifyNote.value = 'unchecked'
   mode.value = 'view'
-  // 保存成功回到查看态后焦点回到「修改资料」按钮：它刚随查看态一起重新出现。
-  void nextTick(() => editButton.value?.focus())
+  // 编辑保存成功回到查看态后焦点回到「修改资料」按钮：它刚随查看态一起重新出现。
+  // 启停成功不主动移焦点：焦点留在原地，状态按钮的文字已经变化，再跳到「修改资料」会打断操作者对自己位置的感觉。
+  if (options.focusEdit) void nextTick(() => editButton.value?.focus())
 }
 
 /** 意料之外的异常与 5xx / verify 都按结果未知处理；401 由全局处理器回登录页。 */
@@ -257,7 +256,7 @@ async function sendUpdate(input: RoomInput): Promise<void> {
       enterVerify('update', { input })
       return
     }
-    applied(view, { title: '场地资料已保存' })
+    applied(view, { title: '场地资料已保存' }, { focusEdit: true })
   } catch (writeError) {
     handleWriteError(writeError, {
       unknown: () => enterVerify('update', { input }),
@@ -318,8 +317,8 @@ async function sendActive(isActive: boolean): Promise<void> {
       return
     }
     applied(view, isActive
-      ? { title: '场地已恢复', message: `${view.name}已恢复，可以重新给它排课。` }
-      : { title: '场地已停用', message: `${view.name}已停用，不能再给它排新课；之后可以恢复。` })
+      ? { title: '场地已恢复', message: `「${view.name}」已恢复，可以重新给它排课。` }
+      : { title: '场地已停用', message: `「${view.name}」已停用，不能再给它排新课；之后可以恢复。` })
   } catch (writeError) {
     // 仍有未结束课次：状态不变，提示处理要求；第一句是后端说明原文，第二句是处理要求。
     if (writeError instanceof ApiError && writeError.status === 409) {
@@ -385,7 +384,11 @@ const verifyMessage = computed(() => {
   }
 })
 
-/** 按场地编号核实：绕过 30 秒新鲜期，查到的数据直接落进详情缓存。 */
+/**
+ * 按场地编号核实：绕过 30 秒新鲜期，查到的数据直接落进详情缓存。
+ * 核实是一次性的主动查询，离线时不挂起等联网，直接落到暂时无法查询（networkMode: 'always'）。
+ * 核实查询用独立的键（详情键加 'verify' 后缀）：查不到（404）只停在待核实说明，不把错误写进详情缓存。
+ */
 async function verifyOnce(): Promise<void> {
   const pending = pendingVerify.value
   if (!pending || verifyChecking.value) return
@@ -393,10 +396,11 @@ async function verifyOnce(): Promise<void> {
   verifyNote.value = 'checking'
   try {
     const view = await queryClient.fetchQuery({
-      queryKey: queryKey.value,
+      queryKey: [...queryKey.value, 'verify'],
       queryFn: ({ signal }) => api.getRoom(props.roomId, signal),
       staleTime: 0,
       retry: false,
+      networkMode: 'always',
     })
     if (!isRoomView(view)) {
       verifyNote.value = 'failed'
@@ -411,8 +415,8 @@ async function verifyOnce(): Promise<void> {
       applied(view, pending.kind === 'update'
         ? { title: '场地资料已保存' }
         : pending.kind === 'activate'
-          ? { title: '场地已恢复', message: `${view.name}已恢复，可以重新给它排课。` }
-          : { title: '场地已停用', message: `${view.name}已停用，不能再给它排新课；之后可以恢复。` })
+          ? { title: '场地已恢复', message: `「${view.name}」已恢复，可以重新给它排课。` }
+          : { title: '场地已停用', message: `「${view.name}」已停用，不能再给它排新课；之后可以恢复。` }, { focusEdit: pending.kind === 'update' })
     } else {
       verifyNote.value = 'mismatch'
     }

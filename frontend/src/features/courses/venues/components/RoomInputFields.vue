@@ -1,5 +1,5 @@
 <template>
-  <FormField :id="nameId" label="名称" required :hint="readonly ? undefined : NAME_HINT" :error="errors?.name">
+  <FormField :id="nameId" label="名称" required :hint="NAME_HINT" :error="errors?.name">
     <template #default="{ id, invalid, required, describedby }">
       <input
         :id="id"
@@ -17,7 +17,7 @@
       />
     </template>
   </FormField>
-  <FormField :id="locationId" label="位置" :hint="readonly ? undefined : LOCATION_HINT" :error="errors?.location">
+  <FormField :id="locationId" label="位置" :hint="LOCATION_HINT" :error="errors?.location">
     <template #default="{ id, invalid, describedby }">
       <input
         :id="id"
@@ -42,7 +42,7 @@ import type { RoomFormErrors } from '../validation'
 const NAME_HINT = '最多 100 个字符。'
 const LOCATION_HINT = '可留空，最多 200 个字符。'
 
-/** 建档与修改共用的名称、位置两个字段；输入的 id 用 useId 生成，两个面板同时只挂一个也不会重号。 */
+/** 建档与修改共用的名称、位置两个字段；帮助行不随只读消失（提交中、待核实时仍说明上限），有错误时才由错误让位。输入的 id 用 useId 生成，两个面板同时只挂一个也不会重号。 */
 const props = withDefaults(defineProps<{
   modelValue: { name: string; location: string }
   errors?: RoomFormErrors

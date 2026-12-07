@@ -186,6 +186,8 @@ describe('场地详情面板（模拟响应）', () => {
     expect(panel.get('.notice--ok').text()).toContain('场地资料已保存')
     expect(panel.get('dl.kv').text()).toContain('操房 A1')
     expect(panel.find('form').exists()).toBe(false)
+    // 编辑保存成功回到查看态后焦点回到「修改资料」按钮：它刚随查看态一起重新出现。
+    expect(document.activeElement).toBe(panel.findAll('button').find(button => button.text() === '修改资料')!.element)
 
     // 位置清空后保存：留空的位置显式发 null。
     await enterEdit(panel)
@@ -215,8 +217,11 @@ describe('场地详情面板（模拟响应）', () => {
     await flushPromises()
     expect(active.setRoomActive).toHaveBeenCalledWith('13', false)
     expect(active.panel.get('.notice--ok').text()).toContain('场地已停用')
-    expect(active.panel.get('.notice--ok').text()).toContain('操房 A已停用')
+    expect(active.panel.get('.notice--ok').text()).toContain('「操房 A」已停用')
     expect(active.panel.get('dl.kv').text()).toContain('停用')
+    // 启停成功后焦点留在原地，不主动跳到「修改资料」。
+    const editButton = active.panel.findAll('button').find(button => button.text() === '修改资料')!
+    expect(document.activeElement).not.toBe(editButton.element)
 
     const inactive = await mountDetail({ roomId: ROOM2.id, setRoomActive: vi.fn().mockResolvedValue({ ...ROOM2, isActive: true }) })
     // 停用场地的详情里「恢复场地」是主按钮。
@@ -225,7 +230,7 @@ describe('场地详情面板（模拟响应）', () => {
     await confirmActive(inactive.panel, '恢复场地', '.btn-secondary')
     expect(inactive.setRoomActive).toHaveBeenCalledWith('7', true)
     expect(inactive.panel.get('.notice--ok').text()).toContain('场地已恢复')
-    expect(inactive.panel.get('.notice--ok').text()).toContain('泳池已恢复')
+    expect(inactive.panel.get('.notice--ok').text()).toContain('「泳池」已恢复')
     expect(inactive.panel.get('dl.kv').text()).toContain('启用')
 
     // 启用场地的查看态里没有主按钮（没有「恢复场地」，「停用场地」与「修改资料」都是次按钮）。
