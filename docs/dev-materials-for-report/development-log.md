@@ -19,10 +19,10 @@
 
 ### [2026-12-07] 共享样式修正：低调按钮底色与窄屏记分牌筛选标签
 
-- **变更内容**：`frontend/src/app/styles.css` 两处——`.btn-quiet` 追加 `background: transparent;`（此前只设高度、内边距与文字色，按钮落下浏览器默认底色：深色主题是中灰实心块 rgb(107, 107, 107)，浅色是 rgb(240, 240, 240) 的淡方底）；≤719px 段 `.board__cell--filter .board__label` 追加 `flex: none; white-space: nowrap;`（此前标签 `flex-shrink: 1`、`white-space: normal`，390 宽筛选摘要两段放不下时标签被挤掉不足一行后跟着折成两行）。`frontend/tests/e2e/design-system.spec.ts` 追加两条浏览器用例守住这两条规则。
-- **原因**：独立视觉评审在会员列表页发现两处共享样式缺陷，都在 dev 上；dev 上用 `.btn-quiet` 的只有会员列表筛选条的「清除筛选」。
+- **变更内容**：`frontend/src/app/styles.css` 两处——`.btn-quiet` 追加 `background: transparent;`（此前只设高度、内边距与文字色，按钮落下浏览器默认底色：深色主题是中灰实心块 rgb(107, 107, 107)，浅色是 rgb(240, 240, 240) 的淡方底）；≤719px 段 `.board__cell--filter .board__label` 追加 `flex: none; white-space: nowrap;`（此前标签 `flex-shrink: 1`、`white-space: normal`，390 宽筛选摘要两段放不下时标签被挤掉不到 1px 后跟着折成两行）。`frontend/tests/e2e/design-system.spec.ts` 追加两条浏览器用例守住这两条规则。`.btn-quiet` 悬停态自带底色、禁用态由优先级更高的 `.btn:disabled` 决定仍显示禁用底色，均不受影响。
+- **原因**：独立视觉评审在课表页（会员 `/sessions`、教练 `/coach/sessions`）发现两处共享样式缺陷，根因都在 dev 的共享规则里；会员列表页复测时两处都复现（窄屏标签是本次修正前量测确认的）。dev 上用 `.btn-quiet` 的只有会员列表筛选条的「清除筛选」。
 - **验证**：Vitest 全量 168 项通过（19 个文件）；生产构建（含 `vue-tsc --noEmit`）通过；统一入口带过滤器的浏览器用例 2 条全部通过。取证量测见测试笔记同日条目。
-- **遗留问题**：无。`.btn-quiet` 悬停态自带底色、禁用态由优先级更高的 `.btn:disabled` 决定仍显示禁用底色，均不受影响。
+- **遗留问题**：无。
 
 ### [2026-12-07] 器械域第一轮审计修正（PR #39）
 
