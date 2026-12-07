@@ -568,9 +568,10 @@ test('日志页布局 1440 / 390 宽：无横向滚动、一个 h1、行高与�
     await expect(page.locator('.log-detail')).toBeVisible()
   }
 
+  // 展开行的底色在 .log-detail td 上，.log-detail 行自身背景透明，量测配对取单元格做背景。
   const pairs: ReadonlyArray<[string, string]> = [
     ['tbody tr td', '.sheet'], ['.badge-err', '.sheet'], ['.badge-warn', '.sheet'],
-    ['.log-detail', '.sheet'], ['.log-detail__row .num', '.log-detail'], ['.footnote', 'body'],
+    ['.log-detail td', '.sheet'], ['.log-detail__row .num', '.log-detail td'], ['.footnote', 'body'],
   ]
   const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
     if (value === 'dark') document.documentElement.dataset.theme = 'dark'
