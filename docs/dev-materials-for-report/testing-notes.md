@@ -10,18 +10,18 @@
 ### [2026-12-07] 赠卡快照交错并发用例与变异核对（GIFT-01～03）
 
 - **背景**：审计（A1～A3）指出 `replace_gift_rule` 与 `set_gift_rule_active` 锁后仍用锁前快照判断与组装视图。新增三条 MySQL 并发用例守护修正：`test_replace_after_concurrent_deactivate_inherits_disabled`（并发停用先提交，替换的新版本必须为停用）、`test_deactivate_after_concurrent_activate_writes_disabled`（规则原停用，并发启用先提交，之后的停用必须照常写入且最终数据库为停用）、`test_activate_after_concurrent_deactivate_writes_enabled`（规则原启用，并发停用先提交，之后的启用必须照常写入且最终数据库为启用）。单元侧补 5 条替身用例（幂等双向交错、写入方向断言、启用检查奖励产品编号取锁定行）。
-- **窗口缺陷与修正**：第一版窗口只在「后到线程锁前普通读之后等先到者提交」处单向等待，先到线程不等宣布、可能抢先提交；变异 1（新版本继承改回锁前快照行）在专用测试环境通过（报告 `20261207-034813-be7-mut1-35101de-subset.log`，1 passed），证明用例没测到交错。改成双向握手：后到线程首次普通读（快照建立）后 set `snapshot_ready`，先到线程等 `snapshot_ready` 再执行写入，提交后 set `release` 放行后到者取锁。
+- **窗口缺陷与修正**：第一版窗口只在「后到线程锁前普通读之后等先到者提交」处单向等待，先到线程不等宣布、可能抢先提交；变异 1（新版本继承改回锁前快照行）在专用测试环境用例通过（1 passed），证明用例没测到交错。改成双向握手：后到线程首次普通读（快照建立）后 set `snapshot_ready`，先到线程等 `snapshot_ready` 再执行写入，提交后 set `release` 放行后到者取锁。
 - **取锁顺序**：替换/启停事务按课包产品 → 全部规则行 →（启用时）奖励产品根/子表锁；停用事务同一顺序，交错在课包产品行锁，锁序一致不死锁。两线程用不同管理员账号（ADMIN=1、OTHER_ADMIN=2），身份锁不排队。
-- **变异核对**（每条一次最窄子集，临时提交推专用测试环境、跑完回正式提交）：① 替换继承改回 `original.is_active`——`test_replace_after_concurrent_deactivate_inherits_disabled` 失败于 `assert replaced.is_active is False` 的数据库断言（新版本被快照启用状态复活）；② 启停幂等判断改回快照行 `target.is_active`——用例 2 失败于「最终数据库为停用」断言（停用走幂等分支不写入）、用例 3 失败于「最终数据库为启用」断言（启用走幂等分支不写入）。还原后 `git status` 干净。
-- **结果**：`tests/integration/test_gift_rules.py` 整文件 15 项全部通过。
+- **变异核对**（每条一次最窄子集，临时提交推专用测试环境、跑完回正式提交）：待运行。
+- **结果**：`tests/integration/test_gift_rules.py` 整文件运行待做（窗口修正后）。
 
 ### [2026-12-07] 赠卡并发用例换操作者与固定窗口，三条变异核对
 
 - **背景**：服务层写入口的身份复核先 `SELECT … FOR UPDATE` 锁操作者自己的账号行并持有到事务结束。原三条并发用例（替换与启停、停赠与启用、停赠与启用-初始停用）两个线程都用 ADMIN(1)，第二个事务在账号行锁上排队到第一个提交，被测的竞争面走不到，用例空转通过。
 - **改动**：三条用例各把启用侧线程换成 OTHER_ADMIN(2)（fixture 已有）。`test_replace_and_toggle_concurrency_max_one_active` 与 `test_gift_disable_vs_activate_concurrency` 另加固定窗口：monkeypatch `LessonPackageGiftRuleRepository.get`，用 `threading.local` 只在该线程首次普通读之后、取得任何业务行锁之前等对方事务提交（Event，60 秒超时），照 `test_gift_disable_without_reference_rejects_reference_added_before_lock` 的窗口注入先例；前一条断言替换用锁定读继承启用事务提交后的状态（新版本启用、原版本停用、恰一行启用），后一条断言启用被锁内复核出的 `InvalidState("奖励产品未启用赠送资格")` 拒绝且不变量成立。`test_gift_disable_vs_activate_from_disabled_concurrent` 不加窗口（停赠事务的规则锁定读在空结果上留间隙锁，自然挡住启用事务的规则行更新直到停赠提交，构成间隙锁与卡产品行锁的交错面），保留 1213 StorageError 允许结局。
 - **取锁顺序核对**（换操作者后两事务不在身份锁上排队）：替换事务（账号 1）按课包 3 行锁 → 该触发产品全部规则行锁 → 奖励卡产品根/子表锁；启用事务（账号 2）同一顺序，交错发生在课包 3 行锁上，锁序一致不死锁。停赠事务（账号 1）按规则表 `lock_active_for_reward` 锁定读（空结果留间隙锁）→ 卡 7 根/子表锁；启用事务（账号 2）按课包 3 → 规则行锁 → 卡 7 根/子表锁，交错发生在规则表与卡产品之间。
-- **变异核对**（每条一次最窄子集，临时提交用 `git commit-tree` 不动分支）：① 去掉 `replace_gift_rule` 事务内「先停用原版本再插入新版本」的 UPDATE——用例失败，`E  ConflictError: 赠卡规则版本冲突，请刷新后重试`（生成列唯一约束 1062 的兜底路径），报告 `20261206-214000-gift-mut-1-85f3446-subset.log`；② 去掉 `set_gift_rule_active` 启用路径「奖励产品未启用赠送资格」复核——用例失败，`E  Failed: DID NOT RAISE <class 'src.errors.business.InvalidState'>`，报告 `20261206-214152-gift-mut-2-5014928-subset.log`；③ 去掉停用侧无引用路径 `lock_active_for_reward` 复核、有引用路径 `referenced` 拒绝与启用侧赠送资格复核（变异单独留下任一处都会靠另一处守住不变量，三处一起失效才让不变量失去保证方）——用例失败，`E  assert 1 == 0`（不变量断言「产品停赠时启用规则数须为零」），报告 `20261206-215443-gift-mut-3-06017ec-subset.log`。核对本后 `git status` 干净、生产文件无 diff。
-- **结果**：`-k "concurrency or from_disabled"` 子集 7 项通过（含目标 3 条；另 4 条为 auth 并发共享用例，`concurrency` 一并命中），报告 `20261206-213651-gift-conc-5a934b1-subset.log`，50.95 秒。
+- **变异核对**（每条一次最窄子集，临时提交用 `git commit-tree` 不动分支）：① 去掉 `replace_gift_rule` 事务内「先停用原版本再插入新版本」的 UPDATE——用例失败，`E  ConflictError: 赠卡规则版本冲突，请刷新后重试`（生成列唯一约束 1062 的兜底路径）；② 去掉 `set_gift_rule_active` 启用路径「奖励产品未启用赠送资格」复核——用例失败，`E  Failed: DID NOT RAISE <class 'src.errors.business.InvalidState'>`；③ 去掉停用侧无引用路径 `lock_active_for_reward` 复核、有引用路径 `referenced` 拒绝与启用侧赠送资格复核（变异单独留下任一处都会靠另一处守住不变量，三处一起失效才让不变量失去保证方）——用例失败，`E  assert 1 == 0`（不变量断言「产品停赠时启用规则数须为零」）。核对本后 `git status` 干净、生产文件无 diff。
+- **结果**：`-k "concurrency or from_disabled"` 子集 7 项通过（含目标 3 条；另 4 条为 auth 并发共享用例，`concurrency` 一并命中），50.95 秒。
 
 
 ### [2026-12-07] 赠送停用无引用复核的交错回归与已知死锁代价
@@ -37,7 +37,7 @@
 - **环境**：labs（Debian VM 上的真实 MySQL 8.4）推送测试通道，`bash /tmp/gym-audit-run.sh <SHA> <label> mysql '-k gift_rules'`，串行运行；本机无 MySQL，集成用例只经 labs 执行。
 - **用例设计**：`tests/integration/test_gift_rules.py` 共 10 条——约束四条（生成列唯一 `uq_gift_rule_active_trigger`、版本唯一 `uq_gift_rule_trigger_version`、奖励外键只允许期限卡、CHECK `ck_gift_rule_immediate_quantity`）、SQL 正确性两条（端到端创建回读全部列含生成列、替换后原版本条款原样且 `gift_grants` / `gym_cards` 不变）、筛选分页一条、并发三条（并发创建恰一个胜出、替换与启停并发后同触发产品至多一条启用行、停赠资格与启用规则并发不出现「产品已停赠但规则仍启用」）。fixture 插入账号与三个卡产品、两个课包产品后返回装配好的 `ProductLogic`。
 - **五轮迭代与修复**：第一轮 9 条 NameError——用例函数体直接引用 fixture 名，fixture 只能作函数参数传入，签名补 `initialized_mysql_database`；第二轮 2 条——(a) 断言 `replaced.is_active is True` 与「新版本继承原版本启用状态」的定案不符（先停用再替换应得停用的新版本），改断言并补「启用状态下替换」的正路径用例，(b) MySQL 8 的 CHECK 违反报 3819、pymysql 归类为 `OperationalError` 而非 `IntegrityError`，改 `pytest.raises((IntegrityError, OperationalError))`（唯一键 1062 与外键 1452 仍是 `IntegrityError`，不改）；第三轮 1 条——并发用例里 `activate_rule` 线程可能撞 `InvalidState("奖励产品未启用赠送资格")`（停赠先提交时启用规则被正确拒绝），线程函数的 except 补 `InvalidState`；第五轮 10 条全过（48.47 秒 → 51.70 秒）。
-- **结果**：`-k gift_rules` 选中 10 项全部通过，报告 `20261206-124719-be7-ff17d03-ff17d03-subset.log`；服务端日志里的「操作日志记录失败（gift_rule.create，RuntimeError）」是 labs 环境的日志写入差异，`log_success` 设计上吞异常，不影响业务断言。
+- **结果**：`-k gift_rules` 选中 10 项全部通过（服务器报告文件名 `<时间戳>-<审计标签>-subset.log`，标签含单元代号）；服务端日志里的「操作日志记录失败（gift_rule.create，RuntimeError）」是 labs 环境的日志写入差异，`log_success` 设计上吞异常，不影响业务断言。
 - **经验**：写 MySQL 集成用例时先核对异常类型映射（CHECK 与唯一键/外键在 pymysql 里分属不同异常类），并发用例要把业务上所有合法的拒绝异常都列入捕获；fixture 依赖全部走参数，函数体内不引用 fixture 名。
 
 
@@ -57,7 +57,7 @@
 - **单元**：`python -m unittest tests.unit.db.test_member_repo tests.unit.test_member_service tests.unit.test_member_logic`，106 项通过（新增 service `SetMemberStatusTest` 8 项、repo `SetStatusTest` 4 项并删除占位用例、logic `SetMemberStatusTest` 6 项）。覆盖：管理员归档与恢复的参数与返回、前台教练会员（含档案关联的会员本人）被拒、编号与状态值在触库前校验、同状态幂等返回、UPDATE 三列绑定与按主键回读、恢复绑定空归档时刻、行消失抛 `StorageError`、事务带 record_id、方向日志、业务异常不记日志。
 - **CLI 交互**：新建 `tests/unit/test_member_cli.py` 17 项通过（Mock 用例入口 + 模拟输入）。覆盖：建档打印请求编号（标准小写 UUID）与会员编号、空姓名重输、确认不通过不调 Logic、详情与查询入口提示行、列表筛选跨页保持、会员角色免问编号、修改先展示当前值、归档与恢复两条流、菜单按角色可见项与连续编号。
 - **菜单与合同核对**：`tests/unit/test_menu_operations.py` 17 项、`tests/contracts` 12 项、`pytest tests/api/test_members.py` 30 项通过——会员 Web API 回归不受影响（本单元不改 `src/web`）。
-- **MySQL 集成**：`tests/integration/test_member_profile.py` 新增 5 项（文件共 9 项）：归档写入满足 `ck_members_archive_state` 且恢复清空、非管理员与非法输入在真实库上被拒且不落库、归档前后预约卡课包收款逐行一致、两线程并发归档与改资料无死锁无丢失更新、重复归档归档时刻不刷新。专用测试环境按 `-k member_profile` 子集运行：首次对 `1bc2562` 跑 8 过 1 败，修正 seed 后对 `e3d2690` 重跑 **9 项全部通过**（`bash /tmp/gym-audit-run.sh <提交> be5-e3d2690 mysql '-k member_profile'`，约 80 秒，报告落盘服务器报告目录）。已知基线 `test_mysql_cli_reaches_login_and_exits` 不在本子集，不受影响。
+- **MySQL 集成**：`tests/integration/test_member_profile.py` 新增 5 项（文件共 9 项）：归档写入满足 `ck_members_archive_state` 且恢复清空、非管理员与非法输入在真实库上被拒且不落库、归档前后预约卡课包收款逐行一致、两线程并发归档与改资料无死锁无丢失更新、重复归档归档时刻不刷新。专用测试环境按 `-k member_profile` 子集运行：首次对 `1bc2562` 跑 8 过 1 败，修正 seed 后对 `e3d2690` 重跑 **9 项全部通过**（mysql 模式按提交号推送审计标签触发，约 80 秒，报告落盘服务器报告目录）。已知基线 `test_mysql_cli_reaches_login_and_exits` 不在本子集，不受影响。
 - **发现与修正**：仓储替身的行工厂补了状态与归档时刻参数（归档用例要预置 archived 行）；logic 替身补 `set_member_status` 记录调用；测试里生成归档时刻的断言改用「提交前后区间」而不是替身时钟（服务层 datetime 为方法内局部导入，patch 模块属性打不中）；预置课次的 INSERT 漏了 `course_sessions.capacity`（非空无默认列），首次 labs 运行触发 MySQL 1364 使关联数据保留用例失败，补 `capacity=1` 后通过——教训：本机跑不了 MySQL 时，seed 的每条 INSERT 要逐列对照建表语句里的非空无默认列。
 
 

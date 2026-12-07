@@ -44,7 +44,7 @@
 - **合同对齐**：按 12.3.3、12.5.7 与 12.4.2——规则查询与管理仅管理员；`create_gift_rule` 只创建版本 1 且要求触发产品可销售、无任何历史版本；`replace_gift_rule` 只替换最新版本，新版本继承原版本启用状态，先停用旧版本再插入新版本（同一事务，避免生成列唯一约束冲突）；`set_gift_rule_active(True)` 锁全部版本后拒绝与另一启用版本并存，重复停用与重复启用都幂等返回当前 View；写操作按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁；`IntegrityError` 唯一键冲突（1062）转 `ConflictError` 不重试。
 - **CARD-07 衔接**：`set_gym_card_product_gift_enabled(False)` 先以普通查询收集引用该产品的启用赠卡规则，无引用走原单表路径；有引用时按锁序逐个锁触发产品并复核，引用仍在则抛 `InvalidState` 且不修改产品，引用已消失则继续停用；重复停用幂等。
 - **测试**：单元 153 项（仓储 16、服务与 Logic 122、CLI 15）；MySQL 集成用例 `tests/integration/test_gift_rules.py` 10 条（生成列唯一、版本唯一、奖励外键、CHECK 约束、端到端创建、替换保留历史、筛选分页与三个并发用例）。
-- **推送前数据库测试**：提交 `ff17d03` 经 labs 以 mysql 模式运行 `-k gift_rules` 子集，10 项全部通过，报告 `20261206-124719-be7-ff17d03-ff17d03-subset.log`。前四轮的失败为测试自身问题（fixture 未作参数传入、断言与「新版本继承启用状态」决定不一致、CHECK 违反的异常类型、并发用例缺 `InvalidState` 捕获），业务代码未改。
+- **推送前数据库测试**：提交 `ff17d03` 经 labs 以 mysql 模式运行 `-k gift_rules` 子集，10 项全部通过（服务器报告文件名 `<时间戳>-<审计标签>-subset.log`，标签含单元代号）。前四轮的失败为测试自身问题（fixture 未作参数传入、断言与「新版本继承启用状态」决定不一致、CHECK 违反的异常类型、并发用例缺 `InvalidState` 捕获），业务代码未改。
 - **遗留问题**：赠卡的 CLI 已接入、Web 入口未接入；销售时读取启用规则与并发赠卡执行随私教课包销售（PKG-04）交付。
 
 
