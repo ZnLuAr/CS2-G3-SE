@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import patch
 
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 import src.logic.sales_logic as sales_logic_module
 from src.errors import OutcomeUnknownError, StorageError
@@ -88,6 +88,12 @@ def _duplicate_key_error():
     """构造带 MySQL 1062 错误码的 IntegrityError 替身。"""
     exc = IntegrityError("stmt", {}, Exception(1062, "Duplicate entry"))
     return exc
+
+
+def _deadlock_error(code=1213):
+    """构造带指定 MySQL 错误码的 OperationalError 替身（1213 死锁、1205 锁等待超时）。"""
+    messages = {1213: "Deadlock found when trying to get lock", 1205: "Lock wait timeout exceeded"}
+    return OperationalError("stmt", {}, Exception(code, messages.get(code, "error")))
 
 
 class _FakeSession:
@@ -317,6 +323,46 @@ class SellGymCardLogicTest(SalesLogicTestBase):
         self.assertEqual(result.order.id, 900)
         self.assertEqual(report.call_count, 1)
 
+    def test_deadlock_retries_once_in_new_session_and_succeeds(self):
+        """1213 死锁事务已被数据库整体回滚，用同一编号的新事务重试一次。"""
+        view = _gym_card_view()
+        service = _FakeService(results=[view], errors=[_deadlock_error()])
+        result = self._logic(service).sell_gym_card(
+            _actor(), GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"),
+            REQUEST_ID,
+        )
+
+        self.assertIs(result, view)
+        self.assertEqual(len(service.calls), 2)
+        self.assertIsNot(service.sessions[0], service.sessions[1])
+        self.assertEqual(len(self.opened), 2)
+        # 重试成功后只记一条成功日志，请求编号不变。
+        self.assertEqual(len(self.logged), 1)
+        self.assertEqual(self.logged[0]["kwargs"]["request_id"], REQUEST_ID)
+        self.assertEqual(self.logged[0]["kwargs"]["result_id"], 900)
+
+    def test_second_deadlock_becomes_storage_error(self):
+        service = _FakeService(errors=[_deadlock_error(), _deadlock_error()])
+        with self.assertRaises(StorageError) as ctx:
+            self._logic(service).sell_gym_card(
+                _actor(), GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"),
+                REQUEST_ID,
+            )
+        self.assertEqual(ctx.exception.message, "保存销售订单失败")
+        self.assertEqual(len(service.calls), 2)
+        self.assertEqual(self.logged, [])
+
+    def test_lock_wait_timeout_does_not_retry(self):
+        """非 1213 的 OperationalError（1205 锁等待超时）不重试，直接转存储错误。"""
+        service = _FakeService(errors=[_deadlock_error(code=1205)])
+        with self.assertRaises(StorageError):
+            self._logic(service).sell_gym_card(
+                _actor(), GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"),
+                REQUEST_ID,
+            )
+        self.assertEqual(len(service.calls), 1)
+        self.assertEqual(self.logged, [])
+
 
 class SellLessonPackageLogicTest(SalesLogicTestBase):
     def test_commits_in_one_transaction_and_logs_after_success(self):
@@ -370,6 +416,45 @@ class SellLessonPackageLogicTest(SalesLogicTestBase):
 
         self.assertEqual(ctx.exception.request_id, REQUEST_ID)
         self.assertEqual(ctx.exception.record_id, 901)
+
+    def test_deadlock_retries_once_in_new_session_and_succeeds(self):
+        view = _lesson_package_view()
+        service = _FakeService(results=[view], errors=[_deadlock_error()])
+        result = self._logic(service).sell_lesson_package(
+            _actor(),
+            LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="card"),
+            REQUEST_ID,
+        )
+
+        self.assertIs(result, view)
+        self.assertEqual(len(service.calls), 2)
+        self.assertIsNot(service.sessions[0], service.sessions[1])
+        self.assertEqual(len(self.opened), 2)
+        self.assertEqual(len(self.logged), 1)
+        self.assertEqual(self.logged[0]["kwargs"]["result_id"], 901)
+
+    def test_second_deadlock_becomes_storage_error(self):
+        service = _FakeService(errors=[_deadlock_error(), _deadlock_error()])
+        with self.assertRaises(StorageError) as ctx:
+            self._logic(service).sell_lesson_package(
+                _actor(),
+                LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="card"),
+                REQUEST_ID,
+            )
+        self.assertEqual(ctx.exception.message, "保存销售订单失败")
+        self.assertEqual(len(service.calls), 2)
+        self.assertEqual(self.logged, [])
+
+    def test_lock_wait_timeout_does_not_retry(self):
+        service = _FakeService(errors=[_deadlock_error(code=1205)])
+        with self.assertRaises(StorageError):
+            self._logic(service).sell_lesson_package(
+                _actor(),
+                LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="card"),
+                REQUEST_ID,
+            )
+        self.assertEqual(len(service.calls), 1)
+        self.assertEqual(self.logged, [])
 
 
 class ReadPathLogicTest(SalesLogicTestBase):

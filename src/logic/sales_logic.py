@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Callable
 
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from src.db.connection import transaction
 from src.db.support import is_duplicate_key
@@ -54,6 +54,8 @@ class SalesLogic:
         的销售行一起回滚。此时换一个新事务重试一次——新事务能读到胜者记录，
         服务据此回放结果；若操作者或内容摘要不一致则抛 `ConflictError`。
         其他完整性错误不重试，和其他数据库错误一样转成 `StorageError`。
+        数据库死锁（1213）由 `_sell_gym_card_once` 在内部用同一编号重试一次，
+        不经过本层。
         """
         canonical_request_id = normalize_request_id(request_id)
         try:
@@ -75,32 +77,52 @@ class SalesLogic:
     def _sell_gym_card_once(
         self, actor: Actor, data: GymCardSaleInput, request_id: str,
     ) -> GymCardSaleResultView:
-        """在一个新事务里尝试售卡；提交未知时附上订单编号供核实（合同 12.7.4）。"""
+        """在一个新事务里尝试售卡；提交未知时附上订单编号供核实（合同 12.7.4）。
+
+        死锁（MySQL 1213）在原请求编号上用新事务重试一次：锁定复核
+        （SELECT … FOR UPDATE）在请求记录不存在时会在 `operation_records`
+        的唯一索引间隙上留间隙锁，两个并发销售事务各自插入操作记录时互为
+        死锁环，被数据库回滚其一；1213 表示本事务已整体回滚，重试不换编号
+        才能命中幂等记录并重走全部校验与锁。`OperationalError` 是
+        `SQLAlchemyError` 的子类，必须先于宽分支单独拦截。
+        """
         result = None
-        try:
-            with self._session_factory() as session:
-                try:
-                    with transaction(session, request_id=request_id):
-                        result = self._sales_service.sell_gym_card(
-                            session, actor, data, request_id,
-                        )
-                except OutcomeUnknownError as exc:
-                    # commit 阶段异常时服务调用已完成，把订单编号挂进错误供核实。
-                    if result is not None:
-                        exc.record_id = result.order.id
+        retry_deadlock = True
+        while True:
+            try:
+                with self._session_factory() as session:
+                    try:
+                        with transaction(session, request_id=request_id):
+                            result = self._sales_service.sell_gym_card(
+                                session, actor, data, request_id,
+                            )
+                    except OutcomeUnknownError as exc:
+                        # commit 阶段异常时服务调用已完成，把订单编号挂进错误供核实。
+                        if result is not None:
+                            exc.record_id = result.order.id
+                        raise
+            except IntegrityError as exc:
+                if is_duplicate_key(exc):
                     raise
-        except IntegrityError as exc:
-            if is_duplicate_key(exc):
-                raise
-            raise StorageError("保存销售订单失败") from exc
-        except SQLAlchemyError as exc:
-            raise StorageError("保存销售订单失败") from exc
+                raise StorageError("保存销售订单失败") from exc
+            except OperationalError as exc:
+                if not (retry_deadlock and exc.orig.args and exc.orig.args[0] == 1213):
+                    raise StorageError("保存销售订单失败") from exc
+                retry_deadlock = False
+            except SQLAlchemyError as exc:
+                raise StorageError("保存销售订单失败") from exc
+            else:
+                break
         return result
 
     def sell_lesson_package(
         self, actor: Actor, data: LessonPackageSaleInput, request_id: str,
     ) -> LessonPackageSaleResultView:
-        """提交一次售课包；幂等口径与售卡相同（合同 12.7.3）。"""
+        """提交一次售课包；幂等口径与售卡相同（合同 12.7.3）。
+
+        数据库死锁（1213）由 `_sell_lesson_package_once` 在内部用同一编号
+        重试一次，不经过本层。
+        """
         canonical_request_id = normalize_request_id(request_id)
         try:
             result = self._sell_lesson_package_once(actor, data, canonical_request_id)
@@ -119,25 +141,39 @@ class SalesLogic:
     def _sell_lesson_package_once(
         self, actor: Actor, data: LessonPackageSaleInput, request_id: str,
     ) -> LessonPackageSaleResultView:
-        """在一个新事务里尝试售课包；提交未知时附上订单编号供核实（合同 12.7.4）。"""
+        """在一个新事务里尝试售课包；提交未知时附上订单编号供核实（合同 12.7.4）。
+
+        死锁（MySQL 1213）在原请求编号上用新事务重试一次，理由与售卡相同：
+        锁定复核留下的间隙锁与并发事务的操作记录插入互成死锁环，1213 表示
+        本事务已被数据库整体回滚。`OperationalError` 是 `SQLAlchemyError`
+        的子类，必须先于宽分支单独拦截。
+        """
         result = None
-        try:
-            with self._session_factory() as session:
-                try:
-                    with transaction(session, request_id=request_id):
-                        result = self._sales_service.sell_lesson_package(
-                            session, actor, data, request_id,
-                        )
-                except OutcomeUnknownError as exc:
-                    if result is not None:
-                        exc.record_id = result.order.id
+        retry_deadlock = True
+        while True:
+            try:
+                with self._session_factory() as session:
+                    try:
+                        with transaction(session, request_id=request_id):
+                            result = self._sales_service.sell_lesson_package(
+                                session, actor, data, request_id,
+                            )
+                    except OutcomeUnknownError as exc:
+                        if result is not None:
+                            exc.record_id = result.order.id
+                        raise
+            except IntegrityError as exc:
+                if is_duplicate_key(exc):
                     raise
-        except IntegrityError as exc:
-            if is_duplicate_key(exc):
-                raise
-            raise StorageError("保存销售订单失败") from exc
-        except SQLAlchemyError as exc:
-            raise StorageError("保存销售订单失败") from exc
+                raise StorageError("保存销售订单失败") from exc
+            except OperationalError as exc:
+                if not (retry_deadlock and exc.orig.args and exc.orig.args[0] == 1213):
+                    raise StorageError("保存销售订单失败") from exc
+                retry_deadlock = False
+            except SQLAlchemyError as exc:
+                raise StorageError("保存销售订单失败") from exc
+            else:
+                break
         return result
 
     def get_sale_order(self, actor: Actor, sale_order_id: int) -> SaleOrderDetailView:
