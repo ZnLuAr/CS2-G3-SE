@@ -654,6 +654,14 @@ test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
     await checkLayout(width, '重新确认')
     const notice = (await page.locator('form.coach-create .notice').boundingBox())!
     const input = (await page.locator('form.coach-create input[name="name"]').boundingBox())!
+    // 待核实提示条的按钮行在正文下方另起一行：正文占满一行，不再被动作按钮挤窄。
+    const noticeParts = await page.evaluate(() => {
+      const bar = document.querySelector('form.coach-create .notice')!
+      const text = bar.querySelector('.notice__text')!.getBoundingClientRect()
+      const actionRow = bar.querySelector('.notice__actions')!.getBoundingClientRect()
+      return { textBottom: text.bottom, actionTop: actionRow.top }
+    })
+    expect(noticeParts.actionTop, `${width} 宽提示条按钮行在正文下方`).toBeGreaterThanOrEqual(noticeParts.textBottom - 0.5)
     if (width >= 720) {
       // 两列布局（720 起，1024 与 1440 都在其中）：提示条横跨主列与说明列，与卡片内容区同宽，比主列里的输入框宽。
       const content = await page.locator('form.coach-create').evaluate(form => {
