@@ -40,6 +40,8 @@ interface Harness {
   wrapper: VueWrapper
   router: ReturnType<typeof createRouter>
   queryClient: QueryClient
+  /** 页面注入的账号存储；清空 actor 可模拟全局处理器接管后的状态。 */
+  auth: { actor: typeof ADMIN | null }
   listCourses: ReturnType<typeof vi.fn>
   getCourse: ReturnType<typeof vi.fn>
   createCourse: ReturnType<typeof vi.fn>
@@ -62,6 +64,7 @@ async function mountPage(url = '/admin/courses', options: { listCourses?: Return
   // 页面要经 RouterView 渲染，onBeforeRouteLeave 才会挂到这条路由上。
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })
   // 焦点断言要求元素挂在 document 里，jsdom 的 focus 只对已连接的节点生效。
+  const auth = reactive<{ actor: typeof ADMIN | null }>({ actor: ADMIN })
   const wrapper = mount({ template: '<RouterView />' }, {
     attachTo: document.body,
     global: {
@@ -77,12 +80,12 @@ async function mountPage(url = '/admin/courses', options: { listCourses?: Return
           removeCourseTag: vi.fn(),
           listAllCourseTags: vi.fn().mockResolvedValue([]),
         } as unknown as CourseApi,
-        [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
+        [appContextKey as symbol]: { auth, fatalMessage: ref<string | null>(null) },
       },
     },
   })
   await flushPromises()
-  return { wrapper, router, queryClient, listCourses, getCourse, createCourse }
+  return { wrapper, router, queryClient, auth, listCourses, getCourse, createCourse }
 }
 
 async function go(harness: Harness, url: string): Promise<void> {
@@ -350,5 +353,27 @@ describe('课程列表页（模拟响应）', () => {
     await dialog.findAll('button').find(button => button.text() === '仍然离开')!.trigger('click')
     await staying
     expect(pending.router.currentRoute.value.path).toBe('/admin/members')
+  })
+
+  it('身份已清空时离开守卫直接放行：全局处理器接管后的跳转不弹确认对话框', async () => {
+    const createCourse = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请联系维护人员检查。', 'OutcomeUnknownError', 'verify'))
+    const { wrapper, router, auth } = await mountPage('/admin/courses', {
+      listCourses: vi.fn().mockResolvedValue(reply([], 0)),
+      createCourse,
+    })
+    await wrapper.get('.state .btn-primary').trigger('click')
+    await flushPromises()
+    await wrapper.get('input[name="name"]').setValue('体态纠正私教课')
+    await wrapper.get('input[name="durationMinutes"]').setValue('60')
+    await wrapper.get('form.course-create').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('创建结果待核实')
+
+    // 401 / 503 exit 的全局处理器会先清空账号再跳转：守卫只拦用户主动离开，身份已清空就不再拦。
+    auth.actor = null
+    await router.push('/admin/members')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/members')
+    expect(wrapper.find('dialog').exists()).toBe(false)
   })
 })

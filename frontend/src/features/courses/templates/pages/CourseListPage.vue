@@ -122,8 +122,9 @@ const api = useCourseApi()
 const queryClient = useQueryClient()
 const route = useRoute()
 const router = useRouter()
+const { auth, fatalMessage } = useAppContext()
 // 查询键带上当前账号：页面挂载时路由守卫已经恢复了身份，切换账号会卸载本页并清空缓存。
-const owner = useAppContext().auth.actor?.accountId ?? 'anonymous'
+const owner = auth.actor?.accountId ?? 'anonymous'
 
 const panel = ref<Panel>('none')
 const courseId = ref<string | null>(null)
@@ -283,9 +284,10 @@ function onVerify(name: string): void {
 // ===== 离开拦截 =====
 
 // 新建面板结果待核实时离开本页先弹确认（面板填写中直接放行，与「取消直接关闭」一致）。
-onBeforeRouteLeave(async () => {
+// 身份已清空或服务不可用提示已置说明是全局处理器接管后的跳转（401 / 503 exit），守卫只拦用户主动离开，这里直接放行。
+onBeforeRouteLeave(() => {
+  if (auth.actor === null || fatalMessage.value !== null) return true
   if (panel.value !== 'create') return true
-  const allow = await createPanelEl.value?.confirmLeave()
-  return allow !== false
+  return createPanelEl.value?.confirmLeave().then(allow => allow !== false) ?? true
 })
 </script>
