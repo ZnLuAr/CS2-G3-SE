@@ -1,6 +1,7 @@
 <template>
   <section v-if="mode === 'view'" class="sheet course-panel" aria-labelledby="course-detail-title">
-    <h2 id="course-detail-title" class="sr-only" tabindex="-1">课程模板详情</h2>
+    <!-- 标题是面板的可视标题：资料加载后显示模板名，加载前与失败时仍是「课程模板详情」；面板打开时焦点落在这里。 -->
+    <h2 id="course-detail-title" class="section-title" tabindex="-1">{{ data?.name ?? '课程模板详情' }}</h2>
     <LoadingState v-if="isPending" message="正在加载课程模板…" />
     <ErrorState v-else-if="notFound" title="没有找到这个模板" message="这个课程模板不存在，请从列表重新进入。">
       <template #actions>
@@ -87,13 +88,12 @@
       />
 
       <p class="footnote">时间按浏览器时区显示。</p>
-      <p class="footnote">归档后不能再据此新排课，已有课次、预约和标签保留，可以随时恢复。</p>
     </template>
   </section>
 
-  <!-- 编辑态整块替换查看态：类型是只读文字，三个输入与新建面板共用同一组校验 -->
+  <!-- 编辑态整块替换查看态：类型是只读输入框，三个输入与新建面板共用同一组校验 -->
   <form v-else ref="editFormEl" class="sheet form course-edit" novalidate aria-labelledby="course-edit-title" @submit.prevent="submitEdit">
-    <h2 id="course-edit-title" class="sr-only" tabindex="-1">修改课程模板</h2>
+    <h2 id="course-edit-title" class="section-title" tabindex="-1">修改课程模板</h2>
     <NoticeBar v-if="editFormError" variant="err">{{ editFormError }}</NoticeBar>
     <p class="form__legend">带 * 的为必填项</p>
     <CourseInputFields :values="editValues" :errors="editErrors" :readonly="saving" @update:values="updateEditValues" />

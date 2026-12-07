@@ -85,6 +85,7 @@
           @update:page="changePage"
           @update:page-size="changePageSize"
         />
+        <p class="footnote">时间按浏览器时区显示。</p>
       </template>
     </template>
   </div>

@@ -452,15 +452,21 @@ svg { display: block; }
 /* 课程详情面板：资料、动作、标签分区纵向排布；复用 .sheet、.kv、.footnote，只补面板自身的网格、内边距与间距 */
 .course-panel { display: grid; gap: var(--s-3); padding: var(--s-4); }
 .course-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
-/* 课程说明是多行文本：按填写时的换行显示，长串在任意处折行 */
-.course-panel__desc { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 面板标题是程序聚焦的落点（tabindex="-1"，Tab 不到达）：脚本聚焦后浏览器可能画出焦点环，这里去掉 */
+.course-panel > .section-title:focus, .course-edit > .section-title:focus { outline: none; }
+/* 课程说明是多行文本：按填写时的换行显示，长串在任意处折行；限宽与表单、标签添加行对齐 */
+.course-panel__desc { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 640px; }
 /* 说明输入框是多行：.input 默认固定 44px 高，这里放开高度并给出行高 */
 .input.input-area { height: auto; min-height: 132px; padding: var(--s-2); line-height: 1.5; resize: vertical; }
-/* 标签分区：与上方资料用一条分隔线隔开；标题下的提示条、添加表单、列表与分页条纵向排布 */
+/* 标签分区：与上方资料用一条分隔线隔开；标题下的提示条、添加表单、列表与分页条纵向排布。
+   分区标题比面板标题低一级：用令牌阶梯里 .board__text / .state h2 的 20px 档 */
 .course-tags { display: grid; gap: var(--s-3); border-top: 1px solid var(--line); padding-top: var(--s-3); }
+.course-tags .section-title { font-size: 20px; font-weight: 600; }
 .course-tags__add { display: grid; gap: var(--s-3); max-width: 640px; }
 .course-tags__row { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 .course-tags__row .input { flex: 1 1 200px; }
+/* 标签表与上方 640 的添加表单对齐：三列缩进同一宽度，操作列不再按剩余空间摊开 */
+.course-tag-table { max-width: 640px; }
 /* 点行或点「新建模板」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
 .course-panel, .course-create, .course-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
 @media (max-width: 719px) {
@@ -470,6 +476,8 @@ svg { display: block; }
   .course-panel__actions .btn, .course-tags__row .btn, .course-tags .btn-quiet { flex: 1 1 auto; min-height: var(--ctl-h); }
   /* 折卡片后放开课程表格名称格的禁折行：长名称在这里折行，不盖住也不裁掉同行的状态徽标（限定课程表格，不动会员页） */
   .course-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+  /* 窄屏键值两列时课程说明每行只有约 10 字：说明独占整行，一行约 18 字 */
+  .course-panel__desc { grid-column: 1 / -1; }
 }
 /* 中窄屏（720-1279）：侧栏加主区后六列全禁折行的最小内容宽度超过可用空间，会把页面撑出横向滚动。
    名称是唯一弹性列：限宽后超出部分省略，行高仍是表格统一的 48px；编号、类型、时长、状态、创建时间列内容固定，保持原样 */

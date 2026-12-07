@@ -97,24 +97,25 @@ describe('课程模板详情面板（模拟响应）', () => {
     const { wrapper } = await mountPanel({ getCourse })
     expect(getCourse).toHaveBeenCalledWith('7', expect.any(AbortSignal))
     expect(wrapper.get('[role="status"]').text()).toBe('正在加载课程模板…')
+    // 资料加载前标题还是「课程模板详情」。
+    expect(wrapper.get('#course-detail-title').text()).toBe('课程模板详情')
 
     resolve(COURSE)
     await flushPromises()
     expect(wrapper.find('.loading').exists()).toBe(false)
-    expect(wrapper.get('#course-detail-title').text()).toBe('课程模板详情')
+    // 标题是面板的可视标题：加载后显示模板名。
+    expect(wrapper.get('#course-detail-title').text()).toBe('体态纠正私教课')
     expect(wrapper.findAll('dl.kv dt').map(dt => dt.text()))
       .toEqual(['模板编号', '名称', '类型', '默认时长', '状态', '课程说明', '创建时间', '更新时间'])
-    // 类型是键值对里的普通条目（.course-kind 只用于表单里的只读类型文字）。
+    // 类型是键值对里的普通条目（表单里的类型是只读输入框）。
     expect(wrapper.findAll('dl.kv dd')[2].text()).toBe('私教')
     // 多行说明保留换行；数字与时间带 num 类。
     expect(wrapper.get('.course-panel__desc').text()).toBe('一次一节，\n按体测结果调整动作。')
     expect(wrapper.findAll('dl.kv dd').map(dd => dd.classes()).map(classes => classes.includes('num')))
       .toEqual([true, false, false, false, false, false, true, true])
     expect(wrapper.get('.badge').text()).toBe('启用')
-    expect(wrapper.findAll('.footnote').map(item => item.text())).toEqual([
-      '时间按浏览器时区显示。',
-      '归档后不能再据此新排课，已有课次、预约和标签保留，可以随时恢复。',
-    ])
+    // 归档后果只在归档对话框正文里说明，面板脚注只剩时区一条。
+    expect(wrapper.findAll('.footnote').map(item => item.text())).toEqual(['时间按浏览器时区显示。'])
     // 启用模板的查看态没有主按钮，动作是归档 / 修改 / 收起。
     expect(wrapper.findAll('.btn-primary')).toHaveLength(0)
     expect(wrapper.findAll('.course-panel__actions .btn').map(button => button.text())).toEqual(['归档模板', '修改模板', '收起'])
