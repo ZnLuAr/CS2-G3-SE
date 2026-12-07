@@ -221,7 +221,7 @@ describe('教练新建面板（模拟响应）', () => {
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
     const getCoach = vi.fn().mockResolvedValue(LIN1)
     const { panel } = await mountPanel({ createCoach, getCoach })
-    await fill(panel, '林一', LIN1.phone)
+    await fill(panel, '林一', LIN1.phone ?? '')
     await submit(panel)
     expect(panel.emitted('created')).toEqual([[LIN1]])
 
