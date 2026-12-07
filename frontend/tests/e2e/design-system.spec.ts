@@ -532,7 +532,7 @@ test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加
   await expect(page.locator('.plate').first()).toHaveCSS('font-family', /Barlow Condensed/)
 })
 
-test('体测录入页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主按钮、展开与对比控件 ≥ 44px、对比板窄屏折成单列', async ({ page }) => {
+test('体测录入页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1 与主按钮、表单落在共享网格上、对比板保留斜纹轨且窄屏标签独占一行', async ({ page }) => {
   // 教练完整页面态：表单卡（唯一主按钮）+ 记分牌 + 表格 + 对比板。
   const COACH = { accountId: '3', role: 'coach', memberId: null, coachId: '13' }
   const RECORDED = '2026-10-19T02:00:00Z'
@@ -566,13 +566,39 @@ test('体测录入页布局 1440 / 390 宽：无横向滚动、一页一个 h1 �
       // 窄屏对比板三格折成单列：minmax(0, 1fr) 序列化后带逗号，不能按空格拆分计列数。
       const columns = await page.locator('.compare-board').evaluate(element => getComputedStyle(element).gridTemplateColumns)
       expect(columns).toBe('minmax(0px, 1fr)')
+      // 窄屏恢复差值格的标签（记分牌的隐藏规则不适用于对比板），每个标签独占一行。
+      // CSS 里写的是 display: inline，但标签是 flex 子项，计算值块化为 block；独占一行由 flex-basis: 100% 保证。
+      const labels = page.locator('.compare-board .board__label')
+      await expect(labels).toHaveCount(3)
+      for (const label of await labels.all()) {
+        await expect(label).toBeVisible()
+        expect(await label.evaluate(element => getComputedStyle(element).display)).toBe('block')
+        expect(await label.evaluate(element => getComputedStyle(element).flexBasis)).toBe('100%')
+      }
     } else {
+      // 桌面档：斜纹装饰轨保留（16px），三个差值格等宽且排在同一行。
       const columns = await page.locator('.compare-board').evaluate(element => getComputedStyle(element).gridTemplateColumns)
-      expect(columns.split(' ')).toHaveLength(3)
+      const tracks = columns.split(' ')
+      expect(tracks, `${width} 宽轨道`).toHaveLength(4)
+      expect(tracks[0]).toBe('16px')
+      const boardHeight = await page.locator('.compare-board').evaluate(element => element.getBoundingClientRect().height)
+      expect(boardHeight, `${width} 宽对比板单行`).toBeLessThan(200)
+      // 表单卡落在共享表单网格上：图例与首字段标签不重叠，字段间距是 32px 间距档
+      // （间距取「下一字段标签顶 − 上一字段输入框底」，即网格行距本身；输入框顶到底的距离会含下一字段的标签与帮助行）。
+      const formGeometry = await page.evaluate(() => {
+        const legend = document.querySelector('.form__legend')!.getBoundingClientRect()
+        const labels = [...document.querySelectorAll('.form label')].map(element => element.getBoundingClientRect())
+        const inputs = [...document.querySelectorAll('.form .input')] as HTMLElement[]
+        const rects = inputs.map(element => element.getBoundingClientRect())
+        const gaps = rects.slice(1).map((rect, index) => Math.round((labels[index + 1]!.y - rect.bottom) * 10) / 10)
+        return { legendOverlap: Math.round((legend.bottom - labels[0]!.y) * 10) / 10, gaps }
+      })
+      expect(formGeometry.legendOverlap, '图例与首标签重叠量').toBeLessThanOrEqual(0)
+      expect(formGeometry.gaps, `${width} 宽字段间距`).toEqual([32, 32, 32, 32])
     }
   }
 
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(page.locator('.compare-board .board__cell')).toHaveCount(3)
     await checkLayout(width)

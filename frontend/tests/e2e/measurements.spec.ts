@@ -111,6 +111,8 @@ test('mock：教练过渡入口在「我的教学」分组可导航，输入会�
   await nav.getByRole('link', { name: '会员体测', exact: true }).click()
   await expect(page).toHaveURL(/\/coach\/measurements$/)
   await expect(page.getByText('教练课表上线前，请从会员的预约记录中获取会员编号。')).toBeVisible()
+  // 入口页没有列表页的脚注说明（页面上没有任何时间）。
+  await expect(page.getByText('时间按浏览器时区显示。')).toHaveCount(0)
   await expect(listCalls()).toHaveLength(0)
   // 输入合法编号进入完整页面，列表请求带上这个编号。
   await page.getByRole('textbox', { name: '会员编号' }).fill('12')
@@ -275,7 +277,101 @@ test('mock：教练对无授权会员查看体测，403 给替换式错误态与
   await expect(alert).toBeVisible()
   await expect(alert).toContainText('没有该会员当前有效的授课预约')
   await expect(alert.getByRole('link', { name: '返回首页' })).toHaveAttribute('href', '/coach/sessions')
-  // 替换式错误态：记分牌与表单之外不再有列表。
+  // 替换式错误态：记分牌与表单之外不再有列表；可编辑的录入表单与主按钮一并撤掉。
   await expect(page.locator('tbody tr')).toHaveCount(0)
   await expect(page.locator('.board')).toHaveCount(0)
+  await expect(page.locator('form')).toHaveCount(0)
+  await expect(page.locator('.btn-primary')).toHaveCount(0)
+})
+
+// 390 窄屏卡片态的网格断言集中在一次 evaluate 里取：行的归属看 computed gridRowStart
+// （同一行的格因 align-items: center 包围盒高度不同，y 值不相等），y 只用于跨行排序。
+async function readCardCells(page: Page): Promise<{
+  height: { content: string; y: number; row: string }
+  weight: { content: string; y: number; row: string }
+  fat: { content: string; y: number; row: string }
+  member: { content: string; y: number; row: string }
+  actionRow: string
+  idRow: string
+  idY: number
+}> {
+  return page.evaluate(() => {
+    const read = (selector: string) => {
+      const cell = document.querySelector(selector)!
+      const rect = cell.getBoundingClientRect()
+      return {
+        content: getComputedStyle(cell, '::before').content,
+        y: Math.round(rect.y),
+        row: getComputedStyle(cell).gridRowStart,
+      }
+    }
+    // 会员页不渲染会员编号列，读到 null 时回一个空值让类型完整。
+    const memberCell = document.querySelector('td.c-member')
+    const idCell = document.querySelector('td.c-id')!
+    return {
+      height: read('td.c-height'),
+      weight: read('td.c-weight'),
+      fat: read('td.c-fat'),
+      member: memberCell
+        ? { content: getComputedStyle(memberCell, '::before').content, y: Math.round(memberCell.getBoundingClientRect().y), row: getComputedStyle(memberCell).gridRowStart }
+        : { content: '', y: -1, row: '' },
+      actionRow: getComputedStyle(document.querySelector('td.c-action')!).gridRowStart,
+      idRow: getComputedStyle(idCell).gridRowStart,
+      idY: Math.round(idCell.getBoundingClientRect().y),
+    }
+  })
+}
+
+test('mock：会员页 390 卡片数值带列名与单位，按钮在第一行，展开详情占满卡片内容宽', async ({ page }) => {
+  await signIn(page, MEMBER)
+  await mockList(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/measurements')
+  await expect(page.locator('tbody tr:not(.expanded-row)').first()).toBeVisible()
+  const cells = await readCardCells(page)
+  // 列名沿用表头文字（含单位），三个数值格各占一行、自上而下排列。
+  expect(cells.height.content).toContain('身高 (cm)')
+  expect(cells.weight.content).toContain('体重 (kg)')
+  expect(cells.fat.content).toContain('体脂率 (%)')
+  // 按钮与编号同一行（第一行末列），数值行依次排在其后。
+  expect(cells.actionRow).toBe(cells.idRow)
+  expect(cells.height.y).toBeGreaterThan(cells.idY)
+  expect(cells.weight.y).toBeGreaterThan(cells.height.y)
+  expect(cells.fat.y).toBeGreaterThan(cells.weight.y)
+  // 展开行不参与卡片列网格：详情块与卡片内容区同宽（卡片盒宽含左右各 1px 边框与 16px 内边距，内容宽从计算样式推导）。
+  await page.getByRole('button', { name: '详情' }).first().click()
+  const expanded = await page.evaluate(() => {
+    const row = document.querySelector('tr.expanded-row')!
+    const detail = row.querySelector('.expanded-sheet')!.getBoundingClientRect()
+    const card = row.closest('.sheet')!
+    const cardRect = card.getBoundingClientRect()
+    const cs = getComputedStyle(card)
+    const cardContentWidth = Math.round(cardRect.width
+      - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth)
+      - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight))
+    return {
+      display: getComputedStyle(row).display,
+      detailWidth: Math.round(detail.width),
+      cardContentWidth,
+    }
+  })
+  expect(expanded.display).toBe('block')
+  expect(expanded.cardContentWidth).toBeGreaterThan(0)
+  expect(expanded.detailWidth).toBe(expanded.cardContentWidth)
+})
+
+test('mock：教练页 390 卡片补会员编号行，按钮回到第一行', async ({ page }) => {
+  await signIn(page, COACH)
+  await mockList(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/coach/members/12/measurements')
+  await expect(page.locator('tbody tr:not(.expanded-row)').first()).toBeVisible()
+  const cells = await readCardCells(page)
+  // 会员编号行在第一行与数值行之间；按钮与记录编号同一行（第一行末列）。
+  expect(cells.member.content).toContain('会员编号')
+  expect(cells.actionRow).toBe(cells.idRow)
+  expect(cells.member.y).toBeGreaterThan(cells.idY)
+  expect(cells.height.y).toBeGreaterThan(cells.member.y)
+  expect(cells.weight.y).toBeGreaterThan(cells.height.y)
+  expect(cells.fat.y).toBeGreaterThan(cells.weight.y)
 })
