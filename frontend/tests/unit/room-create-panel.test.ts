@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { onlineManager, QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import RoomCreatePanel from '../../src/features/courses/venues/components/RoomCreatePanel.vue'
@@ -23,8 +23,8 @@ const CREATED = '2026-12-07T12:00:00Z'
 const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const ROOM1: RoomView = { id: '13', name: '操房 A', location: '3 层东侧', isActive: true, createdAt: CREATED, updatedAt: CREATED }
 
-function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[]) {
-  return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId: null, fields }, status)
+function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[], recordId: string | null = null) {
+  return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId, fields }, status)
 }
 
 interface Harness {
@@ -33,9 +33,10 @@ interface Harness {
   panel: VueWrapper
   queryClient: QueryClient
   createRoom: ReturnType<typeof vi.fn>
+  getRoom: ReturnType<typeof vi.fn>
 }
 
-async function mountPanel(createRoom: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(ROOM1)): Promise<Harness> {
+async function mountPanel(createRoom: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(ROOM1), getRoom: ReturnType<typeof vi.fn> = vi.fn()): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -50,13 +51,13 @@ async function mountPanel(createRoom: ReturnType<typeof vi.fn> = vi.fn().mockRes
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
-        [roomApiKey as symbol]: { listRooms: vi.fn(), getRoom: vi.fn(), createRoom, updateRoom: vi.fn(), setRoomActive: vi.fn() } as unknown as RoomApi,
+        [roomApiKey as symbol]: { listRooms: vi.fn(), getRoom, createRoom, updateRoom: vi.fn(), setRoomActive: vi.fn() } as unknown as RoomApi,
         [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
       },
     },
   })
   await flushPromises()
-  return { root: wrapper, panel: wrapper.findComponent(RoomCreatePanel), queryClient, createRoom }
+  return { root: wrapper, panel: wrapper.findComponent(RoomCreatePanel), queryClient, createRoom, getRoom }
 }
 
 async function fill(panel: VueWrapper, name: string, location = ''): Promise<void> {
@@ -124,17 +125,18 @@ describe('场地新建面板（模拟响应）', () => {
     expect((panel.findAll('input')[0]!.element as HTMLInputElement).value).toBe('操房 A')
   })
 
-  it('结果未知（503 verify、网络错误、2xx 但形状不对）进入待核实，不自动重发', async () => {
+  it('结果未知（503 verify 不带编号、网络错误、2xx 但形状不对）进入待核实，不自动重发、不自动查询', async () => {
     const createRoom = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
       .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
       .mockResolvedValueOnce({ id: '13' } as unknown as RoomView)
-    const { panel } = await mountPanel(createRoom)
+    const { panel, getRoom } = await mountPanel(createRoom)
     await fill(panel, '操房 A')
     await submit(panel)
     expect(panel.get('.notice--warn').text()).toContain('建档结果待核实')
-    // 场地建档没有请求编号，且名称不是唯一键，不能自动核实；重复提交会建出两条同名场地，必须由管理员核对。
+    // 不带编号的（网络错误、超时、服务返回前失败）没有可查的编号：不自动核实，交给页面按名称筛选，由管理员核对。
     expect(createRoom).toHaveBeenCalledTimes(1)
+    expect(getRoom).not.toHaveBeenCalled()
 
     // 「重新提交」依次遇到网络错误与「2xx 但响应体不是场地档案」：两种都按结果未知停在待核实。
     await panel.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
@@ -167,6 +169,75 @@ describe('场地新建面板（模拟响应）', () => {
     expect(createRoom.mock.calls[1]![0]).toEqual({ name: '操房 A', location: null })
     const created = panel.emitted('created')
     expect(created).toEqual([[ROOM1]])
+  })
+
+  it('503 verify 带编号：自动按编号查详情，与提交一致时按成功处理', async () => {
+    const created: RoomView = { id: '9', name: '壁球馆', location: null, isActive: true, createdAt: CREATED, updatedAt: CREATED }
+    const getRoom = vi.fn().mockResolvedValue(created)
+    const createRoom = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'verify', undefined, '9'))
+    const { panel, queryClient } = await mountPanel(createRoom, getRoom)
+    const setSpy = vi.spyOn(queryClient, 'setQueryData')
+    await fill(panel, '壁球馆')
+    await submit(panel)
+    // 一个 POST，不自动重发；核实查询走错误体带回的编号 9，详情缓存写入查到的档案。
+    expect(createRoom).toHaveBeenCalledTimes(1)
+    expect(getRoom).toHaveBeenCalledTimes(1)
+    expect(getRoom).toHaveBeenCalledWith('9', expect.any(AbortSignal))
+    expect(setSpy).toHaveBeenCalledWith(['room', '4', '9'], created)
+    // 与提交内容一致：面板回表单并发出 created，页面据此关面板开详情。
+    expect(panel.emitted('created')).toEqual([[created]])
+    expect(panel.find('.notice--warn').exists()).toBe(false)
+  })
+
+  it('503 verify 带编号但查到的档案与提交不一致：停在待核实；「刷新核对」按编号再查一次', async () => {
+    const other: RoomView = { id: '9', name: '别的场地', location: null, isActive: true, createdAt: CREATED, updatedAt: CREATED }
+    const created: RoomView = { id: '9', name: '壁球馆', location: null, isActive: true, createdAt: CREATED, updatedAt: CREATED }
+    const getRoom = vi.fn().mockResolvedValueOnce(other).mockResolvedValueOnce(created)
+    const createRoom = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'verify', undefined, '9'))
+    const { panel } = await mountPanel(createRoom, getRoom)
+    await fill(panel, '壁球馆')
+    await submit(panel)
+    const warn = panel.get('.notice--warn')
+    expect(warn.text()).toContain('按场地编号查到的档案与提交的内容不一致')
+    expect(panel.emitted('created')).toBeUndefined()
+
+    // 待核实时「刷新核对」按编号再查，不再按名称筛列表；这次一致，按成功处理。
+    await panel.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await flushPromises()
+    expect(getRoom).toHaveBeenCalledTimes(2)
+    expect(panel.emitted('created')).toHaveLength(1)
+    expect(panel.emitted('verify')).toBeUndefined()
+  })
+
+  it('503 verify 带编号但按编号查不到（404）：停在没有建档的说明，之后可以重新提交', async () => {
+    const getRoom = vi.fn().mockRejectedValue(failure(404, '场地不存在'))
+    const createRoom = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'verify', undefined, '9'))
+    const { panel } = await mountPanel(createRoom, getRoom)
+    await fill(panel, '壁球馆')
+    await submit(panel)
+    expect(getRoom).toHaveBeenCalledWith('9', expect.any(AbortSignal))
+    expect(panel.get('.notice--warn').text()).toContain('按场地编号没有查到这条档案')
+    expect(panel.emitted('created')).toBeUndefined()
+    // 编号查不到说明提交没有落地：待核实状态下「重新提交」仍可用。
+    expect(panel.findAll('button').find(button => button.text() === '重新提交')).toBeDefined()
+  })
+
+  it('离线时按编号核实不挂起等联网：查询失败直接落到「暂时无法查询」', async () => {
+    // 核实查询 networkMode: 'always'：离线时照样发出（这里用拒收的 getRoom 代替失败的适配层），
+    // 不停在「正在按场地编号核对…」；没有这个选项时查询会挂起，getRoom 不会被调用，用例断言失败。
+    const getRoom = vi.fn().mockRejectedValue(new Error('网络中断'))
+    const createRoom = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'verify', undefined, '9'))
+    const { panel } = await mountPanel(createRoom, getRoom)
+    onlineManager.setOnline(false)
+    try {
+      await fill(panel, '壁球馆')
+      await submit(panel)
+      expect(getRoom).toHaveBeenCalledTimes(1)
+      expect(panel.get('.notice--warn').text()).toContain('暂时无法查询')
+      expect(panel.emitted('created')).toBeUndefined()
+    } finally {
+      onlineManager.setOnline(true)
+    }
   })
 
   it('待核实时点「取消」先弹确认对话框，确认后才发出 close；点「仍然离开」前留下面板', async () => {

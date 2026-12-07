@@ -2,11 +2,16 @@
   <form ref="root" class="sheet form room-create" novalidate aria-labelledby="room-create-title" @submit.prevent="submit">
     <h2 id="room-create-title" ref="heading" class="sr-only" tabindex="-1">新建场地</h2>
     <NoticeBar v-if="phase === 'unknown'" variant="warn" title="建档结果待核实">
-      <p v-if="!verifyAsked">上次提交没有收到明确结果，档案可能已经建立。请先刷新核对，确认没有建档再重新提交；重复提交会建出两条同名场地。</p>
-      <p v-else>下方列表已按名称「{{ submitted?.name }}」筛选。列表里有这个场地就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
+      <p v-if="verifyNote === 'unchecked' && pendingRecordId !== null">提交没有收到明确结果，场地可能已经建立（场地编号 {{ pendingRecordId }}）。请先「刷新核对」按编号查询，确认没有建档再「重新提交」；重复提交会建出两条同名场地。</p>
+      <p v-else-if="verifyNote === 'unchecked'">上次提交没有收到明确结果，档案可能已经建立。请先「刷新核对」把列表按名称筛选，人工核对后再决定；重复提交会建出两条同名场地。</p>
+      <p v-else-if="verifyNote === 'querying'">正在按场地编号核对…</p>
+      <p v-else-if="verifyNote === 'not-found'">按场地编号没有查到这条档案，这次提交大概率没有生效。确认后可用「重新提交」按原内容再试。</p>
+      <p v-else-if="verifyNote === 'mismatch'">按场地编号查到的档案与提交的内容不一致，请在列表里核对这个场地后再决定是否重新提交。</p>
+      <p v-else-if="verifyNote === 'failed'">暂时无法查询，请稍后再点「刷新核对」。</p>
+      <p v-else-if="verifyNote === 'filtered'">下方列表已按名称「{{ submitted?.name }}」筛选。列表里有这个场地就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
       <template #actions>
-        <button type="button" class="btn btn-primary" @click="verify">刷新核对</button>
-        <button type="button" class="btn btn-secondary" :disabled="resubmitting" @click="resubmit">{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
+        <button type="button" class="btn btn-primary" :disabled="verifying" @click="verify">{{ verifying ? '正在查询…' : '刷新核对' }}</button>
+        <button type="button" class="btn btn-secondary" :disabled="resubmitting || verifying" @click="resubmit">{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
       </template>
     </NoticeBar>
     <NoticeBar v-else-if="formError" variant="err">{{ formError }}</NoticeBar>
@@ -36,14 +41,15 @@ import { useAppContext } from '../../../../app/context'
 import ConfirmDialog from '../../../../shared/components/ConfirmDialog.vue'
 import NoticeBar from '../../../../shared/components/NoticeBar.vue'
 import { ApiError, invalidFields, isUnknownOutcome } from '../../../../shared/api/errors'
+import type { EntityId } from '../../../../shared/api/types'
 import { isRoomView, useRoomApi, type RoomInput, type RoomView } from '../api'
 import RoomInputFields from './RoomInputFields.vue'
 import { normalizeRoomInput, type RoomFormErrors } from '../validation'
 
 /**
  * 页内新建面板，三个阶段：form 填写、submitting 提交中、unknown 结果待核实。
- * 场地建档不带请求编号，且场地名称不是唯一键：结果未知时没有可以自动查询的凭据，
- * 停在待核实，由管理员按名称核对。
+ * 建档在提交阶段失败时，后端把新场地的编号回填进 503 verify 错误体：有编号的面板自己按编号查询详情，
+ * 与提交内容比对，一致就按成功处理；没有编号的（网络错误、超时、服务返回前失败）交给页面按名称筛选列表人工核对。
  */
 type Phase = 'form' | 'submitting' | 'unknown'
 
@@ -65,10 +71,16 @@ const formError = ref<string | null>(null)
 const phase = ref<Phase>('form')
 /** 结果未知后保留提交时的输入，「重新提交」按同一份内容再发一次。 */
 const submitted = ref<RoomInput | null>(null)
-/** 是否点过「刷新核对」：核对过之后关闭面板不再弹确认，管理员已经看过列表。 */
+/** 提交阶段失败时错误体带回的新场地编号；网络错误、超时、服务返回前失败时为 null。 */
+const pendingRecordId = ref<EntityId | null>(null)
+/** 待核实提示条的说明：unchecked 刚进入，querying 正在按编号核对，filtered 已按名称刷新列表，mismatch 编号查到但内容不一致，not-found 编号查不到，failed 查询本身失败。 */
+const verifyNote = ref<'unchecked' | 'querying' | 'filtered' | 'mismatch' | 'not-found' | 'failed'>('unchecked')
+/** 是否点过「刷新核对」或按编号核实已有结论：核对过之后关闭面板不再弹确认，管理员已经看过核对结果。 */
 const verifyAsked = ref(false)
 
 const submitting = computed(() => phase.value === 'submitting')
+/** 按编号核实在途：两个按钮都禁用，提示条正文说明正在核对。 */
+const verifying = computed(() => verifyNote.value === 'querying')
 /** 待核实期间两个输入保持显示提交的值但只读；提交期间同样只读。 */
 const busy = computed(() => submitting.value || phase.value === 'unknown' || resubmitting.value)
 const resubmitting = ref(false)
@@ -96,10 +108,11 @@ async function submit(): Promise<void> {
   await send(normalized.input)
 }
 
-/** 「重新提交」用同一份输入再发一次 POST，之后按提交的三种结果处理。 */
+/** 「重新提交」用同一份输入再发一次 POST，之后按提交与反馈的同样路径处理（带编号的会再走一次按编号核实）。 */
 async function resubmit(): Promise<void> {
   const input = submitted.value
-  if (!input || resubmitting.value) return
+  // 核实在途时不重发；待核实阶段没有其他在途请求，这里只挡住意外的并发调用。
+  if (!input || resubmitting.value || verifying.value) return
   resubmitting.value = true
   await send(input)
   resubmitting.value = false
@@ -111,23 +124,26 @@ async function send(input: RoomInput): Promise<void> {
     const view = await api.createRoom(input)
     // 2xx 但响应体不是场地档案：结果按未知处理，不能带着它进成功态。
     if (!isRoomView(view)) {
-      enterUnknown()
+      enterUnknown(null)
       return
     }
-    // 成功：详情缓存先写入返回的档案，列表缓存失效重取；面板由页面关闭并打开这个场地的详情。
-    queryClient.setQueryData(['room', owner, view.id], view)
-    void queryClient.invalidateQueries({ queryKey: ['rooms', owner] })
-    phase.value = 'form'
-    verifyAsked.value = false
-    emit('created', view)
+    succeeded(view)
   } catch (error) {
     // 不是 ApiError 的异常（网络错误、超时已由适配层包装，这里是意料之外）：结果按未知处理。
     if (!(error instanceof ApiError)) {
-      enterUnknown()
+      enterUnknown(null)
       return
     }
+    // 结果未知（网络错误、超时、503 verify）：不自动重发。提交阶段失败的 503 带回新场地的编号，按编号核实；
+    // 没有编号的（服务返回前失败、网络错误、超时）没有可查的编号，交给页面按名称筛选。
     if (isUnknownOutcome(error)) {
-      enterUnknown()
+      const recordId = error.payload.recordId
+      if (recordId !== null) {
+        enterUnknown(recordId)
+        await verifyByRecord(recordId, input)
+        return
+      }
+      enterUnknown(null)
       return
     }
     // 401 由全局处理器回登录页，这里只把提交状态复位。
@@ -154,18 +170,86 @@ function rejected(error: ApiError): void {
   if (fields.length === 0 || inline.length !== fields.length) formError.value = error.payload.message
 }
 
-function enterUnknown(): void {
+function enterUnknown(recordId: EntityId | null): void {
   phase.value = 'unknown'
+  pendingRecordId.value = recordId
+  verifyNote.value = 'unchecked'
   verifyAsked.value = false
 }
 
-/** 刷新核对由页面执行：把地址栏的关键词换成提交的名称并回到第 1 页，列表按新键重新请求。 */
-function verify(): void {
-  verifyAsked.value = true
-  emit('verify', submitted.value?.name ?? '')
+/** 成功：详情缓存先写入返回的档案，列表缓存失效重取；面板由页面关闭并打开这个场地的详情。 */
+function succeeded(view: RoomView): void {
+  clearErrors()
+  queryClient.setQueryData(['room', owner, view.id], view)
+  void queryClient.invalidateQueries({ queryKey: ['rooms', owner] })
+  phase.value = 'form'
+  pendingRecordId.value = null
+  verifyNote.value = 'unchecked'
+  verifyAsked.value = false
+  emit('created', view)
 }
 
-/** 是否需要先确认才能关闭：结果待核实且管理员还没有核对过。 */
+/** 名称与位置都按「去空白、纯空白算没填」的同一规则比对（与详情面板同一口径），避免服务端保留原样空白时误判不一致。 */
+function sameText(a: string | null, b: string | null): boolean {
+  const left = a !== null && a.trim() !== '' ? a.trim() : null
+  const right = b !== null && b.trim() !== '' ? b.trim() : null
+  return left === right
+}
+
+/** 编号查到的场地与提交输入一致：名称与位置都按 sameText 比对。 */
+function matchesSubmitted(view: RoomView, input: RoomInput): boolean {
+  return sameText(view.name, input.name) && sameText(view.location ?? null, input.location ?? null)
+}
+
+/** 按提交阶段失败带回的场地编号重新查询一次详情（绕过 30 秒新鲜期），与提交内容比对后确认成功或停在待核实。 */
+async function verifyByRecord(recordId: EntityId, input: RoomInput): Promise<void> {
+  if (verifying.value) return
+  verifyNote.value = 'querying'
+  try {
+    // 核实查询用独立的键：查不到（404）不能写进详情缓存，详情键里没有这条记录（与详情面板同一口径）。
+    // 核实是一次性的主动查询，离线时不挂起等联网，直接落到暂时无法查询（networkMode: 'always'）。
+    const view = await queryClient.fetchQuery({
+      queryKey: ['room', owner, recordId, 'verify'],
+      queryFn: ({ signal }) => api.getRoom(recordId, signal),
+      staleTime: 0,
+      retry: false,
+      networkMode: 'always',
+    })
+    // 2xx 但响应体不是场地档案：这次查询不算数，按查询失败处理，停在待核实。
+    if (!isRoomView(view)) {
+      verifyNote.value = 'failed'
+      verifyAsked.value = true
+      return
+    }
+    if (matchesSubmitted(view, input)) succeeded(view)
+    else {
+      verifyNote.value = 'mismatch'
+      verifyAsked.value = true
+    }
+  } catch (cause) {
+    // 编号查不到说明这次写入没有落地（提交已回滚），重新提交是安全的；查询本身失败也停在待核实。
+    verifyNote.value = cause instanceof ApiError && cause.status === 404 ? 'not-found' : 'failed'
+    verifyAsked.value = true
+  }
+}
+
+/**
+ * 结果待核实时的「刷新核对」：带场地编号的面板自己按编号查询比对；没有编号的交给页面把地址栏改成按提交名称筛选。
+ * 核实有了结论（不一致、查不到、查询失败）视为已核对，收起或切换不再弹确认；查询在途时不重复发。
+ */
+async function verify(): Promise<void> {
+  const recordId = pendingRecordId.value
+  const input = submitted.value
+  if (recordId !== null && input) {
+    await verifyByRecord(recordId, input)
+    return
+  }
+  verifyAsked.value = true
+  verifyNote.value = 'filtered'
+  emit('verify', input?.name ?? '')
+}
+
+/** 是否需要先确认才能关闭：结果待核实且管理员还没有核对过（没点过「刷新核对」、按编号核实也没有出结论）。 */
 function needsConfirm(): boolean {
   return phase.value === 'unknown' && !verifyAsked.value
 }
