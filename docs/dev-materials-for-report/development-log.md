@@ -18,28 +18,39 @@
 ## 日志
 
 ### [2026-12-08] 并入 dev 后的全量用例核对
-
 - **变更内容**：把 dev（`345f98a`，含会员资料修改页 PR #31 的全部改动）并入本分支，合并提交 `201f4b8`。冲突在三份开发记录与 `frontend/tests/README.md`：开发记录两边条目都保留（按条目时间降序取并集，dev 侧内容原样），测试说明的浏览器段以本分支版为基并入会员资料修改页一句，`design-system.spec.ts` 自动合并无冲突。本条目只补记合并后的全量数字，不重复写两边已记录的页面功能。
 - **原因**：共享外壳与样式的行为修正在并线前并入 dev 的最新进度，核对合并结果并把全量数字落进记录。
 - **测试**：全量浏览器测试 60 项通过 / 0 失败（Edge 通道，按文件：`design-system.spec.ts` 25、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 8、`members-list.spec.ts` 6、`shell.spec.ts` 7；dev `345f98a` 为 55 项，本分支新增 5 项：页面网格两条、破坏性按钮两档对比度、表格行手形光标、外壳 Esc 跳过模态对话框）；Vitest 全量 299 项通过另 3 条 `it.todo`（20 个文件）；生产构建通过；`pytest tests/api` 52 项通过（dev 侧带入的接口测试，本分支不含 Python 改动）。
 
-### [2026-12-08] 再并入 dev 后的全量用例核对
 
+### [2026-12-08] 再并入 dev 后的全量用例核对
 - **变更内容**：dev 前进到 `8922a99`（共享样式修正合入），再次并入，合并提交 `f206490`。冲突五个文件：`styles.css` 的 `.btn-danger` 区块保留本分支两档形态，并带上共享样式修正给 `.btn-quiet` 加的透明底；`design-system.spec.ts` 文末 dev 两条用例在前、本分支四条在后；架构分册第 8 节以 dev 段为主体接本分支的追加句；两份开发记录取条目并集。本条目只补记合并后的全量数字，不重复写两边已记录的功能。
 - **原因**：本分支并线前吸收 dev 的共享样式修正，核对合并结果并把全量数字落进记录。
 - **测试**：全量浏览器测试 62 项通过 / 0 失败（Edge 通道，按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 8、`members-list.spec.ts` 6、`shell.spec.ts` 7；dev `8922a99` 为 57 项，本分支新增 5 项与上次并入时相同）；Vitest 全量 299 项通过另 3 条 `it.todo`（20 个文件）；生产构建通过；`pytest tests/api` 52 项通过（dev 侧带入的接口测试，本分支不含 Python 改动）。
 
-### [2026-12-08] 外壳的 Esc 处理跳过打开的模态对话框
 
+### [2026-12-08] 外壳的 Esc 处理跳过打开的模态对话框
 - **变更内容**：`App.vue` 的 `onKeydown` 开头先查页面上有没有打开的模态对话框（`dialog[open]`），有则整段返回，Esc 与 Tab 两段都不处理；`shell.spec.ts` 新增一条用例，覆盖「对话框打开时 Esc 只关对话框、抽屉不动，再按一次 Esc 才关抽屉」。
 - **原因**：390 宽下抽屉打开时点侧栏链接弹出离开确认对话框，按 Esc 后外壳的 Esc 处理把抽屉一起收起，焦点落到 `BODY`；对话框的 Esc 本应由浏览器关闭对话框并把焦点还给打开前的控件。
 - **测试**：修正前变异核对按预期失败（抽屉被一起关掉），修正后同一用例通过；Vitest 全量与生产构建通过（数字见测试笔记）。
 
-### [2026-12-08] 表格行手形光标按表格启用
 
+### [2026-12-08] 表格行手形光标按表格启用
 - **变更内容**：`.data tbody tr` 共享规则里的 `cursor: pointer` 挪到新修饰类 `.data--row-click tbody tr`；会员列表的表格（`MemberTable.vue`，当前唯一走整行点击的表格）加上该修饰类；`design-system.spec.ts` 新增用例，断言会员列表行的光标计算值为 pointer、不带修饰类的 `.data` 表格行为默认光标。
 - **原因**：共享规则让不走整行点击的表格（体测列表等）也显示手形光标，误导读者以为行可点。
 - **测试**：过滤器运行新增用例通过；Vitest 全量与生产构建通过（数字见测试笔记）。
+
+
+### [2026-12-08] 修改页刷新或关闭标签页前确认，去掉三条已落地决定的待办用例（PR #31 合并后的界外小修正）
+- **变更内容**：`MemberEditPage.vue` 补 `beforeunload` 拦截——「不需要拦截」的判定抽成 `noLeaveGuard()`（保存已确认回详情、档案已不存在、表单干净且空闲任一成立），站内的离开守卫与路由更新守卫复用同一判定；`beforeunload` 另加「已确认离开（`departing`）导航在途时不拦」。挂载时监听、卸载时移除，需要拦时 `preventDefault()` 并给 `returnValue` 赋值（Chromium 与 Firefox 的既有写法都要），确认框由浏览器自带，页面不自定义对话框也不写提示文案。测试：`member-edit-page.test.ts` 新增 5 条（jsdom 派发可取消的 `beforeunload` 断言 `defaultPrevented`），删 3 条 `it.todo`（Q1 / Q2 / Q4 的行为均已有实测试覆盖）；`member-edit.spec.ts` 新增 1 条浏览器用例。文档：`frontend.md` 修改页合同离开句、第 8 节覆盖清单与计数（Vitest 299 → 305、`it.todo` 3 → 0、Playwright 55 → 56），`frontend/README.md` 与 `frontend/tests/README.md` 的拦截说法与待办句同步。
+- **原因**：#31 的「待决定」Q3 已确认为「刷新或关闭标签页也拦截」，原实现只拦站内导航，刷新与关闭依赖浏览器默认行为；Q1 / Q2 / Q4 落地后为它们留的 3 条 `it.todo` 占位不再有待确认的内容。
+- **测试**：Vitest 全量 20 个文件 305 项通过（无 `it.todo`）；`npm run build` 通过；Edge Playwright 56 项通过（重型命令走闸、浏览器测试两段式）。
+
+
+### [2026-12-08] 会员详情页的查询结果先过形状检查再写缓存（PR #31 合并后的界外小修正）
+- **变更内容**：`malformedMemberView()` 从 `MemberEditPage.vue` 挪到 `members/api.ts` 并导出（它描述的是「响应体不是会员对象」，属于接口适配层的错误），修改页改为从 `../api` 引入、行为不变；`MemberDetailPage.vue` 的详情查询对 2xx 响应体先过 `isMemberView`，形状不对抛这个错进入错误态（「会员资料加载失败」与重试，不是「没有找到这名会员」），畸形对象不写查询缓存。测试：`member-detail-page.test.ts` 新增 1 条（缺 `name` 的响应体按加载失败处理、缓存为空、重试拿到合法档案后正常显示）。文档：`frontend.md` 第 7 节详情页合同补「2xx 响应体先过 `isMemberView`，形状不对按加载失败处理，不写查询缓存」。
+- **原因**：详情与修改资料页共用查询键 `['member', owner, memberId]`，修改页只对自己发出的请求过形状检查，从缓存里拿到的数据不过检查——详情页放进缓存的畸形对象（例如缺 `name`）会原样流进修改页表单（PR #31 第十一轮自动审计的界外意见，核对成立；第十三轮的开发记录已把它列为待界外修正的已知局限）。
+
 
 ### [2026-12-08] 会员资料修改页的第十三轮审计修正（PR #31，对应 CodeRabbit 第十三轮增量审计）
 - **变更内容**：`MemberEditPage.vue` 两处：① 离开守卫与路由更新守卫的沿用分支不再把 `departureTarget` 换成改向后的路由，只 `return true`——改向链上每一跳的 `redirectedFrom` 都指向最初的目标，目标对象保持不变就能认出整条链，换成改向后的路由反而让第二跳对不上；② 删掉 `afterEach` 里恒为假的 `from.fullPath !== departurePath.value` 比较与只为它存在的 `departurePath` / `pendingDeparture`（`from` 是发起导航时的当前路由，离开守卫只在去另一条路由记录时才被调用，`from` 不可能等于离开目标），`afterEach` / `onError` / `departureTarget` / `pendingTarget` 的注释改成只按目标路由对象识别。文档：`docs/architecture/frontend.md` 修改页合同里改向沿用的说明从「放行时替换目标、`from` 上比较路径」改为「目标对象保持为最初确认的目标，改向链上每一跳的 `redirectedFrom` 都指向它」与「`from` 不参与识别」，保存响应从 `PUT` 返回时的值改为「这次 `PUT` 在事务里写入的值，不是服务器此刻的值」，第 8 节覆盖清单补新用例、计数 298 → 299；设计决策第十一、十二轮与 2026-12-07 条目、开发日志既有条目里的 `from` 与保存响应旧说法就地更正（不改计数历史）。测试：`member-edit-page.test.ts` 新增 1 条（123 → 124）：路由表补中间路由 `/front`，新助手 `redirectTwice` 把去首页 `/` 的导航先改向到它、再改向到会员列表——保存在途时在离开确认里选「放弃」，改向链两跳都不弹新的确认框，保存返回后随导航卸载、路由落在会员列表。设计决策、开发日志与测试笔记各一条。
