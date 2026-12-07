@@ -653,7 +653,7 @@ test('器械详情页（管理员）720～1152 宽：折行与值列、维修记
   await page.route(EQ_MAINTENANCE_URL, route => route.fulfill({ json: { items: EQ_RECORDS, total: 2, page: 1, pageSize: 20 } }))
   await page.goto('/equipment/31')
   await expect(page.locator('dl.kv')).toBeVisible()
-  for (const width of [720, 768, 1023, 1024, 1152]) {
+  for (const width of [720, 768, 1023, 1024, 1100, 1152]) {
     await page.setViewportSize({ width, height: 768 })
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
       [document.documentElement.scrollWidth, document.documentElement.clientWidth])
@@ -693,6 +693,12 @@ test('器械详情页（管理员）720～1152 宽：折行与值列、维修记
         expect(boxes).toHaveLength(3)
         expect(new Set(boxes.map(box => box.top)).size, `${width} 宽按钮顶缘`).toBe(1)
         expect(new Set(boxes.map(box => box.width)).size, `${width} 宽按钮等宽`).toBe(1)
+        // 说明行依次在按钮下方：每条说明的顶缘都不低于（按钮行底下的）三枚按钮顶缘的最大值。
+        const maxButtonTop = Math.max(...boxes.map(box => box.top))
+        for (const noteTop of await page.locator('.detail-actions .action-note').evaluateAll(elements =>
+          elements.map(element => Math.round(element.getBoundingClientRect().top)))) {
+          expect(noteTop, `${width} 宽说明顶缘`).toBeGreaterThanOrEqual(maxButtonTop)
+        }
       }
     }
   }
@@ -913,7 +919,7 @@ test('器械建档页布局 1440 / 390 宽：三字段上下排布、错误行�
   await setTheme('light')
 })
 
-test('器械报修页（会员）1440 / 1024 / 390 宽：多行输入高度、一个主按钮、字段顺序、器械条与表单同宽、错误态', async ({ page }) => {
+test('器械报修页（会员）1440 / 1024 / 390 宽：多行输入高度、一个主按钮、字段顺序、器械条与表单同宽、错误态、说明态面板同宽', async ({ page }) => {
   await signIn(page, EQ_MEMBER)
   await page.route(EQ_DETAIL_URL, route => route.fulfill({ json: { ...EQ_REPAIRING, status: 'available' } }))
   await page.route(/\/api\/equipment\/\d+\/faults$/, route => route.fulfill({ status: 422, json: eqErrorPayload('描述包含不允许的字符', 'continue', 'ValidationError', ['description']) }))
@@ -947,4 +953,15 @@ test('器械报修页（会员）1440 / 1024 / 390 宽：多行输入高度、�
   await expect(page.locator('#equipment-description-error')).toHaveAttribute('role', 'alert')
   await expect(page.locator('#equipment-description')).toHaveCSS('border-top-width', '2px')
   await expect(page.locator('#equipment-description-error')).toBeVisible()
+  // 说明态：维修中的器械不能报修，表单换成状态说明卡；route 拦截在 reload 后仍生效，
+  // 状态卡与顶部的报修对象条同宽（桌面两档都是页面限宽 640 的结果）。
+  await page.route(EQ_DETAIL_URL, route => route.fulfill({ json: { ...EQ_REPAIRING, status: 'maintenance' } }))
+  await page.reload()
+  await expect(page.locator('.fault-page > .state')).toBeVisible()
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 })
+    const state = (await page.locator('.fault-page > .state').boundingBox())!
+    const target = (await page.locator('.fault-target').boundingBox())!
+    expect(Math.round(state.width), `${width} 宽说明态面板`).toBe(Math.round(target.width))
+  }
 })
