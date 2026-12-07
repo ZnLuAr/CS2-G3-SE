@@ -362,11 +362,14 @@ svg { display: block; }
 /* 评价表格（限定 .review-table，不动 .data 的共享规则）：
    行不可点击（评价没有详情页），悬停底色保留作阅读引导 */
 .review-table tbody tr { cursor: default; }
-/* 桌面与平板：留言限宽单行省略，title 提示全文。上限 340 按 1024 宽的六列表格估出：
-   内容区 712，会员 / 课次 / 教练 / 评分 / 时间五列约 366，留言 ≤ 340 才放得下；
-   更宽的视口（1440）由表格把 surplus 分给留言列，span 跟随格宽省略，不吃死 340 */
-.review-table td.c-comment { max-width: 340px; }
-.review-table .comment-clip { display: block; overflow: hidden; text-overflow: ellipsis; }
+/* 桌面与平板：留言列固定宽度、单行省略，title 提示全文。用固定 width 而不是 max-width：
+   auto 布局里格的 max-width 只压低最大内容宽度，列的最小内容宽度仍由内容决定，
+   多位编号把其余列挤宽时留言列让不出空间（4 位编号配长留言在 1024 宽就整页横向滚动）。
+   承载层 width 0 加 min-width 100%：留言内容不参与列的最小宽度，编号位数多时表格收在面板里，
+   格内仍是整格宽、超出省略。1024 与 1152 宽给 340；1280 及以上给 540（1440 下其余各列约 100）。 */
+.review-table td.c-comment { width: 340px; }
+.review-table .comment-clip { display: block; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 1280px) { .review-table td.c-comment { width: 540px; } }
 
 /* ---------- 深色主题的组件级覆盖 ----------
    炭黑面在深色画布上失去对比，号牌、分段控件选中项与当前页码反转为「浅底深字」；
@@ -467,11 +470,14 @@ svg { display: block; }
 
 /* ---------- 评价卡片（窄屏，沿用 .data 的 719px 折卡片规则） ----------
    第一行会员 / 课次 / 教练三个编号，前面带列名；第二行评分加留言，留言折行显示全文
-   （评价没有详情页，截断就看不全了）；第三行提交时间通栏灰字（共享规则已定）。 */
+   （评价没有详情页，截断就看不全了）；第三行提交时间通栏灰字（共享规则已定）。
+   格子顶对齐覆盖共享规则的整行居中——不覆盖时评分格相对整行（含第一行编号）居中，
+   长留言下「★N」停在留言正中而不是第二行行首。 */
 @media (max-width: 719px) {
+  .review-table td { align-self: start; }
   .review-table td.c-member, .review-table td.c-session, .review-table td.c-coach { grid-row: 1; }
   .review-table td.c-member::before, .review-table td.c-session::before, .review-table td.c-coach::before { content: attr(data-label) " "; color: var(--text-3); }
   .review-table td.c-rating { grid-row: 2; }
-  .review-table td.c-comment { grid-column: 2 / -1; grid-row: 2; max-width: none; }
+  .review-table td.c-comment { grid-column: 2 / -1; grid-row: 2; width: auto; }
   .review-table .comment-clip { max-width: none; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 }
