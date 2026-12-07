@@ -424,6 +424,34 @@ test('mock：新建带编号核实不一致时点取消收起面板，列表按�
   expect(searches.at(-1)).toBe('陈一')
 })
 
+test('mock：待核实的面板点侧栏离开本页，确认后正常到达目标页', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const searches: string[] = []
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+      return
+    }
+    searches.push(new URL(route.request().url()).searchParams.get('keyword') ?? '')
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await page.locator('form.coach-create input[name="name"]').fill('陈一')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .notice--warn')).toContainText('建档结果待核实')
+
+  // 离开本页走侧栏：确认只决定是否离开，说明里让管理员自己回来按姓名核对。
+  await page.locator('#app-sidebar').getByRole('link', { name: '课程管理' }).click()
+  const dialog = page.locator('dialog[open]')
+  await expect(dialog).toContainText('离开后请先在列表里按姓名核对')
+  await dialog.getByRole('button', { name: '仍然离开' }).click()
+  await expect(page).toHaveURL(/\/admin\/courses$/)
+  // 离开的确认不改地址栏筛选：教练列表没有按提交的姓名重新请求。
+  expect(searches.every(keyword => keyword === '')).toBe(true)
+})
+
 test('mock：新建被 422 拒绝显示行内错误，焦点移到出错的输入', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.route(LIST_URL, async route => {
