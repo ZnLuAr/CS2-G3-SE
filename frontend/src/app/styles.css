@@ -415,6 +415,8 @@ svg { display: block; }
   .data tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-1) var(--s-2); padding: var(--s-2); border-bottom: 1px solid var(--line); }
   .data tbody tr:last-child { border-bottom: 0; }
   .data td { height: auto; padding: 0; border: 0; }
+  /* 日志展开行只有一个单元格：显式占满卡片网格的三列，不靠栅格项对百分比宽度的隐式解析 */
+  .log-detail td { grid-column: 1 / -1; }
   .data td.c-id, .data td.c-name, .data td.c-status { grid-row: 1; }
   .data td.c-phone, .data td.c-created { grid-column: 1 / -1; grid-row: auto; }
   .data .c-id, .data .c-phone, .data .c-status, .data .c-created { width: auto; }
@@ -455,7 +457,7 @@ svg { display: block; }
 /* 调用帧允许折行：每帧仍是块级、从新的一行开始，路径放不下时在任意点折行；
    之前是 nowrap，390 宽下超出展开块的部分被卡片圆角裁掉且无法滚动 */
 .log-detail__frame { display: block; white-space: normal; overflow-wrap: anywhere; }
-/* 行的焦点环画向内侧 2px：向外的部分会被上下相邻的行盖住 */
+/* 行的焦点环画向内侧 2px：外层 .sheet 裁切溢出会裁掉环的左右两侧，所以画在行内侧；每行仍按文档顺序绘制，展开后上下相邻的行不会压住环 */
 .log-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
 /* 级别与结果徽标的语义色变体：圆点式与 .badge-ok 同构，深色随 --warn / --err 令牌自动适配 */
 .badge-warn { color: var(--warn); }

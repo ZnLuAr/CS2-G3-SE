@@ -11,7 +11,7 @@
       </tr>
     </thead>
     <tbody>
-      <template v-for="entry in rows" :key="`${entry.timestamp}-${entry.operation}-${entry.requestId ?? ''}`">
+      <template v-for="entry in rows" :key="rowKey(entry)">
         <tr
           tabindex="0"
           :aria-expanded="openKey === rowKey(entry)"
