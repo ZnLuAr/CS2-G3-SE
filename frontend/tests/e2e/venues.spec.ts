@@ -263,6 +263,36 @@ test('mock：新建结果未知带编号但内容不一致，停在待核实；�
   await expect(page.locator('.notice--ok')).toContainText('场地已建档')
 })
 
+test('mock：新建结果未知带编号且不一致时点「取消」，面板收起且列表按提交的名称筛选', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const listSearches: string[] = []
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({ status: 503, json: { ...errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError'), recordId: '9' } })
+      return
+    }
+    listSearches.push(new URL(route.request().url()).search)
+    await route.fulfill(LIST_RESPONSE)
+  })
+  // 编号 9 查到的是别的场地：核实不一致，停在待核实。
+  await page.route(DETAIL_URL, route => route.fulfill({ json: { ...ROOMS[1], id: '9' } }))
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建场地', exact: true }).click()
+  await page.locator('form.room-create input[name="name"]').fill('壁球馆')
+  await page.getByRole('button', { name: '创建场地', exact: true }).click()
+  await expect(page.locator('form.room-create .notice--warn')).toContainText('与提交的内容不一致')
+
+  // 核对已有结论后点「取消」：不弹确认对话框，面板收起，地址栏与列表都按提交的名称筛选。
+  await page.locator('form.room-create').getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.locator('form.room-create')).toHaveCount(0)
+  await expect(page.locator('dialog')).toHaveCount(0)
+  const query = new URL(page.url()).searchParams
+  expect(query.get('keyword')).toBe('壁球馆')
+  expect(query.get('page')).toBeNull()
+  await expect.poll(() => new URLSearchParams(listSearches.at(-1)).get('keyword')).toBe('壁球馆')
+})
+
 test('mock：页码越界回到第 1 页并提示，翻页后提示消失', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.route(LIST_URL, async route => {
@@ -319,6 +349,34 @@ test('mock：点行打开详情并滚入视口，收起后焦点回到那一行'
   await expect(row.evaluate(el => el.getAttribute('aria-expanded'))).resolves.toBeNull()
 })
 
+test('mock：720～1151 名称列上限 240，位置列让出宽度，表格无横向滚动', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, route => route.fulfill(LIST_RESPONSE))
+  await page.goto('/admin/venues')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  // 名称列 4 号是 100 字的长名称：只有它触得上限，其余行名称更短。
+  for (const width of [760, 1024, 1151]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(page.locator('tbody tr')).toHaveCount(20)
+    const widths = await page.evaluate(() => {
+      const table = document.querySelector('.room-table') as HTMLTableElement
+      // 量第 4 行：它的名称是 100 字的合同上限文本，只有这行触得上限；位置列的宽度整列相同。
+      const name = document.querySelector('.room-table tbody tr:nth-child(4) td.c-name') as HTMLTableCellElement
+      const location = document.querySelector('.room-table tbody tr:nth-child(4) td.c-location') as HTMLTableCellElement
+      return {
+        nameWidth: name.getBoundingClientRect().width,
+        locationWidth: location.getBoundingClientRect().width,
+        scrollWidth: table.scrollWidth,
+        clientWidth: table.clientWidth,
+      }
+    })
+    // 240 上限留 0.5px 的取整容差；长名称在表格态单行省略，位置列拿到让出的宽度。
+    expect(widths.nameWidth).toBeLessThanOrEqual(240.5)
+    expect(widths.scrollWidth).toBeLessThanOrEqual(widths.clientWidth)
+    console.log(`[列宽量测] 视口 ${width}px：名称列 ${widths.nameWidth.toFixed(2)}，位置列 ${widths.locationWidth.toFixed(2)}，表格 scrollWidth=${widths.scrollWidth} clientWidth=${widths.clientWidth}`)
+  }
+})
+
 test('mock：停用需要确认，成功后详情与列表同步刷新', async ({ page }) => {
   await signIn(page, ADMIN)
   const listRequests: string[] = []
@@ -355,6 +413,8 @@ test('mock：停用需要确认，成功后详情与列表同步刷新', async (
   await expect(page.locator('.room-panel .badge')).toHaveText('停用')
   await expect(page.locator('.notice--ok')).toContainText('「操房 A」已停用')
   await expect.poll(() => listRequests.length).toBeGreaterThan(before)
+  // 停用与恢复是同一个按钮元素：请求返回后焦点仍留在它上面，文案换成「恢复场地」，不丢回页面。
+  await expect(page.locator(':focus')).toHaveText('恢复场地')
 })
 
 test('mock：有未结束课次时停用被拒并说明处理要求', async ({ page }) => {

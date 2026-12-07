@@ -572,15 +572,16 @@ const ROOM_CONTRAST_PAIRS: ReadonlyArray<[foreground: string, background: string
   ['.room-create .notice--err', '.room-create .notice--err'],
 ]
 
-test('场地列表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1、筛选条控件 ≥ 44px', async ({ page }) => {
-  // 登录与拦截只做一次，三个宽度共用同一个页面状态，循环里只改视口并核对。
-  // 数据含合同上限文本（名称 100 字、位置 200 字）：名称列限宽省略、位置两行截断后，三个宽度的行高都是 48、无横向滚动。
+test('场地列表页布局 1440 / 1024 / 760 / 390 宽：无横向滚动、一页一个 h1、筛选条控件 ≥ 44px', async ({ page }) => {
+  // 登录与拦截只做一次，各个宽度共用同一个页面状态，循环里只改视口并核对。
+  // 数据含合同上限文本（名称 100 字、位置 200 字）：名称列限宽省略、位置两行截断后，各宽度的行高都是 48、无横向滚动。
+  // 760 是表格态最窄区间的取样点（表格态从 720 起）：这个区间里 240 的名称上限与两行截断的位置列都要放得下。
   await signIn(page, ROOM_ADMIN)
   await page.route(ROOM_LIST_URL, route => route.fulfill({ json: ROOM_PAGE }))
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/admin/venues')
   await expect(page.locator('tbody tr')).toHaveCount(4)
-  for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
+  for (const [width, height] of [[1440, 900], [1024, 768], [760, 900], [390, 844]] as const) {
     await page.setViewportSize({ width, height })
     const [scrollWidth, clientWidth] = await page.evaluate(() =>
       [document.documentElement.scrollWidth, document.documentElement.clientWidth])
@@ -781,6 +782,8 @@ async function roomContrastStates(
   }))
   // 建档 POST 固定 422 且字段对不上输入框（unknownField）：错误显示在表单顶部的提示条。
   // 不拦的话 POST 会落进 openRooms 的列表应答，200 的分页形状按「结果未知」处理，顶部错误条出不来。
+  // openRooms 已经给列表地址注册过应答：先解除再按本状态机的需要重注册，同一地址不留两个处理器。
+  await page.unroute(ROOM_LIST_URL)
   await page.route(ROOM_LIST_URL, async route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: ROOM_PAGE })
     return route.fulfill({ status: 422, json: errorPayload('请求字段格式不正确', 'continue', 'ValidationError', ['unknownField']) })
@@ -850,14 +853,20 @@ test('场地管理页对比度：深色主题下详情面板、徽标、提示�
   })
 })
 
-test('场地管理页 390 宽：长名称与长位置折行不裁切，停用场地的动作行每个按钮 ≥ 44px', async ({ page }) => {
+test('场地管理页 390 宽：长名称折行、长位置两行截断，文字不溢出格子；停用场地的动作行每个按钮 ≥ 44px', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await openRooms(page)
-  // 长名称与长位置那一行（40 个汉字名称、60 个汉字位置）：折行后文字不溢出格子。
+  // 长名称与长位置那一行（40 个汉字名称、60 个汉字位置）：名称折行、位置最多两行截断，文字都不溢出格子。
   const longRow = page.locator('.room-table tbody tr').nth(3)
   await expect(longRow).toContainText('龙'.repeat(40))
   expect(await longRow.locator('td.c-name').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   expect(await longRow.locator('td.c-location').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  // 位置格的两行截断元素高度不超过两行行高（与列表布局用例的 390 档同一口径）。
+  const clamp = await longRow.locator('td.c-location .clamp-2').evaluate(span => ({
+    height: span.getBoundingClientRect().height,
+    lineHeight: Number(getComputedStyle(span).lineHeight.replace('px', '')) || Number(getComputedStyle(span).fontSize.replace('px', '')) * 1.5,
+  }))
+  expect(clamp.height).toBeLessThanOrEqual(clamp.lineHeight * 2 + 1)
 
   // 停用场地的详情：窄屏规则把动作行的每个按钮（含「收起」）都抬到触控高度。
   await page.route(ROOM_DETAIL_URL, route => route.fulfill({ json: ROOMS[2] }))
