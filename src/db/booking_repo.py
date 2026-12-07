@@ -337,6 +337,39 @@ class BookingRepository:
                 values[field] = from_db_utc(values[field])
         return Booking(**values)
 
+    def lock_view(self, booking_id: int) -> BookingView | None:
+        """以锁定当前读回读预约自身字段并组装详情视图，不存在返回 None。
+
+        供随课次取消的幂等分支使用：课次取消事务的读快照建立在身份复核、早于
+        预约行锁，等到预约行锁时该预约可能已被单独取消，普通一致性读仍是旧快照
+        里的 reserved。预约自身字段取 FOR UPDATE 的当前值；会员姓名与课次视图
+        沿用事务快照，只用于展示。调用方必须已经持有该预约行的锁。
+        """
+        row = self._session.execute(
+            select(text("bookings.*")).select_from(_BOOKINGS)
+            .where(_BOOKINGS.c.id == booking_id).with_for_update(),
+        ).mappings().first()
+        if row is None:
+            return None
+        member_name = self._session.execute(
+            text("SELECT name FROM members WHERE id = :member_id"),
+            {"member_id": row["member_id"]},
+        ).scalar()
+        if member_name is None:
+            raise StorageError("预约关联的会员不存在")
+        session_view = SessionRepository(self._session).get(row["session_id"])
+        if session_view is None:
+            raise StorageError("预约关联的课次不存在")
+        checked_in_at = row["checked_in_at"]
+        closed_at = row["closed_at"]
+        return BookingView(
+            id=row["id"], member_id=row["member_id"], member_name=member_name,
+            session=session_view, lesson_package_id=row["lesson_package_id"], status=row["status"],
+            booked_at=from_db_utc(row["booked_at"]),
+            checked_in_at=None if checked_in_at is None else from_db_utc(checked_in_at),
+            closed_at=None if closed_at is None else from_db_utc(closed_at),
+        )
+
     def has_open_for_package(self, lesson_package_id: int, member_id: int) -> bool:
         """课包已加锁后，以锁定当前读检查该会员在该课包上的 reserved/checked_in 预约。
 

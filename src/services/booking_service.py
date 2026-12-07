@@ -134,6 +134,9 @@ class BookingService:
             session, data.member_id, data.session_id,
         ):
             raise ConflictError("该会员在该课次有候补记录，请先退出候补")
+        # 请求编号的锁定复核放在全部业务检查之后、写入之前：合同 12.4.2 的锁序里
+        # operation_records 排在业务表之后，未命中时留下的间隙锁不能挡在并发事务
+        # 取业务锁与写入之前；等锁期间并发提交的同编号请求在这里命中并回放。
         late = OperationRepository(session).get_by_request_for_update(canonical_request_id)
         if late is not None:
             return self._replay_booking(late, current, payload_hash, repo, operation="book")
@@ -235,6 +238,9 @@ class BookingService:
         # 普通读会沿用预查时建立的旧快照，看不到并发提交的入场记录。
         if GymEntryRepository(session).lock_by_booking(booking_id) is not None:
             raise InvalidState("该预约已用于入场，不能取消")
+        # 请求编号的锁定复核放在全部业务检查之后、写入之前：合同 12.4.2 的锁序里
+        # operation_records 排在业务表之后，未命中时留下的间隙锁不能挡在并发事务
+        # 取业务锁与写入之前；等锁期间并发提交的同编号请求在这里命中并回放。
         late = OperationRepository(session).get_by_request_for_update(canonical_request_id)
         if late is not None:
             return self._replay_booking(late, current, payload_hash, repo, operation="cancel_booking")
@@ -314,7 +320,9 @@ class BookingService:
         if booking is None:
             raise NotFoundError("预约不存在")
         if booking.status == "cancelled":
-            view = repo.get(booking_id)
+            # 锁内看到预约已被单独取消：本事务的读快照早于预约行锁，普通读仍是
+            # 旧快照里的 reserved，所以用锁定当前读回读当前状态。
+            view = repo.lock_view(booking_id)
             if view is None:
                 raise StorageError("预约记录不存在")
             return view
@@ -346,6 +354,9 @@ class BookingService:
                 or record.actor_id != current.account_id
                 or record.payload_hash != payload_hash):
             raise ConflictError("该请求编号已用于其他内容，请使用新的请求编号")
+        # 回读用普通读即可：同一操作者的同编号重试在身份复核的账号行锁上串行，
+        # 重试事务的读快照建立在前一事务提交之后，预查命中时读到的就是原预约的
+        # 当前状态；不同操作者共用请求编号时在上面的核对就抛冲突，走不到回读。
         view = repo.get(record.result_id)
         if view is None:
             raise StorageError("原请求的预约不存在，无法重放结果")
