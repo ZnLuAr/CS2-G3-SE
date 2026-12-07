@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import column, select, table, text, update
+from sqlalchemy import column, func, select, table, text, update
 
 from src.db.course_repo import SessionRepository
 from src.db.support import from_db_utc, to_db_utc
@@ -117,17 +117,6 @@ class BookingRepository:
         """), {"session_id": session_id}).first()
         return row is not None
 
-    def count_open_for_session(self, session_id: int) -> int:
-        """课次已加锁后，以锁定当前读统计 reserved/checked_in 预约数。
-
-        不得沿用等待课次锁前建立的一致性读快照；只读计数，不提交事务。
-        """
-        return int(self._session.execute(text("""
-            SELECT COUNT(*) FROM bookings
-            WHERE session_id = :session_id AND status IN ('reserved', 'checked_in')
-            FOR UPDATE
-        """), {"session_id": session_id}).scalar_one())
-
     def create(self, data: BookingInput, booked_at: datetime) -> BookingView:
         """保存预约，不在此处检查权益或提交事务。
 
@@ -159,6 +148,14 @@ class BookingRepository:
         调用方须先锁定课次；不得沿用事务先前的一致性读快照。
         返回：int；当前仅占位，调用抛 NotImplementedError。"""
         raise NotImplementedError("BookingRepository.count_occupied 尚未实现")
+
+    def count_open_for_session(self, session_id: int) -> int:
+        """课次已加锁后，以锁定读统计 reserved 和 checked_in 的预约数。"""
+        statement = select(func.count()).select_from(_BOOKINGS).where(
+            _BOOKINGS.c.session_id == session_id,
+            _BOOKINGS.c.status.in_(("reserved", "checked_in")),
+        ).with_for_update(read=True)
+        return self._session.scalar(statement) or 0
 
     def has_member_conflict(self, member_id: int, window: DateWindow) -> bool:
         """锁定当前读检查会员未取消预约是否与目标时间重叠。
