@@ -151,6 +151,23 @@ describe('日志页（模拟响应）', () => {
     expect(wrapper.find('.log-detail').exists()).toBe(false)
   })
 
+  it('行可聚焦并支持键盘展开：回车展开、空格收起，aria-expanded 随之变化', async () => {
+    const { wrapper } = await mountLogs('/admin/logs')
+    const row = wrapper.findAll('tbody tr')[0]
+    expect(row.attributes('tabindex')).toBe('0')
+    expect(row.attributes('aria-expanded')).toBe('false')
+
+    await row.trigger('keydown', { key: 'Enter' })
+    await nextTick()
+    expect(wrapper.find('.log-detail').exists()).toBe(true)
+    expect(row.attributes('aria-expanded')).toBe('true')
+
+    await row.trigger('keydown', { key: ' ' })
+    await nextTick()
+    expect(wrapper.find('.log-detail').exists()).toBe(false)
+    expect(row.attributes('aria-expanded')).toBe('false')
+  })
+
   it('操作下拉的选项来自快照响应的 operations；级别与操作下拉立即生效并回第 1 页', async () => {
     const { wrapper, router, listEntries } = await mountLogs('/admin/logs?page=2')
     const options = wrapper.findAll('select[aria-label="操作名称"] option').map(option => (option.element as HTMLOptionElement).value)

@@ -1,5 +1,5 @@
 <template>
-  <table class="data">
+  <table class="data log-table">
     <thead>
       <tr>
         <th class="c-time" scope="col">时间</th>
@@ -12,7 +12,13 @@
     </thead>
     <tbody>
       <template v-for="entry in rows" :key="`${entry.timestamp}-${entry.operation}-${entry.requestId ?? ''}`">
-        <tr @click="toggle(entry)">
+        <tr
+          tabindex="0"
+          :aria-expanded="openKey === rowKey(entry)"
+          @click="toggle(entry)"
+          @keydown.enter.prevent="toggle(entry)"
+          @keydown.space.prevent="toggle(entry)"
+        >
           <td class="c-time num">{{ formatDateTime(entry.timestamp) }}</td>
           <td class="c-level"><span class="badge" :class="levelClass(entry.level)">{{ entry.level }}</span></td>
           <td class="c-op num">{{ entry.operation }}</td>
@@ -66,7 +72,7 @@ import { ref } from 'vue'
 import { formatDateTime } from '../../../shared/format'
 import type { LogEntryView } from '../api'
 
-/** 条目表格：点击任意行切换展开详情行；展开行显示错误信息、调用帧、签到变更与截断说明。 */
+/** 条目表格：点击行或在行上按回车 / 空格切换展开详情行；展开行显示错误信息、调用帧、签到变更与截断说明。 */
 defineProps<{ rows: LogEntryView[] }>()
 
 const openKey = ref<string | null>(null)
