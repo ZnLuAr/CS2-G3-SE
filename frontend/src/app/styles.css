@@ -151,7 +151,13 @@ svg { display: block; }
 /* 窄屏下单位后面补上对象名称（「位」→「位会员」） */
 .board__unit-extra { display: none; }
 .board__cell--filter .board__row { gap: var(--s-2); }
-.board .skeleton i { background: var(--bg-rail-hover); }
+/* 轨面上的骨架条要能被看见：轨面悬停色对轨面底色只有约 1.15:1，弱于同页列表区的骨架条；
+   换成轨面内线色（14% 白），对比回到与列表区骨架条同量级。列表区的骨架条在浅色面上，
+   仍用后面的 --line。 */
+.board .skeleton i { background: var(--rail-inner-line); }
+/* 骨架条里只有一个空元素、内容宽度为 0，作为 flex 子项不伸长时整条宽度就是 0 而看不见；
+   这里给基准宽度 160px，可收缩，窄格里随格子收窄而不会撑破。 */
+.board .skeleton { flex: 0 1 160px; }
 
 /* ---------- 输入框、筛选条、分段控件 ---------- */
 .input { display: block; width: 100%; height: var(--ctl-h); padding: 0 var(--s-2); font-size: 16px; color: var(--text); background: var(--bg-surface); border: 1px solid var(--line-control); border-radius: var(--r-m); min-width: 0; transition: border-color .12s; }
@@ -413,11 +419,20 @@ svg { display: block; }
   .board::before { display: none; }
   .board__cell { border-left: 0; padding: 0; flex-direction: row; align-items: baseline; justify-content: flex-start; gap: var(--s-1); }
   .board__label { display: none; }
+  /* 这一档的记分牌条按内容定宽：空骨架条的内在宽度是 0，flex-basis 不参与格子这层
+     尺寸解析，格子仍会塌成 0；给骨架条定宽 96px（与 32px 的数字相称）格子才撑得开。
+     同时把基准宽度一并改成 96px 且不收缩：否则骨架条带着上面 160px 的基准宽度先被
+     flex-shrink 收成 96px，宽度是收缩的结果而不是声明值。 */
+  .board .skeleton { flex: 0 0 96px; width: 96px; }
   .board__big { font-size: 32px; line-height: 1; }
   .board__unit { font-size: 14px; }
   .board__unit-extra { display: inline; }
   .board__mid { font-size: 24px; }
   .board__cell--page::before { content: ""; align-self: center; width: 1px; height: 24px; background: var(--bg-rail-line); margin: 0 var(--s-1); }
+  /* 「每页」格被 24px 高的竖线撑高，而「成员数」格在加载态只有 16px 高的骨架条；外层
+     .board 垂直居中各格，矮的一格下移，两条骨架条上下错开。让「每页」格的内容行也在
+     格内垂直居中，两条骨架条回到同一水平线上。 */
+  .board__cell--page .board__row { align-self: center; }
   .board__cell--filter { flex-basis: 100%; border-top: 1px solid var(--bg-rail-line); padding-top: var(--s-1); margin-top: var(--s-1); }
   .board__cell--filter .board__label { display: inline; font-size: 12px; }
   .board__cell--filter.is-empty { display: none; }
