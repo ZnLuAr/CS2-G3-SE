@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { signIn } from './support'
 
 test('登录页提供账号密码输入和可访问名称', async ({ page }) => {
@@ -175,4 +175,122 @@ test('mock：抽屉打开期间弹出离开确认对话框时，Esc 只关对话
   await expect(menu).toBeFocused()
   expect(await isInert()).toBe(false)
   expect(await isOpen()).toBe(false)
+})
+
+// 会员列表页通用准备：写登录态、拦会员列表返回 20 条（390/320 宽下足够产生页面滚动）。
+async function openMembers(page: Page, options: { width?: number; accountId?: string } = {}) {
+  const { width = 390, accountId = '3' } = options
+  await page.setViewportSize({ width, height: 844 })
+  await signIn(page, { accountId, role: 'receptionist', memberId: null, coachId: null })
+  const created = '2026-10-19T02:00:00Z'
+  await page.route(/\/api\/members(\?|$)/, route => route.fulfill({
+    json: { items: Array.from({ length: 20 }, (_, i) => ({ id: String(i + 1), name: `会员${i + 1}`, phone: null, status: 'active', archivedAt: null, createdAt: created, updatedAt: created })), total: 20, page: 1, pageSize: 20 },
+  }))
+  await page.goto('/front/members')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+}
+
+// 「跳转到内容」激活的公共步骤：滚下去后 Tab 到跳转链接，回车让主区落点获焦。
+async function jumpToContent(page: Page) {
+  await page.evaluate(() => window.scrollTo(0, 600))
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.skip')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#main-content')).toBeFocused()
+}
+
+test('mock：390宽顶栏折两行高113，跳转到内容后主区顶边贴顶栏下沿', async ({ page }) => {
+  await openMembers(page)
+  const topbar = page.locator('.topbar')
+  const main = page.locator('#main-content')
+  // 修正前 --topbar-h 仍是 72px，顶栏实际折两行高 113px，落点被盖住
+  // （修正前读数：跳转后 #main-content 上沿比顶栏下沿低 113px，即间距 -113px）。
+  expect(await topbar.evaluate(element => element.getBoundingClientRect().height)).toBeCloseTo(113, 1)
+
+  await jumpToContent(page)
+  const gap = await page.evaluate(() => {
+    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+    const mainEl = document.querySelector('#main-content')!.getBoundingClientRect()
+    return mainEl.top - bar.bottom
+  })
+  expect(gap).toBeGreaterThanOrEqual(-1)
+  expect(gap).toBeLessThanOrEqual(1)
+  expect(await main.evaluate(element => getComputedStyle(element).paddingTop)).toBe('16px')
+  // 主区第一个可见块不被吸顶顶栏盖住：它的上沿不低于顶栏下沿。
+  const firstTop = await page.evaluate(() => {
+    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+    const mainEl = document.querySelector('#main-content')!
+    for (const child of Array.from(mainEl.children)) {
+      const rect = (child as HTMLElement).getBoundingClientRect()
+      if (rect.height > 0) return rect.top - bar.bottom
+    }
+    return 0
+  })
+  expect(firstTop).toBeGreaterThanOrEqual(-1)
+  // 两行顶栏内容不溢出盒子：折行安全网生效。
+  const overflow = await topbar.evaluate(element => ({
+    v: element.scrollHeight - element.clientHeight,
+    h: element.scrollWidth - element.clientWidth,
+  }))
+  expect(overflow.v).toBeLessThanOrEqual(1)
+  expect(overflow.h).toBeLessThanOrEqual(1)
+})
+
+test('mock：1280宽顶栏72，跳转到内容落点停在顶栏下沿', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await signIn(page, { accountId: '3', role: 'receptionist', memberId: null, coachId: null })
+  const created = '2026-10-19T02:00:00Z'
+  await page.route(/\/api\/members(\?|$)/, route => route.fulfill({
+    json: { items: Array.from({ length: 20 }, (_, i) => ({ id: String(i + 1), name: `会员${i + 1}`, phone: null, status: 'active', archivedAt: null, createdAt: created, updatedAt: created })), total: 20, page: 1, pageSize: 20 },
+  }))
+  await page.goto('/front/members')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  const topbar = page.locator('.topbar')
+  const main = page.locator('#main-content')
+  // 回归锚点：未滚动时内容区顶边与顶栏下沿重合（sticky 顶栏在流内占位）。
+  const restGap = await page.evaluate(() => {
+    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+    const mainEl = document.querySelector('#main-content')!.getBoundingClientRect()
+    return mainEl.top - bar.bottom
+  })
+  expect(restGap).toBeGreaterThanOrEqual(-1)
+  expect(restGap).toBeLessThanOrEqual(1)
+  expect(await topbar.evaluate(element => element.getBoundingClientRect().height)).toBeCloseTo(72, 1)
+  expect(await main.evaluate(element => getComputedStyle(element).paddingTop)).toBe('24px')
+
+  await jumpToContent(page)
+  // 修正前落点被顶栏盖住（修正前读数：间距 -72px），修正后主区顶边贴住顶栏下沿。
+  const gap = await page.evaluate(() => {
+    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+    const mainEl = document.querySelector('#main-content')!.getBoundingClientRect()
+    return mainEl.top - bar.bottom
+  })
+  expect(gap).toBeGreaterThanOrEqual(-1)
+  expect(gap).toBeLessThanOrEqual(1)
+  expect(await main.evaluate(element => getComputedStyle(element).paddingTop)).toBe('24px')
+})
+
+test('mock：320宽长账号下顶栏第二行省略不溢出', async ({ page }) => {
+  await openMembers(page, { width: 320, accountId: '9007199254740993' })
+  const topbar = page.locator('.topbar')
+  // 修正前 height: auto 时同样宽度也会横向溢出（修正前读数：.acct 未被裁剪，scrollWidth 等于
+  // clientWidth，溢出由顶栏盒子本身承担），此项把既有隐患变成受控行为。
+  const overflow = await topbar.evaluate(element => ({
+    v: element.scrollHeight - element.clientHeight,
+    h: element.scrollWidth - element.clientWidth,
+  }))
+  expect(overflow.v).toBeLessThanOrEqual(1)
+  expect(overflow.h).toBeLessThanOrEqual(1)
+  // 第二行三项（角色徽章、账号、退出登录）都落在顶栏盒内。
+  const inside = await page.evaluate(() => {
+    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+    return ['.who .role', '.who .acct', '.who .btn'].map(selector => {
+      const rect = document.querySelector(selector)!.getBoundingClientRect()
+      return rect.top >= bar.top - 1 && rect.bottom <= bar.bottom + 1 && rect.right <= 320 + 1
+    })
+  })
+  expect(inside).toEqual([true, true, true])
+  // 账号超出可用宽度，由 .acct 的省略安全网吸收，而不是溢出顶栏。
+  const acctClipped = await page.locator('.who .acct').evaluate(element => element.scrollWidth > element.clientWidth)
+  expect(acctClipped).toBe(true)
 })
