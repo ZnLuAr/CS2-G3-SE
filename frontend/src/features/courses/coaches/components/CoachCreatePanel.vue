@@ -201,7 +201,8 @@ function enterUnknown(recordId: EntityId | null): void {
 }
 
 /** 按编号核实：绕过 30 秒新鲜期直接查详情，与提交的输入逐字段比对；一致按成功处理，
-    404 或不一致停在待核实由管理员决定，查询失败不写详情缓存（与详情面板同一口径）。 */
+    404 或不一致停在待核实由管理员决定。核实查询用独立键（末段多一个 'verify'）：404 只记在
+    核实自己的键上，不把详情键的查询状态记成错误；核实成功后再把档案写进详情缓存。 */
 async function verifyById(): Promise<void> {
   const pending = submitted.value
   const recordId = pendingRecordId.value
@@ -210,7 +211,7 @@ async function verifyById(): Promise<void> {
   verifyNote.value = 'checking'
   try {
     const view = await queryClient.fetchQuery({
-      queryKey: ['coach', owner, recordId],
+      queryKey: ['coach', owner, recordId, 'verify'],
       queryFn: ({ signal }) => api.getCoach(recordId, signal),
       staleTime: 0,
       retry: false,
@@ -229,6 +230,9 @@ async function verifyById(): Promise<void> {
       phase.value = 'form'
       verifyAsked.value = false
       pendingRecordId.value = null
+      // 在途标志在这里显式清掉：finally 按「编号没换」判断，而一致分支刚把编号置回 null，
+      // 不清的话面板实例被复用时（不卸载组件）下一次带编号的结果未知会被入口的在途守卫挡住。
+      verifyChecking.value = false
       void queryClient.invalidateQueries({ queryKey: ['coaches', owner] })
       emit('created', view)
       return

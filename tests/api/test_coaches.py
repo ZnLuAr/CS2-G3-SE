@@ -227,7 +227,7 @@ def test_create_reports_unknown_outcome_without_identifiers(client):
 
 
 def test_create_reports_unknown_outcome_with_record_id(client):
-    """提交阶段结果未知时新建档案的编号已由 Logic 回填进异常：错误体带 recordId 供前端按编号核实。"""
+    """提交阶段结果未知时新建档案的编号由 Logic 回填进异常（见 tests/unit/test_course_logic.py 的对应用例），这里只测 Web 层把编号输出成 recordId。"""
     logic().error = OutcomeUnknownError("事务提交结果未知", record_id=17)
     response = client.post("/api/coaches", headers=auth(ADMIN), json={"name": "林一", "phone": None})
     assert response.status_code == 503

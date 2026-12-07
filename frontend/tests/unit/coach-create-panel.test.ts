@@ -215,6 +215,24 @@ describe('教练新建面板（模拟响应）', () => {
     expect(panel.emitted('verify')).toBeUndefined()
   })
 
+  it('结果未知带档案编号核实一致后，面板复用时再一次带编号的结果未知仍能核实', async () => {
+    const createCoach = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
+    const getCoach = vi.fn().mockResolvedValue(LIN1)
+    const { panel } = await mountPanel({ createCoach, getCoach })
+    await fill(panel, '林一', LIN1.phone)
+    await submit(panel)
+    expect(panel.emitted('created')).toEqual([[LIN1]])
+
+    // 不卸载面板再提交一次（单元环境直接复用组件实例）：又一次带编号的结果未知，
+    // 核实不能被上一次「一致」分支留下的在途标志挡在「正在按教练编号核对档案…」。
+    await submit(panel)
+    expect(getCoach).toHaveBeenCalledTimes(2)
+    expect(panel.emitted('created')).toEqual([[LIN1], [LIN1]])
+    expect(panel.find('.notice--warn').exists()).toBe(false)
+  })
+
   it('结果未知带档案编号但查不到（404）：停在待核实说明编号还没有档案', async () => {
     const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
     const getCoach = vi.fn().mockRejectedValueOnce(failure(404, '教练不存在'))
