@@ -16,7 +16,13 @@
       retry-label="重试"
       @retry="refetch()"
     />
-    <template v-else-if="data">
+    <!-- 标签接口对不存在的模板同样返回 404：分区发现后整个面板转「没有找到这个模板」。 -->
+    <ErrorState v-else-if="tagNotFound" title="没有找到这个模板" message="这个课程模板不存在，请从列表重新进入。">
+      <template #actions>
+        <button type="button" class="btn btn-secondary" @click="backToList">返回列表</button>
+      </template>
+    </ErrorState>
+    <template v-else-if="data && !tagNotFound">
       <!-- 已有资料后的后台刷新失败：保留下方资料，只在上方补原因与重试入口 -->
       <ErrorState
         v-if="isError"
@@ -54,6 +60,7 @@
       </dl>
 
       <div class="course-panel__actions">
+        <!-- 模板写操作待核实时分区不显示；分区自己待核实时主按钮让给分区提示条里的「刷新核对」。 -->
         <template v-if="pendingKind">
           <button type="button" class="btn btn-primary" :disabled="busy" @click="refreshVerify">{{ verifying ? '正在查询…' : '刷新核对' }}</button>
           <!-- 核实查不到模板时说明这次写入没有落地，重新提交没有意义，只留刷新核对 -->
@@ -68,6 +75,16 @@
           <button type="button" class="btn btn-quiet" :disabled="writing" @click="close">收起</button>
         </template>
       </div>
+
+      <!-- 标签分区在资料与动作之下、脚注之上；模板写操作待核实时（pendingKind）不显示。 -->
+      <CourseTagSection
+        v-if="!pendingKind"
+        :course-id="props.courseId"
+        :course-name="data.name"
+        holds-primary
+        @not-found="tagNotFound = true"
+        @pending-change="tagPending = $event"
+      />
 
       <p class="footnote">时间按浏览器时区显示。</p>
       <p class="footnote">归档后不能再据此新排课，已有课次、预约和标签保留，可以随时恢复。</p>
@@ -112,6 +129,7 @@ import { COURSE_KIND_LABELS, isCourseView, useCourseApi, type CourseInput, type 
 import { normalizeCourseInput, type CourseFormErrors, type CourseFormValues } from '../validation'
 import CourseInputFields from './CourseInputFields.vue'
 import CourseStatusBadge from './CourseStatusBadge.vue'
+import CourseTagSection from './CourseTagSection.vue'
 
 /** 详情面板的两种模式：view 查看资料与操作，edit 整块换成修改表单。 */
 type Mode = 'view' | 'edit'
@@ -141,6 +159,16 @@ const mode = ref<Mode>('view')
 /** 创建成功转入详情时由页面带进来的一条成功提示（标题「模板已创建」），之后的提示由面板自己产生。 */
 const notice = ref<{ title: string; message: string } | null>(props.initialNotice ?? null)
 const panelError = ref<string | null>(null)
+/** 标签分区是否处于结果待核实：待核实时分区持有页面的主按钮，「恢复模板」降为次按钮。 */
+const tagPending = ref(false)
+/** 标签接口返回 404（模板不存在或越权）：整个面板转「没有找到这个模板」。 */
+const tagNotFound = ref(false)
+
+// 换目标模板时清掉上一个模板留下的面板级状态；分区自己会重置它的分页与待核实状态。
+watch(() => props.courseId, () => {
+  tagNotFound.value = false
+  tagPending.value = false
+})
 
 // useQuery 返回一组 ref，解构后在模板里直接使用；查询键带上当前账号，取消信号交给接口适配。
 const { data, isPending, isError, error, refetch } = useQuery({
@@ -158,10 +186,13 @@ const pendingKind = ref<PendingKind | null>(null)
 const pendingInput = ref<CourseInput | null>(null)
 const verifyNote = ref<VerifyNote>('unchecked')
 
+// 模板写操作进入待核实时标签分区被卸载，收不到它离开待核实的通知，这里直接重置主按钮让渡状态。
+watch(pendingKind, value => { if (value) tagPending.value = false })
+
 const verifying = computed(() => verifyNote.value === 'querying')
 const busy = computed(() => verifying.value || saving.value || writing.value)
-/** 已归档模板的恢复是查看态的主按钮；有待核实时主按钮让给提示条里的「刷新核对」。 */
-const restorePrimary = computed(() => mode.value === 'view' && data.value !== undefined && !data.value.isActive && !pendingKind.value)
+/** 已归档模板的恢复是查看态的主按钮；模板写操作或标签分区待核实时，主按钮让给提示条里的「刷新核对」。 */
+const restorePrimary = computed(() => mode.value === 'view' && data.value !== undefined && !data.value.isActive && !pendingKind.value && !tagPending.value)
 
 const pendingBody = computed(() => {
   switch (verifyNote.value) {
