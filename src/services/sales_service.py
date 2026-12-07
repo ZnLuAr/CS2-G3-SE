@@ -225,7 +225,7 @@ class SalesService:
         异常：InvalidInputError 输入不合法；PermissionDenied 角色不允许；
         NotFoundError 会员或产品不存在；InvalidState 会员已归档、产品停售或
         启用规则引用了不允许赠送的产品；ConflictError 请求编号已被其他内容
-        使用；StorageError 原记录或规则引用不完整。
+        使用；StorageError 原记录或赠卡规则引用的产品不完整。
         """
         current = self._auth.verify_actor(session, actor)
         if current.role not in _SALE_ROLES:
@@ -261,10 +261,17 @@ class SalesService:
         reward_duration = None
         if rule is not None:
             # 锁内复核奖励产品仍允许赠送：这是「赠送停用先普通查询再锁定复核」
-            # 留下的并发窗口的兜底（合同 12.3.2）。
-            reward_root, reward_duration, reward_visit = self._lock_gym_card_product(
-                session, rule.reward_gym_card_product_id,
-            )
+            # 留下的并发窗口的兜底（合同 12.3.2）。奖励产品的两个启用状态互相
+            # 独立（合同 12.2.2）：is_sale_enabled=False 只阻止直接销售，这里
+            # 不检查它，只要求是允许赠送的期限卡产品。
+            products = GymCardProductRepository(session)
+            reward_root = products.lock(rule.reward_gym_card_product_id)
+            if reward_root is None:
+                # 启用规则引用的产品行不存在，是外键约束下的完整性错误。
+                raise StorageError("赠卡规则引用的健身房卡产品不存在")
+            if reward_root.kind != "duration":
+                raise InvalidState("启用的赠卡规则引用了不允许赠送的健身房卡产品")
+            reward_duration = products.lock_duration(rule.reward_gym_card_product_id)
             if reward_duration is None or not reward_duration.is_gift_enabled:
                 raise InvalidState("启用的赠卡规则引用了不允许赠送的健身房卡产品")
 

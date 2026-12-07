@@ -829,6 +829,32 @@ class SellLessonPackageServiceTests(SalesServiceTestBase):
             self._sell()
         self.assertEqual(_FakeSaleOrderRepo.created, [])
 
+    def test_gift_rule_reward_not_sale_enabled_still_gifts(self):
+        from src.models.gym_card_product import GymCardProduct
+
+        self._with_gift_rule(_gift_rule())
+        # 可销售与可赠送是两个独立的启用状态（合同 12.2.2）：只赠不卖的
+        # 奖励产品不阻止赠送，整笔销售成功且照常发卡。
+        _FakeGymCardProductRepo.root = GymCardProduct(
+            id=8, kind="duration", name="赠卡", price=Decimal("299.00"),
+            is_sale_enabled=False, created_at=NOW, updated_at=NOW,
+        )
+        view = self._sell()
+
+        self.assertEqual(len(view.gift_grants), 1)
+        self.assertEqual(len(_FakeGymCardRepo.created), 1)
+        self.assertEqual(
+            _FakeGiftGrantRepo.created[0]["reward_product_snapshot"].product_name, "赠卡",
+        )
+
+    def test_gift_rule_reward_root_missing_raises_storage_error(self):
+        self._with_gift_rule(_gift_rule())
+        # 启用规则引用的产品行不存在，是外键约束下的完整性错误。
+        _FakeGymCardProductRepo.root = None
+        with self.assertRaises(StorageError):
+            self._sell()
+        self.assertEqual(_FakeSaleOrderRepo.created, [])
+
     def test_gift_rule_reward_visit_kind_rejected(self):
         from src.models.gym_card_product import GymCardProduct, VisitGymCardProduct
 
