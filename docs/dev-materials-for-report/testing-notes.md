@@ -19,6 +19,7 @@
 - **并发用例上界的说明**：四条并发用例都有 Barrier 的 60 秒超时，两个线程凑不齐时 Barrier 破裂、用例失败而不是挂住。其中 `test_concurrent_fault_reports_on_different_equipment_both_commit` 与 `test_concurrent_retire_races_fault_report` 另有 `future.result(timeout=60)`：它只在收集结果的线程里抛超时，工作线程继续运行，退出 `with ThreadPoolExecutor` 时仍会等它结束；`test_create_concurrent_same_asset_code_one_wins` 与 `test_concurrent_fault_reports_leave_single_record` 用 `pool.map` 收集结果，没有这一层。卡在数据库调用上的线程最终由测试引擎继承生产引擎的客户端 30 秒读写超时兜底（`create_engine` 的 `connect_args`）。逐用例超时未引入：本机 Windows 无 SIGALRM，pytest-timeout 的 signal 模式不可用、thread 模式只报告不中断；改动 CI 配置影响全部单元，超出本单元范围。
 - **第二轮审计的三条更正**：`_locked_view` 的说明原写「UPDATE 之后普通读看到自己写入的版本」，漏了值没有变化的 UPDATE 不改写行、普通读仍回到快照这一情况，已按此改写；开发日志「遗留问题」原写 `set_status` 与 `finish` 的回读「其余列无并发更新路径」不准确（两处返回整份视图，名称、位置可被并发的修改器械改动），改为写明实际依赖的引擎行为；本条上界说明原写四条用例共用三层上界，改为逐用例写明。只改注释与文档，行为不变；修正后专用测试环境对 `d900986` 重跑 `tests/integration/test_equipment.py`，18 passed，101.79 秒。
 
+
 ### [2026-12-07] 器械域 MySQL 集成验证（EQ-01～07）
 
 - **环境**：Windows 11 独立工作树（分支 `feat/equipment`，基线 `87e63ef`）；本机无 MySQL，MySQL 集成用例通过 labs 测试通道在真实 MySQL 8.4 上运行（推非分支 ref（审计标签）后由服务器脚本串行执行 `-k equipment` 子集，跑完删除临时 ref；标签含单元代号，仅用于服务器侧串行排队）。
@@ -33,6 +34,38 @@
   1. 报废后完成维修的幂等遮蔽：合同写「状态不允许时抛 InvalidState」，但实现先判「记录已完成直接返回」，报废器械上的完成请求被静默吞掉。修正为报废优先于幂等，并补单元用例「记录已完成且器械已报废仍拒绝」。
   2. 并发测试的模式教训：Barrier 同步的两个任务必须都提交后再收结果，替身方法设在类上要带 `self`，捕获语句的断言要排除身份复核等前置语句。
 - **结果**：labs 第四轮（`ad5d130`）`-k equipment` 当时 16 条全部通过（服务器报告文件名 `<时间戳>-<审计标签>-subset.log`，标签含单元代号）；第五轮对补 CHECK 负向用例后的提交重跑，17 条全部通过。已知基线失败 `test_mysql_cli_reaches_login_and_exits` 不在该子集内。功能清单 EQ-01～07 更新为待验收。
+
+
+### [2026-12-07] PR #40 第一轮审计五条修正的验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/coach-course-catalog`，基线 `3402b40`）；解释器用主检出虚拟环境。本机无 MySQL，集成用例在专用测试环境（labs，真实 MySQL 8.4）运行。
+- **单元与 CLI**：四个受影响模块 `python -m unittest tests.unit.test_course_logic tests.unit.test_coach_service tests.unit.test_course_service tests.unit.test_room_service` 85 项通过（新增创建提交未知带编号 1 项、同状态返回锁定行 3 项并改写旧同状态用例、窗口 UTC 比较 1 项）；`pytest tests/unit/test_course_catalog_cli.py -q` 28 项通过（新增 3 项：`9999-12-31` 作范围终点可用、单日无次日经操作边界提示输入错误、处理器层抛 `InvalidInputError`）。收尾 `python -m src.cmd.test unit` 全量通过。
+- **固定服务时钟的原因**：会员可见性以「课次开始晚于服务当前时刻」判定，`get_session` 与 `list_sessions` 都调用 `course_service` 模块内的 `datetime.now(timezone.utc)`；固定日期的种子课次不固定时钟，用例会在种子日期过后随真实时间失效（集成的 12-20、12-25 课次与单元的 2027-01-01 课次）。修正后把 `course_service.datetime` 固定到种子时刻之间：集成 `FROZEN_NOW = 2026-12-10 12:00 UTC`（晚于「过去课次」12-02、早于被测未来课次 12-20 与 12-25，`tests/support/clock.py` 新增参数化替身 `utc_clock_at`）；单元固定在 2026-12-15，介于 `NOW`（已开始）与 `FUTURE`（未开始）之间。「固定时刻之后才可见 / 之前不可见」的对照断言由既有断言覆盖：集成里 99（固定时刻后）会员可见、100（固定时刻前）会员不可见，单元里 `FUTURE` 可见、`NOW` 不可见，无需重复补。
+- **变异核对**：逐处还原修正前写法后对应用例均以断言失败的方式失败——创建回 `raise` 不带编号 → `record_id None != 9`；三服务同状态回读 `get()` → 返回旧快照名称；窗口按墙上时间比较 → 跨 fold 合法窗口被 `InvalidInputError` 打断；CLI 还原整窗换算与无保护的次日加法 → 三项日期用例因 `OverflowError` 失败；单元固定时刻改到 `FUTURE` 之后（等效变异，证明测试时钟而非真实时间驱动断言）→ 会员可见分支抛 `NotFoundError`。还原修正后全部通过。
+- **专用测试环境结果**：全套 `all` 模式在提交 `773ca83` 上 1171 项中 1170 项通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`，周期任务回调占位），用时 787 秒，报告 `20261206-184824-course-r1-773ca83.log`。其中 `tests/integration/test_course_catalog.py` 两条改时钟的用例（`counts_occupied`、`member_scope`）通过：会员可见性断言（99 可见、100 不可见、详情可见）由固定时刻驱动，与运行日期无关。
+
+
+### [2026-12-07] 教练、课程模板与场地管理及课次查询验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/coach-course-catalog`，基于 dev `87e63ef`）；解释器用主检出虚拟环境。MySQL 用例在 labs 推送测试通道执行。
+- **准备**：Service / Logic 单测用类级替身替换仓储（`patch.object` 按模块替换构造符号），服务替身按预设脚本逐次返回或抛异常，用于断言锁序调用次序（`["lock", "update"]`、非法参数不触达仓储）；Logic 测试仿 `test_member_logic.py` 捕获事务参数（`record_id` 只在修改与启停传入）与日志字段。CLI 测试仿 `test_measurement_cli.py`，`monkeypatch` 掉 `builtins.input`，重点覆盖取消路径不调用 Logic、确认拒绝不写数据、翻页沿用同一筛选、场地详情的本地日期换算（Asia/Shanghai 12-02 → UTC 12-01 16:00 到 12-02 16:00 窗口）。
+- **单元**：`python -m unittest tests.unit.test_coach_service tests.unit.test_room_service tests.unit.test_course_service tests.unit.test_course_logic` 83 项通过；`pytest tests/unit/test_course_catalog_cli.py -q` 25 项；`test_menu_operations.py` 17 项（枚举引用与两层核对）；`pytest tests/contracts` 12 项（后端合同 9 项，另含外键、索引两条 SQL 合同文件）；`tests/api` 52 项；收尾 `src.cmd.test unit` 全量通过：1013 项通过、115 项按入口 deselect（MySQL 用例只在 mysql 入口跑）
+- **MySQL（labs）**：`tests/integration/test_course_catalog.py` 20 条，覆盖持久化回读、校验失败保留原值、停用检查拒绝与通过两态、归档模板课次仍可查询、修改模板不改课次快照列与起止、修改场地不改课次关联与起止、`occupied_count` 统计 `reserved`/`checked_in`、会员过去课 `NotFoundError`、教练范围覆盖查询参数、`starts_at ASC, id ASC` 稳定分页、停用只改 `is_active` 不删历史、目录关键词按字面匹配 `%` 与 `_`、三张基础表的 CHECK 约束拒绝非法行、锁定读不沿用先前快照。结果：20 条全部通过（1 分 26 秒）。此前五轮记录：第 1 轮种子漏 INSERT coaches 全部外键失败；第 2 轮 `_utc_now` 的 `datetime.timezone` 引用错误使写路径全部崩溃（单元替身不触达该函数，真实数据库才暴露）；第 3 轮 12 通过 4 失败（种子默认启用资源使列表断言过严、预约缺签到与结束时刻违反表约束、课次排给他人教练、并发用例在持锁期间让另一连接插入被间隙锁阻塞）；第 4 轮 14 通过 2 失败（三条预约同一会员违反唯一键、教练范围期望漏掉本人历史课次）；第 5 轮 16 条全部通过并修正教练查询的教练编号覆盖语义（透传与合同矛盾）。并发用例其后按审计意见重写为同一事务先普通读建快照再锁定读，并补快照不变、LIKE 转义与 CHECK 用例各两条后重跑；变异自检：临时去掉停用检查的 `FOR UPDATE` 后并发用例失败（未抛 InvalidState），恢复后通过，证明用例能区分锁定读与快照读。
+- **发现与修正**：
+  1. Logic 测试初版在子测试间复用同一 `logged` 列表导致累积断言失败：断言前清空；同类问题也出现在按方向记日志的两步用例。
+  2. CLI 测试初版用 admin 角色跑「空列表占位符」用例，多问了一次筛选确认导致输入序列错位：改用 member 角色（非管理员不问筛选）。
+  3. CSV 更新脚本初版把备注列当作第 9 列（实际第 8 列，第 9 列是层级），断言失败在写文件前发现，未损坏文件；重跑时补 BOM / LF / 224 行 × 12 列断言。
+
+
+### [2026-12-07] 测试连接池的会话级设置泄漏修复与验证
+
+- **环境**：Windows 11，独立工作树（分支 `fix/test-pool-session-settings`，基于 `e1e38a0`）；解释器为项目虚拟环境；MySQL 集成用例在专用测试环境（labs）的 MySQL 8.4 上运行。
+- **现象**：产品基线分支（`feat/product-base`）新增的行锁用例 `test_lock_blocks_second_connection_until_first_commits` 断言「第一连接持锁期间第二连接的锁定读一直等待」，全套运行中 4 个参数化用例的第二连接都以 `OperationalError` 提前结束。在用例里取出异常并打印会话变量后确认：第二连接的 `@@session.innodb_lock_wait_timeout` 是 1、全局值是 50，异常是 `1205 Lock wait timeout exceeded`。
+- **根因**：`tests/integration/` 下 5 个并发用例（`test_course_tags.py`、`test_measurements.py`、`test_reviews.py`、`test_notifications.py`、`test_attendance_closeout.py`）为了观察锁等待超时，在从连接池取出的连接上执行 `SET SESSION innodb_lock_wait_timeout = 1`；用例结束后连接原样回到池里，会话级设置留在连接上，下一个取到这条连接的用例继承 1 秒的锁等待超时。连接按先进先出分发，哪条连接被哪个用例取到取决于此前所有用例的使用顺序，所以既有全套时而通过、时而失败。
+- **修复**：`tests/support/mysql.py` 的 `mysql_engine` fixture 给测试引擎注册 `checkin` 监听，连接归还时执行 `SET SESSION innodb_lock_wait_timeout = DEFAULT`；连接已经断开时恢复失败被忽略，池在下一次取出时丢弃并重建这条连接。新增 `tests/integration/test_session_settings.py` 守护：在一条连接上把超时改成 1 并归还，再把池里的空闲连接全部取出，逐条断言等于全局值。
+- **审计后补充**（提交 `525024f`）：连接被池判定失效后，SQLAlchemy 调用 `checkin` 监听时传入的连接为空，监听原先直接调用 `cursor()` 会抛 `AttributeError`；现在空连接直接返回，池在下一次取出时重建这条连接。监听从 fixture 内部提到模块级，新增 `tests/unit/test_mysql_engine_hygiene.py` 3 条替身用例（空连接跳过、只恢复 `innodb_lock_wait_timeout` 并关闭游标、断连时容忍）。恢复范围只有 `innodb_lock_wait_timeout` 一项，`tests/README.md` 已写明。
+- **验证**：专用测试环境子集（`-k "session_setting or lock"`，含守护用例与 3 个设置短超时的并发用例）：只有守护用例、不加修复时 **1 失败（`assert 1 == 50`）、3 通过**；加上修复 **4 通过**。全套（`all` 模式）：对 `2d439a0` 运行 **1039 通过、1 失败**，691 秒；唯一失败是已知基线 `test_mysql_cli_reaches_login_and_exits`（`bash /tmp/gym-audit-run.sh 2d439a0 test-pool all ''`，报告落盘服务器报告目录）。审计补充后（提交 `525024f`）：`python -B -X utf8 -m src.cmd.test unit` 942 passed（新增 3 条）；去掉空连接分支后新用例以 `AttributeError` 失败，还原后通过；全套 1042 通过、1 失败（已知基线），658 秒。
+
 
 
 ### [2026-12-06] 会员归档恢复与 CLI 会员菜单验证（MEM-01～04、MEM-06）

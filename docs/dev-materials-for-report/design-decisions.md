@@ -29,6 +29,43 @@
 - **理由**：前提经核对不成立——`report_fault` 的完整路径是 `verify_actor` → 锁器械行 → `has_open`，而 `verify_actor` 内 `AccountRepository.lock_profile_links` 的开头两条普通 SELECT（读 member/coach 关联编号）就是事务的第一次一致性读，REPEATABLE READ 快照在此时建立，早于器械行锁。改用普通读后，并发窗口内后来者读不到胜者刚提交的未解决记录，只能靠器械状态当前读兜底，抛出的异常从 `ConflictError`（已有未完成维修）变成 `InvalidState`（状态不允许），现有 MySQL 用例 `test_concurrent_fault_reports_leave_single_record` 断言的行为会变。保留锁定读则同器械语义完全不变；间隙锁代价收窄为「不同器械并发报修可能 1213 回滚其一」，而 1213 表示事务已被整体回滚、无残留写入，服务调用（INSERT + UPDATE 同事务）可原样重做，重试一次即可提交。死锁环只可能由两个都插入 `maintenance_records` 的事务构成：`retire_equipment` 持间隙锁但不插入维修记录，无法成为环的一边；`finish_maintenance` 不经 `has_open`（按主键锁定维修行，无间隙锁），因此只有 `report_fault` 需要重试。
 - **影响**：`equipment_repo.py` 的 `has_open` docstring、`equipment_logic.py` 的模块注释与 `report_fault`、backend.md 器械章行为段与实现状态段；新增空表双器械并发报修双提交的 MySQL 用例与 1213 重试的单元用例。该用例的两个线程用不同操作者：服务层写入口先锁定操作者自己的账号行，同一账号的两个事务在账号行上排队，走不到间隙锁；并在 `has_open` 之后用第二个 Barrier 固定竞态窗口，使死锁每次必现。
 
+
+### [2026-12-07] 同状态启停以锁定行构造返回视图
+
+- **背景**：教练、课程模板与场地的启停在目标状态与当前一致时不写数据、直接返回 View；初版实现先 `FOR UPDATE` 锁定行，再用 `repository.get()` 回读构造 View。调用方事务里若有更早的普通读（如身份复核），REPEATABLE READ 的快照会让 `get()` 返回旧状态，而锁定读已经是最新事实。
+- **选项**：一是保持回读，接受同状态分支可能返回旧快照；二是直接用锁定行的字段构造 View 返回，不再回读。
+- **决定**：方案二。三个服务的同状态分支用 `lock()` 返回的领域对象构造 `CoachView` / `CourseView` / `RoomView`。
+- **理由**：分支的判定依据就是锁定行，返回值与判定依据用同一份数据才自洽；少一次查询也少一个快照漂移的窗口。锁定行与 View 字段一一对应，构造不需要额外换算。
+- **影响**：`coach_service` / `course_service` / `room_service` 的 `set_*_active`；backend.md 13.2.1 的同状态措辞；单元测试的替身故意让 `get()` 与锁定行不同，断言返回的是锁定行状态。
+
+
+### [2026-12-07] 时间比较统一用换算后的 UTC，CLI 日期上界按输入错误处理
+
+- **背景**：两个审计发现。其一，`list_sessions` 的窗口校验直接比较两个带相同时区的 datetime——Python 对同 tzinfo 的时刻按墙上时间比较，夏令时回拨的重复小时内，跨 fold 的合法窗口（墙上时间颠倒、UTC 顺序正常）被误拒，反向窗口（UTC 颠倒）漏拒。其二，CLI 课表浏览把门店日期换算成「当日 00:00 到次日 00:00」的 UTC 窗口，`9999-12-31` 没有次日，`date + timedelta(days=1)` 抛 `OverflowError`，被操作边界当未知异常退出 CLI；而日期范围路径只需要终点的当天 00:00，却也算了一次次日。
+- **选项**：窗口校验可以继续按墙上时间比较（简单但重复小时误判），或比较 `require_timestamp` 归一化后的 UTC 值；日期上界可以让 `OverflowError` 继续按未知异常处理，或转成 `InvalidInputError` 按输入错误提示重输。
+- **决定**：窗口起止比较 `require_timestamp` 返回的 UTC 值，`start >= end` 拒绝；新增「只算当天 00:00」的换算方法供范围端点使用，单日窗口在无次日时抛 `InvalidInputError`（提示「日期超出可查询范围」）。
+- **理由**：仓储执行窗口过滤前本来就把两端转成 UTC 存储（`to_db_utc`），校验口径与执行口径一致才不出现「校验放行、SQL 语义相反」的组合；越界日期是用户输入问题，按输入错误让用户重输，比退出整个 CLI 的代价小。
+- **影响**：`course_service._validate_session_query`；`src/ui/cli/handlers/course.py` 的 `_local_day_start` / `_local_date_window` 与课表浏览的窗口构造；单元与 CLI 测试各补用例（重复小时跨 fold 合法窗口、归一化后颠倒窗口、`9999-12-31` 作终点可用、单日无次日报输入错误）。
+
+
+### [2026-12-07] 停用检查用锁定当前读而非快照读
+
+- **背景**：停用教练或场地时要拒绝「仍有未结束（scheduled）课次」的目标；REPEATABLE READ 下普通 SELECT 沿用事务先前的快照，可能看不见并发排课事务刚提交的新课次，造成停用通过后排课插入。
+- **选项**：一是在服务里先普通 SELECT 判断、靠唯一约束兜底；二是 `SELECT 1 FROM course_sessions WHERE … LIMIT 1 FOR UPDATE` 的锁定当前读，配合先锁定目标资源行。
+- **决定**：方案二。`set_*_active` 先 `FOR UPDATE` 锁定教练 / 场地行，再对 `course_sessions` 做锁定当前读；命中即抛 `InvalidState` 回滚。
+- **理由**：锁定读不沿用快照，能看见已提交的新课次；间隙锁同时挡住该教练 / 场地的并发新排课插入，使「停用 vs 排课」在教练行锁上串行。排课实现后两侧不会同时成功。排课事务实现时须同样先锁同一资源行，锁序一致才不产生交叉死锁；该要求属于 backend.md 13.2.2，排课尚未实现。`EXISTS` 子查询外层不是 `FOR UPDATE`，锁定语义要在子查询内声明，等价但更绕，按直接 `SELECT 1 … FOR UPDATE` 落地。
+- **影响**：`src/db/course_repo.py` 的 `has_scheduled_for_coach` / `has_scheduled_for_room`；`coach_service` / `room_service` 的启停方法；backend.md 13.2.1 的锁序描述；MySQL 用例 `test_concurrent_deactivate_vs_schedule` 验证锁定读可见性。
+
+
+### [2026-12-07] 测试连接池的会话级设置由 fixture 在归还时统一恢复
+
+- **背景**：并发用例需要把锁等待超时调短，才能在合理时间内观察 1205（锁等待超时）；会话级设置随连接留在连接池里，之后取到这条连接的用例会继承它。
+- **选项**：各用例在 `finally` 里恢复原值；用例结束时让连接失效（`invalidate`）使其不回池；由创建测试引擎的 fixture 在连接归还时统一恢复。
+- **决定**：`mysql_engine` fixture 注册 `checkin` 监听，连接归还时执行 `SET SESSION innodb_lock_wait_timeout = DEFAULT`。
+- **理由**：连接池的卫生由提供连接池的一方负责；分散到各用例要改 5 处，新增同类用例时还会漏。统一恢复只作用于测试引擎，`src/db/connection.py` 里生产引擎的行为不变（生产代码没有改会话级设置的路径）。`DEFAULT` 不依赖事先记住原值。
+- **影响**：`tests/support/mysql.py`、`tests/integration/test_session_settings.py`、`tests/README.md`；每次归还连接多一次 `SET` 往返。
+
+
 ### [2026-12-06] 器械域的状态门禁、重复完成语义与锁序
 
 - **背景**：合同 14.2 对器械域只写了权限、长度与锁定顺序的文字，四个实现细节需要定：修改资料要不要按状态设门禁；重复完成维修是返回还是拒绝；器械与维修表不在全局锁序里时本域内部怎么定序；用例层要不要做 1213 死锁重试。
@@ -38,6 +75,7 @@
   - **域内锁序自定「器械行在前、维修记录在后」**：全局锁序不含这两张表，本域每次至多锁一行器械加一行（或一组间隙）维修记录；报修与报废共用 `has_open` 的 `FOR UPDATE` 范围检查作为器械行锁之外的第二道防线，同器械事务只在器械行锁上排队，不构成等待环，因此不需要 1213 重试（与会员建档的按请求回放语义不同：器械建档没有请求编号，重复资产编号在用例层直接转 `ConflictError` 让调用方改编号重提）。
   - **报修与完成维修的时刻在全部业务锁取得并复核后单次生成**：保证时刻反映复核后的真实决策时间；表 CHECK `resolved_at >= reported_at` 兜底时钟回拨。
 - **影响**：`equipment_service.py`、`equipment_logic.py`、`equipment_repo.py` 的对应方法；后续若接入 Web 路由，重复完成返回当前记录的语义原样沿用。
+
 
 
 ### [2026-12-06] 会员同状态重复设置幂等返回、CLI 请求编号由界面生成并打印、会员菜单操作名
