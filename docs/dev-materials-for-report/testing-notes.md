@@ -7,6 +7,13 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 场地管理页视觉评审修正轮的验证与取证
+
+- **环境**：Windows 11，独立工作树 `cs2-group3-se-fe-venues`（分支 `feat/web-venues`）；浏览器用例经统一入口 `e2e_run.sh`（自起开发服务器、`--workers=1`、Edge 通道），单测 `npx vitest run`，取证脚本自起 Vite（`--host 127.0.0.1:5195`，用完 `taskkill /F /T` 并 netstat 确认释放）。
+- **发现**：`venues.spec.ts` 首跑 13 通过 3 失败，全部是测试夹具与断言口径错、不是实现错：① 两条按编号核实用例的应答档案用 `ROOMS[0]` 展开（位置「3 层东侧」），用例只填名称、提交位置为 `null`，`matchesSubmitted` 比位置永远不一致，面板永远进不了详情——应答改用位置为 `null` 的 `ROOMS[1]` 展开；② 收起行的断言写 `toHaveAttribute('aria-expanded', 'false')`，而实现是收起后整个移除属性（aria 布尔属性写 `"false"` 会被读作「可展开但收着」，与详情面板矛盾）——断言改 `getAttribute(...) === null`。单测夹具当时用 `location: null` 所以 30 项全过，浏览器夹具没对齐同一口径。
+- **修复后结果**：`venues.spec.ts` 16 项全过（第 2 次，退出码 0）；`design-system.spec.ts` 场地 8 项全过（第 1 次）；`pytest tests/api` 106 项（不改 Python）；`npx vitest run` 212 项；`npm run build` 通过。取证 20 张截图与 `measure.json` 落 `tmp/shots-FE-19-fix/`，验收数字全部达标：1440/1024 行高 48（长名称行也是 48，`text-overflow: ellipsis` 生效、单元格 scrollWidth 1432 但列宽 280）；位置列 1440 宽 537.97、1024 宽 121.97；1024 整页与表格 `scrollWidth === clientWidth`（712=712、710=710，共享规则引起的横向溢出不再出现）；390 位置两行 42px、行高 254.5 无溢出；详情面板 y=88 < 表格 y=473；当前行 `box-shadow: inset 3px 0 0 0 rgb(198,240,0)`；越界提示 1 行；提交中帮助行 2/2；待核实正文 1440 宽 563 / 390 宽 248 六行；浅深 10 对 MD5 全不同。
+- **教训**：组件比对「提交的输入」时，浏览器夹具与单元夹具必须按同一规则构造（本例位置省略= `null`）；断言 DOM 状态先确认实现的语义（属性移除 vs 置 `"false"`），别按印象写期望值。另发现：`fetchQuery` 默认 `networkMode: 'online'` 在离线时挂起不调 `queryFn`，用 `onlineManager.setOnline(false)` 加拒收 mock 的单元用例可以在没有真实网络的情况下验证「不挂起、直接落失败提示」。
+
 ### [2026-12-07] 场地管理页浏览器用例首次运行与修正
 
 - **环境**：Windows 11，独立工作树 `cs2-group3-se-fe-venues`（分支 `feat/web-venues`，并线后 HEAD `e5a9ba5`，合并了 dev `5ef462a`）；浏览器用例经统一入口 `e2e_run.sh` 执行（自起开发服务器、Playwright `--workers=1`、Edge 通道），单测 `npx vitest run` 25 个文件 208 项。
