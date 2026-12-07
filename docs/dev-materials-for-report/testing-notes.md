@@ -7,6 +7,11 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 日志页全量回归（FE-LOG-04 修正收尾）
+
+- **环境与提交**：Windows 11，独立工作树（分支 `feat/web-logs` @ `43da723`，日志页全部修正提交后），由负责人统一运行全量用例集并回填数字。
+- **命令与结果**：`pytest tests/api` 77 项通过（后端未改，项数不变）；`npm test`（Vitest，jsdom，`TZ=Asia/Shanghai`）190 项通过（21 个文件，日志功能域新增 22 项）；浏览器用例（Playwright，模拟响应）52 项通过、0 失败（基线 43，日志功能域新增 9：`logs.spec.ts` 8 项、`design-system.spec.ts` 日志页布局 1 项），耗时约 57 秒。运行日志在工作树 `tmp/` 下（不进仓库）。
+
 ### [2026-12-07] 日志页视觉修正的量测取证与过滤运行（FE-LOG-04 修正轮）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-logs` @ `f3a9dfd`）。临时开发服务器固定端口 5207（`node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5207 --strictPort`，用完 `taskkill` 并 `netstat` 确认释放）；量测与截图脚本（Edge 通道，`page.route()` 拦截快照与条目接口，深色主题在导航之后经 `page.evaluate` 设置并等 400ms——`addInitScript` 里设置对首屏不生效）。

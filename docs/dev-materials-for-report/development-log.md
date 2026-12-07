@@ -19,7 +19,7 @@
 
 ### [2026-12-07] 日志页视觉与键盘可达性修正（展开行调用帧折行、窄屏快照键值排布、表格行键盘展开）
 
-- **变更内容**：`styles.css` 的 `.log-detail__frame` 从 `white-space: nowrap` 改为 `normal` 加 `overflow-wrap: anywhere`（390 宽下调用帧超出展开块的部分此前被 `.sheet` 圆角裁掉且无法滚动；每帧仍是块级、从新的一行开始）；`.log-snapshot .kv` 标签列从 `auto` 统一到展开行的 96px 一档（间隙 24px），≤719px 改单列上下排布（390 宽下「快照时间」的值此前只剩 60px 列宽、折成两行且日期断在连字符处）；`LogTable.vue` 的数据行加 `tabindex="0"` 与 `:aria-expanded`，回车与空格（都 `.prevent`）切换展开，表格加 `log-table` 类、行焦点环偏移改向内 2px（向外的部分被相邻行盖住），写法与课程表的行展开一致。
+- **变更内容**：`styles.css` 的 `.log-detail__frame` 从 `white-space: nowrap` 改为 `normal` 加 `overflow-wrap: anywhere`（390 宽下调用帧超出展开块的部分此前被 `.sheet` 圆角裁掉且无法滚动；每帧仍是块级、从新的一行开始）；`.log-snapshot .kv` 标签列从 `auto` 统一到展开行的 96px 一档（间隙 24px），≤719px 改单列上下排布（390 宽下「快照时间」的值此前只剩 60px 列宽、折成两行且日期断在连字符处）；`LogTable.vue` 的数据行加 `tabindex="0"` 与 `:aria-expanded`，回车与空格（都 `.prevent`）切换展开，表格加 `log-table` 类、行焦点环偏移改向内 2px（外层 `.sheet` 裁切溢出会裁掉环的左右两侧）。行可聚焦、回车 / 空格触发、焦点环画在内侧的写法与课程表一致；课程表打开详情面板，这里在行下展开详情行。
 - **原因**：视觉评审的量测数据显示 390 宽展开行表格 `scrollWidth` 381 / 409 对 `clientWidth` 356，长调用帧信息在页面上看不到；表格行只有 `@click`，键盘用户到不了详情。
 - **测试**：`logs-page.test.ts` 补行可聚焦与键盘切换 1 项（Vitest 合计 190 项通过）；`logs.spec.ts` 补窄屏长调用帧折行与键盘展开 2 项（该文件共 8 项，经统一入口过滤运行 8 项通过）；`design-system.spec.ts` 日志页用例在 390 档补快照键值上下排布断言（过滤运行通过）；`pytest tests/api` 77 项、`npm run build` 通过。取证以量测数字为准，截图只存档、不作为验收依据：390 宽展开两条长调用帧后表格 `scrollWidth` 356 = `clientWidth`，帧右缘 293 不超出展开块内容盒右缘 293；1440 / 1024 下帧高 22.5（1024 第二帧 45，路径超值列宽折两行）；1440 / 1024 的快照键值两值列宽 812 / 396、三个值高 24 各一行（96px 标签列在 1024 不引起折行，保留）；键盘聚焦 `:focus-visible` 为真、`outline-offset` -2px，回车后 `aria-expanded=true`、空格后 `false`，`scrollY` 不变；量测输出与截图存档于工作树 `tmp/` 下（不进仓库）。
 - **文档**：`docs/architecture/frontend.md` 第 159 行补「或在行上按回车 / 空格展开」与行键盘聚焦、展开状态；第 8 节追加句补用例数；`frontend/tests/README.md` 同步。
