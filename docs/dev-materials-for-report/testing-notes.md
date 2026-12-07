@@ -7,6 +7,13 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 第三次并入 dev 后的全量用例运行记录
+- **环境**：Windows 11，合并提交 `63a9b51`（`fix/web-page-grid` 分支第三次并入 dev `16e94c4` 后）；Edge 通道全量浏览器测试串行运行（`--workers=1`）。
+- **全量浏览器测试**：63 项通过 / 0 失败，约 1.1 分钟。按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7。dev `16e94c4` 为 58 项，本分支新增 5 项与前两次并入相同。
+- **单元与构建**：Vitest 全量 305 项通过、没有 `it.todo`（20 个文件）；生产构建 `npm run build`（`vue-tsc --noEmit` + `vite build`）通过。
+- **合并说明**：`frontend/tests/README.md` 的浏览器段以本分支版为基并进 dev 的两处（`member-edit.spec.ts` 的刷新确认一句、共享样式修正的「另有两条」），架构分册第 8 节以 dev 段为主体接本分支的追加句；两份文档都对两个父提交做了字符级差异复核，确认只有预期改动。
+
+
 ### [2026-12-08] 并入 dev 后的全量用例运行记录
 - **环境**：Windows 11，合并提交 `201f4b8`（`fix/web-page-grid` 分支并入 dev `345f98a` 后）；Edge 通道全量浏览器测试串行运行（`--workers=1`）。
 - **全量浏览器测试**：60 项通过 / 0 失败，约 1.1 分钟。按文件：`design-system.spec.ts` 25、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 8、`members-list.spec.ts` 6、`shell.spec.ts` 7。dev `345f98a` 为 55 项，本分支新增 5 项：页面网格两条（长姓名三档视口、短数据宽度一致）、破坏性按钮两档对比度、表格行手形光标、外壳 Esc 跳过模态对话框。
