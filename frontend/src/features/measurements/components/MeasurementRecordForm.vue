@@ -1,113 +1,111 @@
 <template>
-  <section class="sheet form" aria-label="录入体测">
+  <!-- 空白 / 校验错误 / 待核实三态共用一张表单卡：.form 网格直接铺在 form 上，与会员建档页同一结构 -->
+  <form v-if="!saved" class="sheet form" novalidate aria-label="录入体测表单" @submit.prevent="submit">
+    <!-- 待核实与校验错误的提示条是网格的前两个子项，排在图例之前 -->
     <NoticeBar v-if="panel" variant="warn" title="保存结果待核实">
       <p v-if="note === 'noRecord'">刚才的提交没有收到明确结果。请先刷新下方列表确认是否已生成记录；确认没有后再重新提交（若已保存成功，重新提交会再生成一条记录）。</p>
       <p v-else-if="note === 'notFound'">刚才的提交没有收到明确结果，也没有查到新记录。可以再查一次；确认没有保存成功后可按原内容重新提交（若已保存成功，重新提交会再生成一条记录）。</p>
       <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
     </NoticeBar>
+    <NoticeBar v-if="formError" variant="err">{{ formError }}</NoticeBar>
 
-    <!-- 成功提示条独立于表单：进入成功态后表单撤掉，提示仍要显示 -->
-    <NoticeBar v-if="saved && successNotice" variant="ok" title="已保存体测记录">{{ successNotice }}</NoticeBar>
-
-    <form v-if="!saved" novalidate aria-label="录入体测表单" @submit.prevent="submit">
-      <NoticeBar v-if="formError" variant="err">{{ formError }}</NoticeBar>
-
-      <p class="form__legend">带 * 的为必填项</p>
-      <FormField id="measurement-member" label="会员编号" :hint="panel ? FROZEN_HINT : undefined">
-        <template #default="{ id, describedby }">
-          <input :id="id" class="input" type="text" name="memberId" :value="memberId" readonly :aria-describedby="describedby" />
-        </template>
-      </FormField>
-      <FormField id="measurement-time" label="测量时间" required :hint="panel ? FROZEN_HINT : '默认当前时刻，不能是未来时间。'" :error="errors.measuredAt">
-        <template #default="{ id, invalid, required, describedby }">
-          <input
-            :id="id"
-            v-model="measuredAt"
-            class="input"
-            type="datetime-local"
-            name="measuredAt"
-            :readonly="frozen"
-            :aria-invalid="invalid"
-            :aria-required="required"
-            :aria-describedby="describedby"
-          />
-        </template>
-      </FormField>
-      <FormField id="measurement-height" label="身高" required hint="单位：厘米，100～250。" :error="errors.heightCm">
-        <template #default="{ id, invalid, required, describedby }">
-          <input
-            :id="id"
-            v-model="heightCm"
-            class="input"
-            type="text"
-            inputmode="decimal"
-            name="heightCm"
-            autocomplete="off"
-            :readonly="frozen"
-            :aria-invalid="invalid"
-            :aria-required="required"
-            :aria-describedby="describedby"
-          />
-        </template>
-      </FormField>
-      <FormField id="measurement-weight" label="体重" required hint="单位：公斤，30～150。" :error="errors.weightKg">
-        <template #default="{ id, invalid, required, describedby }">
-          <input
-            :id="id"
-            v-model="weightKg"
-            class="input"
-            type="text"
-            inputmode="decimal"
-            name="weightKg"
-            autocomplete="off"
-            :readonly="frozen"
-            :aria-invalid="invalid"
-            :aria-required="required"
-            :aria-describedby="describedby"
-          />
-        </template>
-      </FormField>
-      <FormField id="measurement-fat" label="体脂率" hint="单位：%，可留空表示未测。" :error="errors.bodyFatPct">
-        <template #default="{ id, invalid, describedby }">
-          <input
-            :id="id"
-            v-model="bodyFatPct"
-            class="input"
-            type="text"
-            inputmode="decimal"
-            name="bodyFatPct"
-            autocomplete="off"
-            :readonly="frozen"
-            :aria-invalid="invalid"
-            :aria-describedby="describedby"
-          />
-        </template>
-      </FormField>
-
-      <div class="form__actions">
-        <template v-if="panel">
-          <button v-if="recordId !== null" type="button" class="btn btn-primary" :disabled="busy" @click="verify(attempt)">
-            {{ phase === 'verifying' ? '正在查询…' : '再查一次' }}
-          </button>
-          <button v-if="recordId === null" type="button" class="btn btn-primary" :disabled="busy" @click="refreshList">刷新列表核对</button>
-          <button type="button" class="btn btn-secondary" :disabled="busy" @click="resubmit">重新提交（可能重复）</button>
-        </template>
-        <template v-else>
-          <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在保存…' : '保存体测记录' }}</button>
-        </template>
-      </div>
-      <p class="footnote">只有当前授课教练可以录入体测；录入成功后记录不可修改。</p>
-    </form>
-
-    <!-- 成功态：新记录卡与两个动作；「查看对比」由父页面处理滚动与对比选择 -->
-    <template v-if="saved && result">
-      <MeasurementDetail :record="result" :show-member="false" />
-      <div class="form__actions">
-        <button type="button" class="btn btn-primary" @click="$emit('compare-with', result)">查看对比</button>
-        <button type="button" class="btn btn-secondary" @click="reset">再录一次</button>
-      </div>
+    <p class="form__legend">带 * 的为必填项</p>
+    <FormField id="measurement-member" label="会员编号" :hint="panel ? FROZEN_HINT : undefined">
+    <template #default="{ id, describedby }">
+      <input :id="id" class="input" type="text" name="memberId" :value="memberId" readonly :aria-describedby="describedby" />
     </template>
-  </section>
+  </FormField>
+  <FormField id="measurement-time" label="测量时间" required :hint="panel ? FROZEN_HINT : '默认当前时刻，不能是未来时间。'" :error="errors.measuredAt">
+    <template #default="{ id, invalid, required, describedby }">
+      <input
+        :id="id"
+        v-model="measuredAt"
+        class="input"
+        type="datetime-local"
+        name="measuredAt"
+        :readonly="frozen"
+        :aria-invalid="invalid"
+        :aria-required="required"
+        :aria-describedby="describedby"
+      />
+    </template>
+  </FormField>
+  <!-- 冻结期间身高 / 体重 / 体脂率的帮助位同样换成冻结提示：数值单位说明此时没有意义 -->
+  <FormField id="measurement-height" label="身高" required :hint="panel ? FROZEN_HINT : '单位：厘米，100～250。'" :error="errors.heightCm">
+    <template #default="{ id, invalid, required, describedby }">
+      <input
+        :id="id"
+        v-model="heightCm"
+        class="input"
+        type="text"
+        inputmode="decimal"
+        name="heightCm"
+        autocomplete="off"
+        :readonly="frozen"
+        :aria-invalid="invalid"
+        :aria-required="required"
+        :aria-describedby="describedby"
+      />
+    </template>
+  </FormField>
+  <FormField id="measurement-weight" label="体重" required :hint="panel ? FROZEN_HINT : '单位：公斤，30～150。'" :error="errors.weightKg">
+    <template #default="{ id, invalid, required, describedby }">
+      <input
+        :id="id"
+        v-model="weightKg"
+        class="input"
+        type="text"
+        inputmode="decimal"
+        name="weightKg"
+        autocomplete="off"
+        :readonly="frozen"
+        :aria-invalid="invalid"
+        :aria-required="required"
+        :aria-describedby="describedby"
+      />
+    </template>
+  </FormField>
+  <FormField id="measurement-fat" label="体脂率" :hint="panel ? FROZEN_HINT : '单位：%，可留空表示未测。'" :error="errors.bodyFatPct">
+    <template #default="{ id, invalid, describedby }">
+      <input
+        :id="id"
+        v-model="bodyFatPct"
+        class="input"
+        type="text"
+        inputmode="decimal"
+        name="bodyFatPct"
+        autocomplete="off"
+        :readonly="frozen"
+        :aria-invalid="invalid"
+        :aria-describedby="describedby"
+      />
+    </template>
+  </FormField>
+
+  <div class="form__actions">
+    <template v-if="panel">
+      <button v-if="recordId !== null" type="button" class="btn btn-primary" :disabled="busy" @click="verify(attempt)">
+        {{ phase === 'verifying' ? '正在查询…' : '再查一次' }}
+      </button>
+      <button v-if="recordId === null" type="button" class="btn btn-primary" :disabled="busy" @click="refreshList">刷新列表核对</button>
+      <button type="button" class="btn btn-secondary" :disabled="busy" @click="resubmit">重新提交（可能重复）</button>
+    </template>
+    <template v-else>
+      <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在保存…' : '保存体测记录' }}</button>
+    </template>
+  </div>
+  <p class="footnote">只有当前授课教练可以录入体测；录入成功后记录不可修改。</p>
+</form>
+
+<!-- 成功态换成记录卡：提示条、记录卡（含会员编号）与两个动作都是 result-block 网格的子项 -->
+<section v-else-if="result" class="sheet result-block" aria-label="录入成功">
+  <NoticeBar variant="ok" title="已保存体测记录">{{ successNotice }}</NoticeBar>
+  <MeasurementDetail :record="result" :show-member="true" />
+  <div class="form__actions">
+    <button type="button" class="btn btn-primary" @click="$emit('compare-with', result)">查看对比</button>
+    <button type="button" class="btn btn-secondary" @click="reset">再录一次</button>
+  </div>
+</section>
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
