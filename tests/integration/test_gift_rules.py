@@ -570,12 +570,14 @@ def test_gift_disable_vs_activate_from_disabled_concurrent(product_logic, initia
         assert active_rule == 0
 
 
-def _lock_after_snapshot_window(monkeypatch, release: Event, gate):
-    """固定竞态窗口：后到者首次普通读（快照建立）后等待，先到者提交后才取锁。
+def _lock_after_snapshot_window(monkeypatch, snapshot_ready: Event, release: Event, gate):
+    """固定竞态窗口：后到者快照建立后宣布，先到者提交后才放行取锁。
 
-    monkeypatch 规则仓储的 get：带 gate.hold 标记的线程在首次普通读之后等待
-    release 事件，等待发生在取得任何业务行锁之前；先到者取齐锁写入提交后
-    set release，后到者才继续取锁。后续回读不再等待。
+    monkeypatch 规则仓储的 get：带 gate.hold 标记的线程在首次普通读（REPEATABLE
+    READ 快照建立）之后 set snapshot_ready 并等待 release；等待发生在取得任何
+    业务行锁之前。先到者等 snapshot_ready 再执行写入，提交后 set release，
+    后到者才继续取锁。后续回读不再等待。两个 Event 缺一不可：只等提交不等
+    宣布时，先到者可能在后到者快照建立之前就提交，窗口失效。
     """
     from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
 
@@ -585,6 +587,7 @@ def _lock_after_snapshot_window(monkeypatch, release: Event, gate):
         found = original_get(self, rule_id)
         if getattr(gate, "hold", False) and not getattr(gate, "waited", False):
             gate.waited = True
+            snapshot_ready.set()
             if not release.wait(60):
                 raise AssertionError("先到事务未在 60 秒内提交，固定窗口失败")
         return found
@@ -604,12 +607,16 @@ def test_replace_after_concurrent_deactivate_inherits_disabled(
     engine = initialized_mysql_database
 
     start = Barrier(2)
+    snapshot_ready = Event()
     deactivate_done = Event()
     gate = local()
-    _lock_after_snapshot_window(monkeypatch, deactivate_done, gate)
+    _lock_after_snapshot_window(monkeypatch, snapshot_ready, deactivate_done, gate)
 
     def deactivate():
         start.wait(timeout=60)
+        # 等替换线程宣布快照已建立后再执行停用，保证停用提交晚于快照建立。
+        if not snapshot_ready.wait(60):
+            raise AssertionError("替换线程未在 60 秒内建立快照，固定窗口失败")
         try:
             return product_logic.set_gift_rule_active(OTHER_ADMIN, original.id, False)
         finally:
@@ -654,12 +661,16 @@ def test_deactivate_after_concurrent_activate_writes_disabled(
     engine = initialized_mysql_database
 
     start = Barrier(2)
+    snapshot_ready = Event()
     activate_done = Event()
     gate = local()
-    _lock_after_snapshot_window(monkeypatch, activate_done, gate)
+    _lock_after_snapshot_window(monkeypatch, snapshot_ready, activate_done, gate)
 
     def activate():
         start.wait(timeout=60)
+        # 等停用线程宣布快照已建立后再执行启用，保证启用提交晚于快照建立。
+        if not snapshot_ready.wait(60):
+            raise AssertionError("停用线程未在 60 秒内建立快照，固定窗口失败")
         try:
             return product_logic.set_gift_rule_active(OTHER_ADMIN, rule.id, True)
         finally:
@@ -697,12 +708,16 @@ def test_activate_after_concurrent_deactivate_writes_enabled(
     engine = initialized_mysql_database
 
     start = Barrier(2)
+    snapshot_ready = Event()
     deactivate_done = Event()
     gate = local()
-    _lock_after_snapshot_window(monkeypatch, deactivate_done, gate)
+    _lock_after_snapshot_window(monkeypatch, snapshot_ready, deactivate_done, gate)
 
     def deactivate():
         start.wait(timeout=60)
+        # 等启用线程宣布快照已建立后再执行停用，保证停用提交晚于快照建立。
+        if not snapshot_ready.wait(60):
+            raise AssertionError("启用线程未在 60 秒内建立快照，固定窗口失败")
         try:
             return product_logic.set_gift_rule_active(OTHER_ADMIN, rule.id, False)
         finally:
