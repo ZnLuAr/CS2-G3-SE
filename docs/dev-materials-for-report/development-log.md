@@ -18,11 +18,32 @@
 ## 日志
 
 ### [2026-12-07] 产品领域审计修正：子表完整性校验、LIKE 转义、写入口操作日志与测试补齐（CARD-01/05/06/07、PKG-01/02/03/07）
-
 - **变更内容**：按独立审计报告 9 条「应修」补齐健身房卡产品与私教课包产品。`GymCardProductRepository._require_child` 按合同 12.5.4 补「另一张子表也有行」抛 `StorageError`（反向存在性检查放在匹配子表读取之后）；`list` 关键词 LIKE 补 `ESCAPE '\\'`；根表时间转换换共享 `from_db_utc` 并删除仓储内的 `_timestamps`；`Operation` 枚举在产品销售分节后追加 6 个操作名（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`）；`ProductLogic` 7 个写入口改为写事务提交成功后记操作日志，销售与赠送启停按 `enabled` 方向选操作名，详情与列表只读入口不记日志，赠卡 5 个占位入口不动。
 - **原因**：审计发现双子表并存状态在仓储层没有防御、LIKE 未转义导致 `%` `_` `\` 被当作通配符、写入口没有操作日志，与合同 12.5.4、11.1 不符。
 - **测试**：两个产品服务单元文件补「失败后未写入」断言、`lock` 记入调用序列并断言先锁后写、补销售启停非管理员拒绝用例；新增 `tests/unit/test_product_logic.py`（事务边界、方向日志、只读不记日志、日志失败不改变业务结果）；新增 `tests/integration/test_product_repos.py` 9 项（创建回读、同事务回滚、关键词字面量与分页稳定、四组行锁阻塞、真实库删子表行后完整性报错）；变异核对三组（注释 lock、挪校验到写入后、去掉未写入断言）分别 6 / 4 / 1 项用例失败后还原。专用测试环境（labs）全套 `all` 模式在最终提交 `6ef513a` 上 1153 项中 1152 项通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`），报告 `20261206-214212-product-base-5-6ef513a.log`。
 - **遗留问题**：赠送停用的「引用规则检查」待 GIFT-01 交付后接入；CLI 与 Web 入口未接入。
+
+
+### [2026-12-07] 器械域第一轮审计修正（PR #39）
+- **变更内容**：处理 CodeRabbit 对器械与维修单元的第一轮 11 条意见。`src/db/equipment_repo.py`：`update` 写入后的回读从普通 `get()` 改为同事务按主键的 `SELECT ... FOR UPDATE`（新私有方法 `_locked_view`），`has_open` 的 docstring 写清锁定读不能换普通读的原因与间隙锁代价；`src/logic/equipment_logic.py`：模块注释撤回「不需要 1213 死锁重试」的说法，`report_fault` 对 MySQL 死锁错误 1213 用新会话重试一次（与评价创建同款），`create_equipment` 与 `report_fault` 在提交未知时把服务已返回的主键补到 `OutcomeUnknownError.record_id`；`src/services/equipment_service.py`：状态筛选先判字符串类型再判取值，列表等不可哈希值抛 `InvalidInputError` 而非 `TypeError`；`src/ui/cli/formatters.py` 的 `_text` 转为公开的 `escape_text`，修改器械的两条提示语对存储名称与位置转义后再拼接。
+- **测试修正**：集成用例——成对 CHECK 负向用例断言 MySQL 错误号 3819 并补成对齐备的对照插入；修改器械断言返回视图的新名称与位置；报修 vs 报废竞争用例的终态断言与赢家绑定；锁序断言比较第一条器械锁与第一条维修记录锁的捕获位置；新增空表上两台不同器械并发报修双提交用例（两个线程用会员与教练两个操作者，第二个 Barrier 让两个事务都取得间隙锁后再插入）；四个并发用例的上界注释改为写明真实来源（Barrier 超时、其中两条用例的结果收集超时、客户端 30 秒读写超时）。单元用例——仓储替身断言 update 回读语句带 FOR UPDATE；用例层补 1213 重试三例与提交未知带编号两例；服务层替身挂同一父替身断言跨仓储锁序；CLI 补提示转义用例。
+- **原因**：`has_open` 的锁定读在未命中时留间隙锁，空表上不同器械的并发报修互相等待成环、被 MySQL 以 1213 回滚其一（专用环境实测：去掉重试后并发用例以 1213 失败在 `INSERT INTO maintenance_records`）；`update` 的回读改锁定读的原因是值没有变化的 UPDATE 不改写行，本事务的普通读仍回到事务快照，而修改器械时用户可能提交与现值相同的名称或位置，普通回读会带回旧资料；提交失败路径丢掉核实编号违反「提交失败携带核实编号」的项目规范；状态筛选与提示转义是输入校验与终端自卫缺口。
+- **验证**：`python -B -X utf8 -m src.cmd.test unit` 1070 passed（基线 1063）；契约两入口不变；每处修正做了变异核对，细节见测试笔记同日条目。MySQL 集成用例 18 条在 labs 通过（提交 `404e618`：`tests/integration/test_equipment.py` 18 passed，109.80 秒；全套 1 failed（已知基线 `test_mysql_cli_reaches_login_and_exits`）/ 1187 passed，746.12 秒）。
+- **遗留问题**：`EquipmentRepository.set_status` 与 `MaintenanceRepository.finish` 的回读仍是普通一致性读。两处只在状态确实变化时执行（同状态在前置复核处被拒），行被本事务改写后普通读看到的是以取得行锁时的最新已提交版本为基础的行，名称、位置等其他列在取锁前提交的并发修改会一并带回；这依赖「本事务改写过的行对普通读可见」这一引擎行为，值没有变化的 UPDATE 不适用。本次没有把这两处改成锁定读。并发竞争用例的逐用例超时未引入（Windows 无 SIGALRM），上界由客户端读写超时保证。
+
+
+### [2026-12-07] PR #40 第一轮自动审计的五条修正
+- **变更内容**：① `CourseLogic` 的三个创建方法在提交结果未知时把服务返回的新记录编号回填到 `OutcomeUnknownError`（沿用 `member_logic` / `auth_logic` 的既有做法；创建的编号在服务返回前未知，无法像修改与启停那样预先传入事务）；② 三个目录服务的同目标状态启停分支不再 `repository.get()` 回读，改为直接用锁定行构造 View 返回——REPEATABLE READ 下普通一致性读沿用事务先前快照，锁定行才是本次观察到的事实；③ `list_sessions` 的时间窗口起止改为比较 `require_timestamp` 归一化后的 UTC 值，夏令时回拨的重复小时内不再按墙上时间误判（跨 fold 合法窗口被拒、反向窗口漏拒）；④ CLI 课表浏览的日期范围两端只计算当天 00:00（不含终点不需要次日），单日窗口遇到 `9999-12-31` 无次日时抛 `InvalidInputError` 交操作边界提示重输，不再让 `OverflowError` 当未知异常退出 CLI；⑤ 固定日期的可见性用例（集成两条、单元一条）把 `course_service.datetime` 固定到种子时刻之间的固定时刻（`tests/support/clock.py` 新增参数化的 `utc_clock_at`），用例不再随真实时间在种子日期过后失效。
+- **原因**：PR #40 第一轮自动审计提出五条意见（一条 Major 关于测试时钟、四条 Minor），逐条对照代码核实后场景均成立，全部采纳。
+- **测试**：单元新增 5 项（创建提交未知带编号、三服务同状态返回锁定行、窗口 UTC 比较）并改写三条同状态旧用例，CLI 新增 3 项日期上界用例；每处修正做过变异核对（还原旧写法对应用例以断言失败的方式失败）。本机全量 `src.cmd.test unit` 通过；专用测试环境（labs，真实 MySQL）全套 `all` 模式在提交 `773ca83` 上 1171 项中 1170 项通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`），报告 `20261206-184824-course-r1-773ca83.log`。
+- **遗留问题**：无新增。
+
+
+### [2026-12-07] 教练、课程模板与场地管理及课次只读查询
+- **变更内容**：`src/db/course_repo.py` 实现 `CoachRepository` / `CourseRepository` / `RoomRepository` 的增改查启停与 `SessionRepository` 的课次只读查询（`list` 接收 `scope_coach_id` 与 `bookable_after` 范围参数，COUNT 与当页共用同一筛选）及停用前的 scheduled 锁定当前读检查（`SELECT 1 … LIMIT 1 FOR UPDATE`）；`coach_service` / `course_service` / `room_service` 完成输入校验、管理员权限与非管理员只看启用资源的服务层过滤；`course_logic` 装配会话与事务，写入口带 1213 死锁重试一次与提交未知上报，提交后按方向记 `coach.activate/deactivate` 等日志；`src/logging/events.py` 补 12 个目录与课次查询的操作名；`list_sessions` 教练传入的 `coach_id` 查询条件覆盖为本人编号（初版透传，与合同与自身注释矛盾，labs 验证时修正）；CLI 课程菜单管理员 20 项、其他角色 8 项，场地详情可按门店日期换算 UTC 窗口查看课次。
+- **原因**：交付功能清单 COACH-01/03/04/05、COURSE-01/04/05/06/07/08/09/11 与 COURSE-10 的查询部分；为排课功能提供锁序与课次查询合同。
+- **遗留问题**：创建、取消与结束课次（COURSE-02、COURSE-03、COURSE-10）仍为占位，随后续排课与预约的功能交付；账号与教练档案的关联由 AUTH-05 的 `AuthService.link_coach` 承接。
+
 
 
 ### [2026-12-07] 修复测试连接池的会话级设置泄漏
@@ -32,12 +53,20 @@
 - **遗留问题**：无。
 
 
+### [2026-12-06] 器械台账、报修、完成维修与报废（EQ-01～07）
+- **变更内容**：实现器械域全链路。`src/db/equipment_repo.py`：`EquipmentRepository`（get/list/create/update/set_status/lock）与 `MaintenanceRepository`（get/lock/list/create/finish/has_open），LIKE 关键词转义，列表按 id 升序、历史按 reported_at 降序稳定分页，`has_open` 以 `FOR UPDATE` 检查未完成维修；`src/services/equipment_service.py`：8 个方法按合同 14.2 做身份复核、角色权限矩阵（创建、修改、完成维修、报废与查看维修明细仅管理员，查询与报修对所有已登录角色开放）与状态机；`src/logic/equipment_logic.py`：8 个入口管理事务、异常映射（重复资产编号转 `ConflictError` 不重试）与提交后的成功日志；`src/ui/cli/handlers/equipment.py` 8 个处理器带筛选交互与确认，`equipment_menu` 8 项按角色过滤，`format_maintenance` 增加「未修复/已修复」状态行，`events.py` 增查询操作名 `EQUIPMENT_QUERY`。
+- **状态机与锁序**：available → maintenance → available（报修、完成维修）、available → retired（报废，要求没有未完成维修），retired 是终态；修改资料对三种状态都允许且只写名称与位置。锁序固定为器械行锁在前、维修记录锁在后，报修与完成维修的时刻都在全部业务锁取得并复核后单次生成。
+- **测试**：新增 `tests/unit/test_equipment_service.py`（61 项）、`test_equipment_logic.py`（22 项）、`test_equipment_cli.py`（18 项）、`tests/unit/db/test_equipment_repo.py`（23 项）与 `tests/integration/test_equipment.py`（17 项，MySQL，含解决字段成对 CHECK 的负向用例）；菜单与契约测试、`tests/api` 全量通过；收尾全量 `src.cmd.test unit` 1029 项通过。
+- **labs 验证**（2026-12-07）：MySQL 集成用例经 labs 通道四轮后全部通过。首轮失败根因是 fixture 缺 member/coach 档案关联（`verify_actor` 复核失败）；期间还修掉并发用例的 Barrier 死锁（先收结果再提交第二个任务、函数体漏调业务方法，补 60 秒超时兜底）；第二轮暴露真实行为问题——报废器械上重复完成维修被幂等返回静默吞掉，改为报废优先于幂等返回并补单元用例；第三轮复核顺序改过头误拒正常重复完成，最终定为报废优先、幂等次之、状态一致性最后。审计后补 CHECK 负向用例并重跑，17 条全部通过。细节见测试笔记同日条目。
+- **遗留问题**：Web 路由未接入（前端线另行接入）。
+
 ### [2026-12-06] 会员归档与恢复三层及 CLI 会员菜单（MEM-01～04、MEM-06）
 
 - **变更内容**：实现 `MemberRepository.set_status`（行锁内写 status、archived_at、updated_at 三列并按主键回读）、`MemberService.set_member_status`（仅管理员；锁定后复核状态，已是目标状态幂等返回当前视图，非法状态值与编号在触库前拒绝）、`MemberLogic.set_member_status`（单事务提交，提交未知带会员编号核实，成功后归档记 member.deactivate、恢复记 member.activate）；`Operation` 枚举会员分节追加 `MEMBER_QUERY` 与 `MEMBER_SET_STATUS`；`MemberHandler` 实现建档、详情、列表、修改、归档恢复五个处理器并新增按请求编号核实入口，`member_menu` 按角色登记六个菜单项（会员可见详情与列表，前台与管理员可建档修改，仅管理员可归档恢复）。
 - **原因**：MEM-06 三层停在占位；MEM-01～04 的服务与用例层已实现但命令行没有入口，命令行用户无法使用会员功能。
 - **测试**：单元新增 service 8 项、repo 4 项、logic 6 项、CLI 17 项；MySQL 集成新增 5 项（归档恢复写入与约束、权限与非法输入拒绝、归档不动预约卡课包收款、并发归档与改资料、重复归档幂等），在专用测试环境按 `-k member_profile` 运行。
 - **遗留问题**：归档后拒绝新销售、新预约与卡来源入场的校验随预约、销售与入场功能落地后验收；MySQL 集成用例的专用测试环境运行结果以测试笔记为准。
+
 
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
