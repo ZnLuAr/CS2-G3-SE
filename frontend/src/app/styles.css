@@ -506,8 +506,10 @@ svg { display: block; }
 .sheet.detail--session { grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); column-gap: var(--s-6); }
 .session-identity { display: grid; gap: var(--s-2); align-content: start; min-width: 0; }
 .session-identity__name { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
-.session-identity__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; }
+.session-identity__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; font-size: 16px; }
 .session-identity__id { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 「余位」行的数字与「已满」徽标留出间距 */
+.kv dd .num + .badge { margin-left: var(--s-1); }
 @media (max-width: 1023px) { .sheet.detail--session { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 719px) {
