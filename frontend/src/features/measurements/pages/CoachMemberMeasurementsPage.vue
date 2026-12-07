@@ -1,7 +1,7 @@
 <template>
   <div class="page">
-    <!-- 编号入口态（过渡入口 /coach/measurements，无路由参数）：输入会员编号进入完整页面 -->
-    <section v-if="!hasParam" class="sheet form entry-form" aria-label="会员编号入口">
+    <!-- 编号入口态（过渡入口 /coach/measurements，无路由参数）：输入会员编号进入完整页面；回车等同于点「进入」 -->
+    <form v-if="!hasParam" class="sheet form" aria-label="会员编号入口" @submit.prevent="enter">
       <p class="form__legend">教练课表上线前，请从会员的预约记录中获取会员编号。</p>
       <FormField id="entry-member" label="会员编号" required :error="entryError">
         <template #default="{ id, invalid, required, describedby }">
@@ -20,9 +20,9 @@
         </template>
       </FormField>
       <div class="form__actions">
-        <button type="button" class="btn btn-primary" @click="enter">进入</button>
+        <button type="submit" class="btn btn-primary">进入</button>
       </div>
-    </section>
+    </form>
 
     <template v-else>
       <!-- 路由参数不合法：不发请求，给可读错误与返回入口 -->
@@ -44,7 +44,8 @@
           :page-size="list.pageSize"
           :filters="[`会员 ${memberId}`]"
         />
-        <MeasurementRecordForm :member-id="memberId" @compare-with="record => compareRef?.selectRecord(record)" />
+        <!-- 数据级越权时录入表单一并撤掉：403 是替换式错误态，页面上不留可编辑控件 -->
+        <MeasurementRecordForm v-if="!forbidden" :member-id="memberId" @compare-with="record => compareRef?.selectRecord(record)" />
         <!-- 数据级越权（教练无授权、前台/管理员误入）单独成替换式错误态，给返回首页动作 -->
         <ErrorState v-if="forbidden" title="无法查看体测记录" :message="failureMessage">
           <template #actions>
@@ -91,11 +92,11 @@
               @update:page-size="changePageSize"
             />
             <MeasurementCompare ref="compareRef" :member-id="memberId" :owner="owner" />
+            <p class="footnote">时间按浏览器时区显示。</p>
           </template>
         </template>
       </template>
     </template>
-    <p class="footnote">时间按浏览器时区显示。</p>
   </div>
 </template>
 <script setup lang="ts">
