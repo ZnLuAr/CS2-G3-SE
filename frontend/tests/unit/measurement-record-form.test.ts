@@ -74,7 +74,8 @@ afterEach(() => vi.useRealTimers())
 describe('录入体测表单（模拟响应）', () => {
   it('空闲：必填星标、编号只读、测量时间默认当前时刻', async () => {
     const { wrapper } = await mountForm()
-    expect(wrapper.find('section[aria-label="录入体测"]').exists()).toBe(true)
+    // 表单卡直接把 .sheet .form 铺在 form 元素上（与会员建档页同一结构，网格间距由此生效）。
+    expect(wrapper.get('form[aria-label="录入体测表单"]').classes()).toEqual(expect.arrayContaining(['sheet', 'form']))
     expect(wrapper.findAll('.field__req')).toHaveLength(3)
     const memberId = wrapper.get('#measurement-member').element as HTMLInputElement
     expect(memberId.readOnly).toBe(true)
@@ -131,8 +132,10 @@ describe('录入体测表单（模拟响应）', () => {
       memberId: '12', measuredAt: '2026-12-06T02:00:00.000Z',
       heightCm: '172.00', weightKg: '65.50', bodyFatPct: null,
     })
-    // 成功态：新记录卡 + 成功提示 + 两个动作，表单撤掉。
+    // 成功态：新记录卡 + 成功提示 + 两个动作，表单撤掉；记录卡带会员编号，连录多人时可核对归属。
     expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.get('section[aria-label="录入成功"]').classes()).toEqual(expect.arrayContaining(['sheet', 'result-block']))
+    expect(wrapper.get('section[aria-label="录入成功"]').text()).toContain('会员编号')
     expect(wrapper.text()).toContain('已保存体测记录')
     expect(wrapper.text()).toContain('测量时间 2026-12-06，记录编号 77。')
     expect(wrapper.text()).toContain('查看对比')
@@ -206,8 +209,11 @@ describe('录入体测表单（模拟响应）', () => {
     await submit(wrapper)
     expect(wrapper.text()).toContain('保存结果待核实')
     expect(wrapper.text()).toContain('刷新下方列表确认是否已生成记录')
-    // 输入冻结。
+    // 输入冻结：五个字段的帮助位统一换成冻结提示（数值单位说明在冻结期间没有意义）。
     expect((wrapper.get('#measurement-height').element as HTMLInputElement).readOnly).toBe(true)
+    for (const id of ['measurement-member', 'measurement-time', 'measurement-height', 'measurement-weight', 'measurement-fat']) {
+      expect(wrapper.get(`#${id}-hint`).text()).toBe('核实期间输入不能修改。')
+    }
     // 主按钮换成「刷新列表核对」。
     expect(wrapper.findAll('button').map(b => b.text())).toContain('刷新列表核对')
     await wrapper.findAll('button').find(b => b.text() === '刷新列表核对')!.trigger('click')

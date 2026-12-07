@@ -86,6 +86,8 @@ describe('会员体测页（模拟响应）', () => {
     expect(wrapper.get('.board__big').text()).toBe('1')
     expect(wrapper.text()).toContain('本人')
     expect(wrapper.text()).toContain('时间按浏览器时区显示。')
+    // 有记录时对比区随列表出现；只有一条时对比区给「记录不足」提示。
+    expect(wrapper.find('.compare').exists()).toBe(true)
     // 会员页没有录入表单，也没有主按钮。
     expect(wrapper.find('form').exists()).toBe(false)
     expect(wrapper.findAll('.btn-primary')).toHaveLength(0)
@@ -124,6 +126,8 @@ describe('会员体测页（模拟响应）', () => {
     })
     expect(wrapper.text()).toContain('还没有体测记录')
     expect(wrapper.text()).toContain('完成第一次体测后')
+    // 零条记录不渲染对比分节：列表空态已交代下一步，不再叠一层「记录不足」空态。
+    expect(wrapper.find('.compare').exists()).toBe(false)
   })
 
   it('首次加载失败用替换式错误态并给重试；重试成功后撤掉', async () => {
@@ -212,6 +216,9 @@ describe('教练体测页（模拟响应）', () => {
     })
     expect(wrapper.get('[role="alert"]').text()).toContain('没有该会员当前有效的授课预约')
     expect(wrapper.text()).toContain('返回首页')
+    // 403 是替换式错误态：录入表单与主按钮一并撤掉，页面上不留可提交的控件。
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.findAll('.btn-primary')).toHaveLength(0)
   })
 
   it('编号入口态：输入合法编号后替换地址进入完整页面，非法编号在字段下报错', async () => {
@@ -220,14 +227,18 @@ describe('教练体测页（模拟响应）', () => {
     })
     expect(listMeasurements).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('教练课表上线前，请从会员的预约记录中获取会员编号。')
+    // 入口是真正的表单：点「进入」或在输入框回车都触发进入。
+    const entryForm = wrapper.get('form[aria-label="会员编号入口"]')
+    expect(entryForm.classes()).toEqual(expect.arrayContaining(['sheet', 'form']))
 
-    await wrapper.get('#entry-member').setValue('0abc')
-    await wrapper.get('.entry-form .btn-primary').trigger('click')
+    await entryForm.get('#entry-member').setValue('0abc')
+    // jsdom 里点击 submit 按钮不会派发表单的 submit 事件，这里直接触发 submit；真实点击路径由浏览器用例覆盖。
+    await entryForm.trigger('submit')
     expect(wrapper.text()).toContain('会员编号应是不以 0 开头的正整数。')
     expect(router.currentRoute.value.path).toBe('/coach/measurements')
 
-    await wrapper.get('#entry-member').setValue('34')
-    await wrapper.get('.entry-form .btn-primary').trigger('click')
+    await entryForm.get('#entry-member').setValue('34')
+    await entryForm.trigger('submit')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/coach/members/34/measurements')
     expect(listMeasurements).toHaveBeenCalled()
