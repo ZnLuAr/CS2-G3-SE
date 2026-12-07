@@ -248,28 +248,35 @@ test('mock：离开确认（页面上的「返回详情」）：未修改时直�
   await expect(page.locator('.notice--ok')).toHaveCount(0)
 
   // 浏览器后退回到修改页（重新挂载，表单干净）：改姓名后点「返回详情」先弹确认，页面不动。
+  // 焦点在「返回详情」上用键盘打开对话框：初始焦点落在「继续修改」（安全的那个），关掉后焦点回到「返回详情」。
   await page.goBack()
   await expect(page).toHaveURL(new RegExp(`${EDIT_PATH}$`))
   await expect(page.locator('#member-name')).toHaveValue('林晓棠')
   await page.locator('#member-name').fill('林晓棠（已更新）')
-  await page.locator('.back').click()
+  await page.locator('.back').focus()
+  await page.locator('.back').press('Enter')
   const dialog = page.getByRole('dialog', { name: '放弃已修改的内容？' })
   await expect(dialog).toBeVisible()
   await expect(dialog).toContainText('返回后这次修改不会保存。')
   await expect(dialog.getByRole('button', { name: '继续修改' })).toHaveClass(/btn-primary/)
   await expect(dialog.getByRole('button', { name: '放弃' })).toHaveClass(/btn-danger/)
+  await expect(dialog.getByRole('button', { name: '继续修改' })).toBeFocused()
   await expect(page).toHaveURL(new RegExp(`${EDIT_PATH}$`))
   await dialog.getByRole('button', { name: '继续修改' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.locator('#member-name')).toHaveValue('林晓棠（已更新）')
+  await expect(page.locator('.back')).toBeFocused()
 
-  // Esc 关闭对话框视为不离开。
-  await page.locator('.back').click()
+  // Esc 关闭对话框视为不离开：焦点同样先在「继续修改」上，关掉后回到「返回详情」。
+  await page.locator('.back').focus()
+  await page.locator('.back').press('Enter')
   await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '继续修改' })).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(page).toHaveURL(new RegExp(`${EDIT_PATH}$`))
   await expect(page.locator('#member-name')).toHaveValue('林晓棠（已更新）')
+  await expect(page.locator('.back')).toBeFocused()
 
   // 放弃：回到详情页，这次没有保存，没有提示。
   await page.locator('.back').click()
