@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { signIn } from './support'
 
 // 设计系统（方向 A「运动表现 / 记分牌」，令牌与样式类见 src/app/styles.css）在真实渲染结果上的核对：
@@ -70,6 +70,25 @@ async function contrast(page: Page, foreground: string, background: string): Pro
     const b = luminance(bg)
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
   }, [foreground, background] as const)
+}
+
+/** 元素绘制出来的文字对底色对比度：在计算样式的颜色之上再乘它自己的 `filter: brightness(k)`——它同时压暗文字与底色，计算样式里的颜色不体现。 */
+async function paintedContrast(page: Page, selector: string): Promise<number> {
+  return page.locator(selector).first().evaluate(element => {
+    const style = getComputedStyle(element)
+    const channels = (css: string) => css.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+    const factor = Number(style.filter.match(/brightness\(([\d.]+)\)/)?.[1] ?? 1)
+    const luminance = ([r, g, b]: number[]) => {
+      const linear = (v: number) => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    const a = luminance(channels(style.color).map(value => value * factor))
+    const b = luminance(channels(style.backgroundColor).map(value => value * factor))
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  })
 }
 
 async function outline(page: Page, selector: string): Promise<[string, string, string]> {
@@ -928,13 +947,39 @@ test('页面网格：短数据下各区块宽度与修正前一致', async ({ pa
 })
 
 // 破坏性按钮分两档：页面上的破坏性动作（报废、归档、停用）是红字次按钮（红字红边、纸白底，
-// 层级与 .btn-secondary 相同）；实色红只用于确认对话框里的确认按钮。两档文字对底色都要达到 4.5:1。
-test('对比度：破坏性动作红字次按钮与确认对话框实色红确认按钮都达到 4.5:1', async ({ page }) => {
+// 层级与 .btn-secondary 相同）；实色红只用于确认对话框里的确认按钮。两档在静止、悬停、按下三种状态下
+// 文字对底色都要达到 4.5:1。
+test('对比度：破坏性动作红字次按钮与确认对话框实色红确认按钮在静止、悬停、按下时都达到 4.5:1', async ({ page }) => {
   await openList(page)
+  // 悬停与按下会触发底色过渡；按仓库的减少动效规则关掉过渡，量到的是过渡结束时的颜色。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
     if (value === 'dark') document.documentElement.dataset.theme = 'dark'
     else delete document.documentElement.dataset.theme
   }, theme)
+  /** 元素的颜色状态：压暗系数、底色、文字色，用来确认悬停与按下确实生效，而不是三次量到同一个静止状态。 */
+  const colorState = (selector: string) => page.locator(selector).first().evaluate(element => {
+    const style = getComputedStyle(element)
+    return `${style.filter}|${style.backgroundColor}|${style.color}`
+  })
+  /** 量一枚按钮在静止、悬停、按下三种状态下的对比度。按下后把鼠标移到 releaseOn 上再松开：mousedown 与 mouseup 落在不同元素上时，
+   *  click 派发到两者的共同祖先，不会点中这枚按钮（对话框里的「放弃」被点中会确认离开）。 */
+  const measure = async (selector: string, label: string, releaseOn: Locator) => {
+    const button = page.locator(selector).first()
+    const resting = await paintedContrast(page, selector)
+    const restingState = await colorState(selector)
+    await button.hover()
+    const hover = await paintedContrast(page, selector)
+    expect(await colorState(selector), `${label}：悬停已生效`).not.toBe(restingState)
+    await page.mouse.down()
+    const pressed = await paintedContrast(page, selector)
+    expect(await colorState(selector), `${label}：按下已生效`).not.toBe(restingState)
+    await releaseOn.hover()
+    await page.mouse.up()
+    expect(resting, `${label}：静止`).toBeGreaterThanOrEqual(4.5)
+    expect(hover, `${label}：悬停`).toBeGreaterThanOrEqual(4.5)
+    expect(pressed, `${label}：按下`).toBeGreaterThanOrEqual(4.5)
+  }
   // 页面上暂时没有破坏性动作入口，插入一枚不带修饰符的红字按钮量完即移除。
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(theme)
@@ -945,7 +990,7 @@ test('对比度：破坏性动作红字次按钮与确认对话框实色红确�
       button.textContent = '停用'
       document.querySelector('.filters')!.after(button)
     })
-    expect(await contrast(page, '.btn-danger', '.btn-danger'), `${theme}：红字次按钮`).toBeGreaterThanOrEqual(4.5)
+    await measure('.btn-danger', `${theme}：红字次按钮`, page.locator('h1').first())
     await page.evaluate(() => document.querySelector('.btn-danger')?.remove())
   }
   await setTheme('light')
@@ -957,9 +1002,10 @@ test('对比度：破坏性动作红字次按钮与确认对话框实色红确�
   const dialog = page.getByRole('dialog', { name: '放弃已填写的内容？' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: '放弃' })).toHaveClass(/btn-danger--solid/)
+  // 实色红在悬停与按下时保持红底浅字、只整体压暗；量测把 filter 的压暗系数乘到文字与底色上。
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(theme)
-    expect(await contrast(page, '.dialog .btn-danger--solid', '.dialog .btn-danger--solid'), `${theme}：实色红确认按钮`).toBeGreaterThanOrEqual(4.5)
+    await measure('.dialog .btn-danger--solid', `${theme}：实色红确认按钮`, dialog.locator('.dialog__title'))
   }
   await setTheme('light')
 })

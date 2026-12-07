@@ -12,6 +12,13 @@
 - **结果**：1455 项中 1454 项通过、1 项失败，失败项是已知基线 `test_mysql_cli_reaches_login_and_exits`（周期任务回调占位），满足「其余全部通过」的推送条件。用时 4559 秒（约 1 小时 16 分；前 65 分钟只跑到约 13%，当时虚拟机内 `mysqld` 占满两个 vCPU、没有用 swap，之后恢复常速），报告 `20261207-152209-product-r2-7e6b332.log`。
 
 
+### [2026-12-08] 破坏性按钮悬停与按下状态的对比度量测
+- **环境**：Windows 11，Edge 通道，串行运行（`--workers=1`）。量测时按仓库的减少动效规则关掉过渡（`page.emulateMedia({ reducedMotion: 'reduce' })`），读到的是过渡结束时的颜色。
+- **用例**：`design-system.spec.ts` 的「对比度：破坏性动作红字次按钮与确认对话框实色红确认按钮在静止、悬停、按下时都达到 4.5:1」。两档按钮各量静止、悬停、按下三个状态：悬停用 `hover()`，按下用 `mouse.down()`；量完先把鼠标移到页面 `h1` 或对话框标题上再松开——按下与松开落在不同元素上时 click 派发到两者的共同祖先，不会点中按钮（对话框里的「放弃」被点中会确认离开）。每个状态先比对「压暗系数、底色、文字色」三项，确认悬停与按下确实生效，再用 `paintedContrast()` 算对比度：计算样式里的颜色不随 `filter: brightness()` 变化，压暗系数要乘到文字与底色上再算。
+- **变异核对**：暂时还原样式修改再跑这条用例，浅色主题实色红按钮的悬停一项量到 1.12:1，失败；恢复修正后通过。页面上红字次按钮的三个状态在修正前后都通过（它的两条状态规则本来就用红字）。
+- **全量**：全量浏览器测试 63 项通过 / 0 失败（按文件 `design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7；用例数不变，只扩展了原有的一条）；Vitest 305 项通过（20 个文件）；生产构建 `npm run build` 通过。
+
+
 ### [2026-12-08] 第三次并入 dev 后的全量用例运行记录
 - **环境**：Windows 11，合并提交 `63a9b51`（`fix/web-page-grid` 分支第三次并入 dev `16e94c4` 后）；Edge 通道全量浏览器测试串行运行（`--workers=1`）。
 - **全量浏览器测试**：63 项通过 / 0 失败，约 1.1 分钟。按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7。dev `16e94c4` 为 58 项，本分支新增 5 项与前两次并入相同。
