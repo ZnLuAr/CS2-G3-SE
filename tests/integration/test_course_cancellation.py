@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from src.config import LogConfig
 from src.db.course_repo import SessionRepository
 from src.db.member_repo import MemberRepository
-from src.errors import CapacityExceeded, InvalidState
+from src.errors import InvalidState
 from src.logic.reservation_logic import ReservationLogic
 from src.models.contracts import Actor, BookingInput
 from src.services.auth_service import AuthService
@@ -67,7 +67,7 @@ def _seed(engine):
             "INSERT INTO course_sessions (id,course_id,coach_id,room_id,course_name,kind,capacity,starts_at,ends_at) VALUES "
             "(1,1,30,1,'Cancel course','private',1,'2027-01-10 02:00:00','2027-01-10 03:00:00'),"
             "(4,1,30,1,'Cancel course','private',1,'2026-01-05 02:00:00','2026-01-05 03:00:00'),"
-            "(6,1,30,1,'Cancel course','private',1,'2027-01-12 02:00:00','2027-01-12 03:00:00')"
+            "(6,1,30,1,'Cancel course','private',2,'2027-01-12 02:00:00','2027-01-12 03:00:00')"
         ))
         connection.execute(text(
             "INSERT INTO lesson_package_products (id,name,price,lesson_credits) VALUES (1,'Ten pack',999.00,10)"
@@ -269,8 +269,8 @@ def test_cancel_session_candidates_change_reopens(initialized_mysql_database, mo
     """读候选后另一连接插入新预约并提交：写事务重取集合发现漂移，回滚重开后成功。
 
     被测的保护是「候选漂移 → 整体回滚 → 重开后的会员行锁来自新快照」：没有
-    重开时写事务只锁定首次快照里的会员，新预约的会员 12 不会被锁定、其预约也
-    不在取消范围（最终数据碰巧相同，靠重开次数与锁序断言区分）。Event 编排
+    重开时写事务只锁定首次快照里的会员，会员 12 不会被锁定；取消范围用的是
+    写事务内重取的集合，所以最终数据相同，只能靠重开次数与锁序区分。Event 编排
     不依赖线程时序：取消线程读完候选快照后通知主线程，主线程插入新预约并提交
     后放行；写事务重取集合与快照不一致，整体回滚并从只读步骤重开，重开轮次
     不再等待（threading.local 只等首次）。持续漂移导致重开名额耗尽抛
@@ -479,8 +479,9 @@ def test_cancel_session_vs_book_concurrent(initialized_mysql_database):
         )
     assert _rows(engine, "SELECT id FROM bookings WHERE session_id = 1 AND member_id = 12") == []
 
-    # 场景 B（并发）：取消课次与创建预约在课次行锁上串行化。
-    # 先 book 则取消侧候选漂移重开并连同新预约一起取消；先取消则 book 拿到锁后
+    # 场景 B（并发）：取消课次与创建预约在课次行锁上串行化，课次 6 容量 2 且已有
+    # 预约 1 占一席，book 有席位可成功。book 先拿到课次锁则预约提交，取消侧重取
+    # 发现候选漂移、回滚重开后连同新预约一起取消；cancel 先拿到则 book 拿到锁后
     # 读到已取消课次抛 InvalidState。两种结局都不留下「课次已取消但预约开放」的中间态。
     hold = _hold_session_lock(engine, 6)
     with hold:
@@ -527,10 +528,8 @@ def test_cancel_session_vs_book_concurrent(initialized_mysql_database):
         assert by_name["cancel"][1] is None
         assert len(_rows(engine, "SELECT id FROM operation_records WHERE operation = 'cancel_session'")) == 1
     else:
-        # cancel 胜出：book 被拒，无预约行与占用变化。拒绝可能发生在课次状态
-        # 复核（InvalidState）或满员复核（CapacityExceeded，胜负竞态下胜者的
-        # 预约可能已提交并占满名额），两者都证明预约没有落行。
-        assert isinstance(by_name["book"][1], (InvalidState, CapacityExceeded))
+        # cancel 胜出：book 读到已取消课次被拒，无预约行与占用变化。
+        assert isinstance(by_name["book"][1], InvalidState)
         assert _rows(engine, "SELECT id FROM bookings WHERE member_id = 12") == []
         package = _one(engine, "SELECT reserved_lessons FROM lesson_packages WHERE id = 1")
         assert package["reserved_lessons"] == 0
