@@ -30,10 +30,10 @@
 ### [2026-12-07] 取消预约用锁定当前读检查入场事实
 
 - **背景**：合同 13.3.3 要求「已经凭该预约入场后不能取消」；REPEATABLE READ 下普通 SELECT 沿用事务快照，可能看不见等锁期间刚提交的入场记录，先释放占用会让入场与取消同时成立。
-- **选项**：一是锁定预约后用普通读查 `gym_entries.booking_id`；二是 `get_by_booking` 的锁定当前读，配合 `lock_by_booking` 锁定预约行。
+- **选项**：一是锁定预约后用普通读查 `gym_entries.booking_id`；二是 `lock_by_booking` 的锁定当前读（按预约编号锁定入场记录）。
 - **决定**：方案二。预约行锁定后，入场检查用锁定读取最新已提交数据；命中即抛 `InvalidState` 回滚。
 - **理由**：入场与取消都以预约行为竞争点，锁定读让「先入场则取消拒绝、先取消则入场拒绝」在预约行锁上串行，两侧不会同时成功；入场侧实现也按预约行锁写，锁序一致不产生交叉死锁。
-- **影响**：`src/db/gym_entry_repo.py::get_by_booking` 与 `src/services/booking_service.py::cancel`；集成用例 `test_cancel_rejected_after_entry`（本分支交付取消侧）。
+- **影响**：`src/db/gym_entry_repo.py::lock_by_booking` 与 `src/services/booking_service.py::cancel`；集成用例 `test_cancel_rejected_after_entry`（本分支交付取消侧）。`get_by_booking` 是同一文件里交付的普通读方法，取消预约不调用它。
 
 ### [2026-12-07] 撞期检查按会员扫描并持有扫描锁
 
