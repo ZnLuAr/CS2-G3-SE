@@ -1,0 +1,72 @@
+# 容器编排：MySQL、后端 API 与前端站点。完整步骤与常见失败见
+# docs/deployment.md。所有变量来自同目录的 .env（模板 .env.example）。
+name: gym
+
+services:
+  db:
+    image: mysql:8.4
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?请在 .env 设置 DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME:-gym_system}
+      MYSQL_USER: ${DB_USER:-gym}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?请在 .env 设置 DB_PASSWORD}
+    volumes:
+      - db-data:/var/lib/mysql
+    # 用 TCP 探测避免被初始化阶段的临时实例（仅监听 Unix socket）骗过。
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "--protocol=tcp", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD:?请在 .env 设置 DB_PASSWORD}
+      GYM_JWT_SECRET: ${GYM_JWT_SECRET:?请在 .env 设置 GYM_JWT_SECRET}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-0}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+    volumes:
+      # 配置文件只读挂载；密码与签名密钥经环境变量注入，不写入文件。
+      - ./config.json:/app/config.json:ro
+      - backend-logs:/app/logs
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    depends_on:
+      - backend
+    ports:
+      - "${SITE_PORT:-8080}:8080"
+    # 接入既有 Caddy 网关（生产环境）时：删除上面的 ports，改用下面的固定
+    # 别名加入网关网络；同时取消文件末尾 networks 段的注释。步骤见
+    # docs/deployment.md「接入既有 Caddy 网关」。
+    # networks:
+    #   default: {}
+    #   gateway:
+    #     aliases:
+    #       - gym-frontend
+    restart: unless-stopped
+
+volumes:
+  db-data:
+  backend-logs:
+
+# 接入既有 Caddy 网关时取消注释：GATEWAY_NETWORK 填网关容器所在的
+# Docker 网络名（在 .env 中设置）。
+# networks:
+#   gateway:
+#     external: true
+#     name: ${GATEWAY_NETWORK:?请在 .env 设置 GATEWAY_NETWORK}

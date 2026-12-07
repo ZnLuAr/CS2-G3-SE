@@ -1,0 +1,35 @@
+# 构建后端镜像时排除与运行无关的文件，减小上下文并避免本地配置进入镜像。
+.git
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.coverage
+htmlcov
+.claude
+.idea
+.vscode
+*.swp
+
+# 本地环境变量与真实配置（严禁进入镜像）。
+.env
+.env.*
+!.env.example
+config.json
+config.test.json
+!config.json.example
+!config.test.json.example
+
+# 前端、文档、测试与临时产物由各自的镜像和流程处理。
+frontend
+docs
+tests
+tmp
+logs
+data
+*.log
+
+# 仓库协作文件。
+CLAUDE.md
+AGENTS.md
