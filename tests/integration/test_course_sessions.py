@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -512,13 +513,17 @@ def test_complete_session_after_settlement(course_logic, initialized_mysql_datab
             Actor(account_id=4, role="coach", member_id=None, coach_id=21), 202)
 
 
-def test_complete_session_idempotent_concurrent(course_logic, initialized_mysql_database):
+def test_complete_session_idempotent_concurrent(course_logic, initialized_mysql_database, monkeypatch):
     """并发结束同一课次双方都成功，只写一次数据。
 
-    被测的锁路径：两个事务在课次行锁上串行，不需要第二个固定窗口；后到者
-    锁内读到 completed 后由状态复核直接返回当前视图，不再写数据。去掉
-    CourseService.complete_session 里「课次已完成则直接返回」的分支后，后到者
-    重走结算检查并再次写状态，幂等语义的断言失败。
+    被测的锁路径：后到者的身份复核先建立事务快照（课次尚为 scheduled），
+    随后在课次行锁上排队；先到者写状态提交后，后到者锁定当前读看到
+    completed 走状态复核分支直接返回当前视图，不再写数据。用例固定两个
+    时序点：先到者写状态前等后到者抵达取锁处（此时快照已建立），后到者
+    拿锁前用独立连接轮询等先到者提交完成——快照早于提交、取锁晚于提交
+    两个条件同时成立，幂等分支必须证明自己不沿用旧快照。去掉
+    CourseService.complete_session 里「课次已完成则直接返回」的分支后，
+    后到者重走结算检查并再次写状态，幂等语义的断言失败。
     """
     engine = initialized_mysql_database
     course, coach_id, room = _catalog(course_logic)
@@ -526,10 +531,41 @@ def test_complete_session_idempotent_concurrent(course_logic, initialized_mysql_
     _seed_session(engine, session_id=210, course_id=course.id, coach_id=coach_id, room_id=room.id,
                   starts_at=starts, ends_at=ends)
 
+    snapshot_ready = threading.Barrier(2)   # 后到者抵达取锁处：其快照已建立
+    role = threading.local()
+    original_lock = SessionRepository.lock
+    original_set_status = SessionRepository.set_status
+
+    def lock_then_wait_for_commit(self, session_id):
+        if not getattr(role, "late", False):
+            return original_lock(self, session_id)
+        # 后到者：取锁前先宣布快照已建立，再等先到者提交（独立连接轮询，
+        # 普通读不阻塞行锁；先到者提交后 status 变为 completed）。
+        snapshot_ready.wait(timeout=60)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            with engine.connect() as probe:
+                if probe.execute(text(
+                        "SELECT status FROM course_sessions WHERE id = 210")).scalar() == "completed":
+                    break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("先到者未在限时内提交")
+        return original_lock(self, session_id)
+
+    def set_status_after_snapshot(self, session_id, status):
+        # 先到者：写状态前等后到者的快照建立，保证其快照早于本次提交。
+        snapshot_ready.wait(timeout=60)
+        return original_set_status(self, session_id, status)
+
+    monkeypatch.setattr(SessionRepository, "lock", lock_then_wait_for_commit)
+    monkeypatch.setattr(SessionRepository, "set_status", set_status_after_snapshot)
+
     def finish_a():
         return _logic(engine).complete_session(ADMIN, 210)
 
     def finish_b():
+        role.late = True
         return _logic(engine).complete_session(ADMIN2, 210)
 
     outcomes = _run_concurrent(finish_a, finish_b)
