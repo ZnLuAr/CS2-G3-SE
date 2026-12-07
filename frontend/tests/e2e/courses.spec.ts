@@ -1,0 +1,446 @@
+import { expect, test, type Page, type Route } from '@playwright/test'
+import { signIn } from './support'
+
+// 课程管理页 /admin/courses（仅管理员）：列表、新建面板、详情面板与归档恢复都在同一页内完成。
+// 数据全部用 page.route() 拦截；五类地址互不重叠，列表与创建共用地址、按请求方法区分。
+const ADMIN = { accountId: '1', role: 'admin', memberId: null, coachId: null }
+const RECEPTIONIST = { accountId: '2', role: 'receptionist', memberId: null, coachId: null }
+const CREATED = '2026-10-19T02:00:00Z'
+const UPDATED = '2026-10-26T02:00:00Z'
+// 形状按合同 CourseView；编号用十进制字符串，说明可空。
+const ACTIVE = { id: '7', name: '体态纠正私教课', description: null, kind: 'private', durationMinutes: 60, isActive: true, createdAt: CREATED, updatedAt: UPDATED }
+const ARCHIVED = { ...ACTIVE, id: '12', name: '减脂体能课', isActive: false }
+const COURSES = [ACTIVE, ARCHIVED, { ...ACTIVE, id: '15', name: '产后修复私教课' }]
+
+const LIST_URL = /\/api\/courses(\?|$)/
+const DETAIL_URL = /\/api\/courses\/\d+$/
+const ACTIVE_URL = /\/api\/courses\/\d+\/active$/
+const TAGS_URL = /\/api\/courses\/\d+\/tags(\?|$)/
+const TAG_REMOVE_URL = /\/api\/courses\/\d+\/tags\/remove$/
+
+type CourseRecord = typeof ACTIVE
+
+function errorPayload(message: string, action: string, errorType: string, recordId: string | null = null, fields?: string[]) {
+  return { message, action, errorType, requestId: null, recordId, ...(fields ? { fields } : {}) }
+}
+
+/** 列表拦截按地址栏参数过滤，让关键词与状态分段在页面上真实生效。 */
+async function mockList(page: Page, options: { searches?: string[] } = {}): Promise<void> {
+  await page.route(LIST_URL, async route => {
+    const url = new URL(route.request().url())
+    options.searches?.push(url.search)
+    const keyword = url.searchParams.get('keyword') ?? ''
+    const isActive = url.searchParams.get('isActive')
+    const items = COURSES.filter(course =>
+      course.name.toLowerCase().includes(keyword.toLowerCase()) && (isActive === null || String(course.isActive) === isActive))
+    await route.fulfill({ json: { items, total: items.length, page: Number(url.searchParams.get('page') ?? 1), pageSize: 20 } })
+  })
+}
+
+async function openCourses(page: Page): Promise<void> {
+  await mockList(page)
+  await page.goto('/admin/courses')
+  await expect(page.locator('tbody tr')).toHaveCount(COURSES.length)
+}
+
+const primaryButton = (page: Page) => page.locator('.btn-primary:visible')
+
+test('mock：列表渲染编号、名称、类型、默认时长、状态与创建时间，侧栏入口高亮', async ({ page }) => {
+  await openCourses(page)
+  await expect(page.getByRole('heading', { level: 1, name: '课程管理' })).toBeVisible()
+  await expect(page.getByText('共 3 个模板')).toBeVisible()
+  const header = page.locator('thead th')
+  await expect(header).toHaveText(['模板编号', '名称', '类型', '默认时长', '状态', '创建时间'])
+  const rows = page.locator('tbody tr')
+  await expect(rows.nth(0)).toContainText('7')
+  await expect(rows.nth(0)).toContainText('体态纠正私教课')
+  await expect(rows.nth(0)).toContainText('私教')
+  await expect(rows.nth(0)).toContainText('60 分钟')
+  await expect(rows.nth(0)).toContainText('启用')
+  await expect(rows.nth(1)).toContainText('已归档')
+  const nav = page.getByRole('navigation', { name: '功能导航' })
+  await expect(nav.getByRole('link', { name: '课程管理', exact: true })).toHaveAttribute('aria-current', 'page')
+})
+
+test('mock：名称关键词与状态分段写地址栏，刷新还原；清除筛选一并清掉草稿', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const searches: string[] = []
+  await mockList(page, { searches })
+  await page.goto('/admin/courses')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  expect(searches.at(-1)).toBe('?page=1&pageSize=20')
+
+  await page.getByLabel('模板名称', { exact: true }).fill('减脂')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/keyword=/)
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  expect(searches.at(-1)).toContain('keyword=%E5%87%8F%E8%84%82')
+
+  await page.getByRole('button', { name: '已归档', exact: true }).click()
+  await expect(page).toHaveURL(/isActive=false/)
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+
+  await page.reload()
+  await expect(page.getByLabel('模板名称', { exact: true })).toHaveValue('减脂')
+  await expect(page.getByRole('button', { name: '已归档', exact: true })).toHaveAttribute('aria-pressed', 'true')
+
+  // 清除筛选前先留一个没提交的草稿，一并清掉。
+  await page.getByLabel('模板名称', { exact: true }).fill('没提交的草稿')
+  await page.getByRole('button', { name: '清除筛选', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/courses$/)
+  await expect(page.getByLabel('模板名称', { exact: true })).toHaveValue('')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+})
+
+test('mock：页码超出范围回到第 1 页并提示', async ({ page }) => {
+  await signIn(page, ADMIN)
+  // 第 99 页给一张越界空页；回第 1 页的请求先扣住，让「正在回到第 1 页」的提示稳定可见。
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(LIST_URL, async route => {
+    const page_ = Number(new URL(route.request().url()).searchParams.get('page') ?? 1)
+    if (page_ === 99) await route.fulfill({ json: { items: [], total: 40, page: 99, pageSize: 20 } })
+    else {
+      await gate
+      await route.fulfill({ json: { items: COURSES, total: 40, page: 1, pageSize: 20 } })
+    }
+  })
+  await page.goto('/admin/courses?page=99')
+  await expect(page).toHaveURL(/\/admin\/courses$/)
+  await expect(page.getByText('这一页没有课程模板记录')).toBeVisible()
+  await expect(page.getByText('页码超出了范围，正在回到第 1 页。')).toBeVisible()
+  release()
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+})
+
+test('mock：列表加载失败显示替换式错误，重试恢复；已有结果后的失败保留表格', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let attempts = 0
+  await page.route(LIST_URL, async route => {
+    attempts += 1
+    if (attempts === 1) await route.abort()
+    else await route.fulfill({ json: { items: COURSES, total: 3, page: 1, pageSize: 20 } })
+  })
+  await page.goto('/admin/courses')
+  const alert = page.getByRole('alert')
+  await expect(alert.getByRole('heading', { name: '课程模板加载失败' })).toBeVisible()
+  await expect(alert).toContainText('暂时无法连接服务。请检查网络后重试。')
+  await expect(page.locator('tbody')).toHaveCount(0)
+  await alert.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+
+  // 已有结果后的后台刷新失败：切分段触发带 isActive 的请求，让它失败，表格与分页保留并在上方提示。
+  await page.route(LIST_URL, async route => {
+    if (new URL(route.request().url()).searchParams.has('isActive')) await route.abort()
+    await route.fulfill({ json: { items: COURSES, total: 3, page: 1, pageSize: 20 } })
+  })
+  await page.getByRole('button', { name: '启用', exact: true }).click()
+  const refresh = page.getByRole('alert')
+  await expect(refresh.getByRole('heading', { name: '课程模板刷新失败' })).toBeVisible()
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await expect(page.getByText('共 3 个模板')).toBeVisible()
+  await refresh.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(page.locator('tbody tr')).toHaveCount(2)
+})
+
+test('mock：空库时主按钮在空状态卡，筛选无结果时给「清除筛选」', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    const keyword = new URL(route.request().url()).searchParams.get('keyword') ?? ''
+    if (keyword) await route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } })
+    else await route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } })
+  })
+  await page.goto('/admin/courses')
+  await expect(page.getByText('还没有课程模板')).toBeVisible()
+  await expect(primaryButton(page)).toHaveText('新建模板')
+  await expect(page.locator('.state .btn-primary')).toHaveText('新建模板')
+
+  await page.getByLabel('模板名称', { exact: true }).fill('zzz')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('没有找到匹配的课程模板')).toBeVisible()
+  await expect(primaryButton(page)).toHaveText('新建模板')
+  await page.getByRole('button', { name: '清除筛选', exact: true }).click()
+  await expect(page.getByText('还没有课程模板')).toBeVisible()
+})
+
+test('mock：新建模板：前端校验不发请求，创建成功进入详情面板并刷新列表', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const posts: Record<string, unknown>[] = []
+  let listFetches = 0
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') {
+      listFetches += 1
+      await route.fulfill({ json: { items: COURSES, total: COURSES.length, page: 1, pageSize: 20 } })
+      return
+    }
+    const body = route.request().postDataJSON() as Record<string, unknown>
+    posts.push(body)
+    await route.fulfill({ json: { ...ACTIVE, id: '21', name: String(body.name), durationMinutes: body.durationMinutes } })
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: { ...ACTIVE, id: '21' } }))
+  await page.goto('/admin/courses')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  const listBefore = listFetches
+
+  await page.getByRole('button', { name: '新建模板', exact: true }).click()
+  const form = page.locator('form.course-create')
+  await expect(form).toBeVisible()
+  // 前端校验不通过不发请求：空表单直接提交。
+  await form.getByRole('button', { name: '创建模板', exact: true }).click()
+  await expect(page.getByText('请填写课程名称。')).toBeVisible()
+  await expect(page.getByText('请填写默认时长。')).toBeVisible()
+  expect(posts).toHaveLength(0)
+
+  await page.getByLabel('课程名称', { exact: true }).fill('体态纠正私教课')
+  await page.getByLabel('默认时长', { exact: true }).fill('60')
+  await form.getByRole('button', { name: '创建模板', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '课程模板详情' })).toBeVisible()
+  expect(posts).toHaveLength(1)
+  expect(posts[0]).toEqual({ name: '体态纠正私教课', description: null, kind: 'private', durationMinutes: 60 })
+  await expect(page.locator('.notice--ok')).toContainText('「体态纠正私教课」已建立，模板编号 21。')
+  await expect(listFetches).toBeGreaterThan(listBefore)
+})
+
+test('mock：创建 422 字段错误显示行内说明，输入保留；修正后重新提交成功', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let rejects = true
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: { items: COURSES, total: COURSES.length, page: 1, pageSize: 20 } })
+    return rejects
+      ? route.fulfill({ status: 422, json: errorPayload('默认时长须为 1 至 150 的整数分钟', 'continue', 'ValidationError', null, ['durationMinutes']) })
+      : route.fulfill({ json: { ...ACTIVE, id: '22', name: '拉伸放松私教课' } })
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: { ...ACTIVE, id: '22', name: '拉伸放松私教课' } }))
+  await openCourses(page)
+  await page.getByRole('button', { name: '新建模板', exact: true }).click()
+  await page.getByLabel('课程名称', { exact: true }).fill('拉伸放松私教课')
+  await page.getByLabel('默认时长', { exact: true }).fill('500')
+  await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
+  // 行内错误显示在默认时长字段下，输入保留。
+  await expect(page.getByText('默认时长须为 1 至 150 的整数分钟')).toBeVisible()
+  await expect(page.getByLabel('课程名称', { exact: true })).toHaveValue('拉伸放松私教课')
+
+  rejects = false
+  await page.getByLabel('默认时长', { exact: true }).fill('45')
+  await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '课程模板详情' })).toBeVisible()
+  await expect(page.locator('.course-panel')).toContainText('拉伸放松私教课')
+})
+
+test('mock：创建结果待核实：刷新核对按名称筛选列表，重新提交成功进入详情', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const posts: Record<string, unknown>[] = []
+  const searches: string[] = []
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') {
+      const url = new URL(route.request().url())
+      searches.push(url.search)
+      const keyword = url.searchParams.get('keyword') ?? ''
+      const items = COURSES.filter(course => course.name.toLowerCase().includes(keyword.toLowerCase()))
+      await route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20 } })
+      return
+    }
+    const body = route.request().postDataJSON() as Record<string, unknown>
+    posts.push(body)
+    if (posts.length === 1) await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+    else await route.fulfill({ json: { ...ACTIVE, id: '23', name: String(body.name) } })
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: { ...ACTIVE, id: '23' } }))
+  await page.goto('/admin/courses')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await page.getByRole('button', { name: '新建模板', exact: true }).click()
+  await page.getByLabel('课程名称', { exact: true }).fill('体态纠正私教课')
+  await page.getByLabel('默认时长', { exact: true }).fill('60')
+  await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
+  await expect(page.getByText('创建结果待核实')).toBeVisible()
+  await expect(page.getByText('上次提交没有收到明确结果，模板可能已经建立。请先刷新核对，确认没有创建再重新提交；重复提交会建出两份同名模板。')).toBeVisible()
+  await expect(page.getByLabel('课程名称', { exact: true })).toHaveValue('体态纠正私教课')
+
+  // 刷新核对：地址栏改成按提交名称筛选，列表真的按关键词重新请求。
+  await page.getByRole('button', { name: '刷新核对', exact: true }).click()
+  await expect(page).toHaveURL(/keyword=/)
+  await expect(page.getByText('下方列表已按名称「体态纠正私教课」筛选。列表里有这个模板就点开查看；确认没有，再用「重新提交」按原内容再提交一次。')).toBeVisible()
+  expect(searches.at(-1)).toContain('keyword=')
+
+  await page.getByRole('button', { name: '重新提交', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '课程模板详情' })).toBeVisible()
+  expect(posts).toHaveLength(2)
+})
+
+test('mock：点行打开详情面板再收起，焦点回到原来那一行；详情 404 显示「没有找到这个模板」', async ({ page }) => {
+  await openCourses(page)
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ARCHIVED }))
+  await page.locator('tbody tr').nth(1).click()
+  const panel = page.locator('.course-panel')
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('减脂体能课')
+
+  await panel.getByRole('button', { name: '收起', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(page.locator('tbody tr').nth(1)).toBeFocused()
+
+  // 下一次详情请求 404：替换成「没有找到这个模板」。
+  await page.route(DETAIL_URL, route => route.fulfill({ status: 404, json: errorPayload('课程模板不存在', 'continue', 'NotFoundError') }))
+  await page.locator('tbody tr').nth(0).click()
+  const alert = page.getByRole('alert')
+  await expect(alert.getByRole('heading', { name: '没有找到这个模板' })).toBeVisible()
+  await expect(alert).toContainText('这个课程模板不存在，请从列表重新进入。')
+  await alert.getByRole('button', { name: '返回列表', exact: true }).click()
+  await expect(page.locator('.course-panel')).toHaveCount(0)
+})
+
+test('mock：归档模板：确认对话框写明目标与后果，成功后详情与列表同步为已归档', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const activeCalls: unknown[] = []
+  let listFetches = 0
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') {
+      listFetches += 1
+      await route.fulfill({ json: { items: COURSES, total: COURSES.length, page: 1, pageSize: 20 } })
+      return
+    }
+    await route.abort()
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ACTIVE }))
+  await page.route(ACTIVE_URL, async route => {
+    activeCalls.push(route.request().postDataJSON())
+    await route.fulfill({ json: { ...ACTIVE, isActive: false } })
+  })
+  await page.goto('/admin/courses')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  const listBefore = listFetches
+
+  await page.locator('tbody tr').nth(0).click()
+  const panel = page.locator('.course-panel')
+  await expect(panel).toBeVisible()
+  await panel.getByRole('button', { name: '归档模板', exact: true }).click()
+  const dialog = page.locator('dialog')
+  await expect(dialog.getByRole('heading', { name: '归档模板？' })).toBeVisible()
+  await expect(dialog).toContainText('将归档「体态纠正私教课」（模板编号 7）。归档后不能再据此新排课，已有课次与预约保留；之后可以恢复。')
+  await dialog.getByRole('button', { name: '确认归档', exact: true }).click()
+
+  await expect(activeCalls).toEqual([{ isActive: false }])
+  await expect(page.locator('.notice--ok')).toContainText('「体态纠正私教课」已归档，不能再据此新排课；之后可以恢复。')
+  await expect(panel).toContainText('已归档')
+  await expect(primaryButton(page)).toHaveText('恢复模板')
+  // 详情的成功处理让列表缓存失效并重取。
+  await expect(listFetches).toBeGreaterThan(listBefore)
+})
+
+test('mock：恢复模板：确认后恢复，主按钮随状态切换', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const activeCalls: unknown[] = []
+  await page.route(LIST_URL, route => route.fulfill({ json: { items: COURSES, total: COURSES.length, page: 1, pageSize: 20 } }))
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ARCHIVED }))
+  await page.route(ACTIVE_URL, async route => {
+    activeCalls.push(route.request().postDataJSON())
+    await route.fulfill({ json: { ...ARCHIVED, isActive: true } })
+  })
+  await page.goto('/admin/courses')
+  await page.locator('tbody tr').nth(1).click()
+  const panel = page.locator('.course-panel')
+  await expect(panel).toBeVisible()
+  await expect(primaryButton(page)).toHaveText('恢复模板')
+
+  await panel.getByRole('button', { name: '恢复模板', exact: true }).click()
+  const dialog = page.locator('dialog')
+  await expect(dialog.getByRole('heading', { name: '恢复模板？' })).toBeVisible()
+  await expect(dialog).toContainText('将恢复「减脂体能课」（模板编号 12）。恢复后可以重新据此排课。')
+  await dialog.getByRole('button', { name: '确认恢复', exact: true }).click()
+
+  await expect(activeCalls).toEqual([{ isActive: true }])
+  await expect(page.locator('.notice--ok')).toContainText('「减脂体能课」已恢复，可以重新据此排课。')
+  await expect(panel).toContainText('启用')
+  // 启用模板的查看态没有主按钮。
+  await expect(primaryButton(page)).toHaveCount(0)
+})
+
+test('mock：修改模板：保存后回到查看态并刷新详情与列表；有改动时取消先弹确认', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const puts: Record<string, unknown>[] = []
+  let listFetches = 0
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'PUT') {
+      listFetches += 1
+      await route.fulfill({ json: { items: COURSES, total: COURSES.length, page: 1, pageSize: 20 } })
+      return
+    }
+    puts.push(route.request().postDataJSON())
+    await route.fulfill({ json: { ...ACTIVE, name: '体态纠正强化课', durationMinutes: 90, updatedAt: '2026-11-02T02:00:00Z' } })
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ACTIVE }))
+  await page.goto('/admin/courses')
+  await page.locator('tbody tr').nth(0).click()
+  const panel = page.locator('.course-panel')
+  await expect(panel).toBeVisible()
+  const listBefore = listFetches
+
+  await panel.getByRole('button', { name: '修改模板', exact: true }).click()
+  const form = page.locator('form.course-edit')
+  await expect(form).toBeVisible()
+  await page.getByLabel('课程名称', { exact: true }).fill('体态纠正强化课')
+
+  // 有未保存的改动：取消先弹确认，「取消」留在编辑态。
+  await form.getByRole('button', { name: '取消', exact: true }).click()
+  const dialog = page.locator('dialog')
+  await expect(dialog.getByRole('heading', { name: '放弃已修改的内容？' })).toBeVisible()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(form).toBeVisible()
+
+  await form.getByRole('button', { name: '保存', exact: true }).click()
+  expect(puts).toEqual([{ name: '体态纠正强化课', description: null, kind: 'private', durationMinutes: 60 }])
+  await expect(page.locator('.notice--ok')).toContainText('「体态纠正强化课」的资料已保存。之后的排课按新的内容，已有课次的时间与时长不变。')
+  await expect(panel).toContainText('体态纠正强化课')
+  await expect(panel).toContainText('90 分钟')
+  await expect(listFetches).toBeGreaterThan(listBefore)
+})
+
+test('mock：归档结果待核实：按模板编号核实，与目标一致按成功处理，不一致停在待核实', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const activeCalls: unknown[] = []
+  // 详情按调用次数给不同状态：初始是启用，之后的核实都返回已归档。
+  let detailCalls = 0
+  await page.route(LIST_URL, route => route.fulfill({ json: { items: COURSES, total: COURSES.length, page: 1, pageSize: 20 } }))
+  await page.route(DETAIL_URL, async route => {
+    detailCalls += 1
+    await route.fulfill({ json: detailCalls === 1 ? ACTIVE : { ...ACTIVE, isActive: false } })
+  })
+  await page.route(ACTIVE_URL, async route => {
+    activeCalls.push(route.request().postDataJSON())
+    // 503 verify：recordId 由后端事务回填为模板编号。
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError', '7') })
+  })
+  await page.goto('/admin/courses')
+  await page.locator('tbody tr').nth(0).click()
+  const panel = page.locator('.course-panel')
+  await expect(panel).toBeVisible()
+
+  // 归档：结果未知后按编号自动核实，核实结果与目标一致 → 按成功处理。
+  await panel.getByRole('button', { name: '归档模板', exact: true }).click()
+  await page.locator('dialog').getByRole('button', { name: '确认归档', exact: true }).click()
+  await expect(page.locator('.notice--ok')).toContainText('已归档')
+  await expect(page.locator('.notice--warn')).toHaveCount(0)
+  expect(activeCalls).toHaveLength(1)
+
+  // 恢复：核实结果仍是已归档（没恢复成）→ 停在待核实，给「刷新核对」与「重新提交」。
+  await panel.getByRole('button', { name: '恢复模板', exact: true }).click()
+  await page.locator('dialog').getByRole('button', { name: '确认恢复', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '恢复结果待核实' })).toBeVisible()
+  await expect(page.getByText('刚刚查询过，这个模板仍是已归档状态。要恢复就点「重新提交」。')).toBeVisible()
+  await expect(page.getByRole('button', { name: '刷新核对', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '重新提交', exact: true })).toBeVisible()
+  expect(activeCalls).toEqual([{ isActive: false }, { isActive: true }])
+})
+
+test('mock：非管理员直接访问转到无权访问页，不发课程接口请求', async ({ page }) => {
+  const courseRequests: string[] = []
+  page.on('request', request => {
+    if (/\/api\/courses/.test(request.url())) courseRequests.push(request.url())
+  })
+  await signIn(page, RECEPTIONIST)
+  await page.goto('/admin/courses')
+  await expect(page).toHaveURL(/\/forbidden$/)
+  await expect(page.getByText('无权访问')).toBeVisible()
+  await expect(page.getByText('当前账号无法进入此页面，请从菜单选择可用功能。')).toBeVisible()
+  expect(courseRequests).toEqual([])
+})

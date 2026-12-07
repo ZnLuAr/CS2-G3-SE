@@ -531,3 +531,278 @@ test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加
   await expect(page.locator('.board__big')).toHaveCSS('font-family', /Barlow Condensed/)
   await expect(page.locator('.plate').first()).toHaveCSS('font-family', /Barlow Condensed/)
 })
+
+
+// ===== 课程管理页（/admin/courses，仅管理员）=====
+
+const COURSE_ADMIN = { accountId: '1', role: 'admin', memberId: null, coachId: null }
+const COURSE_CREATED = '2026-10-19T02:00:00Z'
+// 形状按合同 CourseView；20 条正好一页，最后一条是已归档的长名称模板。
+const COURSES = Array.from({ length: 20 }, (_, index) => ({
+  id: String(7 + index),
+  name: index === 19 ? '超长名称的私教课程模板用于验证窄屏下的折行与裁切表现体态纠正' : `课程模板${index}`,
+  description: null,
+  kind: 'private',
+  durationMinutes: 60,
+  isActive: index !== 19,
+  createdAt: COURSE_CREATED,
+  updatedAt: COURSE_CREATED,
+}))
+const COURSE_PAGE = { items: COURSES, total: 20, page: 1, pageSize: 20 }
+const COURSE_LIST_URL = /\/api\/courses(\?|$)/
+const COURSE_DETAIL_URL = /\/api\/courses\/\d+$/
+const COURSE_ACTIVE_URL = /\/api\/courses\/\d+\/active$/
+const ARCHIVED_COURSE = COURSES[19]!
+// 课程详情面板（.sheet 底）上的键值、徽标、次按钮与提示条，加新建面板的表单文字。
+// 这些配对散落在详情、待核实与新建三个互斥的页面状态里，无法同屏，按当前真实存在的元素量测。
+const COURSE_CONTRAST_PAIRS: ReadonlyArray<[foreground: string, background: string]> = [
+  ['.course-panel .kv dt', '.course-panel'],
+  ['.course-panel .kv dd', '.course-panel'],
+  ['.course-panel .badge-ok', '.course-panel'],
+  ['.course-panel .badge-muted', '.course-panel'],
+  ['.course-panel .btn-secondary', '.course-panel .btn-secondary'],
+  ['.course-panel .notice--ok', '.course-panel .notice--ok'],
+  ['.course-panel .notice--warn', '.course-panel .notice--warn'],
+  ['.course-create .field__hint', '.course-create'],
+  ['.course-create .field__error', '.course-create'],
+  ['.course-create .notice--err', '.course-create .notice--err'],
+]
+
+/** 进入课程管理页：登录管理员、拦截列表接口（20 条正好一页）。 */
+async function openCourses(page: Page): Promise<void> {
+  await signIn(page, COURSE_ADMIN)
+  await page.route(COURSE_LIST_URL, route => route.fulfill({ json: COURSE_PAGE }))
+  await page.goto('/admin/courses')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+}
+
+/** 打开最后一条已归档模板的详情面板。 */
+async function openArchivedDetail(page: Page): Promise<void> {
+  await openCourses(page)
+  await page.route(COURSE_DETAIL_URL, route => route.fulfill({ json: ARCHIVED_COURSE }))
+  await page.locator('tbody tr').nth(19).click()
+  await expect(page.locator('.course-panel')).toBeVisible()
+}
+
+/** 量测配对里当前真实存在的元素：一个页面状态只呈现其中几对，不在状态里的跳过。 */
+async function measurePresentContrast(page: Page, theme: string): Promise<void> {
+  for (const [foreground, background] of COURSE_CONTRAST_PAIRS) {
+    if (!await page.locator(foreground).first().isVisible().catch(() => false)) continue
+    expect(await contrast(page, foreground, background), `${theme}：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+  }
+}
+
+/** 对比度测试的全流程：详情面板（徽标、键值、次按钮）→ 恢复成功的提示条 → 归档结果未知的待核实提示条 → 新建面板的帮助、行内错误与表单级错误。 */
+async function runContrastStages(page: Page, theme: string): Promise<void> {
+  // 已归档模板的详情：徽标是 badge-muted，动作行是「恢复模板」主按钮加次按钮。
+  await openArchivedDetail(page)
+  // 深色主题在导航完成之后设置（照深色主题用例的写法），之后的量测都在深色令牌下进行。
+  if (theme !== '浅色') await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  await expect(page.locator('.course-panel .badge-muted')).toBeVisible()
+  await measurePresentContrast(page, theme)
+
+  // 恢复成功：详情面板顶部出现成功提示条，模板状态翻成启用。
+  await page.route(COURSE_ACTIVE_URL, route => route.fulfill({ json: { ...ARCHIVED_COURSE, isActive: true } }))
+  await page.locator('.course-panel').getByRole('button', { name: '恢复模板', exact: true }).click()
+  await page.locator('dialog').getByRole('button', { name: '确认恢复', exact: true }).click()
+  await expect(page.locator('.course-panel .notice--ok')).toBeVisible()
+  await measurePresentContrast(page, theme)
+
+  // 归档返回 503 verify：核实查到的还是启用状态（没归档成），停在待核实，出现警告提示条。
+  await page.route(COURSE_DETAIL_URL, route => route.fulfill({ json: { ...ARCHIVED_COURSE, isActive: true } }))
+  await page.route(COURSE_ACTIVE_URL, route => route.fulfill({ status: 503, json: errorPayload('服务暂时不可用，请联系维护人员检查。', 'verify', 'OutcomeUnknownError') }))
+  await page.locator('.course-panel').getByRole('button', { name: '归档模板', exact: true }).click()
+  await page.locator('dialog').getByRole('button', { name: '确认归档', exact: true }).click()
+  await expect(page.locator('.course-panel .notice--warn')).toBeVisible()
+  await measurePresentContrast(page, theme)
+  await page.locator('.course-panel').getByRole('button', { name: '收起', exact: true }).click()
+  await expect(page.locator('.course-panel')).toHaveCount(0)
+
+  // 新建面板的初始状态：帮助文字可见，没有错误。
+  await page.getByRole('button', { name: '新建模板', exact: true }).click()
+  await expect(page.locator('form.course-create')).toBeVisible()
+  await expect(page.locator('.course-create .field__hint').first()).toBeVisible()
+  await measurePresentContrast(page, theme)
+
+  // 提交一次带字段说明的 422：行内错误说明出现（帮助让位），不发第二次就量不到表单级提示条，两步分开。
+  const rejectWithField = { done: false }
+  await page.route(COURSE_LIST_URL, async route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: COURSE_PAGE })
+    if (!rejectWithField.done) {
+      rejectWithField.done = true
+      return route.fulfill({ status: 422, json: errorPayload('默认时长须为 1 至 150 的整数分钟', 'continue', 'ValidationError', ['durationMinutes']) })
+    }
+    return route.fulfill({ status: 422, json: errorPayload('课程模板无法保存，请稍后再试。', 'continue', 'ValidationError') })
+  })
+  await page.getByLabel('课程名称', { exact: true }).fill('对比度用例')
+  await page.getByLabel('默认时长', { exact: true }).fill('60')
+  await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
+  await expect(page.locator('.course-create .field__error')).toBeVisible()
+  await measurePresentContrast(page, theme)
+
+  // 再提交一次不带字段说明的 422：错误换到表单顶部的提示条。
+  await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
+  await expect(page.locator('.course-create .notice--err')).toBeVisible()
+  await measurePresentContrast(page, theme)
+  // 提示条与输入框同宽（都在卡片的内边距里），不会被动作按钮挤窄。
+  const notice = (await page.locator('.course-create .notice--err').boundingBox())!
+  const input = (await page.getByLabel('课程名称', { exact: true }).boundingBox())!
+  expect(Math.abs(notice.width - input.width)).toBeLessThan(1)
+}
+
+test('课程管理列表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1、筛选条控件 ≥ 44px', async ({ page }) => {
+  await openCourses(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    for (const selector of ['.filters .input', '.filters .btn:not(.btn-quiet)']) {
+      for (const value of await heights(page, selector)) expect(value, `${width} ${selector}`).toBeGreaterThanOrEqual(44)
+    }
+    for (const value of await heights(page, '.seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    expect((await heights(page, '.seg'))[0]).toBeGreaterThanOrEqual(44)
+    const rows = await heights(page, 'tbody tr')
+    expect(rows).toHaveLength(20)
+    if (width >= 720) {
+      expect(rows).toEqual(rows.map(() => 48))
+      expect(await heights(page, 'thead th')).toEqual([40, 40, 40, 40, 40, 40])
+    } else {
+      for (const row of rows) expect(row).toBeGreaterThanOrEqual(48)
+      await expect(page.locator('thead')).toBeHidden()
+      // 表头只是视觉隐藏：读屏软件仍能按列名读值。
+      await expect(page.getByRole('columnheader', { name: '名称' })).toHaveCount(1)
+    }
+  }
+})
+
+test('课程新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按钮、控件 ≥ 44px、提示条与输入框同宽', async ({ page }) => {
+  await openCourses(page)
+  // 先让一次提交被不带字段说明的 422 拒绝，表单顶部的错误提示条出现后再量排布。
+  await page.route(COURSE_LIST_URL, async route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: COURSE_PAGE })
+    return route.fulfill({ status: 422, json: errorPayload('课程模板无法保存，请稍后再试。', 'continue', 'ValidationError') })
+  })
+  await page.getByRole('button', { name: '新建模板', exact: true }).click()
+  await expect(page.locator('form.course-create')).toBeVisible()
+  await page.getByLabel('课程名称', { exact: true }).fill('布局用例')
+  await page.getByLabel('默认时长', { exact: true }).fill('60')
+  await page.locator('form.course-create').getByRole('button', { name: '创建模板', exact: true }).click()
+  await expect(page.locator('.course-create .notice--err')).toBeVisible()
+
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveText('创建模板')
+    for (const value of await heights(page, '.course-create .btn')) expect(value, `${width} 按钮`).toBeGreaterThanOrEqual(44)
+    // 字段按「标签 → 帮助 → 输入」上下排布，左缘对齐。
+    const fields = page.locator('.course-create .field')
+    const boxes = await fields.evaluateAll(elements => elements.map(element => (element as HTMLElement).getBoundingClientRect().toJSON()))
+    expect(boxes[0]!.bottom).toBeLessThanOrEqual(boxes[1]!.top)
+    const label = (await page.locator('.course-create .field__label').first().boundingBox())!
+    const input = (await page.locator('.course-create input.input').first().boundingBox())!
+    expect(Math.abs(label.x - input.x)).toBeLessThan(1)
+    // 提示条与输入框同宽（都在卡片的内边距里）。
+    const notice = (await page.locator('.course-create .notice--err').boundingBox())!
+    expect(Math.abs(notice.width - input.width)).toBeLessThan(1)
+  }
+})
+
+test('课程详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、动作按钮 ≥ 44px', async ({ page }) => {
+  await openArchivedDetail(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 已归档模板的详情里「恢复模板」是主按钮。
+    await expect(page.locator('.btn-primary:visible')).toHaveText('恢复模板')
+    await expect(page.locator('.course-panel .kv')).toBeVisible()
+    // 宽屏下「收起」是共享的弱按钮（32px，跨单元已知问题），窄屏才由新增规则抬到 44；次按钮三个宽度都 ≥ 44。
+    for (const value of await heights(page, '.course-panel__actions .btn-secondary')) expect(value, `${width} 次按钮`).toBeGreaterThanOrEqual(44)
+    if (width < 720) {
+      for (const value of await heights(page, '.course-panel__actions .btn')) expect(value, `${width} 动作`).toBeGreaterThanOrEqual(44)
+    }
+  }
+  // 启用模板的详情没有主按钮：归档、修改都是次按钮，收起是弱按钮。
+  await page.route(COURSE_DETAIL_URL, route => route.fulfill({ json: COURSES[0] }))
+  await page.locator('tbody tr').nth(0).click()
+  await expect(page.locator('.course-panel')).toBeVisible()
+  await expect(page.locator('.course-panel .btn-primary')).toHaveCount(0)
+})
+
+test('课程管理页一页只有一个主按钮：列表在筛选条、新建面板在表单、编辑态是保存', async ({ page }) => {
+  await openCourses(page)
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('新建模板')
+
+  await page.getByRole('button', { name: '新建模板', exact: true }).click()
+  await expect(page.locator('form.course-create')).toBeVisible()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('创建模板')
+
+  // 换到详情面板的编辑态：主按钮是「保存」。
+  await page.route(COURSE_DETAIL_URL, route => route.fulfill({ json: COURSES[0] }))
+  await page.locator('tbody tr').nth(0).click()
+  await expect(page.locator('.course-panel')).toBeVisible()
+  await expect(page.locator('.course-panel .btn-primary')).toHaveCount(0)
+  await page.getByRole('button', { name: '修改模板', exact: true }).click()
+  await expect(page.locator('form.course-edit')).toBeVisible()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('保存')
+})
+
+test('课程管理页焦点环：表格行画墨黑 2px 实线且落在行内，面板标题可聚焦', async ({ page }) => {
+  await openCourses(page)
+  const firstRow = page.locator('.course-table tbody tr').first()
+  await firstRow.focus()
+  expect(await outline(page, '.course-table tbody tr')).toEqual(['solid', '2px', 'rgb(0, 0, 0)'])
+  // outline-offset 为 -2px：环画在行的边框内侧，不被卡片圆角裁掉。
+  const rowOutline = await firstRow.evaluate(element => {
+    const style = getComputedStyle(element)
+    return [style.outlineOffset, style.outlineWidth]
+  })
+  expect(rowOutline).toEqual(['-2px', '2px'])
+
+  // 打开面板后焦点落到面板标题（视觉隐藏的 h2）。
+  await page.route(COURSE_DETAIL_URL, route => route.fulfill({ json: COURSES[0] }))
+  await firstRow.click()
+  await expect(page.locator('.course-panel')).toBeVisible()
+  await expect(page.locator('#course-detail-title')).toBeFocused()
+})
+
+test('课程管理页对比度：浅色主题下详情面板、徽标、提示条与表单错误达到 4.5:1', async ({ page }) => {
+  // .btn 基类的颜色有 0.12 秒过渡：减弱动效下过渡时长为 0，量到的才是稳定后的色值。
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await runContrastStages(page, '浅色')
+})
+
+test('课程管理页对比度：深色主题下详情面板、徽标、提示条与表单错误达到 4.5:1', async ({ page }) => {
+  // .btn 基类的颜色有 0.12 秒过渡：减弱动效下过渡时长为 0，量到的才是稳定后的色值。
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await runContrastStages(page, '深色')
+})
+
+test('课程管理页 390 宽：长名称折行不裁切，已归档模板的动作行每个按钮 ≥ 44px', async ({ page }) => {
+  await openArchivedDetail(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  // 收起面板回到列表量长名称那一行：折行后不产生横向裁切。
+  await page.locator('.course-panel__actions').getByRole('button', { name: '收起', exact: true }).click()
+  await expect(page.locator('.course-panel')).toHaveCount(0)
+  const nameCell = page.locator('tbody tr').nth(19).locator('td.c-name')
+  expect(await nameCell.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+
+  // 再次打开已归档模板的详情：窄屏规则把三个动作按钮（含弱按钮「收起」）抬到 44px。
+  await page.locator('tbody tr').nth(19).click()
+  await expect(page.locator('.course-panel')).toBeVisible()
+  await expect(page.locator('.course-panel__actions .btn')).toHaveCount(3)
+  for (const value of await heights(page, '.course-panel__actions .btn')) expect(value).toBeGreaterThanOrEqual(44)
+})
