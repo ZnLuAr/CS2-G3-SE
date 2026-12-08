@@ -492,11 +492,35 @@ describe('器械详情页（模拟响应）', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
   })
 
-  it('核对时那一页找不到这条维修记录：说明暂时无法核对，停留在待核实面板', async () => {
+  it('完成维修结果未知：记录被新报修挤到那一页之外时逐页翻查到，按完成显示且核对期间不发完成请求', async () => {
+    const newer: MaintenanceView = { id: '36', equipmentId: '9007199254740993', description: '显示屏又黑屏。', reportedAt: REPORTED, resolvedAt: null, operatorId: '7', resolvedBy: null }
     const getEquipment = vi.fn().mockResolvedValue(REPAIRING)
     const listMaintenance = vi.fn()
       .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
-      .mockResolvedValue(maintenance([DONE_RECORD]))
+      .mockResolvedValueOnce(maintenance([newer, DONE_RECORD], 3))
+      .mockResolvedValueOnce(maintenance([newer, FINISHED_RECORD, DONE_RECORD], 3, 1, 100))
+    const finishMaintenance = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, listMaintenance, finishMaintenance })
+
+    await wrapper.findAll('.related-block tbody button').find(button => button.text() === '完成维修')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '完成维修')!.trigger('click')
+    await flushPromises()
+
+    // 核对先查点按钮时那一页（20 条/页），找不到再从第 1 页起按每页 100 条翻查。
+    expect(listMaintenance).toHaveBeenNthCalledWith(2, '9007199254740993', { page: 1, pageSize: 20 })
+    expect(listMaintenance).toHaveBeenNthCalledWith(3, '9007199254740993', { page: 1, pageSize: 100 })
+    // 核对期间（含翻查）不发完成请求：finishMaintenance 只有最初提交那一次。
+    expect(finishMaintenance).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.notice--ok').text()).toContain('已完成维修')
+    expect(wrapper.get('.notice--ok').text()).toContain('维修记录 35 已标记为已完成，器械「跑步机 01」恢复为可用。')
+  })
+
+  it('核对时翻完所有页都找不到这条维修记录：说明暂时无法核对，停留在待核实面板且不发完成请求', async () => {
+    const getEquipment = vi.fn().mockResolvedValue(REPAIRING)
+    const listMaintenance = vi.fn()
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
+      .mockResolvedValueOnce(maintenance([DONE_RECORD]))
+      .mockResolvedValueOnce(maintenance([DONE_RECORD], 1, 1, 100))
     const finishMaintenance = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
     const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, listMaintenance, finishMaintenance })
 
@@ -507,6 +531,29 @@ describe('器械详情页（模拟响应）', () => {
     const warn = wrapper.get('.notice--warn')
     expect(warn.text()).toContain('结果待核实')
     expect(warn.text()).toContain('暂时无法核对这条维修记录，请稍后再试。')
+    expect(finishMaintenance).toHaveBeenCalledTimes(1)
+    // 那一页（20 条/页）翻完第 1 页（100 条/页）就覆盖全部记录，停在这里。
+    expect(listMaintenance).toHaveBeenNthCalledWith(2, '9007199254740993', { page: 1, pageSize: 20 })
+    expect(listMaintenance).toHaveBeenNthCalledWith(3, '9007199254740993', { page: 1, pageSize: 100 })
+    expect(listMaintenance).toHaveBeenCalledTimes(3)
+  })
+
+  it('核对时翻页响应的 total 形状不合法：按核对失败处理，说明暂时无法查询', async () => {
+    const getEquipment = vi.fn().mockResolvedValue(REPAIRING)
+    const listMaintenance = vi.fn()
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
+      .mockResolvedValueOnce(maintenance([DONE_RECORD]))
+      .mockResolvedValueOnce({ items: [DONE_RECORD], total: null as unknown as number, page: 1, pageSize: 100 })
+    const finishMaintenance = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, listMaintenance, finishMaintenance })
+
+    await wrapper.findAll('.related-block tbody button').find(button => button.text() === '完成维修')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '完成维修')!.trigger('click')
+    await flushPromises()
+
+    const warn = wrapper.get('.notice--warn')
+    expect(warn.text()).toContain('结果待核实')
+    expect(warn.text()).toContain('暂时无法查询，请稍后再试。')
     expect(finishMaintenance).toHaveBeenCalledTimes(1)
   })
 
