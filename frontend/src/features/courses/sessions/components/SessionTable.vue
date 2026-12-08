@@ -18,7 +18,7 @@
         </td>
         <td class="c-name">
           <RouterLink v-if="mode === 'member'" class="name" :to="sessionDetailPath(row.id)" @click.stop>{{ row.courseName }}</RouterLink>
-          <template v-else>{{ row.courseName }}</template>
+          <RouterLink v-else class="name" :to="`/coach/sessions/${row.id}/attendees`">{{ row.courseName }}</RouterLink>
         </td>
         <td v-if="mode === 'member'" class="c-coach" data-label="教练">
           <button type="button" class="session-coach-button" :aria-label="`只看 ${row.coach.name} 的课次`" @click.stop="coach(row.coach)">{{ row.coach.name }}</button>
@@ -44,7 +44,7 @@ import SessionStatusBadge from './SessionStatusBadge.vue'
 
 /**
  * 课次表格。会员态课程名是指向详情的链接并可点行，教练列是「只看这位教练」的入口；
- * 教练态没有教练列、名额替代余位、行不可点（学员名单入口随后续功能接入）。
+ * 教练态课程名是指向学员名单的链接（行本身不可点），没有教练列、名额替代余位。
  */
 defineProps<{ rows: CourseSessionView[]; mode: 'member' | 'coach' }>()
 const emit = defineEmits<{ selectCoach: [coach: CourseSessionCoach] }>()

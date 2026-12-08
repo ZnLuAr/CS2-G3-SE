@@ -536,3 +536,12 @@ svg { display: block; }
   .session-table .c-time, .session-table .c-coach, .session-table .c-room, .session-table .c-seats, .data.session-table .c-status { width: auto; }
   .session-table td.c-status .badge { flex-shrink: 0; }
 }
+
+/* ---------- 到课名单：名单行动作单元格的按钮排布 ---------- */
+/* 签到、补签、更正、消课、缺席至多两个按钮，排不下一行时折行；动作单元格不用 nowrap（.data td 默认） */
+.roster-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.data td:has(> .roster-actions) { white-space: normal; }
+@media (max-width: 719px) {
+  /* 卡片态：动作单元格通栏占一行，按钮折行排布 */
+  .data td:has(> .roster-actions) { grid-column: 1 / -1; grid-row: auto; }
+}
