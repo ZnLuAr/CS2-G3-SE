@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -193,16 +194,28 @@ def test_create_maps_body_fields_and_request_id(client):
     assert data == MemberInput(name=" Alice ", phone=None) and request_id == REQUEST_ID
 
 
-def test_create_reports_unknown_outcome_with_identifiers(client):
+def test_create_reports_unknown_outcome_with_identifiers(client, caplog):
     logic().error = OutcomeUnknownError("提交结果未知", request_id=REQUEST_ID, record_id=12)
-    response = client.post(
-        "/api/members", headers=auth(ADMIN),
-        json={"name": "Alice", "phone": None, "requestId": REQUEST_ID},
-    )
+    with caplog.at_level(logging.ERROR, logger="src.web.errors"):
+        response = client.post(
+            "/api/members", headers=auth(ADMIN),
+            json={"name": "Alice", "phone": None, "requestId": REQUEST_ID},
+        )
     assert response.status_code == 503
     body = response.json()
     assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
     assert body["requestId"] == REQUEST_ID and body["recordId"] == "12"
+    assert body["message"] == "请求结果尚未确认，请查询原请求"
+    assert "提交结果未知" not in response.text
+    log_records = [record for record in caplog.records if record.name == "src.web.errors"]
+    assert len(log_records) == 1
+    log_record = log_records[0]
+    assert log_record.levelno == logging.ERROR
+    assert log_record.getMessage() == "提交结果未知"
+    assert getattr(log_record, "error_type", None) == "OutcomeUnknownError"
+    assert getattr(log_record, "request_id", None) == REQUEST_ID
+    assert getattr(log_record, "record_id", None) == 12
+    assert getattr(log_record, "detail", None) == "提交结果未知"
 
 
 @pytest.mark.parametrize(("body", "fields"), [

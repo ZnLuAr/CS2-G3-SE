@@ -226,6 +226,7 @@ def test_unknown_commit_error_preserves_record_id_as_string(monkeypatch):
     assert response.status_code == 503
     assert response.json()["action"] == "verify"
     assert response.json()["recordId"] == str(2**53 + 1)
+    assert response.json()["message"] == "请求结果尚未确认，请查询原请求"
 
 
 @pytest.mark.parametrize(("method", "path", "status"), [

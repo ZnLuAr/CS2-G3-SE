@@ -26,6 +26,9 @@ from src.errors.business import (
 from src.errors.storage import OutcomeUnknownError, StorageError
 from src.web.schemas import ApiErrorResponse
 
+# 合同 17.5 的示例消息：提交结果未知的响应固定输出这一句，异常自带的消息只进服务端日志。
+_OUTCOME_UNKNOWN_MESSAGE = "请求结果尚未确认，请查询原请求"
+
 
 def register_error_handlers(application: FastAPI) -> None:
     application.add_exception_handler(GymError, gym_error_handler)
@@ -35,6 +38,12 @@ def register_error_handlers(application: FastAPI) -> None:
 
 
 async def gym_error_handler(_: Request, error: GymError) -> JSONResponse:
+    """把项目异常映射成合同 17.5 的状态码、动作与消息。
+
+    提交结果未知（OutcomeUnknownError）固定输出合同示例中的消息，异常自带的消息只写入服务端
+    日志；其余状态码不低于 500 的响应统一输出服务不可用的固定消息，状态码低于 500 时输出
+    异常自带的消息。
+    """
     if isinstance(error, OutcomeUnknownError):
         status, action = 503, "verify"
     elif isinstance(error, AuthenticationError):
@@ -55,7 +64,22 @@ async def gym_error_handler(_: Request, error: GymError) -> JSONResponse:
         status, action = 409, "continue"
     else:
         status, action = 500, "exit"
-    message = error.message if status < 500 else "服务暂时不可用，请联系维护人员检查。"
+    if isinstance(error, OutcomeUnknownError):
+        # 结果未知的细节只进服务端日志，响应按合同输出固定消息，帮助客户端凭编号核实原请求。
+        logging.getLogger("src.web.errors").error(
+            "提交结果未知",
+            extra={
+                "error_type": type(error).__name__,
+                "request_id": error.request_id,
+                "record_id": error.record_id,
+                "detail": error.message,
+            },
+        )
+        message = _OUTCOME_UNKNOWN_MESSAGE
+    elif status < 500:
+        message = error.message
+    else:
+        message = "服务暂时不可用，请联系维护人员检查。"
     return JSONResponse(
         status_code=status,
         content=_error_payload(

@@ -282,6 +282,8 @@ def test_business_errors_keep_the_shared_contract(client, method, path, error, s
     assert body["errorType"] == type(logic().error).__name__
     if status < 500:
         assert body["message"] == logic().error.message
+    else:
+        assert body["message"] == "服务暂时不可用，请联系维护人员检查。"
     assert body["requestId"] is None and body["recordId"] is None
 
 
