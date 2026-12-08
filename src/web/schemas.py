@@ -311,3 +311,35 @@ class CourseSessionResponse(ApiModel):
 
 
 CourseSessionPageResponse = PageResponse[CourseSessionResponse]
+
+
+def _parse_session_timestamp(value: str) -> datetime:
+    """把 ISO 8601 字符串解析成时间；带不带时区由 Logic 在进入事务前校验。"""
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("时间格式不正确") from exc
+
+
+SessionTimestamp = Annotated[
+    str,
+    StringConstraints(strict=True, max_length=35),
+    AfterValidator(_parse_session_timestamp),
+]
+
+
+class SessionCreateRequest(ApiModel):
+    """排课请求；编号为业务编号字符串，起止时间是 ISO 8601 字符串，时长一致性由 Service 校验。"""
+
+    course_id: BusinessId
+    coach_id: BusinessId
+    room_id: BusinessId
+    starts_at: SessionTimestamp
+    ends_at: SessionTimestamp
+    request_id: str
+
+
+class SessionCancelRequest(ApiModel):
+    """取消课次请求；`requestId` 转为 Python `request_id`（合同 17.5）。"""
+
+    request_id: str
