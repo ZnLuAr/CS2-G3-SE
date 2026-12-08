@@ -574,6 +574,8 @@ svg { display: block; }
   .cell-clip, .data .c-code .cell-clip { max-width: none; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   /* 详情动作按钮占满列宽，三枚等宽对齐右缘 */
   .detail-actions .btn { width: 100%; }
+}
+
 /* ---------- 课表：带可见标签的日期筛选、课次表格的列、教练筛选入口与已取消徽标 ---------- */
 /* 筛选条里带标签的日期字段与按钮底对齐；日期输入限宽 320px */
 .session-filters { align-items: end; }
