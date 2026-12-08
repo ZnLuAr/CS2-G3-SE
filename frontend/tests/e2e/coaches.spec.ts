@@ -513,6 +513,10 @@ test('mock：待核实的面板点侧栏离开本页，确认后正常到达目�
     }
     await route.fulfill(LIST_RESPONSE)
   })
+  // POST 503 后面板会自动发核实请求：拦掉它（按查询失败收场，保持「还没有核对过」的状态），
+  // 用例的结论不取决于本机 8000 端口上有没有别的服务——没拦的话请求落到 vite 的 /api 代理，
+  // 8000 无服务时回 500、有服务时可能回 404，两条路径得出不同的待核实结论，后者会让离开确认弹不出来。
+  await page.route(BY_REQUEST_URL, route => route.fulfill({ status: 500, json: errorPayload('暂时无法查询', 'continue', 'HttpError') }))
   await page.goto('/admin/coaches')
   await expect(page.locator('tbody tr')).toHaveCount(20)
   await page.getByRole('button', { name: '新建教练', exact: true }).click()
@@ -639,6 +643,8 @@ test('mock：抽屉打开期间弹出离开确认对话框时，Esc 只关对话
     }
     await route.fulfill(LIST_RESPONSE)
   })
+  // 提交后的自动核实同样拦掉（原因见上一用例的注释）：离开确认对话框必须弹得出来，Esc 的两段行为才有得验。
+  await page.route(BY_REQUEST_URL, route => route.fulfill({ status: 500, json: errorPayload('暂时无法查询', 'continue', 'HttpError') }))
   // 建档提交后结果未知（不带编号）：面板停在待核实态，此时离开本页先弹「提交结果还没有确认？」对话框（原生 <dialog> 的模态模式）。
   await page.goto('/admin/coaches')
   await page.getByRole('button', { name: '新建教练', exact: true }).click()
