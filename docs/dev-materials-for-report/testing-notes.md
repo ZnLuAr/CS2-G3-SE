@@ -18,6 +18,7 @@
 
   临时对象不入分支。
 - **全套结果的沿用**：并入 dev 后的全套是对提交 `cfdce6f` 跑的（1560 passed / 1 failed，唯一失败是已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`）；之后的评审修正提交（`0959088`、`c8a88c3`、`5853881`、`d82fbed`、`66f21a6`）只改了三个源码文件——`src/db/lesson_package_gift_rule_repo.py`、`src/logic/product_logic.py`、`src/services/gym_card_product_service.py`（都是赠卡规则模块）——以及它们的用例和文档，其余模块与 `cfdce6f` 逐字相同；赠卡规则模块由上面的整文件结果覆盖，全套结果沿用、不重跑。
+- **补断言**：评审意见指出本用例只断言调用次数时分不清「第 1 页请求两次」，已补页号序列与锁定的触发课包编号两处断言；本条只改用例，`src/` 未动。
 
 
 ### [2026-12-08] 赠卡规则修正的本地验证与并发用例窗口改法

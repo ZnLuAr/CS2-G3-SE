@@ -614,7 +614,12 @@ def test_gift_disable_vs_activate_from_disabled_concurrent(product_logic, initia
 def test_gift_disable_rejects_101_reference_rules(
     product_logic, initialized_mysql_database, monkeypatch,
 ):
-    """引用规则超过单页（101 条）时停赠的引用翻页按累计条数读完：停用被拒。"""
+    """引用规则超过单页（101 条）时停赠的引用翻页按累计条数读完：停用被拒。
+
+    断言两点：翻页页号序列为 [1, 2]（第 1 页读 100 条、第 2 页读 1 条即读完，
+    只数调用次数时分不清「第 1 页请求两次」）；两页读到的 101 个触发课包按
+    主键升序逐个锁定（编号 1001～1101）。
+    """
     engine = initialized_mysql_database
     with engine.begin() as connection:
         # 101 个课包产品，编号从 1001 起避开夹具已有编号；插入列与
@@ -651,25 +656,43 @@ def test_gift_disable_rejects_101_reference_rules(
         )
 
     from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
+    from src.db.lesson_package_product_repo import LessonPackageProductRepository
 
     original_list = LessonPackageGiftRuleRepository.list
     list_calls = []
+    pages = []
 
     def list_with_hang_guard(self, query):
         # 防止修正回归时用例挂死（旧结束条件对 101 条永不成立），属于用例的
         # 防护，不是被测逻辑的一部分。
         list_calls.append(query)
+        pages.append(query.paging.page)
         if len(list_calls) > 3:
             raise AssertionError("引用规则的翻页超过 3 页仍未结束")
         return original_list(self, query)
 
     monkeypatch.setattr(LessonPackageGiftRuleRepository, "list", list_with_hang_guard)
 
+    # 记录停用路径锁定的触发课包编号：第 2 页的触发课包也必须被锁定，
+    # 只数 list 调用次数时分不清「第 1 页请求两次」的回归。
+    original_lock = LessonPackageProductRepository.lock
+    locked_triggers = []
+
+    def recording_lock(self, product_id):
+        locked_triggers.append(product_id)
+        return original_lock(self, product_id)
+
+    monkeypatch.setattr(LessonPackageProductRepository, "lock", recording_lock)
+
     with pytest.raises(InvalidState, match="101"):
         product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
 
-    # 第 1 页读 100 条、第 2 页读 1 条即读完（total 恒为 101），翻页到此结束。
+    # 第 1 页读 100 条、第 2 页读 1 条即读完（total 恒为 101），翻页到此结束；
+    # 页号序列与锁定的触发课包都断言：只数调用次数时分不清「第 1 页请求两次」。
+    assert pages == [1, 2]
     assert len(list_calls) == 2
+    # 两页读到的 101 个触发课包按主键升序逐个锁定（合同 12.4.2 同表多行按主键升序）。
+    assert locked_triggers == list(range(1001, 1102))
     with engine.connect() as connection:
         gift_enabled = connection.execute(text(
             "SELECT is_gift_enabled FROM duration_gym_card_products WHERE product_id = 7"
