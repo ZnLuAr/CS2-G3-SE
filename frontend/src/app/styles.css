@@ -138,9 +138,11 @@ svg { display: block; }
 .btn-danger { background: var(--bg-surface); color: var(--err); border-color: var(--err); }
 .btn-danger:hover { background: var(--bg); }
 .btn-danger:active { background: var(--line); }
-/* 实色红只用于确认对话框里的确认按钮（放弃、删除的二次确认） */
-.btn-danger--solid { background: var(--err); color: var(--bg-surface); border-color: var(--err); }
+/* 实色红只用于确认对话框里的确认按钮（放弃、删除的二次确认）。悬停与按下保持红底浅字、只整体压暗；
+   选择器带上这两个状态，免得底色被上面 .btn-danger 的两条状态规则改成浅底、浅字变得看不清 */
+.btn-danger--solid, .btn-danger--solid:hover, .btn-danger--solid:active { background: var(--err); color: var(--bg-surface); border-color: var(--err); }
 .btn-danger--solid:hover { filter: brightness(.92); }
+.btn-danger--solid:active { filter: brightness(.84); }
 .btn-quiet { min-height: var(--ctl-h-sm); padding: 0 var(--s-2); color: var(--text-2); background: transparent; }
 .btn-quiet:hover { color: var(--text); background: var(--bg-surface); border-color: var(--line); }
 .btn:disabled { background: var(--line); border-color: var(--line); color: var(--text-3); cursor: not-allowed; }
