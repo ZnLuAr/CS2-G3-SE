@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { signIn } from './support'
 
 // 设计系统（方向 A「运动表现 / 记分牌」，令牌与样式类见 src/app/styles.css）在真实渲染结果上的核对：
@@ -70,6 +70,25 @@ async function contrast(page: Page, foreground: string, background: string): Pro
     const b = luminance(bg)
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
   }, [foreground, background] as const)
+}
+
+/** 元素绘制出来的文字对底色对比度：在计算样式的颜色之上再乘它自己的 `filter: brightness(k)`——它同时压暗文字与底色，计算样式里的颜色不体现。 */
+async function paintedContrast(page: Page, selector: string): Promise<number> {
+  return page.locator(selector).first().evaluate(element => {
+    const style = getComputedStyle(element)
+    const channels = (css: string) => css.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+    const factor = Number(style.filter.match(/brightness\(([\d.]+)\)/)?.[1] ?? 1)
+    const luminance = ([r, g, b]: number[]) => {
+      const linear = (v: number) => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    const a = luminance(channels(style.color).map(value => value * factor))
+    const b = luminance(channels(style.backgroundColor).map(value => value * factor))
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  })
 }
 
 async function outline(page: Page, selector: string): Promise<[string, string, string]> {
@@ -653,6 +672,139 @@ test('登录页：左栏炭黑底上的品牌链接焦点环用青柠，「跳�
   expect(await page.locator('#main-content').count()).toBe(1)
 })
 
+/** 登录页元素的外框位置与尺寸（CSS 像素），用来核对分栏宽度与上下顺序。 */
+async function loginBox(page: Page, selector: string): Promise<{ left: number; top: number; bottom: number; width: number; height: number }> {
+  return page.locator(selector).evaluate(element => {
+    const rect = element.getBoundingClientRect()
+    return { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }
+  })
+}
+
+/** 元素高度与计算行高（CSS 像素），用来核对一段文字是否不超过给定行数。 */
+async function boxWithLineHeight(page: Page, selector: string): Promise<{ height: number; lineHeight: number }> {
+  return page.locator(selector).evaluate(element => ({
+    height: element.getBoundingClientRect().height,
+    lineHeight: parseFloat(getComputedStyle(element).lineHeight),
+  }))
+}
+
+/** 说明段每一行的宽度（CSS 像素）：用 Range 逐字取矩形，按行顶坐标聚成行，用来核对均衡断行。 */
+async function introLineWidths(page: Page): Promise<number[]> {
+  return page.locator('.login-intro p').evaluate(element => {
+    const chars: { top: number; left: number; right: number }[] = []
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent ?? ''
+      for (let index = 0; index < text.length; index += 1) {
+        const range = document.createRange()
+        range.setStart(node, index)
+        range.setEnd(node, index + 1)
+        const rect = range.getBoundingClientRect()
+        chars.push({ top: rect.top, left: rect.left, right: rect.right })
+      }
+    }
+    chars.sort((a, b) => a.top - b.top || a.left - b.left)
+    const rows: { top: number; left: number; right: number }[] = []
+    for (const char of chars) {
+      const current = rows[rows.length - 1]
+      if (current && Math.abs(current.top - char.top) < 2) {
+        current.left = Math.min(current.left, char.left)
+        current.right = Math.max(current.right, char.right)
+      } else {
+        rows.push({ ...char })
+      }
+    }
+    return rows.map(row => row.right - row.left)
+  })
+}
+
+// 登录页说明栏与表单栏按 0.618 : 1 分栏，说明是一到两句平实介绍；标题一行放下。
+test('登录页布局 1440 / 1024 宽：说明栏与表单栏 0.618 : 1，一个 h1 且一行放下，无横向滚动', async ({ page }) => {
+  for (const width of [1440, 1024] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/login')
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽无横向滚动`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+
+    const intro = await loginBox(page, '.login-intro')
+    // 0.618fr : 1fr 的两列在渲染后仍按 0.618 : 1 分配视口，允许 1% 的舍入偏差。
+    expect(Math.abs(intro.width / (clientWidth - intro.width) - 0.618), `${width} 宽分栏比例`).toBeLessThan(0.00618)
+    // 浅色下说明栏靠明度差与工作区分开，不加边框。
+    expect(await page.locator('.login-intro').evaluate(element => getComputedStyle(element).borderRightWidth), `${width} 宽浅色说明栏无右边框`).toBe('0px')
+
+    const heading = await boxWithLineHeight(page, '.login-intro h1')
+    expect(heading.height, `${width} 宽标题高度不超过一行行高`).toBeLessThanOrEqual(heading.lineHeight + 1)
+
+    // 均衡断行：末行宽度不小于最宽一行的 60%，不留只着一两个字的孤字行。
+    if (width === 1440) {
+      const lineWidths = await introLineWidths(page)
+      expect(lineWidths.length, '1440 宽说明段行数').toBeGreaterThanOrEqual(2)
+      const last = lineWidths[lineWidths.length - 1]
+      const widest = Math.max(...lineWidths)
+      expect(last / widest, '1440 宽说明段末行宽度占比').toBeGreaterThanOrEqual(0.6)
+    }
+  }
+
+  // 深色主题只换令牌与分隔线，分栏与标题行为不随主题变化：1024 档再核对一遍。
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(scrollWidth).toBe(clientWidth)
+  const intro = await loginBox(page, '.login-intro')
+  expect(Math.abs(intro.width / (clientWidth - intro.width) - 0.618)).toBeLessThan(0.00618)
+  // 深色下炭黑说明栏对深色画布明度接近，与外壳侧栏同法补 1px 分隔线。
+  expect(await page.locator('.login-intro').evaluate(element => getComputedStyle(element).borderRightWidth)).toBe('1px')
+  const heading = await boxWithLineHeight(page, '.login-intro h1')
+  expect(heading.height).toBeLessThanOrEqual(heading.lineHeight + 1)
+})
+
+test('登录页 768 宽：折成单列且标题一行，表单面板限宽居中不贴视口边', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 900 })
+  await page.goto('/login')
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(scrollWidth, '768 宽无横向滚动').toBe(clientWidth)
+
+  // 1023 及以下与外壳窄屏同断点：说明栏占满单列，表单面板限宽居中、左右留白各 ≥ 24px。
+  const intro = await loginBox(page, '.login-intro')
+  expect(Math.abs(intro.width - clientWidth), '768 宽说明栏占满单列').toBeLessThanOrEqual(1)
+  const panel = await loginBox(page, '.login-form-panel')
+  expect(panel.left, '768 宽表单面板左留白').toBeGreaterThanOrEqual(24)
+  expect(clientWidth - (panel.left + panel.width), '768 宽表单面板右留白').toBeGreaterThanOrEqual(24)
+
+  const heading = await boxWithLineHeight(page, '.login-intro h1')
+  expect(heading.height, '768 宽标题高度不超过一行行高').toBeLessThanOrEqual(heading.lineHeight + 1)
+})
+
+test('登录页 390 宽：单列说明在表单上方且不超过两行，标题一行；深色主题同样无横向滚动', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/login')
+  for (const theme of ['light', 'dark'] as const) {
+    if (theme === 'dark') await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${theme} 主题无横向滚动`).toBe(clientWidth)
+
+    const intro = await loginBox(page, '.login-intro')
+    const panel = await loginBox(page, '.login-form-panel')
+    // 单列：说明栏与表单面板都占满视口内容宽，说明栏的下沿不高于表单面板的上沿。
+    expect(Math.abs(intro.width - clientWidth), `${theme} 主题说明栏占满单列`).toBeLessThanOrEqual(1)
+    expect(Math.abs(panel.width - clientWidth), `${theme} 主题表单面板占满单列`).toBeLessThanOrEqual(1)
+    expect(intro.bottom, `${theme} 主题说明栏在表单面板上方`).toBeLessThanOrEqual(panel.top + 1)
+
+    const paragraph = await boxWithLineHeight(page, '.login-intro p')
+    expect(paragraph.height, `${theme} 主题说明不超过两行`).toBeLessThanOrEqual(paragraph.lineHeight * 2 + 1)
+    const heading = await boxWithLineHeight(page, '.login-intro h1')
+    expect(heading.height, `${theme} 主题标题一行放下`).toBeLessThanOrEqual(heading.lineHeight + 1)
+    // 单列时深色分隔线从说明栏右缘移到下沿。
+    const borderSide = await page.locator('.login-intro').evaluate(element =>
+      [getComputedStyle(element).borderRightWidth, getComputedStyle(element).borderBottomWidth])
+    expect(borderSide, `${theme} 主题单列分隔线`).toEqual(theme === 'dark' ? ['0px', '1px'] : ['0px', '0px'])
+  }
+})
+
 test('对比度：浅色主题的正文与徽章配对都达到 4.5:1', async ({ page }) => {
   await openList(page)
   await expect(page.locator('body')).toHaveCSS('background-color', BONE)
@@ -928,13 +1080,39 @@ test('页面网格：短数据下各区块宽度与修正前一致', async ({ pa
 })
 
 // 破坏性按钮分两档：页面上的破坏性动作（报废、归档、停用）是红字次按钮（红字红边、纸白底，
-// 层级与 .btn-secondary 相同）；实色红只用于确认对话框里的确认按钮。两档文字对底色都要达到 4.5:1。
-test('对比度：破坏性动作红字次按钮与确认对话框实色红确认按钮都达到 4.5:1', async ({ page }) => {
+// 层级与 .btn-secondary 相同）；实色红只用于确认对话框里的确认按钮。两档在静止、悬停、按下三种状态下
+// 文字对底色都要达到 4.5:1。
+test('对比度：破坏性动作红字次按钮与确认对话框实色红确认按钮在静止、悬停、按下时都达到 4.5:1', async ({ page }) => {
   await openList(page)
+  // 悬停与按下会触发底色过渡；按仓库的减少动效规则关掉过渡，量到的是过渡结束时的颜色。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
     if (value === 'dark') document.documentElement.dataset.theme = 'dark'
     else delete document.documentElement.dataset.theme
   }, theme)
+  /** 元素的颜色状态：压暗系数、底色、文字色，用来确认悬停与按下确实生效，而不是三次量到同一个静止状态。 */
+  const colorState = (selector: string) => page.locator(selector).first().evaluate(element => {
+    const style = getComputedStyle(element)
+    return `${style.filter}|${style.backgroundColor}|${style.color}`
+  })
+  /** 量一枚按钮在静止、悬停、按下三种状态下的对比度。按下后把鼠标移到 releaseOn 上再松开：mousedown 与 mouseup 落在不同元素上时，
+   *  click 派发到两者的共同祖先，不会点中这枚按钮（对话框里的「放弃」被点中会确认离开）。 */
+  const measure = async (selector: string, label: string, releaseOn: Locator) => {
+    const button = page.locator(selector).first()
+    const resting = await paintedContrast(page, selector)
+    const restingState = await colorState(selector)
+    await button.hover()
+    const hover = await paintedContrast(page, selector)
+    expect(await colorState(selector), `${label}：悬停已生效`).not.toBe(restingState)
+    await page.mouse.down()
+    const pressed = await paintedContrast(page, selector)
+    expect(await colorState(selector), `${label}：按下已生效`).not.toBe(restingState)
+    await releaseOn.hover()
+    await page.mouse.up()
+    expect(resting, `${label}：静止`).toBeGreaterThanOrEqual(4.5)
+    expect(hover, `${label}：悬停`).toBeGreaterThanOrEqual(4.5)
+    expect(pressed, `${label}：按下`).toBeGreaterThanOrEqual(4.5)
+  }
   // 页面上暂时没有破坏性动作入口，插入一枚不带修饰符的红字按钮量完即移除。
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(theme)
@@ -945,7 +1123,7 @@ test('对比度：破坏性动作红字次按钮与确认对话框实色红确�
       button.textContent = '停用'
       document.querySelector('.filters')!.after(button)
     })
-    expect(await contrast(page, '.btn-danger', '.btn-danger'), `${theme}：红字次按钮`).toBeGreaterThanOrEqual(4.5)
+    await measure('.btn-danger', `${theme}：红字次按钮`, page.locator('h1').first())
     await page.evaluate(() => document.querySelector('.btn-danger')?.remove())
   }
   await setTheme('light')
@@ -957,9 +1135,10 @@ test('对比度：破坏性动作红字次按钮与确认对话框实色红确�
   const dialog = page.getByRole('dialog', { name: '放弃已填写的内容？' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: '放弃' })).toHaveClass(/btn-danger--solid/)
+  // 实色红在悬停与按下时保持红底浅字、只整体压暗；量测把 filter 的压暗系数乘到文字与底色上。
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(theme)
-    expect(await contrast(page, '.dialog .btn-danger--solid', '.dialog .btn-danger--solid'), `${theme}：实色红确认按钮`).toBeGreaterThanOrEqual(4.5)
+    await measure('.dialog .btn-danger--solid', `${theme}：实色红确认按钮`, dialog.locator('.dialog__title'))
   }
   await setTheme('light')
 })
