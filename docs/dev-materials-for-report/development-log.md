@@ -21,6 +21,7 @@
 - **变更内容**：`docs/architecture/backend.md` 12.3.1 的 `set_member_status` 异常行由「NotFoundError、PermissionDenied、InvalidState」改为「NotFoundError、PermissionDenied、InvalidInputError、StorageError、OutcomeUnknownError」；13.2.1 末段的异常覆盖补上 `InvalidState`、`StorageError` 和 `OutcomeUnknownError`，并写明 `InvalidState` 在 Web 层对应 409（见 17.5）。
 - **原因**：两处与实现不一致。`MemberService.set_member_status` 在档案已是目标状态时返回当前视图，不抛 `InvalidState`；编号或状态值不合法抛 `InvalidInputError`，用例层把数据库错误转成 `StorageError`，提交结果未知抛 `OutcomeUnknownError`，与同节 `update_member` 的异常行写法一致。停用仍有未结束课次的教练或场地时 `CoachService.set_coach_active` 与 `RoomService.set_room_active` 抛 `InvalidState`，Web 层的错误处理把它转成 409，原句漏列。本节的九个写入口（教练、课程模板、场地各自的创建、修改与启停）都在 `CourseLogic` 里把数据库错误转成 `StorageError`、把提交结果未知上报为 `OutcomeUnknownError`，原句同样漏列，与 12.3.1 写方法的异常行口径不一。
 - **测试**：纯文档提交，未改代码与用例。合同测试读取这份文档：标准库入口 `python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过，`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 103 项通过。
+
 ### [2026-12-09] 赠卡规则审计修正：替换启用中的版本要求触发课包在售，命令行输入时校验上限
 - **变更内容**：`replace_gift_rule` 在原版本处于启用状态而触发课包已停售时抛 `InvalidState`（原版本已停用时不受限）；命令行创建与替换的奖励数量提示加上限 2147483647（有符号 INT），课包、期限卡与规则编号提示加上限 9223372036854775807（有符号 BIGINT），列表的 0 仍表示全部；停用确认文案改为「停用只改规则状态，已有的赠送不变」；赠卡五个方法的文档字符串写全可抛出的项目异常，两个查询方法写明不加规则行与产品行锁、身份复核持有的账号行锁到事务结束才释放，模块说明的加锁顺序只限写操作。
 - **原因**：替换继承启用状态却不复核课包在售，停售后仍能替换出启用的版本，绕过合同 12.3.3「启用规则时课包产品必须可销售」；命令行的数量与编号提示没有上限，越界值要到确认之后才被服务层拒绝，管理员白填一遍表单；停用确认文案说「销售不再按该规则赠卡」，而销售时按规则赠卡在销售订单功能里实现，不在本分支；文档字符串缺异常与锁说明，不符合合同 4.3「方法文档」要求的「可抛出的项目异常」与「事务、幂等和并发锁定规则」。
