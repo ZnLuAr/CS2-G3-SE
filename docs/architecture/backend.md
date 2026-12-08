@@ -5435,7 +5435,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号维护和日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号维护和日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic。产品路由族（健身房卡产品与私教课包产品的列表、创建、详情、编辑与启停）已接入 `ProductLogic`，产品编辑与启停不记录请求编号，提交结果未知时由调用方按产品编号重读核实。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5467,8 +5467,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 |---|---|---|
 | 账号 `AUTH-03`～`AUTH-05`、`AUTH-07` | `/accounts` 列表、新建、详情；`/{id}/active`；`/{id}/profile-link` | AccountView、Page 与关联结果 |
 | 会员 `MEM-01`～`MEM-04`、`MEM-06` | `/members` 列表、创建、详情、编辑；`/{id}/status` | MemberView、Page |
-| 健身房卡产品 `CARD-01`、`CARD-05`～`CARD-07` | `/gym-card-products` 列表、创建、详情、编辑、`/{id}/enabled` | 产品判别 View、Page |
-| 课包产品 `PKG-01`～`PKG-03`、`PKG-07` | `/lesson-package-products` 列表、创建、详情、编辑、`/{id}/enabled` | LessonPackageProductView、Page |
+| 健身房卡产品 `CARD-01`、`CARD-05`～`CARD-07` | `/gym-card-products` 列表、创建、详情、编辑；`POST /{id}/sale-enabled`、`POST /{id}/gift-enabled`，请求体 `{enabled: boolean}` | 以 `kind` 判别的期限卡 / 次卡视图、Page |
+| 课包产品 `PKG-01`～`PKG-03`、`PKG-07` | `/lesson-package-products` 列表、创建、详情、编辑；`POST /{id}/sale-enabled`，请求体 `{enabled: boolean}` | LessonPackageProductView、Page |
 | 赠卡规则 `GIFT-01`～`GIFT-03` | `/gift-rules` 列表、新建版本、详情、`/{id}/enabled` | LessonPackageGiftRuleView、Page |
 | 销售 `CARD-02`、`CARD-08`、`PKG-04`、`SALE-01` | `POST /sales/gym-cards`、`POST /sales/lesson-packages`；`GET /sale-orders` 和 `/{id}` | GymCardSaleResultView / LessonPackageSaleResultView；查询返回 SaleOrderView、SaleOrderDetailView 或 Page |
 | 卡、课包和资格 `CARD-03`、`CARD-09`、`CARD-10`、`CARD-12`、`PKG-05`、`PKG-06`、`PKG-08` | `/gym-cards`、`/lesson-packages` 列表与详情、`/{id}/void`；`GET /members/{id}/gym-membership` | 卡、课包、资格 View、Page |
@@ -5491,6 +5491,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 `/measurements/compare` 等固定动作路由优先于 `/{id}` 匹配。路径的完整请求类型、返回类型和允许角色随对应 Logic 的字段与权限合同登记在路由声明中，OpenAPI 由同一类型声明生成。公开路由只连接用户用例；递补、关闭队列、快照刷新和 Worker 调度按系统用例执行。
 
 课次查询路由 `GET /api/sessions`、`GET /api/sessions/{session_id}` 与 `GET /api/coaches/{coach_id}/sessions` 的允许角色是 member、coach、receptionist 与 admin，数据范围由 Service 判定：会员只得到尚未开始的已排课课次，教练传入的教练编号被本人编号覆盖为强制范围，前台与管理员不做范围限制；会员查询不到或越权查看的课次统一按 404 处理。列表路由的查询参数为 `page`、`pageSize`（1～100）、`kind`、`coachId`、`roomId`、`start`、`end` 与 `status`，教练课表路由不声明 `coachId` 查询参数，路径中的教练编号交给 Service 判定归属。响应类型为 `CourseSessionResponse`，内嵌教练只含编号、姓名、启用标记与创建、更新时间，不含联系方式，这是与 `SessionView` 的唯一差异。`start`、`end` 组成前含后不含的日期窗口：前端把用户选择的结束日期加一天后作为 `end` 发送，后端按门店营业时区把两个日期换成当天零点。
+
+产品路由族 `GET/POST /api/gym-card-products`、`GET/PUT /api/gym-card-products/{product_id}`、`POST /api/gym-card-products/{product_id}/sale-enabled` 与 `/gift-enabled`，以及 `/api/lesson-package-products` 下对应的五条路由，允许角色是：列表与详情为 receptionist 与 admin，创建、编辑与启停仅 admin。数据范围由 Service 判定：前台只得到可销售产品，停售产品的详情按 404 处理，会员与教练读写都是 403。列表路由的查询参数为 `page`、`pageSize`（1～100）、`keyword` 与 `isActive`（只接受 `true` 或 `false`，对应 `NamedQuery.is_active`，即销售状态）。请求体把产品条款平铺：健身房卡产品以 `kind`（`duration` / `visit`）判别，期限卡带 `validDays` 与 `startPolicy`，次卡带 `totalEntries`，另一种类的字段不允许出现，缺少或混用返回 422；课包产品的 `validDays` 是必填键，`null` 表示长期有效。`price` 是两位小数字符串（`0.01`～`99999999.99`）。响应同样平铺条款并以 `kind` 判别，期限卡带 `isGiftEnabled`，次卡不带。编辑请求不含两个启用状态，状态只经两个动作路由修改。产品写操作不记录请求编号：提交结果未知返回 503 `verify` 时，`recordId` 是创建时服务回填的新产品编号，或编辑、启停时路径里的产品编号；调用方按该编号重读详情并比对条款或状态，不自动重发。
 
 ### 17.5 请求恢复与错误响应
 
