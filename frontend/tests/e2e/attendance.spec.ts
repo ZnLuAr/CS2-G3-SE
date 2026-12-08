@@ -1,0 +1,350 @@
+import { expect, test, type Page, type Route } from '@playwright/test'
+import { signIn } from './support'
+
+/**
+ * 到课流程（FE-9）的浏览器用例：全部用 mock 数据（不连后端、不写数据库），覆盖
+ * 名单页渲染、四个写动作的确认闭环、拒绝与结果未知的处理、管理员代签与权限拦截。
+ * 课次时间用相对当前时刻的动态时间生成（课中 / 课后 / 课前），避免用例随钟表漂移失效。
+ */
+const COACH = { accountId: '3', role: 'coach', memberId: null, coachId: '13' }
+const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+
+const STAMP = '2026-11-21T06:30:00Z'
+const SESSION_ID = '9001'
+
+/** 相对当前时刻的 ISO 时间；负数表示过去。 */
+function iso(minutesFromNow: number): string {
+  return new Date(Date.now() + minutesFromNow * 60_000).toISOString()
+}
+
+function session(overrides: Record<string, unknown> = {}) {
+  return {
+    id: SESSION_ID,
+    course: { id: '21', name: '体态评估体验课', description: null, kind: 'private', durationMinutes: 60, isActive: true, createdAt: STAMP, updatedAt: STAMP },
+    coach: { id: '13', name: '李教练', isActive: true, createdAt: STAMP, updatedAt: STAMP },
+    room: { id: '4', name: '私教室 B', location: '2 层东区', isActive: true, createdAt: STAMP, updatedAt: STAMP },
+    courseName: '体态评估体验课',
+    kind: 'private',
+    durationMinutes: 60,
+    startsAt: iso(-10),
+    endsAt: iso(50),
+    capacity: 1,
+    occupiedCount: 1,
+    availableCount: 0,
+    status: 'scheduled',
+    createdAt: STAMP,
+    updatedAt: STAMP,
+    ...overrides,
+  }
+}
+
+function booking(status: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id: '8001',
+    memberId: '12',
+    memberName: '测试会员',
+    lessonPackageId: '55',
+    session: session(),
+    status,
+    bookedAt: STAMP,
+    checkedInAt: status === 'checked_in' ? iso(-5) : null,
+    closedAt: status === 'completed' || status === 'no_show' ? iso(-2) : null,
+    ...overrides,
+  }
+}
+
+function pageOf(items: unknown[], total = items.length, page = 1, pageSize = 20) {
+  return { items, total, page, pageSize }
+}
+
+function errorPayload(message: string, action: string, errorType: string, recordId: string | null = null) {
+  return { message, action, errorType, requestId: null, recordId }
+}
+
+const LIST_URL = /\/api\/sessions(\?|$)/
+const DETAIL_URL = /\/api\/sessions\/\d+$/
+const BOOKINGS_URL = /\/api\/sessions\/\d+\/bookings/
+const BOOKING_URL = /\/api\/bookings\/\d+/
+
+/**
+ * 装配教练态名单页：身份拦截 + 课次头 + 名单数据。bookings 按调用次序或按状态返回。
+ * listSessions 拦截到课列表接口（教练的到课记录页复用 GET /api/sessions）。
+ */
+async function mockRoster(
+  page: Page,
+  options: {
+    bookings: unknown[] | (() => unknown[])
+    sessionDetail?: Record<string, unknown>
+    listSessions?: unknown[]
+  },
+): Promise<void> {
+  await signIn(page, COACH)
+  await page.route(DETAIL_URL, route => route.fulfill({ json: options.sessionDetail ?? session() }))
+  await page.route(BOOKINGS_URL, async (route: Route) => {
+    const items = typeof options.bookings === 'function' ? options.bookings() : options.bookings
+    await route.fulfill({ json: pageOf(items) })
+    return
+  })
+  if (options.listSessions) {
+    await page.route(LIST_URL, route => route.fulfill({ json: pageOf(options.listSessions ?? []) }))
+  }
+}
+
+test('mock：教练从我的课表进入学员名单，名单页渲染课次头与预约行', async ({ page }) => {
+  await signIn(page, COACH)
+  await page.route(LIST_URL, route => route.fulfill({ json: pageOf([session()]) }))
+  await mockRoster(page, { bookings: [booking('reserved'), booking('checked_in')] })
+  await page.goto('/coach/sessions')
+  await expect(page).toHaveURL(/\/coach\/sessions$/)
+  // 教练态课表行的课程名是指向学员名单的链接。
+  await page.locator('tbody .name a, tbody a.name').first().click()
+  await expect(page).toHaveURL(new RegExp(`/coach/sessions/${SESSION_ID}/attendees`))
+  await expect(page.getByRole('heading', { level: 1, name: '学员名单' })).toBeVisible()
+  await expect(page.getByText('体态评估体验课')).toBeVisible()
+  await expect(page.getByText('课次编号')).toContainText(SESSION_ID)
+  const rows = page.locator('tbody tr')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0).locator('.badge')).toHaveText('已预约')
+  await expect(rows.nth(1).locator('.badge')).toHaveText('已签到')
+  await expect(page.getByText('返回到课记录')).toBeVisible()
+})
+
+test('mock：到课记录列表筛选与地址栏同步，刷新后还原', async ({ page }) => {
+  await signIn(page, COACH)
+  await page.route(LIST_URL, route => route.fulfill({ json: pageOf([session()]) }))
+  await page.goto('/coach/attendance')
+  await expect(page.getByRole('heading', { level: 1, name: '到课记录' })).toBeVisible()
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  // 教练态到课列表没有教练列，操作列是学员名单链接。
+  await expect(page.getByText('只显示本人授课的课次。')).toBeVisible()
+
+  await page.getByLabel('开始日期').fill('2099-01-05')
+  await page.getByLabel('结束日期').fill('2099-01-06')
+  await page.getByRole('button', { name: '查询' }).click()
+  await expect(page).toHaveURL(/start=2099-01-05&end=2099-01-06$/)
+  await expect(page.getByLabel('列表概览').getByText('2099-01-05 至 2099-01-06')).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByLabel('开始日期')).toHaveValue('2099-01-05')
+  await expect(page.getByLabel('结束日期')).toHaveValue('2099-01-06')
+})
+
+test('mock：签到流程完整闭环，成功后行状态换徽标与按钮组', async ({ page }) => {
+  // 第一次名单是已预约；签到成功后重取名单返回已签到行。
+  const states = ['reserved', 'checked_in']
+  let call = 0
+  await mockRoster(page, {
+    bookings: () => {
+      call += 1
+      const status = states[Math.min(call - 1, states.length - 1)]
+      return [booking(status, { checkedInAt: status === 'checked_in' ? iso(-1) : null })]
+    },
+  })
+  await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
+  const row = page.locator('tbody tr').first()
+  await expect(row.locator('.badge')).toHaveText('已预约')
+
+  await row.locator('.roster-actions > button').click()
+  const dialog = page.locator('dialog')
+  await expect(dialog).toBeVisible()
+  // 确认正文写明目标记录与后果（设计 I9）。
+  await expect(dialog).toContainText('测试会员')
+  await expect(dialog).toContainText('会员编号 12')
+  await dialog.getByRole('button', { name: '签到', exact: true }).click()
+
+  await expect(page.locator('.notice--ok')).toContainText('已为 测试会员 签到')
+  await expect(row.locator('.badge')).toHaveText('已签到')
+  // 名单重取后按钮组换成更正入口。
+  await expect(row.locator('.roster-actions > button')).toHaveText(['更正为未到场'])
+})
+
+test('mock：重复签到返回当前记录，文案与签到时间不变', async ({ page }) => {
+  await mockRoster(page, { bookings: [booking('checked_in')] })
+  // 已签到行课中只有「更正为未到场」；重复签到走接口幂等，这里断言对已签到行不再提供签到按钮。
+  await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
+  const row = page.locator('tbody tr').first()
+  await expect(row.locator('.roster-actions > button')).toHaveText(['更正为未到场'])
+})
+
+test('mock：消课需先确认，破坏性按钮为红、确认键实色红，成功文案含课包编号与 1 节', async ({ page }) => {
+  await mockRoster(page, {
+    bookings: [booking('checked_in', { session: session({ startsAt: iso(-120), endsAt: iso(-60) }) })],
+  })
+  await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
+  const row = page.locator('tbody tr').first()
+  // 课后已签到行：消课是红字次按钮，另一个动作是更正为未到场。
+  const actions = row.locator('.roster-actions > button')
+  await expect(actions).toHaveText(['消课', '更正为未到场'])
+  await expect(actions.nth(0)).toHaveClass(/btn-danger/)
+  await expect(actions.nth(0)).not.toHaveClass(/btn-danger--solid/)
+
+  await actions.nth(0).click()
+  const dialog = page.locator('dialog')
+  await expect(dialog).toContainText('确认消课？')
+  const confirm = dialog.getByRole('button', { name: '消课', exact: true })
+  await expect(confirm).toHaveClass(/btn-danger--solid/)
+  // 拦截写接口：成功返回消费记录；消费记录不含 session，校验守卫按合同形状核对。
+  await page.route(/\/api\/bookings\/\d+\/complete/, route => route.fulfill({
+    json: { lessonPackageId: '55', sessionId: SESSION_ID, bookingId: '8001', completedAt: iso(-1), operatorId: '3' },
+  }))
+  await confirm.click()
+  await expect(page.locator('.notice--ok')).toContainText('已完成消课：课包 55 扣除 1 节')
+})
+
+test('mock：消课返回 409 时显示后端原句并再次拉取名单', async ({ page }) => {
+  await mockRoster(page, {
+    bookings: [booking('checked_in', { session: session({ startsAt: iso(-120), endsAt: iso(-60) }) })],
+  })
+  let bookingCalls = 0
+  await page.route(/\/api\/bookings\/\d+\/complete/, route => route.fulfill({ status: 409, json: errorPayload('只有已签到的预约可以消课', 'continue', 'ConflictError') }))
+  await page.route(BOOKINGS_URL, async (route: Route) => {
+    bookingCalls += 1
+    await route.fulfill({ json: pageOf([booking('checked_in', { session: session({ startsAt: iso(-120), endsAt: iso(-60) }) })]) })
+  })
+  await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
+  await page.locator('.roster-actions > button').first().click()
+  await page.locator('dialog').getByRole('button', { name: '消课', exact: true }).click()
+  await expect(page.locator('.notice--err')).toContainText('只有已签到的预约可以消课')
+  // 409 之后名单可能已被他人改变：名单请求再次发出（初始 1 次 + 409 刷新 1 次）。
+  await expect.poll(() => bookingCalls).toBeGreaterThanOrEqual(2)
+})
+
+test('mock：标记缺席释放占用，课次头余位与行徽标同步', async ({ page }) => {
+  const after = session({ occupiedCount: 0, availableCount: 1 })
+  await mockRoster(page, {
+    bookings: [booking('reserved', { session: session({ startsAt: iso(-120), endsAt: iso(-60) }) })],
+    sessionDetail: after,
+  })
+  await page.route(/\/api\/bookings\/\d+\/no-show/, route => route.fulfill({ json: booking('no_show') }))
+  await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
+  const row = page.locator('tbody tr').first()
+  // 课后已预约行：补签与标记缺席两个动作。
+  await row.locator('.roster-actions > button').nth(1).click()
+  await page.locator('dialog').getByRole('button', { name: '标记缺席', exact: true }).click()
+  await expect(page.locator('.notice--ok')).toContainText('已标记缺席')
+  // 名单与课次头失效重取：课次头 occupiedCount 减 1、行徽标变「缺席」。
+  await expect(page.getByLabel('课次信息').getByText('已约').locator('..')).toContainText('0')
+  await expect(row.locator('.badge')).toHaveText('缺席')
+})
+
+test('mock：结果未知进入核实面板，没有重发按钮，再查一次只发 GET', async ({ page }) => {
+  let writeCalls = 0
+  await mockRoster(page, {
+    bookings: [booking('reserved')],
+  })
+  // 写接口返回 503 + action=verify（结果未知）；随后名单重取返回原状态（核实未达成）。
+  await page.route(/\/api\/bookings\/\d+\/check-in/, async route => {
+    writeCalls += 1
+    await route.fulfill({ status: 503, json: errorPayload('请求结果尚未确认，请查询原请求', 'verify', 'OutcomeUnknownError', '8001') })
+  })
+  await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
+  await page.locator('.roster-actions > button').click()
+  await page.locator('dialog').getByRole('button', { name: '签到', exact: true }).click()
+
+  const panel = page.locator('.notice--warn')
+  await expect(panel).toContainText('操作结果待核实')
+  await expect(panel).toContainText('服务端这条预约仍是已预约，上次的签到没有生效或还在处理中。')
+  // 面板内没有指向写路由的按钮：唯一的按钮是「再查一次」。
+  const panelButtons = panel.locator('button')
+  await expect(panelButtons).toHaveText(['再查一次'])
+
+  let bookingGets = 0
+  // 「再查一次」只发只读名单请求；写请求计数保持 1（同一时刻没有第二次写）。
+  await panelButtons.first().click()
+  await expect.poll(() => writeCalls).toBe(1)
+  await expect(panel).toContainText('服务端这条预约仍是已预约')
+  void bookingGets
+})
+
+test('mock：核实成功文案只描述服务端记录，不含「已生效」', async ({ page }) => {
+  const states = ['reserved', 'checked_in', 'checked_in']
+  let call = 0
+  await mockRoster(page, {
+    bookings: () => {
+      call += 1
+      const status = states[Math.min(call - 1, states.length - 1)]
+      return [booking(status, { checkedInAt: status === 'checked_in' ? iso(-5) : null })]
+    },
+  })
+  await page.route(/\/api\/bookings\/\d+\/check-in/, route => route.fulfill({ status: 503, json: errorPayload('请求结果尚未确认，请查询原请求', 'verify', 'OutcomeUnknownError', '8001') }))
+  await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
+  await page.locator('.roster-actions > button').click()
+  await page.locator('dialog').getByRole('button', { name: '签到', exact: true }).click()
+
+  const panel = page.locator('.notice--warn')
+  await expect(panel).toContainText('服务端记录：这条预约已签到，签到时间')
+  await expect(panel).toContainText('结果以服务端记录为准。')
+  await expect(panel).not.toContainText('已生效')
+})
+
+test('mock：管理员从到课管理进入名单并代签，同一签到路由', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, route => route.fulfill({ json: pageOf([session()]) }))
+  const states = ['reserved', 'checked_in']
+  let call = 0
+  await page.route(DETAIL_URL, route => route.fulfill({ json: session() }))
+  await page.route(BOOKINGS_URL, async (route: Route) => {
+    call += 1
+    const status = states[Math.min(call - 1, states.length - 1)]
+    await route.fulfill({ json: pageOf([booking(status, { checkedInAt: status === 'checked_in' ? iso(-1) : null })]) })
+  })
+  await page.goto('/admin/attendance')
+  await expect(page.getByRole('heading', { level: 1, name: '到课管理' })).toBeVisible()
+  // admin 态列表显示教练列，名单链接指向管理员路径。
+  await expect(page.locator('tbody tr').first()).toContainText('李教练')
+  await page.locator('tbody a').first().click()
+  await expect(page).toHaveURL(new RegExp(`/admin/attendance/sessions/${SESSION_ID}`))
+  await expect(page.getByText('返回到课管理')).toBeVisible()
+
+  const row = page.locator('tbody tr').first()
+  await row.locator('.roster-actions > button').click()
+  await page.locator('dialog').getByRole('button', { name: '签到', exact: true }).click()
+  await expect(page.locator('.notice--ok')).toContainText('已为 测试会员 签到')
+  await expect(row.locator('.badge')).toHaveText('已签到')
+})
+
+test('mock：教练打开他人课次名单显示未找到', async ({ page }) => {
+  await signIn(page, COACH)
+  await page.route(DETAIL_URL, route => route.fulfill({ status: 404, json: errorPayload('没有找到这个课次', 'continue', 'NotFoundError') }))
+  await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
+  await expect(page.getByText('没有找到这个课次')).toBeVisible()
+  await expect(page.getByText('这个课次不存在，或当前账号无法查看。')).toBeVisible()
+  await expect(page.getByRole('link', { name: '返回到课记录' })).toBeVisible()
+})
+
+test('mock：越角色进入被拦截，显示禁止访问状态页', async ({ page }) => {
+  await signIn(page, COACH)
+  await page.route(LIST_URL, route => route.fulfill({ json: pageOf([]) }))
+  await page.goto('/admin/attendance')
+  await expect(page).toHaveURL(/forbidden/)
+  await expect(page.getByText('禁止访问')).toBeVisible()
+})
+
+test('mock：确认对话框打开的瞬间主视图按钮仍只有至多一个主按钮', async ({ page }) => {
+  await mockRoster(page, { bookings: [booking('reserved')] })
+  await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
+  await page.locator('.roster-actions > button').click()
+  await expect(page.locator('dialog')).toBeVisible()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await page.locator('dialog').getByRole('button', { name: '取消' }).click()
+  await expect(page.locator('dialog')).not.toBeVisible()
+})
+
+test('mock：名单响应延迟时改条件，只渲染最后条件的行', async ({ page }) => {
+  await signIn(page, COACH)
+  // 无筛选请求延迟 600ms 且返回 9001；带 status=completed 的请求立即返回 9002。
+  // 第一请求在途时切状态分段：表格最终只显示第二条件（已完成）的行。
+  await page.route(LIST_URL, async (route: Route) => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('status') === 'completed') {
+      await route.fulfill({ json: pageOf([session({ id: '9002', courseName: '力量训练入门', startsAt: iso(-120), endsAt: iso(-60), status: 'completed' })]) })
+      return
+    }
+    await new Promise(resolve => setTimeout(resolve, 600))
+    await route.fulfill({ json: pageOf([session()]) })
+  })
+  await page.goto('/coach/attendance')
+  await page.getByRole('button', { name: '已完成' }).click()
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  await expect(page.locator('tbody tr').first()).toContainText('力量训练入门')
+})

@@ -1497,3 +1497,137 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
     expect(await contrast(page, foreground, background), `详情页深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
   }
 })
+
+// ============================================================================
+// 到课页（到课记录 / 学员名单）的核对项（签到与消课单元新增）。
+// ============================================================================
+// 名单页的动作显隐按「课次状态 + 当前时刻相对起止时间」计算：布局核对需要在页面打开的
+// 瞬间就有动作按钮可量，所以课次时间用相对当前时刻的窗口（120 分钟前开始、60 分钟前结束，
+// 已下课的已签到行给出「消课 / 更正为未到场」两个动作），不随钟表日期漂移。
+const ATTENDANCE_NOW_START = new Date(Date.now() - 120 * 60_000).toISOString()
+const ATTENDANCE_NOW_END = new Date(Date.now() - 60 * 60_000).toISOString()
+
+/** 一条到课课次，形状按合同 SessionView；字段可覆盖。 */
+function attendanceSession(overrides: Record<string, unknown> = {}) {
+  return {
+    id: '9001',
+    course: { id: '21', name: '体态评估体验课', description: null, kind: 'private', durationMinutes: 60, isActive: true, createdAt: CREATED, updatedAt: CREATED },
+    coach: { id: '13', name: '李教练', isActive: true, createdAt: CREATED, updatedAt: CREATED },
+    room: { id: '4', name: '私教室 B', location: '2 层东区', isActive: true, createdAt: CREATED, updatedAt: CREATED },
+    courseName: '体态评估体验课',
+    kind: 'private',
+    durationMinutes: 60,
+    startsAt: ATTENDANCE_NOW_START,
+    endsAt: ATTENDANCE_NOW_END,
+    capacity: 1,
+    occupiedCount: 1,
+    availableCount: 0,
+    status: 'scheduled',
+    createdAt: CREATED,
+    updatedAt: CREATED,
+    ...overrides,
+  }
+}
+
+/** 一条名单预约，形状按合同 BookingView；已签到行给出课后动作按钮组。 */
+function attendanceBooking(overrides: Record<string, unknown> = {}) {
+  return {
+    id: '8001',
+    memberId: '12',
+    memberName: '测试会员',
+    lessonPackageId: '55',
+    session: attendanceSession(),
+    status: 'checked_in',
+    bookedAt: CREATED,
+    checkedInAt: ATTENDANCE_NOW_START,
+    closedAt: null,
+    ...overrides,
+  }
+}
+
+/** 教练到课记录页：拦截课次列表接口后进入页面并等表格出现。 */
+async function openAttendanceList(page: Page): Promise<void> {
+  await signIn(page, COACH)
+  await page.route(SESSION_LIST_URL, route => route.fulfill({ json: { items: [attendanceSession()], total: 1, page: 1, pageSize: 20 } }))
+  await page.goto('/coach/attendance')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+}
+
+/** 教练学员名单页：拦截课次详情与名单接口后进入页面并等表格出现。 */
+async function openRoster(page: Page): Promise<void> {
+  await signIn(page, COACH)
+  await page.route(SESSION_DETAIL_URL, route => route.fulfill({ json: attendanceSession() }))
+  await page.route(/\/api\/sessions\/\d+\/bookings/, route => route.fulfill({ json: { items: [attendanceBooking()], total: 1, page: 1, pageSize: 20 } }))
+  await page.goto('/coach/sessions/9001/attendees')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+}
+
+// 到课列表页布局核对在 4 个宽度下循环；900 落在 720～1023 的平板档。页面不写口号式引言：
+// h1 之后直接是记分牌，教练态唯一的段落是可见范围说明（.session-scope，与我的课表同一文案位）。
+for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]] as const) {
+  test(`到课列表页（教练）布局 ${width} 宽：无横向滚动、一页一个 h1、无口号式引言、行高与触控尺寸`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openAttendanceList(page)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.page > p:not(.session-scope)')).toHaveCount(0)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+
+    const rows = await heights(page, 'tbody tr')
+    for (const row of rows) expect(row, `${width} 宽行高`).toBeGreaterThanOrEqual(48)
+    // 状态分段与名单链接按钮达到触控尺寸；教练态操作列是链接（<a>），量内边距后的外框高。
+    for (const value of await heights(page, '.seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    for (const value of await heights(page, '.btn-quiet, tbody .data a')) expect(value, `${width} 宽`).toBeGreaterThanOrEqual(44)
+    if (width < 720) {
+      await expect(page.locator('thead')).toBeHidden()
+      for (const name of ['时间', '课程', '场地', '名额', '状态']) {
+        await expect(page.getByRole('columnheader', { name })).toHaveCount(1)
+      }
+    }
+  })
+}
+
+// 学员名单页：布局与名单特有结构一起核对。课次头沿用课次详情的两栏（0.618 : 1，≥1024；
+// <1024 单列且标识区在上）；动作按钮单元格里只放动作按钮组与弱提示，其他单元格不出现。
+for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]] as const) {
+  test(`学员名单页布局 ${width} 宽：无横向滚动、一页一个 h1、课次头两栏 0.618 : 1、行高 ≥48、动作按钮 ≥44、.num 覆盖编号与时间`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openRoster(page)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.page > p')).toHaveCount(0)
+
+    // 课次头两栏：与课次详情页同一排布规则（1440 另量列宽比，容差约 1%）。
+    const [identityBox, kvBox] = await page.locator('.session-identity, dl.kv').evaluateAll(elements =>
+      elements.map(element => (element as HTMLElement).getBoundingClientRect()))
+    if (width >= 1024) {
+      expect(Math.abs(identityBox.top - kvBox.top), `${width} 宽两栏并排`).toBeLessThan(1)
+      if (width === 1440) {
+        expect(identityBox.width / kvBox.width, '课次头标识区与字段区的列宽比').toBeCloseTo(0.618, 2)
+      }
+    } else {
+      expect(identityBox.bottom, `${width} 宽标识区在字段表上方`).toBeLessThanOrEqual(kvBox.top)
+    }
+
+    const rows = await heights(page, 'tbody tr')
+    for (const row of rows) expect(row, `${width} 宽行高`).toBeGreaterThanOrEqual(48)
+    // 名单动作按钮（红字次按钮）达到 44px 触控尺寸；课后已签到行给出「消课 / 更正为未到场」。
+    const actions = page.locator('.roster-actions > button')
+    await expect(actions).toHaveCount(2)
+    for (const value of await heights(page, '.roster-actions > button')) expect(value, `${width} 宽动作按钮`).toBeGreaterThanOrEqual(44)
+    // 时间与编号数字用 .num（等宽字体）：每行编号、课包、签到时间、结算时间四个单元格。
+    expect(await page.locator('tbody td.num').count()).toBeGreaterThanOrEqual(4)
+    // .roster-actions 只在名单动作单元格：全部实例都在 tbody 的 td 内，每行一个。
+    const actionCells = await page.locator('.roster-actions').evaluateAll(elements =>
+      elements.map(element => ({ tag: element.parentElement!.tagName, inBody: element.closest('tbody') !== null })))
+    for (const cell of actionCells) {
+      expect(cell.tag.toLowerCase()).toBe('td')
+      expect(cell.inBody).toBe(true)
+    }
+    expect(await page.locator('tbody .roster-actions').count()).toBe(await page.locator('tbody tr').count())
+  })
+}
