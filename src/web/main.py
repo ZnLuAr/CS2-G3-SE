@@ -12,8 +12,13 @@ from src.app import App
 from src.config import AppSettings, load_config
 from src.web.errors import register_error_handlers
 from src.web.routers.auth import router as auth_router
+from src.web.routers.course_tags import router as course_tags_router
+from src.web.routers.courses import router as courses_router
+from src.web.routers.equipment import router as equipment_router
+from src.web.routers.measurements import router as measurements_router
 from src.web.routers.members import router as members_router
 from src.web.routers.rooms import router as rooms_router
+from src.web.routers.sessions import router as sessions_router
 from src.web.security import TokenManager
 
 
@@ -53,7 +58,12 @@ def create_app(settings: AppSettings) -> FastAPI:
         )
     application.include_router(auth_router)
     application.include_router(members_router)
+    application.include_router(courses_router)
+    application.include_router(course_tags_router)
+    application.include_router(equipment_router)
+    application.include_router(measurements_router)
     application.include_router(rooms_router)
+    application.include_router(sessions_router)
     register_error_handlers(application)
     return application
 
