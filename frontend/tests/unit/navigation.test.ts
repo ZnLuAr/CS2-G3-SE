@@ -32,9 +32,9 @@ describe('侧栏导航分组', () => {
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
     expect(member.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/equipment', '/measurements', '/profile', '/sessions'])
     expect(member.find(entry => entry.path === '/orders')).toMatchObject({ implemented: false })
-    // 教练侧的过渡入口已实现；业务页本身 navigation: false 不进侧栏。
+    // 教练侧的体测过渡入口、课表与器械浏览入口已实现；业务页本身 navigation: false 不进侧栏。
     const coach = navigationFor('coach', featureRoutes).flatMap(group => group.entries)
-    expect(coach.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/coach/measurements'])
+    expect(coach.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/coach/measurements', '/coach/sessions', '/equipment'])
   })
 
   it('子页面也高亮所属入口，相似前缀不算', () => {
