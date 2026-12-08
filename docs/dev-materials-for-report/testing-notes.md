@@ -7,6 +7,10 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 产品基线再并入 dev 后的结果沿用
+- **环境**：Windows 11，独立工作树（分支 `feat/product-base`）；当前提交是合并提交 `f436ae4`（产品基线 `6fd01c9` 并入 dev `2a5e9a8`，即共享页面网格合入后的 dev），没有冲突，相对本分支只多架构分册里的一句话，再加本条记录的文档提交。
+- **结果沿用**：`f436ae4` 的 `src/`、`tests/` 子树哈希与被测提交 `e31b6da` 相同，差异只有 `frontend/` 下的三个文件（`styles.css`、`tests/README.md`、`tests/e2e/design-system.spec.ts`）与三份文档（架构分册前端部分、开发日志、测试笔记）；全套会读取的三份文档（`docs/architecture/backend.md`、`docs/README.md`、`docs/feature-list.csv`）不在差异里。沿用 `e31b6da` 那次的全套结果（1455 项中 1454 项通过、1 项已知基线失败），没有另跑一轮。
+
 ### [2026-12-08] 产品基线并入共享页面网格分支后的全套测试（专用测试环境，`all` 模式）
 - **环境**：Windows 11，独立工作树（分支 `feat/product-base`）；被测提交是合并提交 `e31b6da`（产品基线 `88c817c` 并入共享页面网格分支 `d298fa1`，冲突只在三份开发记录，两边条目都保留）。MySQL 集成在专用测试环境（labs）上串行运行全套：`bash /tmp/gym-audit-run.sh e31b6da product-r3 all ''`。
 - **结果**：1455 项中 1454 项通过、1 项失败，失败项是已知基线 `test_mysql_cli_reaches_login_and_exits`（周期任务回调占位），满足「其余全部通过」的推送条件。用时 4580 秒（约 1 小时 16 分；与上一轮相同，前约 70 分钟只跑到约 14%，之后恢复常速），报告 `20261207-173207-product-r3-e31b6da.log`。
