@@ -12,6 +12,7 @@
 - **新增断言**：`test_members.py::test_create_reports_unknown_outcome_with_identifiers` 补 `body["message"]` 等于固定消息「请求结果尚未确认，请查询原请求」、`"提交结果未知" not in response.text`，并加 `caplog` 夹具（`caplog.at_level(logging.ERROR, logger="src.web.errors")`）断言 `caplog.records` 里恰有一条 logger 名 `src.web.errors`、级别 ERROR、`getMessage() == "提交结果未知"`、`extra` 四项 `error_type="OutcomeUnknownError"`、`request_id` 等于用例常量、`record_id == 12`、`detail == "提交结果未知"`（`extra` 字段用 `getattr(record, "…", None)` 取）；`test_auth.py::test_unknown_commit_error_preserves_record_id_as_string` 补 `response.json()["message"]` 等于固定消息；`test_sessions.py::test_business_errors_keep_the_shared_contract` 在 `if status < 500:` 之后补 `else` 分支，断言其余 5xx 统一输出「服务暂时不可用，请联系维护人员检查。」。
 - **变异自查**（两轮，各自临时改回再还原）：变异一把消息选择改回原样（5xx 一律固定文案）并去掉日志调用，两条「请求结果尚未确认」断言失败（`2 failed`）；变异二保留固定消息选择、只去掉日志调用，auth 用例通过而会员用例的 `caplog` 断言失败（`1 failed, 1 passed`）。还原正式实现后全部恢复通过。
 - **本地数字**：`pytest tests/api` 91 项通过；契约 `pytest tests/contracts` 12 项通过、`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项 OK；全量 `src.cmd.test unit` 1339 项通过、155 项 MySQL 排除、0 失败。改动文件另做了 AST 名字定义检查，无未定义名字。
+- **独立审计后的补充**：共享错误契约用例的参数表补一行未分类的业务异常（异常基类 `GymError`）→ 500、`action = exit`、统一的服务不可用文案，把兜底分支也钉住；否定自查把兜底分支的状态码临时改成 503，这一行失败于 `assert 503 == 500`，还原后通过；补后 `pytest tests/api` 92 项通过。
 
 ### [2026-12-08] 课表页 PR #59 第一轮自动审计四条意见的处理
 - **环境**：Windows 11，独立工作树（分支 `feat/web-schedule`）；四条审计意见先逐条用现有代码复现，再按复现结果修正。
