@@ -1,5 +1,5 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ProductEditPage from '../../src/features/products/pages/ProductEditPage.vue'
@@ -19,6 +19,9 @@ beforeAll(() => {
     this.dispatchEvent(new Event('close'))
   }
 })
+
+// 用例结束卸载页面：beforeunload 的监听挂在 window 上，不卸载会串到后面的用例。
+enableAutoUnmount(afterEach)
 
 const TS = '2026-12-01T02:00:00Z'
 const ADMIN: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: null }
@@ -285,6 +288,41 @@ describe('产品修改页（模拟响应）', () => {
     await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
     await final
     expect(router.currentRoute.value.path).toBe('/admin/products')
+  })
+
+  it('路由参数更新：换记录编号时同样先确认，只改 query 的更新直接放行', async () => {
+    const getGymCardProduct = vi.fn().mockResolvedValue(DURATION)
+    const { page, router } = await mountEdit({ getGymCardProduct })
+    await page.get('#product-price').setValue('500.00')
+
+    // 同一路由换到另一条记录：先弹确认。
+    const guarded = router.push('/admin/products/gym-card/34/edit')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products/gym-card/12/edit')
+    expect(page.find('dialog').exists()).toBe(true)
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await guarded
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products/gym-card/34/edit')
+
+    // 只改 query、hash 的同路由更新：不弹确认。
+    await page.get('#product-price').setValue('600.00')
+    await router.replace({ path: '/admin/products/gym-card/34/edit', query: { from: 'list' } })
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/admin/products/gym-card/34/edit?from=list')
+    expect(page.find('dialog').exists()).toBe(false)
+  })
+
+  it('刷新拦截：改过条款时 beforeunload 被取消，未改动时不拦', async () => {
+    const { page } = await mountEdit()
+    const untouched = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(untouched)
+    expect(untouched.defaultPrevented).toBe(false)
+
+    await page.get('#product-name').setValue('改名')
+    const guarded = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(guarded)
+    expect(guarded.defaultPrevented).toBe(true)
   })
 
   it('私教课包：null 天数回填为空输入，改天数后保存请求体带数字', async () => {

@@ -253,6 +253,29 @@ test('mock：停用赠送被赠卡规则拒绝（409），保留原状态并显�
   await expect(page.locator('dl.kv')).toContainText('可赠送')
 })
 
+test('mock：填写产品条款后刷新页面触发浏览器确认，选「留在页面」保留输入；清空后刷新不再拦', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.goto('/admin/products/new')
+  await expect(page.getByRole('heading', { level: 1, name: '新建产品' })).toBeVisible()
+  await page.locator('#product-name').fill('30 天期限卡')
+
+  // 触发刷新并等 beforeunload 对话框；dismiss 表示留在页面，这次导航被浏览器中止。被 beforeunload
+  // 中止的导航不会让 Playwright 的 reload 结算，不等它（页面状态由下面的 URL 与输入值断言核对）。
+  const dialogPromise = page.waitForEvent('dialog')
+  void page.reload().catch(() => {})
+  const unloadDialog = await dialogPromise
+  expect(unloadDialog.type()).toBe('beforeunload')
+  await unloadDialog.dismiss()
+  await expect(page).toHaveURL(/\/admin\/products\/new$/)
+  await expect(page.locator('#product-name')).toHaveValue('30 天期限卡')
+
+  // 表单清空且空闲后刷新：不再拦，页面直接重载并回到空表单。
+  await page.locator('#product-name').fill('')
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1, name: '新建产品' })).toBeVisible()
+  await expect(page.locator('#product-name')).toHaveValue('')
+})
+
 test('mock：创建结果未知（网络中断）停在待核对面板，再查一次按名称查到同值记录进 found 面板；返回修改解冻表单，再次提交是新的一条', async ({ page }) => {
   await signIn(page, ADMIN)
   const posts: Record<string, unknown>[] = []
@@ -269,9 +292,9 @@ test('mock：创建结果未知（网络中断）停在待核对面板，再查�
   await page.locator('#product-valid-days').fill('30')
   await page.getByRole('button', { name: '创建产品' }).click()
 
-  // 网络中断没有服务端回填的编号：停在未核对面板，输入冻结。
+  // 网络中断没有服务端回填的编号：停在未核对面板，输入冻结（文本输入用 readonly 冻结，断言不可编辑）。
   await expect(page.locator('.notice--warn')).toContainText('创建结果待核实')
-  await expect(page.locator('#product-name')).toBeDisabled()
+  await expect(page.locator('#product-name')).not.toBeEditable()
   expect(posts).toHaveLength(1)
 
   // 再查一次按名称查询（不重发 POST），查到名称与条款都一致的记录：found 面板。

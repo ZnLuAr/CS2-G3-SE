@@ -455,5 +455,9 @@ function confirmed(current: FrozenCreate, view: GymCardProductView | LessonPacka
 const dirty = computed(() => [name, price, durationValidDays, totalEntries, lessonCredits, packageValidDays]
   .some(field => field.value.trim() !== ''))
 const redirecting = ref(false)
-const { confirming: leaveConfirming, resolve: resolveLeave } = useLeaveGuard(computed(() => !redirecting.value && (dirty.value || panel.value)))
+// 刷新与关闭标签页的拦截口径：有未提交内容、提交中、核对中、结果待核实时拦（口径同会员建档页）。
+const { confirming: leaveConfirming, resolve: resolveLeave } = useLeaveGuard(
+  computed(() => !redirecting.value && (dirty.value || panel.value)),
+  computed(() => dirty.value || busy.value || panel.value),
+)
 </script>

@@ -562,5 +562,9 @@ const dirty = computed(() => {
   if (!baseline.value) return false
   return activeKeys(shape.value).some(key => draft[key] !== baseline.value![key]) || panel.value
 })
-const { confirming: leaveConfirming, resolve: resolveLeave } = useLeaveGuard(computed(() => phase.value !== 'saved' && dirty.value))
+// 刷新与关闭标签页的拦截口径：有未保存的修改、保存中、核对中、待核实时拦，保存成功后不拦（口径同会员建档页）。
+const { confirming: leaveConfirming, resolve: resolveLeave } = useLeaveGuard(
+  computed(() => phase.value !== 'saved' && dirty.value),
+  computed(() => phase.value !== 'saved' && (dirty.value || busy.value)),
+)
 </script>

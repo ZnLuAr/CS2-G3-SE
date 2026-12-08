@@ -1,5 +1,5 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ProductCreatePage from '../../src/features/products/pages/ProductCreatePage.vue'
@@ -19,6 +19,9 @@ beforeAll(() => {
     this.dispatchEvent(new Event('close'))
   }
 })
+
+// 用例结束卸载页面：beforeunload 的监听挂在 window 上，不卸载会串到后面的用例。
+enableAutoUnmount(afterEach)
 
 const TS = '2026-12-01T02:00:00Z'
 const ADMIN: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: null }
@@ -380,5 +383,17 @@ describe('产品建档页（模拟响应）', () => {
     await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
     await leaving
     expect(router.currentRoute.value.path).toBe('/admin/products')
+  })
+
+  it('刷新拦截：填写过内容时 beforeunload 被取消，空表单且空闲时不拦', async () => {
+    const { page } = await mountCreate()
+    const idle = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(idle)
+    expect(idle.defaultPrevented).toBe(false)
+
+    await page.get('#product-name').setValue('30 天期限卡')
+    const guarded = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(guarded)
+    expect(guarded.defaultPrevented).toBe(true)
   })
 })
