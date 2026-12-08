@@ -13,7 +13,6 @@ from src.errors import (
     ConflictError,
     InvalidInputError,
     InvalidState,
-    NotFoundError,
     StorageError,
 )
 from src.logging.events import Operation
@@ -194,8 +193,9 @@ def test_immediate_quantity_check(product_logic, initialized_mysql_database):
         )
     # SQL 层 ck_gift_rule_immediate_quantity 兜底。
     # MySQL 8 的 CHECK 违反报 3819，pymysql 归类为 OperationalError；唯一键与外键仍是 IntegrityError。
+    # 断言驱动错误码，连接中断等其他数据库错误不会让用例通过。
     engine = initialized_mysql_database
-    with pytest.raises((IntegrityError, OperationalError)):
+    with pytest.raises((IntegrityError, OperationalError)) as rejected:
         with engine.begin() as connection:
             connection.execute(text(
                 "INSERT INTO lesson_package_gift_rules "
@@ -203,6 +203,7 @@ def test_immediate_quantity_check(product_logic, initialized_mysql_database):
                 "activation_policy, version, is_active) "
                 "VALUES (3, 7, 2, 'immediate', 1, FALSE)"
             ))
+    assert rejected.value.orig.args[0] == 3819
 
 
 def test_create_gift_rule_end_to_end(product_logic, initialized_mysql_database):
@@ -316,38 +317,68 @@ def test_concurrent_create_version1_single_winner(product_logic, initialized_mys
     assert bool(rows[0]["is_active"]) is True
 
 
+def _lock_after_snapshot_window(
+    monkeypatch, snapshot_ready: Event, release: Event, gate, repo_class=None,
+):
+    """固定竞态窗口：后到者快照建立后宣布，先到者提交后才放行取锁。
+
+    monkeypatch 指定仓储类的 get：带 gate.hold 标记的线程在首次普通读（REPEATABLE
+    READ 快照建立）之后 set snapshot_ready 并等待 release；等待发生在取得任何
+    业务行锁之前。先到者等 snapshot_ready 再执行写入，提交后 set release，
+    后到者才继续取锁。后续回读不再等待。两个 Event 缺一不可：只等提交不等
+    宣布时，先到者可能在后到者快照建立之前就提交，窗口失效。repo_class 缺省
+    为赠卡规则仓储，卡产品根记录的窗口传 GymCardProductRepository。
+    """
+    from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
+
+    if repo_class is None:
+        repo_class = LessonPackageGiftRuleRepository
+
+    original_get = repo_class.get
+
+    def get_then_wait(self, record_id):
+        found = original_get(self, record_id)
+        if getattr(gate, "hold", False) and not getattr(gate, "waited", False):
+            gate.waited = True
+            snapshot_ready.set()
+            if not release.wait(60):
+                raise AssertionError("先到事务未在 60 秒内提交，固定窗口失败")
+        return found
+
+    monkeypatch.setattr(repo_class, "get", get_then_wait)
+
+
 def test_replace_and_toggle_concurrency_max_one_active(
     product_logic, initialized_mysql_database, monkeypatch,
 ):
     """替换与启用并发：替换以锁定读继承启用事务提交后的状态，仍只有一个启用版本。
 
-    窗口固定在 replace_gift_rule 的普通读之后、锁定版本行之前：启用事务（另一
-    管理员）在此窗口内提交，替换必须用锁定当前读继承启用状态，并先停用原版本
-    再插入新版本，避免生成列唯一约束在并发中拒绝插入。
+    窗口固定在 replace_gift_rule 的普通读（REPEATABLE READ 快照建立）之后、
+    锁定版本行之前：替换线程先宣布快照已建立并等放行，启用事务（另一管理员）
+    在此窗口内提交，替换必须用锁定当前读继承启用状态，并先停用原版本再插入
+    新版本，避免生成列唯一约束在并发中拒绝插入。
     """
     original = product_logic.create_gift_rule(ADMIN, _rule_input())
     product_logic.set_gift_rule_active(ADMIN, original.id, False)
     engine = initialized_mysql_database
 
     start = Barrier(2)
-    toggle_done = Event()
+    snapshot_ready = Event()
+    release = Event()
     gate = local()
+    _lock_after_snapshot_window(monkeypatch, snapshot_ready, release, gate)
 
-    from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
-
-    original_get = LessonPackageGiftRuleRepository.get
-
-    def get_then_wait(self, rule_id):
-        found = original_get(self, rule_id)
-        if getattr(gate, "hold", False) and not getattr(gate, "waited", False):
-            # 只在替换线程首次普通读后等待一次；后续 set_active 与 create_version
-            # 的回读不再等。等待发生在取得任何业务行锁之前，启用事务可正常提交。
-            gate.waited = True
-            if not toggle_done.wait(60):
-                raise AssertionError("启用事务未在 60 秒内提交，固定窗口失败")
-        return found
-
-    monkeypatch.setattr(LessonPackageGiftRuleRepository, "get", get_then_wait)
+    def toggle():
+        start.wait(timeout=60)
+        # 等替换线程宣布快照已建立后再启用，保证启用提交晚于快照建立。
+        if not snapshot_ready.wait(60):
+            raise AssertionError("替换线程未在 60 秒内建立快照，固定窗口失败")
+        try:
+            # 与替换线程用不同账号：身份复核先锁操作者自己的账号行并持有到事务
+            # 结束，同一账号的两个事务在账号行锁上排队，走不到课包产品的行锁交错。
+            return product_logic.set_gift_rule_active(OTHER_ADMIN, original.id, True)
+        finally:
+            release.set()
 
     def replace():
         gate.hold = True
@@ -358,15 +389,6 @@ def test_replace_and_toggle_concurrency_max_one_active(
                 activation_policy="immediate",
             )
         )
-
-    def toggle():
-        start.wait(timeout=60)
-        try:
-            # 与替换线程用不同账号：身份复核先锁操作者自己的账号行并持有到事务
-            # 结束，同一账号的两个事务在账号行锁上排队，走不到课包产品的行锁交错。
-            return product_logic.set_gift_rule_active(OTHER_ADMIN, original.id, True)
-        finally:
-            toggle_done.set()
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         first = workers.submit(replace)
@@ -396,9 +418,10 @@ def test_gift_disable_vs_activate_concurrency(
 ):
     """停赠资格与启用规则并发：停赠先提交时，启用被锁定复核出的「产品已停赠」拒绝。
 
-    窗口固定在 set_gift_rule_active 的普通读之后、锁定奖励产品行之前：停赠事务
-    （另一管理员）在此窗口内提交，启用规则必须在锁内复核奖励产品仍在赠送资格
-    内，否则出现「产品停赠且规则启用」。
+    窗口固定在 set_gift_rule_active 的普通读（REPEATABLE READ 快照建立）之后、
+    锁定奖励产品行之前：启用线程先宣布快照已建立并等放行，停赠事务（另一
+    管理员）在此窗口内提交，启用规则必须在锁内复核奖励产品仍在赠送资格内，
+    否则出现「产品停赠且规则启用」。
     """
     # 建立启用规则（奖励产品 7）后先停用，再并发执行「停用产品赠送资格」与「启用规则」。
     rule = product_logic.create_gift_rule(ADMIN, _rule_input())
@@ -406,31 +429,20 @@ def test_gift_disable_vs_activate_concurrency(
     engine = initialized_mysql_database
 
     start = Barrier(2)
-    disable_done = Event()
+    snapshot_ready = Event()
+    release = Event()
     gate = local()
-
-    from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
-
-    original_get = LessonPackageGiftRuleRepository.get
-
-    def get_then_wait(self, rule_id):
-        found = original_get(self, rule_id)
-        if getattr(gate, "hold", False) and not getattr(gate, "waited", False):
-            # 只在启用线程首次普通读后等待一次；后续 set_active 的回读不再等。
-            # 等待发生在取得任何业务行锁之前，停赠事务可正常提交。
-            gate.waited = True
-            if not disable_done.wait(60):
-                raise AssertionError("停赠事务未在 60 秒内提交，固定窗口失败")
-        return found
-
-    monkeypatch.setattr(LessonPackageGiftRuleRepository, "get", get_then_wait)
+    _lock_after_snapshot_window(monkeypatch, snapshot_ready, release, gate)
 
     def disable_gift():
         start.wait(timeout=60)
+        # 等启用线程宣布快照已建立后再停赠，保证停赠提交晚于快照建立。
+        if not snapshot_ready.wait(60):
+            raise AssertionError("启用线程未在 60 秒内建立快照，固定窗口失败")
         try:
             return product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
         finally:
-            disable_done.set()
+            release.set()
 
     def activate_rule():
         gate.hold = True
@@ -466,6 +478,11 @@ def test_gift_disable_without_reference_rejects_reference_added_before_lock(
     """普通查询返回空之后、锁定复核之前有并发事务启用引用规则：停用被拒（5.4 案一回归）。
 
     修正前无引用路径直接写子表，这条会以「停用成功、产品停赠且规则启用」失败。
+    启用线程在停用事务的普通查询返回空之后启动；若 30 秒内未结束（固定窗口
+    失效），钩子直接抛 AssertionError 让用例失败，不带着空快照结果继续——该
+    异常不匹配被测的 InvalidState，会原样穿出用例层与产品用例层的 except
+    子句（两者都只捕业务与数据库异常），用例以这条 AssertionError 失败。
+    用例收尾再等启用线程退出，避免夹具清理时它还在运行。
     """
     import src.services.gym_card_product_service as gym_card_module
     from threading import Thread
@@ -475,6 +492,7 @@ def test_gift_disable_without_reference_rejects_reference_added_before_lock(
 
     original_find = gym_card_module._find_active_reference_triggers
     activator_error: list[Exception] = []
+    holders: list[Thread] = []
 
     def find_and_activate_in_between(session, reward_product_id):
         found = original_find(session, reward_product_id)
@@ -488,16 +506,27 @@ def test_gift_disable_without_reference_rejects_reference_added_before_lock(
                 activator_error.append(error)
 
         worker = Thread(target=activate)
+        holders.append(worker)
         worker.start()
         worker.join(timeout=30)
+        if worker.is_alive():
+            # 等待超时说明固定窗口失效，直接失败而不是带着空快照结果继续。
+            raise AssertionError("启用线程未在 30 秒内结束，固定窗口失败")
         return found
 
     monkeypatch.setattr(
         gym_card_module, "_find_active_reference_triggers", find_and_activate_in_between
     )
 
-    with pytest.raises(InvalidState, match="赠卡规则以该产品为奖励"):
-        product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
+    try:
+        with pytest.raises(InvalidState, match="赠卡规则以该产品为奖励"):
+            product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
+    finally:
+        for worker in holders:
+            if worker.is_alive():
+                # 主事务此时已回滚或提交，不再挡住启用线程；仍不退出即失败。
+                worker.join(timeout=30)
+                assert not worker.is_alive(), "启用线程在用例结束后仍在运行"
 
     assert activator_error == []
     with initialized_mysql_database.connect() as connection:
@@ -512,10 +541,12 @@ def test_gift_disable_without_reference_rejects_reference_added_before_lock(
 
 
 def test_gift_disable_vs_activate_from_disabled_concurrent(product_logic, initialized_mysql_database):
-    """规则初始停用时并发「停赠资格」与「启用规则」：不出现产品停赠且规则启用（5.4 案一并发）。
+    """规则初始停用时并发「停赠资格」与「启用规则」：恰一方成功，不变量成立（5.4 案一并发）。
 
-    允许结局：一方成功另一方 InvalidState；或一方死锁失败（StorageError，
-    根因 1213）另一方成功。两个调用不能都成功，且不变量必须成立。
+    允许结局：恰一方成功，另一方被 InvalidState 拒绝或死于 1213 死锁
+    （StorageError，根因 1213）。ConflictError 与 NotFoundError 不是允许结局，
+    出现时经 future.result() 直接抛出让用例失败；两个调用都成功或都失败
+    同样让用例失败。
 
     两个线程用不同管理员账号：停赠事务的规则表锁定读在空结果上留间隙锁，会
     挡住启用事务更新规则行直到本事务提交；交错时构成间隙锁与卡产品行锁的环，
@@ -527,35 +558,38 @@ def test_gift_disable_vs_activate_from_disabled_concurrent(product_logic, initia
 
     start = Barrier(2)
 
-    def disable_gift():
-        start.wait(timeout=60)
+    def outcome_of(call):
         try:
-            return product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
-        except (InvalidState, ConflictError, NotFoundError):
-            return None
+            return ("ok", call())
+        except InvalidState as error:
+            return ("rejected", error)
         except StorageError as error:
             cause = error.__cause__
             if isinstance(cause, OperationalError) and cause.orig.args[0] == 1213:
-                return None
+                return ("deadlock", error)
             raise
+
+    def disable_gift():
+        start.wait(timeout=60)
+        return outcome_of(
+            lambda: product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
+        )
 
     def activate_rule():
         start.wait(timeout=60)
-        try:
-            return product_logic.set_gift_rule_active(OTHER_ADMIN, rule.id, True)
-        except (InvalidState, ConflictError, NotFoundError):
-            return None
-        except StorageError as error:
-            cause = error.__cause__
-            if isinstance(cause, OperationalError) and cause.orig.args[0] == 1213:
-                return None
-            raise
+        return outcome_of(
+            lambda: product_logic.set_gift_rule_active(OTHER_ADMIN, rule.id, True)
+        )
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         first = workers.submit(disable_gift)
         second = workers.submit(activate_rule)
-        first.result(timeout=60)
-        second.result(timeout=60)
+        disabled = first.result(timeout=60)
+        activated = second.result(timeout=60)
+
+    kinds = [disabled[0], activated[0]]
+    assert kinds.count("ok") == 1
+    assert next(kind for kind in kinds if kind != "ok") in ("rejected", "deadlock")
 
     with engine.connect() as connection:
         gift_enabled = connection.execute(text(
@@ -565,9 +599,17 @@ def test_gift_disable_vs_activate_from_disabled_concurrent(product_logic, initia
             "SELECT COUNT(*) FROM lesson_package_gift_rules "
             "WHERE reward_gym_card_product_id = 7 AND is_active = TRUE"
         )).scalar_one()
-    # 不变量：不允许「产品停赠且仍有启用规则以它为奖励」。
-    if not bool(gift_enabled):
+
+    if disabled[0] == "ok":
+        # 成功的是停赠：视图与数据库都停赠，且没有仍启用的引用规则。
+        assert disabled[1].is_gift_enabled is False
+        assert bool(gift_enabled) is False
         assert active_rule == 0
+    else:
+        # 成功的是启用：视图与数据库规则都启用，赠送开关保持开启。
+        assert activated[1].is_active is True
+        assert bool(active_rule) is True
+        assert bool(gift_enabled) is True
 
 
 def test_gift_disable_rejects_101_reference_rules(
@@ -634,37 +676,6 @@ def test_gift_disable_rejects_101_reference_rules(
             "SELECT is_gift_enabled FROM duration_gym_card_products WHERE product_id = 7"
         )).scalar_one()
     assert bool(gift_enabled) is True
-
-
-def _lock_after_snapshot_window(
-    monkeypatch, snapshot_ready: Event, release: Event, gate, repo_class=None,
-):
-    """固定竞态窗口：后到者快照建立后宣布，先到者提交后才放行取锁。
-
-    monkeypatch 指定仓储类的 get：带 gate.hold 标记的线程在首次普通读（REPEATABLE
-    READ 快照建立）之后 set snapshot_ready 并等待 release；等待发生在取得任何
-    业务行锁之前。先到者等 snapshot_ready 再执行写入，提交后 set release，
-    后到者才继续取锁。后续回读不再等待。两个 Event 缺一不可：只等提交不等
-    宣布时，先到者可能在后到者快照建立之前就提交，窗口失效。repo_class 缺省
-    为赠卡规则仓储，卡产品根记录的窗口传 GymCardProductRepository。
-    """
-    from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
-
-    if repo_class is None:
-        repo_class = LessonPackageGiftRuleRepository
-
-    original_get = repo_class.get
-
-    def get_then_wait(self, record_id):
-        found = original_get(self, record_id)
-        if getattr(gate, "hold", False) and not getattr(gate, "waited", False):
-            gate.waited = True
-            snapshot_ready.set()
-            if not release.wait(60):
-                raise AssertionError("先到事务未在 60 秒内提交，固定窗口失败")
-        return found
-
-    monkeypatch.setattr(repo_class, "get", get_then_wait)
 
 
 def test_replace_after_concurrent_deactivate_inherits_disabled(

@@ -515,6 +515,22 @@ class _FakeCardRepo:
         return self.child if self.root.kind == "duration" else None
 
 
+def _call_keys(calls: list) -> list:
+    """把共享调用日志压成可比较的键：字符串元素原样，元组元素取方法名与参数。
+
+    create_version 的元素带条款对象，只保留方法名，比较不依赖条款对象的相等性。
+    """
+    keys = []
+    for call in calls:
+        if isinstance(call, str):
+            keys.append(call)
+        elif call[0] == "create_version":
+            keys.append((call[0],))
+        else:
+            keys.append(call[:2])
+    return keys
+
+
 class GiftServiceTestBase(ServiceTestBase):
     """赠卡规则用例基座：在产品替身之上追加赠卡规则与卡产品替身。"""
 
@@ -615,12 +631,21 @@ class CreateGiftRuleTest(GiftServiceTestBase):
 
     def test_locks_in_contract_order(self):
         self.gift_rules.rules = []
+        # 三个替身的 calls 指向同一个日志：元素形状区分来源（产品仓储记字符串，
+        # 规则与卡仓储记元组），可以断言跨仓储的完整加锁顺序。
+        shared: list = []
+        self.repo.calls = self.gift_rules.calls = self.cards.calls = shared
         self.service.create_gift_rule(None, _actor(), _rule_input())
 
-        rule_ops = [call[0] for call in self.gift_rules.calls]
-        card_ops = [call[0] for call in self.cards.calls]
-        self.assertEqual(rule_ops, ["lock_versions_for_trigger", "create_version"])
-        self.assertEqual(card_ops, ["lock", "lock_duration"])
+        # 触发产品锁 → 规则版本锁 → 奖励卡根行锁 → 期限卡子表锁 → 写入新版本；
+        # create_version 元素带条款对象，只比较方法名。
+        self.assertEqual(_call_keys(shared), [
+            "lock",
+            ("lock_versions_for_trigger", 3),
+            ("lock", 7),
+            ("lock_duration", 7),
+            ("create_version",),
+        ])
 
     def test_rejects_existing_versions(self):
         with self.assertRaises(ConflictError):
@@ -732,11 +757,24 @@ class ReplaceGiftRuleTest(GiftServiceTestBase):
             self.service.replace_gift_rule(None, _actor(), 999, _revision())
 
     def test_locks_in_contract_order(self):
-        ops = [call[0] for call in self.gift_rules.calls]
+        # 三个替身的 calls 指向同一个日志：元素形状区分来源（产品仓储记字符串，
+        # 规则与卡仓储记元组），可以断言跨仓储的完整加锁顺序。
+        shared: list = []
+        self.repo.calls = self.gift_rules.calls = self.cards.calls = shared
         self.service.replace_gift_rule(None, _actor(), 11, _revision())
-        rule_ops = [call[0] for call in self.gift_rules.calls[len(ops):]]
-        self.assertEqual(rule_ops[0], "get")
-        self.assertEqual(rule_ops[1], "lock_versions_for_trigger")
+
+        # 普通读定位触发产品 → 触发产品锁 → 规则版本锁 → 奖励卡根行锁 →
+        # 期限卡子表锁 → 停用旧版本 → 写入新版本；create_version 元素带条款
+        # 对象，只比较方法名。
+        self.assertEqual(_call_keys(shared), [
+            ("get", 11),
+            "lock",
+            ("lock_versions_for_trigger", 3),
+            ("lock", 7),
+            ("lock_duration", 7),
+            ("set_active", 11),
+            ("create_version",),
+        ])
 
     def test_rejects_non_admin(self):
         for role in ("receptionist", "member", "coach"):
