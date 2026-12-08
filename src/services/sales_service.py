@@ -107,8 +107,9 @@ class SalesService:
         """销售一张健身房卡（期限卡或次卡），幂等（合同 12.3.5）。
 
         相同 request_id、相同操作者与相同内容重试时返回原结果，不重复销售。
-        订单、销售项目、卡与收款在同一事务写入；期限卡接续销售的起点按
-        修正 A 先锁会员全部未作废期限卡再读最大到期日。
+        订单、销售项目、卡与收款在同一事务写入；期限卡接续销售先锁定会员
+        全部未作废期限卡再读最大到期日，避免并发事务在读取与锁定之间插入
+        更远到期的卡。
         返回：GymCardSaleResultView。数据变更由调用方 Logic 提交。
         异常：InvalidInputError 输入不合法；PermissionDenied 角色不允许；
         NotFoundError 会员或产品不存在；InvalidState 会员已归档或产品停售；
@@ -138,8 +139,9 @@ class SalesService:
             session, data.gym_card_product_id,
         )
 
-        # 接续销售先锁会员全部未作废期限卡再读最大到期日（修正 A）；次卡与
-        # immediate 不进入日期接续，两个方法都不调用。
+        # 接续销售先锁会员全部未作废期限卡再读最大到期日，避免并发事务在
+        # 读取与锁定之间插入更远到期的卡；次卡与 immediate 不进入日期接续，
+        # 两个方法都不调用。
         latest_term_end = None
         if duration is not None and duration.start_policy == "append":
             gym_cards = GymCardRepository(session)
