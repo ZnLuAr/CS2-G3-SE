@@ -19,6 +19,14 @@
 
 ## 决策记录
 
+### [2026-12-08] 表格行手形光标按表格启用
+- **背景**：共享规则 `.data tbody tr` 对所有表格把行光标设为 `cursor: pointer`，不走整行点击的表格（体测列表等）也显示手形光标，误导读者以为行可点。
+- **选项**：一是不走整行点击的表格各自在组件里覆盖回普通光标；二是把 `cursor: pointer` 从共享规则挪到启用修饰类，整行点击的表格显式加它。
+- **决定**：选修饰类方案，定为 `.data--row-click`，命名沿用共享样式既有的 `--` 后缀修饰符写法（如 `.notice--warn`）；`.data tbody tr` 只保留定位与过渡，新增 `.data--row-click tbody tr { cursor: pointer; }` 紧随其后。
+- **理由**：走整行点击的表格是少数（当前只有会员列表），白名单式启用比全量启用再逐个改回不容易漏；没加修饰类的表格光标自然回到默认，不再暗示可点。悬停底色、姓名下划线与焦点环等其他行规则不动，改动面最小。
+- **影响**：`frontend/src/app/styles.css` 与 `frontend/src/features/members/components/MemberTable.vue`；`design-system.spec.ts` 补量测用例；`docs/architecture/frontend.md` 设计系统段与 `frontend/tests/README.md` 同步。
+
+
 ### [2026-12-08] 修改页的刷新与关闭拦截用浏览器自带的 beforeunload 确认，不自定义对话框（PR #31 合并后的界外小修正）
 - **背景**：#31 的「待决定」Q3 确认为「刷新或关闭标签页也拦截」。站内导航的离开确认用页面自己的 `ConfirmDialog`（「继续修改」 / 「放弃」），刷新或关闭标签页时页面即将销毁，没有地方挂自定义对话框，需要另选交互。
 - **选项**：一是 `beforeunload` 监听里条件成立时 `preventDefault()` 并给 `returnValue` 赋值，确认框交给浏览器自带实现，页面不写提示文案；二是拦下 `beforeunload` 后先 `preventDefault` 再设法弹出页面自己的对话框——但事件处理返回后浏览器立刻按是否取消决定去留，自定义对话框来不及参与，此路不通。
@@ -26,12 +34,23 @@
 - **理由**：`beforeunload` 是平台为「离开会丢内容」准备的机制，Chromium 与 Firefox 的既有写法（`preventDefault` 加 `returnValue` 赋值）都能触发自带确认框；自定义对话框在事件模型上不可行。与站内守卫的差别写在注释里：守卫在 `departing` 为真时还要认这次导航是不是已确认的那次（改向链上的延续放行，别的新导航先作废旧确认再重新问），刷新与关闭没有导航对象可认，一律不拦。
 - **影响**：`MemberEditPage.vue`（`noLeaveGuard` 与两个守卫复用、`needsUnloadGuard`、监听的挂载与移除）；`member-edit-page.test.ts` 5 条单元用例、`member-edit.spec.ts` 1 条浏览器用例；`docs/architecture/frontend.md` 修改页合同离开句与第 8 节、`frontend/README.md`、`frontend/tests/README.md`；开发日志与测试笔记各一条。
 
+
 ### [2026-12-08] 改向链上保持已确认的目标对象，失败复位不再比较 from 路径；保存响应的含义写成事务里写入的值（PR #31，对应 CodeRabbit 第十三轮增量审计）
 - **背景**：三个问题。其一（代码，审计线程 4830417996）：上一轮的沿用分支放行时把 `departureTarget` 换成改向后的路由，而 Vue Router 4.6.4 里改向链上每一跳的 `redirectedFrom` 都是最初的目标对象（`pushWithRedirect` 递归时一路传最初目标，不是上一跳）——换过之后第二跳就对不上，保存在途时会再弹一次确认框；今天首页只改向一次（`/` → 角色首页）不触发，离开目标被连续改向两次时会。其二（注释与文档，审计线程 4830417980）：`afterEach` 注释、前端架构分册与设计决策里沿用了第十一轮的错误前提——失败复位还在 `from` 上比较路径，并把守卫改向后的离开目标当作会进入后续导航的 `from`。实际 `from` 是发起导航时的当前路由，已确认的离开没结束前它始终是修改页路由，离开目标不会进入 `from`，`afterEach` 里 `from.fullPath !== departurePath.value` 的比较因此恒为假（离开守卫只在去另一条路由记录时才被调用；换会员的原地导航完成后 `watch(memberId)` 触发的 `reset()` 已把 `departing` 清掉）。其三（文档，审计线程 4830417970）：保存响应被说成 `PUT` 返回时的服务器值——后端在 `PUT` 的事务里锁行、写入并用锁内行构造返回视图，事务由 Logic 提交后才返回；提交之后、响应到达之前别人还能再改，响应不是服务器此刻的值。
 - **选项**：对问题一——沿用分支放行时换目标（现状）；或保持 `departureTarget` 为用户确认的那次离开的目标，靠 `to === departureTarget || to.redirectedFrom === departureTarget` 认出整条改向链。对问题二——保留 `from` 比较当作兜底；或删掉它和只为它存在的 `departurePath` / `pendingDeparture`。对问题三——保持 `PUT` 返回时的服务器值这一说法；或写成「这次 `PUT` 在事务里写入的值，不是服务器此刻的值」，无竞争的限定收到本浏览器缓存。
 - **决定**：问题一取后者：两个守卫的沿用分支只 `return true`，不换 `departureTarget`；`isConfirmedDeparture` 不变，每一跳的 `redirectedFrom` 都指向最初目标，整条链都认得。问题二取后者：`afterEach` 改成 `if (!failure || !departing.value || !isConfirmedDeparture(to)) return`，删掉 `departurePath` 与 `pendingDeparture`，`afterEach` / `onError` / `departureTarget` / `pendingTarget` 的注释改成「只按目标路由对象识别，`from` 是修改页路由，不参与识别」。问题三取后者：前端架构分册与上一条设计决策的三处 `PUT` 返回时的值、开发日志第十二轮条目的一处都改为事务写入的说法，2026-12-07 条目里「无竞争时与服务器当前值一致」限定到本浏览器缓存。
 - **理由**：目标对象是用户确认「放弃」时那次离开的目标，改向只是落点变了；`redirectedFrom` 在每一跳都指向它，保持不变就能认出任意长的改向链，换成改向后的路由反而让第二跳对不上。`from` 比较恒为假，是第十一轮按「守卫改向后的离开目标会进入 `from`」的错误前提加的，删掉后行为不变（删除前后全量用例结果相同）。保存响应的值产生在事务锁内、返回在提交之后，两者之间的并发修改不在响应里，「返回时的服务器值」把事务提交后的窗口说没了；「无竞争」只说明本浏览器缓存里没见到别的写入，不说明服务器上此后没人改。
 - **影响**：`MemberEditPage.vue` 两个守卫的沿用分支、`departurePath` / `pendingDeparture` 的删除与相关注释、`afterEach` 的条件；`member-edit-page.test.ts` 新增 1 条（123 → 124，路由表补中间路由 `/front`，新增 `redirectTwice` 助手）：连续改向两次、保存在途时选「放弃」，改向链两跳都不弹新的确认框，保存返回后随导航卸载、路由落在链尾（会员列表）；`docs/architecture/frontend.md` 修改页合同的目标保持与保存响应含义、第 8 节覆盖清单与计数（Vitest 298 → 299）；设计决策第十一、十二轮与 2026-12-07 条目、开发日志既有条目的 `from` 与保存响应旧说法就地更正（不改计数历史）；开发日志与测试笔记各一条。
+
+### [2026-12-08] 破坏性按钮分两档：页面红字次按钮、确认对话框实色红
+
+- **背景**：`.btn-danger` 原是实色红（`--err` 底、纸白字），页面上的破坏性动作（报废、归档、停用）如果直接用它，视觉层级与主按钮相同，误点风险高。前端负责人定下跨单元口径：页面上的破坏性动作统一用次按钮层级的红字按钮，实色红只用于确认对话框里的确认按钮。
+- **选项**：
+  1. 新增一个独立的红字按钮类，与 `.btn-secondary` 并列，各自维护底色、边框与悬停反馈。
+  2. 把 `.btn-danger` 重定义为红字次按钮，实色红改为修饰符 `.btn-danger--solid`。
+- **决定**：方案二。
+- **理由**：红字按钮与次按钮共享底色、层级与反馈方式，只是文字与边框换成红色，在 `.btn-danger` 上覆盖颜色属性即可，不用复制一份基础样式；实色红是同一动作在对话框里的强化形态，用修饰符表达「同一档按钮的实色变体」语义直接。红字颜色直接用 `--err`：按 WCAG 2.x 公式计算对底色 `--bg-surface` 浅色 6.54、深色 7.59，悬停底色 `--bg` 上 5.84 / 8.37，都超过正文 4.5:1 的要求，不需要另找令牌。
+- **影响**：`styles.css` 的 `.btn-danger` 拆为两档并新增 `.btn-danger--solid`（悬停与按下参照 `.btn-secondary`，两条都在 `.btn:disabled` 之前，禁用态仍用共享灰底）；`ConfirmDialog.vue` 的危险确认按钮加 `--solid` 修饰符；`form-components.test.ts` 补两档类名断言；`design-system.spec.ts` 新增两档对比度用例；架构分册设计系统段与前端测试说明同步。
 
 ### [2026-12-08] 已确认的离开被守卫改向后沿用确认并按 redirectedFrom 识别；合同里的当前值说法改为限定表述（PR #31，对应 CodeRabbit 第十二轮增量审计）
 - **背景**：两个问题。其一（代码，审计线程 4829661019）：前台在保存还在途时点侧栏「首页」（`/`），离开守卫收到目标 A，用户选「放弃」后 `departureTarget` 记为 A；应用的全局守卫把 `/` 按角色改向到 `/front/members`，改向后的导航 B 从离开守卫重新跑一遍。Vue Router 4.6.4 里守卫改向时 `pushWithRedirect` 对原目标不调用 `triggerAfterEach`（改向分支提前递归），会失败的是改向后的那次 B，而 `afterEach` / `onError` 收到的 `to` 是 B——只按 `to === departureTarget` 识别时 B 对不上，B 抛错（列表页代码块加载失败）后 `departing` 一直为 true，输入永久只读；保存还没返回（表单仍脏）时 B 的离开守卫还会把用户已确认过的离开当新导航再问第二遍。其二（文档，审计线程 4829661010）：合同把 `PUT` 响应说成「服务器上的当前值」、把按编号重读说成「读到的是当前值」，都不加时间限定——别的用户在 `PUT` 提交之后改了资料时本浏览器缓存里不会有写入，页面发现不了，之后的保存会把旧值发回去。
