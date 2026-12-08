@@ -1370,6 +1370,31 @@ test('课表筛选条：日期输入有可见标签且限宽 320px，390 宽折�
   for (const value of await heights(page, '.session-filters .btn')) expect(value).toBeGreaterThanOrEqual(44)
 })
 
+test('课表教练标签与教练列按钮：标签、移除按钮与教练名按钮不低于 44px，宽屏下与同行控件底对齐', async ({ page }) => {
+  for (const width of [1280, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await openSchedule(page, MEMBER, '/sessions')
+    // 会员课表教练列的文字按钮是可点控件：触控尺寸不低于 44px（行高 48px 放得下）。
+    for (const value of await heights(page, 'tbody .session-coach-button')) expect(value, `${width} 宽教练名按钮`).toBeGreaterThanOrEqual(44)
+    // 点教练名让筛选条出现可移除标签：标签与标签上的移除按钮同样不低于 44px。
+    await page.locator('tbody .session-coach-button').first().click()
+    await expect(page.locator('.session-coach-tag')).toBeVisible()
+    for (const value of await heights(page, '.session-coach-tag')) expect(value, `${width} 宽教练标签`).toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.session-coach-tag__remove')) expect(value, `${width} 宽移除按钮`).toBeGreaterThanOrEqual(44)
+    // ≥720 宽筛选条按 align-items: end 底对齐：标签与同一行的控件下边缘对齐。会员筛选条一行约需 1000px 内容宽：
+    // 1280 宽全部放进一行，对齐对象是日期输入；1024 宽本来就折成两行（标签加宽 12px 之前也折），
+    // 标签与「查询」按钮同在第二行，对齐对象换成它。390 宽字段折行成通栏，不适用这条。
+    if (width >= 720) {
+      const bottoms = await page.evaluate(() => {
+        const bottom = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().bottom
+        return { tag: bottom('.session-coach-tag'), input: bottom('.session-filters .input'), query: bottom('.session-filters .btns .btn-secondary') }
+      })
+      const offset = Math.min(Math.abs(bottoms.tag - bottoms.input), Math.abs(bottoms.tag - bottoms.query))
+      expect(offset, `${width} 宽标签与同行控件底对齐`).toBeLessThanOrEqual(1)
+    }
+  }
+})
+
 test('课表长名称：课程名在单元格内折行，状态徽标不被挤出；聚焦课程名时整行画 2px 内侧焦点环', async ({ page }) => {
   for (const width of [1024, 390]) {
     await page.setViewportSize({ width, height: 900 })

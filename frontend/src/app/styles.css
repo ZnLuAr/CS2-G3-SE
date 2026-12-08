@@ -487,13 +487,14 @@ svg { display: block; }
 .session-filters .field { flex: 0 1 320px; }
 /* 教练课表的可见范围说明：独立成段，放在记分牌与筛选条之间 */
 .session-scope { margin: 0; font-size: 13px; color: var(--text-2); }
-/* 教练筛选生效后的可移除标签 */
-.session-coach-tag { display: inline-flex; align-items: center; gap: var(--s-1); align-self: end; height: 32px; margin-bottom: calc((var(--ctl-h) - 32px) / 2); padding: 0 var(--s-1) 0 var(--s-2); font-size: 14px; color: var(--text-2); background: var(--bg-surface); border: 1px solid var(--line-control); border-radius: var(--r-m); }
-.session-coach-tag__remove { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; font-size: 16px; line-height: 1; color: var(--text-2); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; }
+/* 教练筛选生效后的可移除标签：与筛选条里的 44px 控件同高并底对齐，触控目标不小于 44px */
+.session-coach-tag { display: inline-flex; align-items: center; gap: var(--s-1); align-self: end; min-height: var(--ctl-h); padding: 0 var(--s-1) 0 var(--s-2); font-size: 14px; color: var(--text-2); background: var(--bg-surface); border: 1px solid var(--line-control); border-radius: var(--r-m); }
+.session-coach-tag__remove { display: inline-flex; align-items: center; justify-content: center; width: var(--ctl-h); height: var(--ctl-h); font-size: 16px; line-height: 1; color: var(--text-2); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; }
 .session-coach-tag__remove:hover { color: var(--text); background: var(--bg); }
 .session-coach-tag__remove:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-/* 会员课表教练列里的文字按钮：有可见焦点环，点击不触发行点击 */
-.session-coach-button { padding: 2px 4px; margin: 0 -4px; font: inherit; font-weight: 500; color: var(--text); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; }
+/* 会员课表教练列里的文字按钮：文字高只有一行，用 min-height 补足 44px 触控目标（行高 48px 放得下）；
+   负外边距抵掉水平内边距，按钮的可见文字位置与改造前一致；有可见焦点环，点击不触发行点击 */
+.session-coach-button { display: inline-flex; align-items: center; padding: 2px 4px; margin: 0 -4px; min-height: var(--ctl-h); font: inherit; font-weight: 500; color: var(--text); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; }
 .session-coach-button:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .session-coach-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* 课次表格：横向内边距收到 8px，各列在 1024 宽下仍给课程名留出空间 */
@@ -523,9 +524,9 @@ svg { display: block; }
   .session-filters { align-items: stretch; }
   .session-filters .field { flex: 1 1 auto; width: 100%; }
   .session-filters .seg { flex: 1 1 auto; width: 100%; }
-  /* 教练标签通栏且不低于 44px；移除按钮 44×44 贴到标签右端，叉号仍是 16px 图形 */
-  .session-filters .session-coach-tag { flex: 1 1 auto; width: 100%; min-height: var(--ctl-h); height: auto; align-self: stretch; margin-bottom: 0; }
-  .session-coach-tag__remove { width: var(--ctl-h); height: var(--ctl-h); margin-left: auto; }
+  /* 教练标签通栏占满一行；移除按钮贴到标签右端，叉号仍是 16px 图形（高度与触控尺寸沿用基础规则） */
+  .session-filters .session-coach-tag { flex: 1 1 auto; width: 100%; align-self: stretch; }
+  .session-coach-tag__remove { margin-left: auto; }
   /* 动作区的按钮等分一行且不低于 44px：「清除筛选」在窄屏不再是 32px 高 */
   .session-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
   /* 卡片第一行：时间 + 课程 + 状态；教练、场地、余位（名额）通栏作第二行起的灰色小字，前面带列名 */
