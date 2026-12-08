@@ -19,7 +19,7 @@ reserved_lessons 维护成一致的值；这一点写在相应用例的说明里
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
-from threading import Barrier, BrokenBarrierError, Event
+from threading import Event, local
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -489,7 +489,9 @@ def test_list_cards_filters_and_stable_paging(initialized_mysql_database):
 
 
 def test_list_packages_null_expiry(initialized_mysql_database):
-    """限期与不限期课包：expires_before 只命中限期、valid_on 与无筛选都命中两者；余额三值一致。"""
+    """限期与不限期课包：valid_on 与无筛选都命中两者；expires_before 是严格小于
+    （valid_until < 参数），给一个晚于限期课包到期日的日期，只命中限期课包，
+    不限期课包（valid_until 为 NULL）不命中；余额三值一致。"""
     engine = initialized_mysql_database
     _seed_people(engine, members=(10,))
     _seed_package_product(engine)
@@ -517,9 +519,11 @@ def test_list_packages_null_expiry(initialized_mysql_database):
     )
     assert [package.id for package in valid_on.items] == [401, 402]
 
+    # expires_before 是严格小于：参数取晚于限期课包到期日（today + 180 天）
+    # 一天的日期，401 命中；不限期课包 402 的 valid_until 为 NULL，不命中。
     expires_before = entitlement.list_lesson_packages(
         MEMBER10, LessonPackageQuery(
-            expires_before=today + timedelta(days=1), paging=PageRequest(),
+            expires_before=today + timedelta(days=181), paging=PageRequest(),
         ),
     )
     assert [package.id for package in expires_before.items] == [401]
@@ -671,12 +675,15 @@ def test_concurrent_void_single_writer(initialized_mysql_database, monkeypatch):
     另一线程在作废等待会员锁期间插入开放预约，锁定读复核后拒绝作废。
 
     卡并发部分：两个线程用不同的管理员账号（账号 6、7，不排在同一账号行锁
-    上），Barrier 固定竞态窗口后同时进入；败者阻塞在卡行锁上，胜者提交后
-    败者的锁定读读到 void，按幂等路径直接返回，不再写入。
+    上），交错固定为「后到者先建立快照 → 先到者作废并提交 → 后到者进入
+    锁定读」：后到者（管理员 7）包装 GymCardRepository.lock，先做一次普通
+    一致性读建立本事务的快照，通知先到者并等它提交后才进入锁定读；先到者
+    （管理员 6）等快照就绪后再作废。未变异时后到者的锁定读读到已作废，
+    按幂等路径直接返回，不再写入，恰一次写入。
 
     变异点：把 GymCardRepository.lock 的 FOR UPDATE 去掉（改普通一致性读）。
-    预期失败断言：两个线程都读到 active 并各写一次；updated_at 列是
-    DATETIME(6) 且 ON UPDATE CURRENT_TIMESTAMP(6)，败者的第二次写入把
+    预期失败断言：后到者沿用快照读到 active 并再写一次；updated_at 列是
+    DATETIME(6) 且 ON UPDATE CURRENT_TIMESTAMP(6)，后到者的第二次写入把
     更新时刻改成更晚的值，用例先失败在视图等值断言
     assert card_views[0] == card_views[1]（两个视图的更新时间不同），
     只有两次写入落在同一微秒才会走到计数断言
@@ -719,18 +726,41 @@ def test_concurrent_void_single_writer(initialized_mysql_database, monkeypatch):
 
     monkeypatch.setattr(GymCardRepository, "set_status", counting_set_status)
 
-    start = Barrier(2, timeout=15)
+    snapshot_ready = Event()
+    first_done = Event()
+    flags = local()
+    original_lock = GymCardRepository.lock
 
-    def void_card(index):
-        actor = ADMIN1 if index == 0 else ADMIN2
+    def locking_after_first_commit(repository, gym_card_id):
+        # 后到者（flags.hold 为 True）的快照必须先于先到者的作废提交建立：
+        # 先做一次普通一致性读，等先到者提交后放行，最后才进入锁定读。
+        if not getattr(flags, "hold", False):
+            return original_lock(repository, gym_card_id)
+        flags.hold = False  # 只在首次进入时等待，后续调用直接走原方法
+        repository.get(gym_card_id)
+        snapshot_ready.set()
+        if not first_done.wait(timeout=15):
+            raise AssertionError("先到的作废没有在 15 秒内提交，固定窗口失败")
+        return original_lock(repository, gym_card_id)
+
+    monkeypatch.setattr(GymCardRepository, "lock", locking_after_first_commit)
+
+    def void_as_first():
+        # 先到者等后到者的快照建立后再作废；快照在先，变异下后到者的
+        # 锁定读才可能沿用旧值。
+        if not snapshot_ready.wait(timeout=15):
+            raise AssertionError("后到者没有在 15 秒内建立卡快照，固定窗口失败")
         try:
-            start.wait(timeout=15)
-        except BrokenBarrierError:
-            raise AssertionError("等待另一作废线程到齐超时") from None
-        return entitlement.void_gym_card(actor, 101)
+            return entitlement.void_gym_card(ADMIN1, 101)
+        finally:
+            first_done.set()
+
+    def void_as_second():
+        flags.hold = True
+        return entitlement.void_gym_card(ADMIN2, 101)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = [executor.submit(void_card, index) for index in range(2)]
+        futures = [executor.submit(void_as_first), executor.submit(void_as_second)]
         card_views = [future.result(timeout=30) for future in futures]
 
     assert all(view.status == "void" for view in card_views)
