@@ -119,7 +119,7 @@ describe('会员选择器（MemberPicker）', () => {
     await button('搜索会员').trigger('click')
     await flushPromises()
     // 候选表收在下方的独立纸面里，与表单工作面分开。
-    expect(wrapper.get('.member-picker > .sheet table.data.member-picker__results').exists()).toBe(true)
+    expect(wrapper.find('.member-picker > .sheet table.data.member-picker__results').exists()).toBe(true)
     const rows = wrapper.findAll('tbody tr')
     expect(rows).toHaveLength(2)
     expect(rows[0]!.get('td.c-id .plate.num').text()).toBe('7')
