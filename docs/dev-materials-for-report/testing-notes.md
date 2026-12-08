@@ -10,16 +10,13 @@
 ### [2026-12-08] 赠卡规则修正后提交的专用测试环境结果
 - **环境**：专用测试环境（真实 MySQL），被测提交 `66f21a6`（`66f21a6683899a37d67708838b5e6bd09e04fad4`）。
 - **整文件**：`tests/integration/test_gift_rules.py` 18 passed，383.47 秒。
-- **变异核对**：四处修正各做过一次单独运行，去掉或改回修正后各 1 failed / 17 deselected，都失败在用例守护的断言上、不是超时：
+- **变异核对**：四处修正各做过一次单独运行，去掉或改回修正后各 1 failed / 17 deselected，都失败在用例守护的断言上、不是超时（变异对象临时构造、不入分支）：
   - 替换规则时新版本的启用状态改取锁前快照行：`test_replace_and_toggle_concurrency_max_one_active` 失败于 `assert replaced.is_active is True`（实际 False），22.52 秒。
   - 启用规则时不检查奖励产品的赠送资格：`test_gift_disable_vs_activate_concurrency` 失败于 `DID NOT RAISE InvalidState`，22.91 秒。
   - 引用翻页退回按当页条数判断结束：`test_gift_disable_rejects_101_reference_rules` 失败于用例的防挂断言「引用规则的翻页超过 3 页仍未结束」，24.00 秒。
   - 启停写入后的回读改回普通一致性读：`test_replace_same_value_deactivate_readback_uses_locked_row` 失败于 `assert all(rule.is_active is False for rule in set_active_returns)`，22.74 秒。
-
-  临时对象不入分支。
 - **全套结果的沿用**：并入 dev 后的全套是对提交 `cfdce6f` 跑的（1560 passed / 1 failed，唯一失败是已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`）；之后的评审修正提交（`0959088`、`c8a88c3`、`5853881`、`d82fbed`、`66f21a6`）只改了三个源码文件——`src/db/lesson_package_gift_rule_repo.py`、`src/logic/product_logic.py`、`src/services/gym_card_product_service.py`（都是赠卡规则模块）——以及它们的用例和文档，其余模块与 `cfdce6f` 逐字相同；赠卡规则模块由上面的整文件结果覆盖，全套结果沿用、不重跑。
 - **补断言**：评审意见指出本用例只断言调用次数时分不清「第 1 页请求两次」，已补页号序列与锁定的触发课包编号两处断言；本条只改用例，`src/` 未动。
-
 
 ### [2026-12-08] 赠卡规则修正的本地验证与并发用例窗口改法
 - **环境**：Windows 11，独立工作树（分支 `feat/gift-rules-pr`）；用主检出的虚拟环境解释器在工作树根目录运行。
