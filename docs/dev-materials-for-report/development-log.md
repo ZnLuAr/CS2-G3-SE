@@ -268,6 +268,8 @@
 
 
 ### [2026-12-01] 会员资料修改页的第四轮审计修正（PR #31）
+- **变更内容**：`MemberEditPage.vue` 两处：① `verify()`——核实 `GET` 返回并通过 `isMemberView` 后，若详情缓存在发出 `GET` 之后被别的查询写过（`cacheWrittenAt > snapshotAt`）且缓存里是会员对象，就用缓存里那份作为比较与 `syncCache` 的输入（`observed`）：等于提交值 → 已保存、回详情留标记；第三方值 → 冲突提示并可“载入最新值”；等于原值 → 仍是“保存没有成功”；`syncCache` 照旧只失效不覆盖；缓存里没有可用的值时退回核实读数。② `resolveLeave(true)` 在 `attempt` 存在且 `phase === 'unresolved'` 时先 `expireCache(attempt)`；`resolveLeave(false)` 不失效；不重发 `PUT`。合同措辞：前端架构分册第 7 节把“页面已不拥有这次提交”与“缓存已被写过”拆开——`PUT` 已被服务器确认时即使缓存被写过也照常回详情并留标记，只有页面已不拥有才不改界面。
+- **原因**：PR #31 第五轮修正后 CodeRabbit 的增量审计 4 条：① 核实期间缓存被刷新写成提交值 B 后，`verify()` 仍拿核实读到的 A 比较，提示“保存没有成功”并允许再保存，与缓存矛盾（Major）；② 核实失败进入“未得出结论”后页面上没有在途请求，用户确认离开或换会员后不再有人失效原会员缓存，30 秒内详情显示保存前的值；③ 合同把两种情况混在一句；④ “正在确认…”用例的 `getMember` 替身立即返回，一次 `flushPromises` 后核实、缓存同步与回详情都完成，断言读到的是卸载前的最后一个标签。
 - **测试**：`member-edit-page.test.ts` 改写 2 条（核实期间缓存写入提交值 → 已保存并回详情留标记、缓存仍是提交值；“正在确认…”用例改为扣住核实 `GET`，断言按钮文字与禁用后再放行）、新增 7 条（缓存写入第三方值 → 冲突并可载入最新值、缓存写入原值 → 保存没有成功、缓存里不是会员对象 → 退回核实读数；未得出结论时确认离开经“返回详情”/ 侧栏 / 换会员各让原会员的详情与列表键失效，“继续修改”不失效不发请求），86 → 93；变异核对新增 6 项全部被用例抓住，连同前 18 项重跑仍全抓。Vitest 268 项通过（另 3 条 `it.todo`）、`npm run build`、Edge Playwright 52 项通过（用例未改，重跑确认）。
 - **遗留问题**：缓存里等于原值时仍按“保存没有成功”处理（已知局限：这个读数不是保存没生效的证明）；真实联调待执行。
 
@@ -303,6 +305,7 @@
 
 ### [2026-11-30] 会员建档页与待核实命令存储（FE-MEM-01）
 
+- **变更内容**：新增 `frontend/src/shared/pendingCommands.ts`（待核实记录的 Pinia store：键 `gym.pending.{账号}.{操作}.{requestId}`，启动时读入 `sessionStorage`，键名或记录形状不对的条目忽略，保存先写存储再更新内存）与 `shared/requests.ts`（请求编号生成与格式校验，规则与后端 `normalize_request_id` 一致：小写带短横线的标准 UUID，版本不限）；共享组件新增 `NoticeBar`（提示条，错误变体是 `role=alert`）、`FormField`（标签、必填标记、帮助、错误说明与 `aria-*` 的连接）、`ConfirmDialog`（原生 `<dialog>` 确认框）、`PendingCommandsBanner`（外壳顶部的待核实横幅）；会员卡从详情页抽成 `features/members/components/MemberCard.vue`；新增 `features/members/pages/MemberCreatePage.vue` 挂到 `/front/members/new`，`validation.ts` 做建档输入校验，`api.ts` 加 `createMember(input, requestId)` 与 `getMemberByRequest`；`app/pendingOperations.ts` 登记建档操作（输入校验、横幅文案、处理页），`AppContext` 加 `pendingCommands` 与 `pendingSpecs`，`createApplication.ts` 装配 store，`App.vue` 在内容区顶部挂横幅（操作自己的处理页按登记表里的路径判断、不重复显示）；`styles.css` 加 `.field*`、`.form*`、`.result-block`、`.notice*`、`.dialog*`、`.btn-danger`、`.input[readonly]` 与 `--shadow-float`，原 `.field-error` 改名 `.field__error`（`MemberListFilters.vue` 同步）。
 - **页面行为**：前端校验不通过不发请求，改动字段后该字段的错误说明消失；提交时先生成请求编号写进存储再 `POST /api/members`，写失败提示恢复浏览器存储且不发请求；成功进结果面板（会员卡、「查看详情」、「继续建档」）并让列表缓存失效；422 按 `fields` 行内显示、其余在表单顶部，都清记录并保留输入；结果未知（网络、5xx、`action=verify`）时自动 `GET /api/members/by-request/{requestId}`：200 进结果面板，404 停在待核实面板（输入冻结、「按原内容重试」用同一编号与请求体），409 提示重新提交；401 与 503 `exit` 记录保留交给全局处理；进入页面时接管本账号已有记录并自动查询一次；表单有内容时离开先弹确认。
 - **测试**：Vitest 新增 `pending-commands` 15 项、`requests` 9 项、`member-validation` 4 项、`form-components` 9 项、`member-create-page` 14 项，`api` / `members-api` / `application` 各补 2 / 2 / 1 项；Playwright 新增 `member-create.spec.ts` 8 项与 `design-system.spec.ts` 建档页布局 1 项。
 - **负责人复审**（rebase 到 `feat/frontend-member-detail` 的 `39ad15d` 之后）：外壳判断「建档页不显示横幅」改为 `app/pendingOperations.ts` 的 `isPendingHandler(path)`，不再直接依赖会员领域的路径常量；进入页面时只接管 `create_member` 的记录；`send` / `verify` 遇到非 `ApiError` 的异常不再卡在「正在…」，补 1 项单元测试。
