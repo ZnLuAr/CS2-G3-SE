@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../../src/shared/api/client'
 import { createEquipmentApi, isEquipmentView, isMaintenanceView, type EquipmentView, type MaintenanceView } from '../../src/features/equipment/api'
 import {
-  hasListFilters, parseListQuery, toListParams, toLocationQuery,
+  hasListFilters, parseListQuery, toListParams, toLocationQuery, truncateCodePoints,
   equipmentDetailPath, equipmentEditPath, equipmentFaultReportPath,
 } from '../../src/features/equipment/listQuery'
 
@@ -105,6 +105,14 @@ describe('器械列表查询参数与地址栏互转', () => {
     expect(toListParams(active)).toEqual({ page: 2, pageSize: 50, keyword: 'tm', status: 'available' })
     expect(hasListFilters(active)).toBe(true)
     expect(hasListFilters(defaults)).toBe(false)
+  })
+
+  it('关键词按 Unicode 码点截断：增补平面字符后面的尾字保留，101 个码点截到 100', () => {
+    // 50 个 𝐀（各占两个 UTF-16 单元）加 B 是 51 个码点：按码点计未超限，B 必须保留。
+    expect(parseListQuery({ keyword: '𝐀'.repeat(50) + 'B' })).toMatchObject({ keyword: '𝐀'.repeat(50) + 'B' })
+    expect(parseListQuery({ keyword: '𝐀'.repeat(101) })).toMatchObject({ keyword: '𝐀'.repeat(100) })
+    expect(truncateCodePoints('𝐀'.repeat(50) + 'B', 100)).toBe('𝐀'.repeat(50) + 'B')
+    expect(truncateCodePoints('𝐀'.repeat(101), 100)).toBe('𝐀'.repeat(100))
   })
 
   it('详情、修改与报修路径用器械编号拼接', () => {
