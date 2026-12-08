@@ -7,7 +7,8 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta, timezone
-from threading import Barrier, Event, local
+from threading import Barrier, BrokenBarrierError, Event, local
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -35,10 +36,14 @@ from src.models.contracts import (
 )
 from src.services.access_service import AccessService
 from src.services.auth_service import AuthService
+from tests.support.clock import utc_clock_at
 
 
 ZONE = "Asia/Shanghai"
-TODAY = datetime.now(ZoneInfo(ZONE)).date()
+# 服务时钟固定在这个时刻，门店日期与入场时刻不随真实时间变化；收集与执行
+# 跨过门店零点也不会出现两个“今天”。
+FROZEN_NOW = datetime(2026, 6, 15, 2, 0, tzinfo=timezone.utc)  # 门店时间 10:00
+TODAY = FROZEN_NOW.astimezone(ZoneInfo(ZONE)).date()
 # 课次的 starts_at 按无时区 UTC 存储、读取时补回 UTC：门店当天上午的课次存为
 # UTC 01:00（门店 = UTC+8），门店日期与业务日期一致。
 SESSION_STARTS_TODAY = datetime.combine(TODAY, time(1, 0))
@@ -90,10 +95,11 @@ def access_logic(initialized_mysql_database):
     with engine.begin() as connection:
         for statement in statements:
             connection.execute(text(statement))
-    return AccessLogic(
-        sessionmaker(bind=engine),
-        AccessService(AuthService(log_config=LogConfig()), timezone_name=ZONE),
-    )
+    with patch("src.services.access_service.datetime", utc_clock_at(FROZEN_NOW)):
+        yield AccessLogic(
+            sessionmaker(bind=engine),
+            AccessService(AuthService(log_config=LogConfig()), timezone_name=ZONE),
+        )
 
 
 def _seed_duration_card(
@@ -236,6 +242,19 @@ def _archive_member(engine, member_id):
         ), {"id": member_id})
 
 
+# 并发用例的会合等待统一带 60 秒超时；卡在数据库调用上的 worker 另由测试引擎
+# 继承的 30 秒客户端读写超时兜底，用例在有限时间内结束。
+barrier_timeout = 60
+
+
+def _meet(barrier, step: str) -> None:
+    """等待两路线程会合；超时转成写明是哪一步的断言失败。"""
+    try:
+        barrier.wait(barrier_timeout)
+    except BrokenBarrierError:
+        raise AssertionError(f"{step}未在限定时间内会合") from None
+
+
 # ---- 并发恰一与原子扣次 ----
 
 
@@ -251,12 +270,9 @@ def test_same_member_same_day_concurrent_registers_produce_one_entry(
     engine = initialized_mysql_database
     _seed_visit_card(engine, member_id=10, card_id=102, item_id=502, order_id=902, remaining=1)
     barrier = Barrier(2)
-    # 超时让 Barrier 破裂并抛 BrokenBarrierError；卡在数据库调用上的 worker 另由
-    # 测试引擎继承的 30 秒客户端读写超时兜底，用例在有限时间内结束。
-    barrier_timeout = 60
 
     def register(index):
-        barrier.wait(barrier_timeout)
+        _meet(barrier, "两路登记线程起跑前")
         request_id = REQUEST_A if index == 0 else REQUEST_B
         actor = DESK1 if index == 0 else DESK2
         return access_logic.register_entry(actor, EntryInput(
@@ -293,7 +309,6 @@ def test_visit_card_concurrent_entry_deducts_once(
         order_id=701, booking_id=801,
     )
     barrier = Barrier(2)
-    barrier_timeout = 60
     booking_committed = Event()
     flags = local()
     original_lock = MemberRepository.lock
@@ -310,7 +325,7 @@ def test_visit_card_concurrent_entry_deducts_once(
 
     def register(source):
         flags.wait_booking = source == "visit"
-        barrier.wait(barrier_timeout)
+        _meet(barrier, "卡来源与预约来源的两路登记起跑前")
         request_id = REQUEST_A if source == "visit" else REQUEST_B
         actor = DESK1 if source == "visit" else DESK2
         source_input = _visit_source(102) if source == "visit" else _booking_source(801)
@@ -540,10 +555,9 @@ def test_concurrent_same_request_id_different_operators_conflict(
     engine = initialized_mysql_database
     _seed_visit_card(engine, member_id=10, card_id=102, item_id=502, order_id=902, remaining=1)
     barrier = Barrier(2)
-    barrier_timeout = 60
 
     def register(actor):
-        barrier.wait(barrier_timeout)
+        _meet(barrier, "同请求编号的两路登记起跑前")
         try:
             return access_logic.register_entry(actor, EntryInput(
                 member_id=10, source=_visit_source(102),
@@ -576,9 +590,6 @@ def test_concurrent_first_day_registers_deadlock_retry(
     _seed_duration_card(engine, member_id=10, card_id=101, item_id=501, order_id=901)
     _seed_duration_card(engine, member_id=11, card_id=111, item_id=511, order_id=911)
     barrier = Barrier(2)
-    # 超时让 Barrier 破裂并抛 BrokenBarrierError；卡在数据库调用上的 worker 另由
-    # 测试引擎继承的 30 秒客户端读写超时兜底，用例在有限时间内结束。
-    barrier_timeout = 60
     # 两个事务都取得间隙锁之后才继续插入：死锁每次都发生，不依赖线程时序。
     holding_gap = Barrier(2)
     waited = local()
@@ -589,7 +600,7 @@ def test_concurrent_first_day_registers_deadlock_retry(
         if not getattr(waited, "done", False):
             # 只在首次尝试时等待；被回滚的一方用新事务重试时不再等。
             waited.done = True
-            holding_gap.wait(barrier_timeout)
+            _meet(holding_gap, "两路登记都完成锁定复核之后、插入之前")
         return found
 
     monkeypatch.setattr(OperationRepository, "get_by_request_for_update", recheck_then_wait)
