@@ -47,7 +47,9 @@
           <p>上次保存没有收到明确结果。核对只查询器械详情，不会重复提交。</p>
           <p v-if="note === 'notFound'">刚刚核对过，这次保存还没有生效。</p>
           <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
+          <p v-if="retryBlocked">{{ RETRY_BLOCKED_HINT }}</p>
         </NoticeBar>
+        <NoticeBar v-if="!panel && noChange" variant="info">{{ NO_CHANGE_HINT }}</NoticeBar>
         <!-- 冲突提示条在待核实面板里也显示：面板开着时主按钮是「刷新核对」，这里的「以我的修改保存」降为次按钮。 -->
         <NoticeBar v-if="hasConflict" variant="err" title="保存前请先处理冲突">
           <p v-if="conflict.name !== null">名称已被他人改为「{{ conflict.name }}」，您改成了「{{ name }}」。</p>
@@ -103,8 +105,9 @@
             <button type="button" class="btn btn-primary" :disabled="busy" @click="verify">
               {{ phase === 'verifying' ? '正在核对…' : '刷新核对' }}
             </button>
-            <!-- 有未处理的冲突字段时不能重新保存：没选定的竞争值不能被整体覆盖，先在冲突提示条里做选择。 -->
-            <button type="button" class="btn btn-secondary" :disabled="busy || hasConflict" @click="submit">
+            <!-- 有未处理的冲突字段时不能重新保存：没选定的竞争值不能被整体覆盖，先在冲突提示条里做选择。
+                 核对期间资料被别处更新过、重新读取没有成功时同样不能重新保存（见提示条里的说明）。 -->
+            <button type="button" class="btn btn-secondary" :disabled="busy || hasConflict || retryBlocked" @click="submit">
               {{ phase === 'submitting' ? '正在保存…' : '重新保存' }}
             </button>
           </template>
@@ -149,6 +152,8 @@ import { normalizeEquipmentUpdateInput, type EquipmentFormErrors } from '../vali
 import { useLeaveGuard } from '../leaveGuard'
 
 const FROZEN_HINT = '核实期间这两项不能修改。'
+const NO_CHANGE_HINT = '名称和位置与当前资料相同，没有需要保存的改动。'
+const RETRY_BLOCKED_HINT = '核对期间资料被别处更新过，重新核对成功前不能重新保存。'
 
 /**
  * 页面阶段：form 填写；submitting 正在发 PUT；verifying 正在按详情核对；
@@ -205,11 +210,13 @@ let hydrated = false
 
 watch(name, current => {
   delete errors.name
+  noChange.value = false
   // 草稿改回了与服务端相同的值：没有竞争值了，撤掉这个字段上的冲突。
   if (current === baseline.name) conflict.name = null
 })
 watch(location, current => {
   delete errors.location
+  noChange.value = false
   if (current === baseline.location) conflict.location = null
 })
 // 回填用 watch 而不是 onMount：首次详情到达时组件已挂载，直接在回调里填入并记住。
@@ -253,6 +260,13 @@ const frozenInput = ref<EquipmentUpdateInput | null>(null)
 /** 发出那次提交时的服务端值快照：与 frozenInput 逐字段比较得出用户要改的字段。 */
 const frozenBaseline = ref<{ name: string; location: string } | null>(null)
 const result = ref<EquipmentView | null>(null)
+/** 表单值与最近一次服务端值相同、这次提交没有可保存的改动：表单顶部给一句说明；用户改动任一字段或再次提交时清掉。 */
+const noChange = ref(false)
+/**
+ * 核对期间详情缓存被别的查询写过（如后台刷新）：核对取回的视图可能比缓存里的旧，页面没有按它下结论而是重新读取；
+ * 重新读取成功之前「重新保存」不可用，避免按过期的值组请求。
+ */
+const retryBlocked = ref(false)
 /**
  * 提交代号：开始一次提交或核对、换器械、卸载时自增；在途请求醒来后代号不一致就丢弃结果，
  * 不写页面状态（迟到的保存成功只让器械查询缓存失效）。
@@ -297,6 +311,14 @@ async function submit(): Promise<void> {
     Object.assign(errors, normalized.errors)
     return
   }
+  // 表单值与最近一次服务端值相同：没有需要保存的改动，不发请求（结果未知时凭空提交会让核对没有可比的字段）。
+  // 待核实面板里表单值回到了服务端值（如「放弃我的修改」之后）同样如此：没有可重新保存的内容，关面板回表单态。
+  if (normalized.input.name === baseline.name && normalized.input.location === baseline.location) {
+    noChange.value = true
+    if (panel.value) closePanel()
+    return
+  }
+  noChange.value = false
   const mine = ++attempt
   // 表单与待核实面板里的「重新保存」都走这里：载荷取表单当前值——没改的字段已跟随最新服务端值，
   // 改过且无冲突的字段是用户的值，「放弃我的修改」过的字段是服务端值。
@@ -386,19 +408,32 @@ function enterPanel(): void {
   phase.value = 'pending'
   panel.value = true
   note.value = 'unchecked'
+  retryBlocked.value = false
+}
+
+/** 待核实面板里表单值已回到服务端值：没有可重新保存的内容，关面板回表单态。 */
+function closePanel(): void {
+  phase.value = 'form'
+  panel.value = false
+  note.value = 'unchecked'
+  frozenInput.value = null
+  frozenBaseline.value = null
 }
 
 /**
  * 按详情核对保存是否已生效。取回的视图先写进详情缓存并按字段进入跟踪（可能记下冲突、没改的
  * 字段跟随新值），再下结论：只有用户要改的字段（提交值不等于发出时的服务端值）都已是提交值
  * 才算已保存；否则停在待核实面板（冲突提示条会同时显示）。
+ * 发请求前记下详情缓存的引用（查询库对内容相同的结果保留原引用）：核对期间缓存被别的查询写过时
+ * （如窗口重新聚焦触发的后台刷新取回了更新的资料），核对取回的视图可能比它旧，不写入、不按它跟踪
+ * 与下结论，改为让详情查询重新读取，重新读取期间保持核对中；重新读取失败时「重新保存」保持不可用。
  */
 async function verify(): Promise<void> {
   const id = equipmentId.value
-  const input = frozenInput.value
-  const baselineAtSend = frozenBaseline.value
-  if (!id || !input || !baselineAtSend) return
+  if (!id || !frozenInput.value || !frozenBaseline.value) return
   const mine = ++attempt
+  const detailKey = ['equipment', owner, 'detail', id] as const
+  const cachedBefore = queryClient.getQueryData(detailKey)
   panel.value = true
   phase.value = 'verifying'
   try {
@@ -413,22 +448,46 @@ async function verify(): Promise<void> {
       note.value = 'failed'
       return
     }
-    queryClient.setQueryData(['equipment', owner, 'detail', id], view)
-    trackServerValue(view)
-    const applied = (['name', 'location'] as const)
-      .filter(field => input[field] !== baselineAtSend[field])
-      .every(field => view[field] === input[field])
-    if (applied) {
-      confirmed(view)
+    if (queryClient.getQueryData(detailKey) !== cachedBefore) {
+      retryBlocked.value = true
+      const reread = await refetch()
+      if (mine !== attempt) return
+      if (reread.isError || !isEquipmentView(reread.data)) {
+        phase.value = 'pending'
+        note.value = 'failed'
+        return
+      }
+      // 重新读取的结果已由查询写回缓存（表单随 watch 跟随）；这里再按它跟踪一次并下结论。
+      trackServerValue(reread.data)
+      retryBlocked.value = false
+      conclude(reread.data)
       return
     }
-    phase.value = 'pending'
-    note.value = 'notFound'
+    queryClient.setQueryData(detailKey, view)
+    trackServerValue(view)
+    retryBlocked.value = false
+    conclude(view)
   } catch {
     if (mine !== attempt) return
     phase.value = 'pending'
     note.value = 'failed'
   }
+}
+
+/** 按一份已进入表单跟踪的服务端视图下结论：用户要改的字段都已是提交值才算已保存，否则停在待核实面板。 */
+function conclude(view: EquipmentView): void {
+  const input = frozenInput.value
+  const baselineAtSend = frozenBaseline.value
+  if (!input || !baselineAtSend) return
+  const applied = (['name', 'location'] as const)
+    .filter(field => input[field] !== baselineAtSend[field])
+    .every(field => view[field] === input[field])
+  if (applied) {
+    confirmed(view)
+    return
+  }
+  phase.value = 'pending'
+  note.value = 'notFound'
 }
 
 /** 保存已确认（提交成功或核对生效）：写入详情缓存并进入结果态。 */
@@ -443,6 +502,8 @@ function confirmed(view: EquipmentView): void {
   phase.value = 'success'
   panel.value = false
   note.value = 'unchecked'
+  retryBlocked.value = false
+  noChange.value = false
 }
 
 // 同一路由记录内换到另一件器械（组件不重挂载）时整体重置：回填、待核实面板与结果态都不带进新器械。
@@ -465,6 +526,8 @@ watch(equipmentId, () => {
   frozenBaseline.value = null
   result.value = null
   phase.value = 'form'
+  noChange.value = false
+  retryBlocked.value = false
 })
 
 onBeforeUnmount(() => { unmounted = true; attempt += 1 })

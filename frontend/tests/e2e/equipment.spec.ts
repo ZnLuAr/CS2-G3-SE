@@ -555,6 +555,76 @@ test('mock：修改页草稿与他人改后的值相同时不提示冲突', asyn
   ])
 })
 
+test('mock：修改页没有改动时点保存不发请求，只说明没有需要保存的改动', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const puts: object[] = []
+  const saved = { ...TREADMILL, name: '跑步机 02' }
+  await page.route(DETAIL_URL, async route => {
+    const method = route.request().method()
+    if (method === 'GET') return route.fulfill({ json: TREADMILL })
+    if (method === 'PUT') {
+      puts.push(route.request().postDataJSON())
+      return route.fulfill({ json: saved })
+    }
+    return route.fulfill({ status: 405, json: errorPayload('方法不允许', 'continue', 'HttpError') })
+  })
+  await page.goto('/admin/equipment/9007199254740993/edit')
+  await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01')
+  // 名称与位置都还是当前资料：点保存不发请求，不进结果态，表单顶部说明没有需要保存的改动。
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.locator('form .notice--info')).toContainText('名称和位置与当前资料相同，没有需要保存的改动。')
+  await expect(page.getByRole('region', { name: '保存结果' })).toHaveCount(0)
+  expect(puts).toEqual([])
+  // 改动任一字段后说明消失，再保存照常发请求并进入结果态。
+  await page.locator('#equipment-name').fill('跑步机 02')
+  await expect(page.locator('form .notice--info')).toHaveCount(0)
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.getByRole('region', { name: '保存结果' }).locator('.notice__title')).toHaveText('资料已保存')
+  expect(puts).toEqual([{ name: '跑步机 02', location: '一楼有氧区' }])
+})
+
+test('mock：修改页待核实时放弃全部冲突修改后，重新保存不发请求并回到表单', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const puts: object[] = []
+  // 用户改了名称和位置；结果未知期间两项都被他人改过，核对后两项都提示冲突。
+  const othersEdited = { ...TREADMILL, name: '他人的跑步机', location: '二楼力量区' }
+  let detailServed = false
+  await page.route(DETAIL_URL, async route => {
+    const method = route.request().method()
+    if (method === 'GET') {
+      await route.fulfill({ json: detailServed ? othersEdited : TREADMILL })
+      detailServed = true
+      return
+    }
+    if (method === 'PUT') {
+      puts.push(route.request().postDataJSON())
+      await route.fulfill({ status: 503, json: errorPayload('保存结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+      return
+    }
+    return route.fulfill({ status: 405, json: errorPayload('方法不允许', 'continue', 'HttpError') })
+  })
+  await page.goto('/admin/equipment/9007199254740993/edit')
+  await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01')
+  await page.locator('#equipment-name').fill('跑步机 02')
+  await page.locator('#equipment-location').fill('三楼动感单车区')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.locator('.notice--warn')).toContainText('保存结果待核实')
+  await expect(page.locator('.notice--err')).toContainText('名称已被他人改为「他人的跑步机」')
+  await expect(page.locator('.notice--err')).toContainText('位置已被他人改为「二楼力量区」')
+  await expect(page.getByRole('button', { name: '重新保存', exact: true })).toBeDisabled()
+  // 放弃两处修改后表单值全部回到服务端值：点「重新保存」不发请求，面板关闭、输入恢复可编辑。
+  await page.getByRole('button', { name: '放弃我的修改', exact: true }).click()
+  await expect(page.locator('.notice--err')).toHaveCount(0)
+  await expect(page.locator('#equipment-name')).toHaveValue('他人的跑步机')
+  await expect(page.locator('#equipment-location')).toHaveValue('二楼力量区')
+  await page.getByRole('button', { name: '重新保存', exact: true }).click()
+  await expect(page.locator('.notice--warn')).toHaveCount(0)
+  await expect(page.locator('form .notice--info')).toContainText('名称和位置与当前资料相同，没有需要保存的改动。')
+  await expect(page.locator('#equipment-name')).toBeEditable()
+  await expect(page.getByRole('button', { name: '保存', exact: true })).toBeVisible()
+  expect(puts).toEqual([{ name: '跑步机 02', location: '三楼动感单车区' }])
+})
+
 test('mock：会员提交报修后显示维修记录与状态', async ({ page }) => {
   await signIn(page, MEMBER)
   const record = { ...OPEN_RECORD, id: '36', equipmentId: '9007199254740993', description: '跑带打滑，速度调不上去。' }

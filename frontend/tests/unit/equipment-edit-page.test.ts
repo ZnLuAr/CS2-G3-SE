@@ -30,8 +30,9 @@ function failure(status: number | null, message: string, action: 'continue' | 'l
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
-  return { promise, resolve }
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 interface Harness {
@@ -213,7 +214,7 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
   })
 
-  it('「放弃我的修改」：冲突字段恢复服务端值并解除冲突，随后保存提交服务端值', async () => {
+  it('「放弃我的修改」：冲突字段恢复服务端值并解除冲突；此时表单与服务端值相同，保存不发请求', async () => {
     const updateEquipment = vi.fn().mockResolvedValue({ ...TREADMILL, name: '别人的跑步机' })
     const { page, queryClient } = await mountEdit(undefined, { updateEquipment })
     await page.get('#equipment-name').setValue('跑步机 02')
@@ -223,8 +224,10 @@ describe('修改器械资料页（模拟响应）', () => {
     await flushPromises()
     expect(page.find('.notice--err').exists()).toBe(false)
     expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('别人的跑步机')
+    // 放弃后名称与位置都等于当前服务端值：没有需要保存的改动，不发请求。
     await save(page)
-    expect(updateEquipment).toHaveBeenCalledWith('9007199254740993', { name: '别人的跑步机', location: '一楼有氧区' } satisfies EquipmentUpdateInput)
+    expect(updateEquipment).not.toHaveBeenCalled()
+    expect(page.get('.notice--info').text()).toBe('名称和位置与当前资料相同，没有需要保存的改动。')
   })
 
   it('草稿改成 B、刷新也带回 B：不算冲突，保存可用，提交发出的名称是 B', async () => {
@@ -235,11 +238,13 @@ describe('修改器械资料页（模拟响应）', () => {
     await flushPromises()
     expect(page.find('.notice--err').exists()).toBe(false)
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['保存'])
+    // 草稿已经等于服务端值：保存不发请求，表单顶部说明没有需要保存的改动。
     await save(page)
-    expect(updateEquipment).toHaveBeenCalledWith('9007199254740993', { name: '跑步机 02', location: '一楼有氧区' } satisfies EquipmentUpdateInput)
+    expect(updateEquipment).not.toHaveBeenCalled()
+    expect(page.get('.notice--info').text()).toBe('名称和位置与当前资料相同，没有需要保存的改动。')
   })
 
-  it('记下冲突后把草稿改成服务端值：冲突清除，保存恢复可用', async () => {
+  it('记下冲突后把草稿改成服务端值：冲突清除，保存恢复可用（草稿已等于服务端值时不发请求）', async () => {
     const updateEquipment = vi.fn().mockResolvedValue(RENAMED)
     const { page, queryClient } = await mountEdit(undefined, { updateEquipment })
     await page.get('#equipment-name').setValue('跑步机 02')
@@ -251,7 +256,8 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(page.find('.notice--err').exists()).toBe(false)
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['保存'])
     await save(page)
-    expect(updateEquipment).toHaveBeenCalledWith('9007199254740993', { name: '别人的跑步机', location: '一楼有氧区' } satisfies EquipmentUpdateInput)
+    expect(updateEquipment).not.toHaveBeenCalled()
+    expect(page.get('.notice--info').text()).toBe('名称和位置与当前资料相同，没有需要保存的改动。')
   })
 
   it('结果未知后核实：名称已是提交值、位置被他人改过（用户没改位置）→ 直接进结果态，位置显示服务端当前值', async () => {
@@ -286,7 +292,7 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
   })
 
-  it('结果未知、用户改过的位置核实发现被他人改过：面板里出现冲突提示条，「重新保存」禁用；放弃我的修改后带服务端位置重发', async () => {
+  it('结果未知、用户改过的位置核实发现被他人改过：面板里出现冲突提示条，「重新保存」禁用；放弃我的修改后表单等于服务端值，重新保存不发请求', async () => {
     const verified: EquipmentView = { ...TREADMILL, location: '三楼动感单车区' }
     const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValueOnce(verified)
     const updateEquipment = vi.fn()
@@ -310,10 +316,16 @@ describe('修改器械资料页（模拟响应）', () => {
     await flushPromises()
     expect(page.find('.notice--err').exists()).toBe(false)
     expect((page.get('#equipment-location').element as HTMLInputElement).value).toBe('三楼动感单车区')
+    // 放弃后表单值全部回到服务端值：点「重新保存」不发请求，待核实面板关闭、输入恢复可编辑，
+    // 表单顶部说明没有需要保存的改动；主按钮回到「保存」。
     await page.findAll('button').find(button => button.text() === '重新保存')!.trigger('click')
     await flushPromises()
-    expect(updateEquipment).toHaveBeenCalledTimes(2)
-    expect(updateEquipment.mock.calls[1]![1]).toEqual({ name: '跑步机 01', location: '三楼动感单车区' } satisfies EquipmentUpdateInput)
+    expect(updateEquipment).toHaveBeenCalledTimes(1)
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(page.get('.notice--info').text()).toBe('名称和位置与当前资料相同，没有需要保存的改动。')
+    expect(page.get('#equipment-location').attributes('readonly')).toBeUndefined()
+    expect(page.get('#equipment-name-hint').text()).toBe('1～100 个字符，例如「跑步机 01」。')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['保存'])
   })
 
   it('结果未知、用户改过的位置核实发现被他人改过：「以我的修改保存」直接按用户的位置发 PUT', async () => {
@@ -343,11 +355,116 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(result.findAll('dl.kv dd').map(dd => dd.text())).toEqual(['跑步机 02', '二楼力量区'])
   })
 
-  it('未改动任何字段时保存：按最新观察到的服务端值提交', async () => {
+  it('表单值与当前资料相同时点保存：不发请求、不显示「资料已保存」，表单顶部说明没有需要保存的改动', async () => {
     const updateEquipment = vi.fn().mockResolvedValue(RENAMED)
     const { page, updateEquipment: called } = await mountEdit(undefined, { updateEquipment })
     await save(page)
-    expect(called).toHaveBeenCalledWith('9007199254740993', { name: '跑步机 01', location: '一楼有氧区' } satisfies EquipmentUpdateInput)
+    expect(called).not.toHaveBeenCalled()
+    expect(page.find('.result-block').exists()).toBe(false)
+    expect(page.text()).not.toContain('资料已保存')
+    expect(page.get('.notice--info').text()).toBe('名称和位置与当前资料相同，没有需要保存的改动。')
+    // 用户改动任一字段：说明消失。
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await flushPromises()
+    expect(page.find('.notice--info').exists()).toBe(false)
+    // 归一化后仍与服务端值相同（只多了首尾空白）：再次提交仍不发请求，说明重新出现。
+    await page.get('#equipment-name').setValue(' 跑步机 01 ')
+    await flushPromises()
+    expect(page.find('.notice--info').exists()).toBe(false)
+    await save(page)
+    expect(called).not.toHaveBeenCalled()
+    expect(page.get('.notice--info').text()).toBe('名称和位置与当前资料相同，没有需要保存的改动。')
+    // 有实际改动时照常发请求并进入结果态。
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    expect(called).toHaveBeenCalledTimes(1)
+    expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+  })
+
+  it('核对期间详情缓存被并发改写：不写入核对取回的旧视图、表单不跟回旧值，重新读取后按最新值下结论', async () => {
+    const concurrent: EquipmentView = { ...TREADMILL, location: '二楼力量区' }
+    const fresh: EquipmentView = { ...TREADMILL, name: '跑步机 02', location: '二楼力量区' }
+    const verification = deferred<EquipmentView>()
+    // 详情请求依次是：挂载回填、核对取回旧位置（核对响应到达前缓存已被并发改写）、重新读取拿到最新值
+    // （确认生效后失效缓存触发的重取同样回最新值）。
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockReturnValueOnce(verification.promise)
+      .mockResolvedValue(fresh)
+    const updateEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+      .mockResolvedValue(RENAMED)
+    const { page, queryClient } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    page.get('form').trigger('submit')
+    await flushPromises()
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+    const setQueryData = vi.spyOn(queryClient, 'setQueryData')
+    // 核对在途：窗口重新聚焦触发的后台刷新把另一位管理员改过的新位置写进了详情缓存，表单的位置随之跟随。
+    queryClient.setQueryData(['equipment', '4', 'detail', '9007199254740993'], concurrent)
+    await flushPromises()
+    expect((page.get('#equipment-location').element as HTMLInputElement).value).toBe('二楼力量区')
+    setQueryData.mockClear()
+    // 核对带着旧位置返回：不写入这份旧视图，改为重新读取详情。
+    verification.resolve(TREADMILL)
+    await flushPromises()
+    // 第三次是重新读取，第四次是确认生效后失效缓存触发的重取。
+    expect(getEquipment).toHaveBeenCalledTimes(4)
+    expect(setQueryData).not.toHaveBeenCalledWith(['equipment', '4', 'detail', '9007199254740993'], TREADMILL)
+    expect(queryClient.getQueryData(['equipment', '4', 'detail', '9007199254740993'])).toEqual(fresh)
+    // 结论按重新读取的值下：用户要改的名称已是提交值，进入结果态，位置显示服务端当前值。
+    expect(page.find('form').exists()).toBe(false)
+    expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+    expect(page.findAll('dl.kv dd').map(dd => dd.text())).toEqual(['跑步机 02', '二楼力量区'])
+    expect(updateEquipment).toHaveBeenCalledTimes(1)
+  })
+
+  it('核对期间缓存被并发改写且重新读取失败：停在面板说明暂时无法查询，「重新保存」不可用；刷新核对成功后恢复可用', async () => {
+    const concurrent: EquipmentView = { ...TREADMILL, location: '二楼力量区' }
+    const verification = deferred<EquipmentView>()
+    const reread = deferred<EquipmentView>()
+    // 详情请求依次是：挂载回填、核对（返回旧视图）、重新读取（失败）、之后「刷新核对」取回尚未生效的视图。
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockReturnValueOnce(verification.promise)
+      .mockReturnValueOnce(reread.promise)
+      .mockResolvedValue({ ...TREADMILL, location: '二楼力量区' })
+    const updateEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+      .mockResolvedValue({ ...TREADMILL, name: '跑步机 02', location: '二楼力量区' })
+    const { page, queryClient } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    page.get('form').trigger('submit')
+    await flushPromises()
+    queryClient.setQueryData(['equipment', '4', 'detail', '9007199254740993'], concurrent)
+    await flushPromises()
+    verification.resolve(TREADMILL)
+    await flushPromises()
+    expect(getEquipment).toHaveBeenCalledTimes(3)
+    // 重新读取期间仍是核对中。
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['正在核对…'])
+    reread.reject(new TypeError('adapter crashed'))
+    await flushPromises()
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('暂时无法查询，请稍后再试。')
+    expect(warn.text()).toContain('核对期间资料被别处更新过，重新核对成功前不能重新保存。')
+    const resave = page.findAll('button').find(button => button.text() === '重新保存')!
+    expect(resave.attributes('disabled')).toBeDefined()
+    await resave.trigger('click')
+    await flushPromises()
+    expect(updateEquipment).toHaveBeenCalledTimes(1)
+    expect(queryClient.getQueryData(['equipment', '4', 'detail', '9007199254740993'])).toEqual(concurrent)
+    // 「刷新核对」成功（这次没有并发改写）：说明撤掉，「重新保存」恢复可用，按表单值发请求。
+    await page.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await flushPromises()
+    expect(getEquipment).toHaveBeenCalledTimes(4)
+    expect(page.get('.notice--warn').text()).toContain('刚刚核对过，这次保存还没有生效。')
+    expect(page.get('.notice--warn').text()).not.toContain('核对期间资料被别处更新过')
+    await page.findAll('button').find(button => button.text() === '重新保存')!.trigger('click')
+    await flushPromises()
+    expect(updateEquipment).toHaveBeenCalledTimes(2)
+    expect(updateEquipment.mock.calls[1]![1]).toEqual({ name: '跑步机 02', location: '二楼力量区' } satisfies EquipmentUpdateInput)
+    expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
   })
 
   it('保存结果未知：自动按详情比对，名称与位置都已生效时进入结果态，不再发第二次 PUT', async () => {
