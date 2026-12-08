@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from src.config import LogConfig
+from src.db.gym_entry_repo import GymEntryRepository
 from src.db.member_repo import MemberRepository
 from src.db.operation_repo import OperationRepository
 from src.errors import (
@@ -259,29 +260,67 @@ def _meet(barrier, step: str) -> None:
 
 
 def test_same_member_same_day_concurrent_registers_produce_one_entry(
-    initialized_mysql_database, access_logic,
+    initialized_mysql_database, access_logic, monkeypatch,
 ):
     """同会员同日两次并发登记：恰一条入场记录，两次都返回首次的入场视图。
 
-    两名操作者用不同的前台账号，避免身份复核的账号行锁把两次登记提前串行化；
-    两次登记共用会员行锁排队，后到者经同日路径为本次请求建指向首次记录的
-    操作记录，不再扣次；次卡余额只被扣 1 次。
+    两名操作者用不同的前台账号，避免身份复核的账号行锁把两次登记提前串行化。
+    交错钉死为：后到者（第二路）在取会员行锁之前先在本事务里做一次普通读，
+    把一致性读快照钉在当日尚无记录的时刻，宣布到达后才去排队；先到者（第一路）
+    取得会员行锁后等后到者宣布到达，再继续扣次、写入与提交。后到者取得会员行锁
+    时先到者已经提交，它的事务快照里没有这条当日记录，只有锁定读能看到——后到者
+    经同日路径为本次请求建指向首次记录的操作记录，不再扣次；次卡余额只被扣 1 次。
+    变异点：把 `GymEntryRepository.lock_for_day` 的 `FOR UPDATE` 去掉（改成普通
+    一致性读）。预期失败：后到者读不到当日记录、走首次登记路径，在资格校验处抛
+    `GymCardNotEligible("次卡余额不足")`（次卡行取锁定读，余额已是 0），用例以
+    该异常失败，不是超时。
     """
     engine = initialized_mysql_database
     _seed_visit_card(engine, member_id=10, card_id=102, item_id=502, order_id=902, remaining=1)
     barrier = Barrier(2)
+    first_holds_lock = Event()
+    second_snapshot_ready = Event()
+    flags = local()
+    snapshots = []
+    original_lock = MemberRepository.lock
 
-    def register(index):
+    def staged_lock(self, member_id):
+        if getattr(flags, "gated", False):
+            # 被死锁或唯一键冲突回滚后的重试事务不再经过窗口。
+            return original_lock(self, member_id)
+        flags.gated = True
+        if flags.order == "second":
+            # 后到者：先在本事务里做一次普通读，把快照钉在当日尚无记录的时刻
+            #（先到者此时还没写入），宣布到达后去取会员行锁，在那里等到先到者提交。
+            snapshots.append(GymEntryRepository(self._session).get_for_day(member_id, TODAY))
+            second_snapshot_ready.set()
+            if not first_holds_lock.wait(barrier_timeout):
+                raise AssertionError("先到的登记没有在限定时间内取得会员行锁")
+        else:
+            row = original_lock(self, member_id)
+            first_holds_lock.set()
+            if not second_snapshot_ready.wait(barrier_timeout):
+                raise AssertionError("后到的登记没有在限定时间内到达会员行锁之前")
+            return row
+        return original_lock(self, member_id)
+
+    monkeypatch.setattr(MemberRepository, "lock", staged_lock)
+
+    def register(order):
+        flags.order = order
         _meet(barrier, "两路登记线程起跑前")
-        request_id = REQUEST_A if index == 0 else REQUEST_B
-        actor = DESK1 if index == 0 else DESK2
+        request_id = REQUEST_A if order == "first" else REQUEST_B
+        actor = DESK1 if order == "first" else DESK2
         return access_logic.register_entry(actor, EntryInput(
             member_id=10, source=_visit_source(102),
         ), request_id)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        views = list(pool.map(register, range(2)))
+        futures = [pool.submit(register, "first"), pool.submit(register, "second")]
+        views = [future.result(timeout=60) for future in futures]
 
+    # 窗口成立：后到者的快照建立时当日没有记录。
+    assert snapshots == [None]
     assert views[0].id == views[1].id
     assert views[0].authorization == views[1].authorization
     with engine.connect() as connection:
