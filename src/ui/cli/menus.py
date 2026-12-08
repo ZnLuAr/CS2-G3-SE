@@ -127,10 +127,42 @@ def member_menu(handler: MemberHandler) -> list[MenuItem]:
 
 
 def product_menu(handler: ProductHandler) -> list[MenuItem]:
-    """构造本模块的已实现菜单入口。
+    """产品与门禁子菜单：销售入口对前台和管理员开放，赠卡规则仅管理员。
 
-    只返回界面菜单项；业务列表仍使用 Page。当前不注册可执行操作。"""
-    return []
+    菜单键 6～9 属赠卡规则，17、18 属销售办理；办理权限由服务按角色复核。"""
+    items: list[MenuItem] = []
+    if handler.current_role == "admin":
+        items.extend([
+            MenuItem(
+                key="6", label="赠卡规则列表", operation=Operation.GIFT_RULE_QUERY.value,
+                action=handler.list_gift_rules,
+            ),
+            MenuItem(
+                key="7", label="创建赠卡规则", operation=Operation.GIFT_RULE_CREATE.value,
+                action=handler.create_gift_rule,
+            ),
+            MenuItem(
+                key="8", label="替换赠卡规则", operation=Operation.GIFT_RULE_REPLACE.value,
+                action=handler.replace_gift_rule,
+            ),
+            MenuItem(
+                key="9", label="赠卡规则启停", operation=Operation.GIFT_RULE_SET_ACTIVE.value,
+                action=handler.set_gift_rule_active,
+            ),
+        ])
+    if handler.current_role in {"receptionist", "admin"}:
+        items.extend([
+            MenuItem(
+                key="17", label="销售产品", operation=Operation.PRODUCT_SELL.value,
+                action=handler.sell_product,
+            ),
+            MenuItem(
+                key="18", label="按请求编号核实销售",
+                operation=Operation.SALE_REQUEST_QUERY.value,
+                action=handler.get_sale_by_request,
+            ),
+        ])
+    return items
 
 
 def course_menu(handler: CourseHandler) -> list[MenuItem]:

@@ -14,16 +14,33 @@
 - **结果**：`pytest tests/api` 54 项通过、0 失败；`git diff --check` 干净。本轮不涉及 SQL、约束与并发，未跑 MySQL 用例。
 
 
+### [2026-12-08] 销售事务的单元与 MySQL 集成用例（CARD-02、CARD-08、PKG-04、SALE-01 服务部分）
+- **单元**：服务层 46 条（替身仓储加冻结时刻：接续日期从最大到期日衔接、赠卡逐张接续不重叠、锁内复核奖励产品的赠送资格与只赠不卖产品的处理、订单与核实查询的会员范围和错误口径）；用例层 26 条（替身事务上下文：1062 唯一约束冲突换新会话重试回放、第二次冲突转存储错误、1213 死锁用同一编号换新会话重试一次、第二次死锁与非 1213 的 1205 锁等待超时转存储错误、提交结果未知携带请求编号与订单编号、提交成功后记日志且日志失败不影响业务结果）；仓储 25 条（替身会话断言 SQL 文本与绑定参数、聚合装配与不自行提交）；命令行 9 条（输入序列、请求编号在确认后生成并先于提交打印、否认不调用用例层）。死锁重试做过变异自查：临时去掉 `_once` 里的 1213 重试条件，四条死锁相关用例全部以 StorageError 失败，还原后恢复通过。
+- **MySQL 集成**：`tests/integration/test_sales.py` 16 条（并发 4 条），每条预置数据的 INSERT 逐列对照建表语句；并发用例沿用会员幂等用例的模式——两个线程用不同前台账号，预查未命中后的 Barrier 固定竞态窗口，需要确定后续交错处再叠加 Event 或对称 Barrier。并发同编号用例：新库操作记录表几乎为空，两条事务的锁定复核（FOR UPDATE）落在同一索引间隙，同时插入会以死锁收场、结局不确定，因此用 Event 把交错钉死——胜者线程插入操作记录后放行，败者线程才进入锁定复核、阻塞在胜者未提交的行上，胜者提交后读到胜者记录按操作者不同回放冲突；变异点：去掉回放 `_replay_gym_card` 的整个冲突判断（操作者、内容摘要与操作名三条件的那个 if），败者拿等锁前的一致性读快照读不到胜者刚提交的订单，败者的「原请求对应的销售订单不完整」存储错误从收结果处（future.result()）直接抛出——线程函数只捕获 ConflictError，用例以该异常收场（只去掉操作者一个条件不会失败：两线程会员与产品不同，内容摘要那一条仍会拒绝）。并发接续用例的变异点：把最大到期日读取的 FOR UPDATE 去掉改成普通一致性读，后到线程沿用等锁前快照读不到先到线程刚提交的卡，「第二张的生效日等于第一张的到期日」断言必然失败。死锁重试两条（售卡与售课包各一，不同操作者、不同会员与产品、不同请求编号）：包装锁定复核让两个事务都在其返回后到 Barrier 会合（threading.local 的 done 标记，死锁牺牲者重试时不再等），两个事务都拿到同一索引间隙的间隙锁后再各自插入操作记录，必然 1213 回滚其一，牺牲者经重试也提交；断言两个结果都是视图、服务层调用共 3 次（胜者 1 + 牺牲者 2，重试在 `_once` 内部循环完成，不再多调 `_once`）、两个编号各自的出现次数排序后是 [1, 2]、订单付款卡或课包各 2 行且操作记录各对应一个请求编号；变异点：去掉 1213 重试，被回滚一方的「保存销售订单失败」存储错误从收结果处直接抛出，用例以该异常收场，而不是超时。
+- **运行结果与变异核对**（2026-12-08，专用测试环境、真实 MySQL，对修正后的提交）：整文件 16 条全部通过（含并发 4 条）；四条变异核对逐条运行、临时提交对象不入分支，全部失败在被守护的路径上而不是超时——去掉回放的整个冲突判断后，同编号用例以败者的「原请求对应的销售订单不完整，无法回放结果」存储异常收场；去掉最大到期日读取的 FOR UPDATE 后，接续用例失败于「第二张的生效日等于第一张的到期日」断言；售卡与售课包写入口分别去掉 1213 重试后，对应死锁用例以被回滚一方的「保存销售订单失败」存储异常收场。
+- **首轮运行暴露的用例缺陷**：修正前首轮 16 条里 5 条失败，全是用例自身问题——预查未命中后的 Barrier 等待调用带了不存在的关键字参数（一处调用点，同编号与接续两条并发用例各经过它一次、各失败一次）、两条死锁用例按 Logic 内部方法计数导致重试后计数恒少 1（改为按服务层调用计数）、教练身份的 Actor 少带档案编号使身份复核在权限判断前失效；修正提交后整文件通过，产品代码未暴露缺陷。
+- **结果**：全量单元、契约与 API 1539 条通过（含本批新增）；MySQL 集成用例 16 条在专用测试环境通过（2026-12-08）；之后对提交 `19cbf37` 在专用测试环境（真实 MySQL）跑全部用例：1746 通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`）、201 条警告，用时 6038.93 秒，服务器报告文件名 `20261208-013109-be6a-pre-19cbf37.log`，其中本分支三个集成文件（销售 16 条、卡仓储 13 条、课包仓储 8 条）全部通过。随后并入 dev 最新的课表提交，得到合并提交 `368d16f`，冲突只在三份开发记录；并入后 `src/`、`tests/` 与被测提交的差异只有 dev 侧的四个文件且内容与 dev 相同，本分支未改动 `src/web/` 下的任何文件。课次查询路径经过的 Logic、Service、Repository、模型以及 `src/web/deps.py`、`src/web/security.py` 本分支均未改，该路径只读写 `course_sessions`、`courses`、`coaches`、`rooms`、`bookings` 五张表，与本分支改动的仓储所用的表没有交集，本分支也没有迁移或 DDL 改动，因此全套结果沿用被测提交的那一次；并入后在合并提交 `368d16f` 上本地重跑：`pytest tests/contracts tests/api tests/unit/test_menu_operations.py` 120 条通过，合同 unittest 9 项通过，全量单元 1578 条通过、208 项未选中。
+- **并入 dev 之后的全套**（2026-12-08，专用测试环境、真实 MySQL）：对提交 `e181238`（`368d16f` 之上只改文档的回填提交，已含 dev 的课表合并）运行全部用例：1785 通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`），用时 1117.43 秒，服务器报告文件名 `20261208-100001-be6a-full-e181238.log`；唯一失败是已知基线，其余（含本分支的三个集成文件）全部通过。
+
+
+### [2026-12-08] 赠送启停返回视图根记录的替身用例与固定窗口并发用例（GIFT-01～03）
+- **替身单元用例**：把 `_FakeRepo.get` 换成返回旧快照根记录（可销售）的函数，`repo.root` 是锁定行（已停售），四条路径（启用、无引用停用、锁定复核时引用已消失的停用、幂等分支）各断言返回视图的 `is_sale_enabled is False`——根记录若取快照行会带回可销售状态，断言按方向写、不恒真。
+- **MySQL 并发用例**：`test_gift_disable_view_reflects_concurrent_sale_toggle`——固定窗口助手 `_lock_after_snapshot_window` 加 `repo_class` 参数并包装 `GymCardProductRepository.get`（原三条用例的规则仓储窗口行为不变）：停赠线程在首次普通读（快照建立）后宣布并等放行，停售线程（OTHER_ADMIN）等宣布后停售产品 7 并提交，提交后在 `finally` 放行。断言两头：停赠返回视图 `is_sale_enabled is False` 且 `is_gift_enabled is False`；新连接查库根表销售状态与子表赠送状态都关闭。等待全部带 60 秒超时，超时抛 `AssertionError` 并写明是哪一步。
+- **结果**：定向单元 170 条通过；新增的 MySQL 并发用例 `test_gift_disable_view_reflects_concurrent_sale_toggle` 在专用测试环境（真实 MySQL）通过（对提交 `e7ea14b` 运行 `tests/integration/test_gift_rules.py -k gift_disable_view_reflects`，1 passed / 15 deselected，30.77 秒）；变异核对用临时提交把 `GymCardProductService._set_gift` 的视图根记录改回锁前的普通读（`return _to_view(locked_root, child)` 改成 `return _to_view(products.get(target_id), child)`），同一子集 1 failed / 15 deselected，30.09 秒，失败于 `tests/integration/test_gift_rules.py:797` 的 `assert disabled.is_sale_enabled is False`（实际值 `True`），并发用例抓住了变异，临时提交不入历史；对提交 `cfdce6f` 跑全套：1560 passed / 1 failed / 201 warnings，5099.41 秒，唯一失败是已知基线 `test_mysql_cli_reaches_login_and_exits`，其中 `tests/integration/test_gift_rules.py` 16 条全部通过；之后并入 dev 的登录页合并（只改前端与文档），`src` 与 `tests` 不变，沿用这次全套结果。
+
+
 ### [2026-12-08] 课表页 PR #59 第一轮自动审计四条意见的处理
 - **环境**：Windows 11，独立工作树（分支 `feat/web-schedule`）；四条审计意见先逐条用现有代码复现，再按复现结果修正。
 - **处理**：采纳 4 条。教练筛选标签与标签上的移除按钮在宽屏下从 32px 提到不低于 44px，移除按钮取 44×44（与触屏宽度的既有尺寸一致），窄屏覆盖只保留通栏与右贴声明，筛选条底对齐不变；会员课表教练列的文字按钮用 `min-height` 补足 44px，行高 48px 放得下，负外边距保持文字位置不变；起止都是 `9999-12-31` 的单日窗口发不出合法请求（结束日期无法再加一天、接口只接受开始早于结束），地址栏解析按无效日期回落，表单校验给行内错误、不发请求，多日范围到最大日期仍原样发送；空状态里的「清除筛选」改为先重置筛选条里的日期草稿再清地址栏条件（只按教练筛选时地址栏日期没有变化，同步的 watch 不触发），筛选条自己的清除按钮行为不变。
 - **新增用例**：`session-list-query.test.ts` 补 `9999-12-31` 单日置空与普通单日加一天；`session-list-page.test.ts` 补 `9999-12-31` 不发请求并提示、只按教练筛选的空结果清除草稿后再查询不带日期；`schedule.spec.ts` 补清除筛选后日期输入框为空、再查询不带日期；`design-system.spec.ts` 补 1280 / 1024 / 390 宽下教练标签、移除按钮与教练名按钮不低于 44px，宽屏核对标签与同行控件底对齐——1024 宽筛选条本来折两行（标签加宽 12px 之前也折），标签与「查询」按钮同在第二行，对齐对象按同行取。
 - **验证**：`pytest tests/api` 91 项通过（本轮两个修正提交不含 Python 改动）；Vitest 全量 349 项通过（24 个文件）；生产构建通过；全量浏览器测试 89 项通过 / 0 失败（按文件：`design-system.spec.ts` 43、`schedule.spec.ts` 10、`member-create.spec.ts` 8、`member-edit.spec.ts` 9、`member-detail.spec.ts` 6、`members-list.spec.ts` 6、`shell.spec.ts` 7），Edge 通道。首轮全量运行中两条新用例的断言有误并已修正：清除筛选后地址栏回到与首次加载相同的查询键，列表直接用缓存、不再发请求，改核对地址栏与请求记录里都没有日期参数；1024 宽的对齐对象从日期输入换成同行按钮。
 
+
 ### [2026-12-08] 登录页说明修正的代码复核结论与处理
 - **复核结论与处理**：在 `1bd89a2` 上做的独立代码审计给出阻塞 0、应修 2、建议 2、界外 2；代码（样式、模板、用例）未发现正确性、安全性或可访问性缺陷。应修 2——前端合同第 5 节把窄屏表单面板写成一律「限宽居中、不贴视口边」，与 `styles.css` 719 块的 `max-width: none`（占满贴边）不符，更正为「720～1023 限宽居中，719 及以下占满视口宽、靠内边距留白」；建议 1——前端测试说明里「（深色主题同样核对）」紧跟 768 分句而 768 用例没有深色分支（深色断言在 1440 / 1024 用例尾部与 390 用例的两主题循环），改写为「1440 / 1024 与 390 的用例在浅色与深色两主题下核对，768 宽的留白只在浅色量测」；建议 2——设计决策里本分支新标题前缺一个空行，已补。应修 1（第 8 节段首「当前……Edge Playwright 63 项通过」未随段末 66 更新）不改：该句是各页面分支共用的现状句，按第 8 节「只追加不改写」的约定不动，最终数字等所有分支并完后统一改。
 - **界外（只记录）**：应用没有深色主题的用户切换入口——`frontend/src` 中没有设置 `data-theme` 的代码，深色样式只能由测试或手动改 DOM 启用，登录页深色分隔线与既有深色覆盖同样待主题切换功能交付时解决；前端合同第 8 节把历次全量用例数的历史句链与「当前」句放在同一行重复维护，是应修 1 这类不一致的成因。
 - **处理提交**：仅文档（前端合同、前端测试说明、设计决策空行与本条记录），不涉及代码与用例，未重跑测试。
+
 
 ### [2026-12-08] 产品基线 PR #54 第二轮自动审计七条意见的处理
 - **环境**：Windows 11，独立工作树（分支 `feat/product-base`）；本轮两个提交都只改文档与注释——一个是开发记录的修正与补记，另一个只改两个产品服务文件的文档字符串与注释。
@@ -233,6 +250,44 @@
   4. 已知基线 `test_mysql_cli_reaches_login_and_exits`（周期任务回调占位）不在本子集，不受影响。
 
 
+### [2026-12-07] 健身房卡与私教课包仓储 MySQL 集成用例（卡销售与权益衔接）
+- **环境**：labs 推送测试通道（真实 MySQL 8.4），推送临时引用后 `bash /tmp/gym-audit-run.sh <SHA> <label> mysql '-k "gym_card_repo or lesson_package_repo"'`，服务端 flock 串行；fixture 为 function 级、每用例重建库。本机无 MySQL，集成用例只经 labs 执行。
+- **用例设计**：健身卡 13 条——三种创建的根表加子表原子写入与 CHECK 拒绝（日期跨度不匹配、次卡带赠送来源）、同一购买来源只开一张卡（唯一键）、六表连接装配聚合与左闭右开日期边界、根表先于子表的锁定顺序、会员期限卡集并发接续（两个事务锁定同一套卡后计算接续日期，结果不重叠）、最大失效日忽略作废卡、次卡并发扣次恰好用尽不超卖、余额为 0 被条件更新拒绝、列表筛选与稳定分页、资格 UNION（到期日当天、余额 0、作废卡的取舍）、作废与重复作废；课包 8 条——快照列与生成列一致、日期与余额 CHECK、购买来源唯一、筛选（含生成列谓词与分页）、并发预约最后一节恰一个事务胜出、余额不足不改行返回当前记录、作废。
+- **失败轮次与修复**：第一轮 4 failed 17 passed——① `lock_member_duration_cards_affecting_start` 的选择列未带表别名前缀，JOIN 下 `member_id`、`kind` 两表同名报 1052 列名歧义：仓储真实缺陷，照设计 SQL 原文补 `d.` 前缀（单表查询复用的列清单常量不受影响）；②③ 最大失效日与资格用例的销售项目与产品配对错位，违反复合外键 `fk_gym_cards_purchase_origin`（1452）：种子按「销售项目 → 产品」映射表改正；④ 课包筛选用例两条课包未传失效日、落到默认日期，`valid_on` 断言总数翻倍：补各自的 `valid_until`。第二轮只剩并发接续用例失败：第一轮它死在更早的 1052 没走到 INSERT，修好歧义后才暴露 503 配 product 8 的同类 1452，线程函数改为接收与映射一致的配对参数。
+- **结果**：第三轮 21 条全部通过（131.17 秒，专用测试环境、真实 MySQL）。
+- **经验**：MySQL 集成用例的种子先立一张「销售项目 → 产品」映射表常量，所有用例参数从映射推导——复合外键（销售项目、会员、产品三元）最容易配错；修好一处错误后再跑可能暴露下一层错误，失败清单只显示第一处，不要假设一次修复覆盖全部；多表 JOIN 的锁定查询选择列必须带表别名前缀，单表复用的列清单常量不能直接搬进 JOIN。另：ssh 触发命令的 pytest 选项是带空格的表达式，嵌套引号写错会把表达式拆成多个词（pytest 把 `or` 当测试路径，报 file not found、collected 0 items），照已验证可行的写法原样复用，不要新造引号组合。
+
+### [2026-12-07] 赠卡快照交错并发用例与变异核对（GIFT-01～03）
+- **背景**：锁后读口径的审计指出（三条应修）`replace_gift_rule` 与 `set_gift_rule_active` 锁后仍用锁前快照判断与组装视图。新增三条 MySQL 并发用例守护修正：`test_replace_after_concurrent_deactivate_inherits_disabled`（并发停用先提交，替换的新版本必须为停用）、`test_deactivate_after_concurrent_activate_writes_disabled`（规则原停用，并发启用先提交，之后的停用必须照常写入且最终数据库为停用）、`test_activate_after_concurrent_deactivate_writes_enabled`（规则原启用，并发停用先提交，之后的启用必须照常写入且最终数据库为启用）。单元侧补 5 条替身用例（幂等双向交错、写入方向断言、启用检查奖励产品编号取锁定行）。
+- **窗口缺陷与修正**：第一版窗口只在「后到线程锁前普通读之后等先到者提交」处单向等待，先到线程不等宣布、可能抢先提交；变异 1（新版本继承改回锁前快照行）在专用测试环境用例通过（1 passed），证明用例没测到交错。改成双向握手：后到线程首次普通读（快照建立）后 set `snapshot_ready`，先到线程等 `snapshot_ready` 再执行写入，提交后 set `release` 放行后到者取锁。
+- **取锁顺序**：替换/启停事务按课包产品 → 全部规则行 →（启用时）奖励产品根/子表锁；停用事务同一顺序，交错在课包产品行锁，锁序一致不死锁。两线程用不同管理员账号（ADMIN=1、OTHER_ADMIN=2），身份锁不排队。
+- **变异核对**（每条一次最窄子集，临时提交推专用测试环境、跑完回正式提交）：三条全部失败在守护断言上，核对成立。① 替换的新版本继承改回锁前快照行——`test_replace_after_concurrent_deactivate_inherits_disabled` 失败，`assert replaced.is_active is False` 实际 True（新版本被快照启用状态复活）；② 停用幂等判断改回快照行——`test_deactivate_after_concurrent_activate_writes_disabled` 失败，最终数据库 `assert bool(is_active) is False` 实际 True（该停用被快照判成幂等空操作，未写入）；③ 启用幂等判断改回快照行——`test_activate_after_concurrent_deactivate_writes_enabled` 失败，最终数据库 `assert bool(is_active) is True` 实际 False（该启用被快照判成幂等空操作，未写入）。核对本后 `git reset --hard` 回正式提交，工作树干净。
+- **结果**：窗口修正后对修正后的代码运行 `tests/integration/test_gift_rules.py` 整文件，**15 项全部通过**（1056.86 秒）；服务器报告文件名 `<时间戳>-<审计标签>-subset.log`，标签含单元代号。
+
+
+### [2026-12-07] 赠卡并发用例换操作者与固定窗口，三条变异核对
+- **背景**：服务层写入口的身份复核先 `SELECT … FOR UPDATE` 锁操作者自己的账号行并持有到事务结束。原三条并发用例（替换与启停、停赠与启用、停赠与启用-初始停用）两个线程都用 ADMIN(1)，第二个事务在账号行锁上排队到第一个提交，被测的竞争面走不到，用例空转通过。
+- **改动**：三条用例各把启用侧线程换成 OTHER_ADMIN(2)（fixture 已有）。`test_replace_and_toggle_concurrency_max_one_active` 与 `test_gift_disable_vs_activate_concurrency` 另加固定窗口：monkeypatch `LessonPackageGiftRuleRepository.get`，用 `threading.local` 只在该线程首次普通读之后、取得任何业务行锁之前等对方事务提交（Event，60 秒超时），照 `test_gift_disable_without_reference_rejects_reference_added_before_lock` 的窗口注入先例；前一条断言替换用锁定读继承启用事务提交后的状态（新版本启用、原版本停用、恰一行启用），后一条断言启用被锁内复核出的 `InvalidState("奖励产品未启用赠送资格")` 拒绝且不变量成立。`test_gift_disable_vs_activate_from_disabled_concurrent` 不加窗口（停赠事务的规则锁定读在空结果上留间隙锁，自然挡住启用事务的规则行更新直到停赠提交，构成间隙锁与卡产品行锁的交错面），保留 1213 StorageError 允许结局。
+- **取锁顺序核对**（换操作者后两事务不在身份锁上排队）：替换事务（账号 1）按课包 3 行锁 → 该触发产品全部规则行锁 → 奖励卡产品根/子表锁；启用事务（账号 2）同一顺序，交错发生在课包 3 行锁上，锁序一致不死锁。停赠事务（账号 1）按规则表 `lock_active_for_reward` 锁定读（空结果留间隙锁）→ 卡 7 根/子表锁；启用事务（账号 2）按课包 3 → 规则行锁 → 卡 7 根/子表锁，交错发生在规则表与卡产品之间。
+- **变异核对**（每条一次最窄子集，临时提交用 `git commit-tree` 不动分支）：① 去掉 `replace_gift_rule` 事务内「先停用原版本再插入新版本」的 UPDATE——用例失败，`E  ConflictError: 赠卡规则版本冲突，请刷新后重试`（生成列唯一约束 1062 的兜底路径）；② 去掉 `set_gift_rule_active` 启用路径「奖励产品未启用赠送资格」复核——用例失败，`E  Failed: DID NOT RAISE <class 'src.errors.business.InvalidState'>`；③ 去掉停用侧无引用路径 `lock_active_for_reward` 复核、有引用路径 `referenced` 拒绝与启用侧赠送资格复核（变异单独留下任一处都会靠另一处守住不变量，三处一起失效才让不变量失去保证方）——用例失败，`E  assert 1 == 0`（不变量断言「产品停赠时启用规则数须为零」）。核对本后 `git status` 干净、生产文件无 diff。
+- **结果**：`-k "concurrency or from_disabled"` 子集 7 项通过（含目标 3 条；另 4 条为 auth 并发共享用例，`concurrency` 一并命中），50.95 秒。
+
+
+### [2026-12-07] 赠送停用无引用复核的交错回归与已知死锁代价
+- **背景**：审计发现赠送停用的无引用路径不锁规则表，「普通查询返回空之后、写入之前有并发事务启用引用规则」的交错会让产品停赠且规则仍启用。修正后无引用路径在锁根表前先做 `lock_active_for_reward` 锁定读复核。
+- **确定性交错用例**：`test_gift_disable_without_reference_rejects_reference_added_before_lock`——用 `monkeypatch` 包装模块级 `_find_active_reference_triggers`：原函数返回空之后，起另一个线程用另一个管理员账号把规则启用并提交，然后把空列表交回停用事务。断言停用抛 `InvalidState`、产品仍可赠送、规则为启用。修正前这条必然失败（停用成功），是回归价值所在；两个账号是为了避开身份复核锁串行化。
+- **并发用例**：`test_gift_disable_vs_activate_from_disabled_concurrent`——规则初始停用，Barrier 同步并发停赠与启用。允许结局：一方成功另一方 `InvalidState`；或一方死锁失败（`StorageError`，`__cause__` 是 `OperationalError` 且 `orig.args[0] == 1213`）另一方成功。不变量：不允许「产品停赠且规则启用」。无引用路径的锁定读在空结果集上留间隙锁，与先持根表锁的事务有死锁面，1213 按全局决定不重试、转 `StorageError`——这是接受已知代价换取不变量无窗口，不是用例不稳定；若 labs 上出现允许集合之外的结局，停下来报告，不靠调等待时间硬过。
+- **其余补充**：启停与替换的锁内行判断各补替身用例（`get` 与 `lock_versions_for_trigger` 返回不同 `is_active`，断言以锁内行为准）；在生成列唯一用例里补「非最新版本替换被拒」与「重复停用幂等且 `updated_at` 不变」两段断言。
+
+
+### [2026-12-07] 赠卡规则 MySQL 集成用例（GIFT-01/02/03、CARD-07 衔接）
+- **环境**：labs（Debian VM 上的真实 MySQL 8.4）推送测试通道，`bash /tmp/gym-audit-run.sh <SHA> <label> mysql '-k gift_rules'`，串行运行；本机无 MySQL，集成用例只经 labs 执行。
+- **用例设计**：`tests/integration/test_gift_rules.py` 共 10 条——约束四条（生成列唯一 `uq_gift_rule_active_trigger`、版本唯一 `uq_gift_rule_trigger_version`、奖励外键只允许期限卡、CHECK `ck_gift_rule_immediate_quantity`）、SQL 正确性两条（端到端创建回读全部列含生成列、替换后原版本条款原样且 `gift_grants` / `gym_cards` 不变）、筛选分页一条、并发三条（并发创建恰一个胜出、替换与启停并发后同触发产品至多一条启用行、停赠资格与启用规则并发不出现「产品已停赠但规则仍启用」）。fixture 插入账号与三个卡产品、两个课包产品后返回装配好的 `ProductLogic`。
+- **五轮迭代与修复**：第一轮 9 条 NameError——用例函数体直接引用 fixture 名，fixture 只能作函数参数传入，签名补 `initialized_mysql_database`；第二轮 2 条——(a) 断言 `replaced.is_active is True` 与「新版本继承原版本启用状态」的定案不符（先停用再替换应得停用的新版本），改断言并补「启用状态下替换」的正路径用例，(b) MySQL 8 的 CHECK 违反报 3819、pymysql 归类为 `OperationalError` 而非 `IntegrityError`，改 `pytest.raises((IntegrityError, OperationalError))`（唯一键 1062 与外键 1452 仍是 `IntegrityError`，不改）；第三轮 1 条——并发用例里 `activate_rule` 线程可能撞 `InvalidState("奖励产品未启用赠送资格")`（停赠先提交时启用规则被正确拒绝），线程函数的 except 补 `InvalidState`；第五轮 10 条全过（48.47 秒 → 51.70 秒）。
+- **结果**：`-k gift_rules` 选中 10 项全部通过（服务器报告文件名 `<时间戳>-<审计标签>-subset.log`，标签含单元代号）；服务端日志里的「操作日志记录失败（gift_rule.create，RuntimeError）」是 labs 环境的日志写入差异，`log_success` 设计上吞异常，不影响业务断言。
+- **经验**：写 MySQL 集成用例时先核对异常类型映射（CHECK 与唯一键/外键在 pymysql 里分属不同异常类），并发用例要把业务上所有合法的拒绝异常都列入捕获；fixture 依赖全部走参数，函数体内不引用 fixture 名。
+
+
 ### [2026-12-07] 产品基线 PR #54 第一轮自动审计八条修正的验证（CARD-05/06/07、PKG-02/03）
 - **环境**：Windows 11，独立工作树（分支 `feat/product-base`），修正提交 `05f152d`；本机没有 MySQL，MySQL 集成用例在专用测试环境（labs）上运行。
 - **单元**：`python -B -X utf8 -m src.cmd.test unit` 1300 项通过、155 项排除（MySQL 标记），较修正前的 1288 项多 12 项：用例层 3（提交结果未知时七个写入口带产品编号、只读入口不带）、卡产品服务 4（列表混排、两种条款并存、缺少子表、次卡产品启停用锁定读）、卡产品仓储 5（修改、赠送启停、销售启停的回读含 `FOR UPDATE`，`lock` 的子表校验，`get` 不加锁，`lock` 时子表缺失抛 `StorageError`）。`pytest tests/contracts` 12 项通过、`unittest` 9 项通过；`pytest tests/api` 52 项通过（本分支不改 `src/web`）。
@@ -366,7 +421,6 @@
   3. CSV 更新脚本初版把备注列当作第 9 列（实际第 8 列，第 9 列是层级），断言失败在写文件前发现，未损坏文件；重跑时补 BOM / LF / 224 行 × 12 列断言。
 
 
-
 ### [2026-12-07] 测试连接池的会话级设置泄漏修复与验证
 - **环境**：Windows 11，独立工作树（分支 `fix/test-pool-session-settings`，基于 `e1e38a0`）；解释器为项目虚拟环境；MySQL 集成用例在专用测试环境（labs）的 MySQL 8.4 上运行。
 - **现象**：产品基线分支（`feat/product-base`）新增的行锁用例 `test_lock_blocks_second_connection_until_first_commits` 断言「第一连接持锁期间第二连接的锁定读一直等待」，全套运行中 4 个参数化用例的第二连接都以 `OperationalError` 提前结束。在用例里取出异常并打印会话变量后确认：第二连接的 `@@session.innodb_lock_wait_timeout` 是 1、全局值是 50，异常是 `1205 Lock wait timeout exceeded`。
@@ -374,7 +428,6 @@
 - **修复**：`tests/support/mysql.py` 的 `mysql_engine` fixture 给测试引擎注册 `checkin` 监听，连接归还时执行 `SET SESSION innodb_lock_wait_timeout = DEFAULT`；连接已经断开时恢复失败被忽略，池在下一次取出时丢弃并重建这条连接。新增 `tests/integration/test_session_settings.py` 守护：在一条连接上把超时改成 1 并归还，再把池里的空闲连接全部取出，逐条断言等于全局值。
 - **审计后补充**（提交 `525024f`）：连接被池判定失效后，SQLAlchemy 调用 `checkin` 监听时传入的连接为空，监听原先直接调用 `cursor()` 会抛 `AttributeError`；现在空连接直接返回，池在下一次取出时重建这条连接。监听从 fixture 内部提到模块级，新增 `tests/unit/test_mysql_engine_hygiene.py` 3 条替身用例（空连接跳过、只恢复 `innodb_lock_wait_timeout` 并关闭游标、断连时容忍）。恢复范围只有 `innodb_lock_wait_timeout` 一项，`tests/README.md` 已写明。
 - **验证**：专用测试环境子集（`-k "session_setting or lock"`，含守护用例与 3 个设置短超时的并发用例）：只有守护用例、不加修复时 **1 失败（`assert 1 == 50`）、3 通过**；加上修复 **4 通过**。全套（`all` 模式）：对 `2d439a0` 运行 **1039 通过、1 失败**，691 秒；唯一失败是已知基线 `test_mysql_cli_reaches_login_and_exits`（`bash /tmp/gym-audit-run.sh 2d439a0 test-pool all ''`，报告落盘服务器报告目录）。审计补充后（提交 `525024f`）：`python -B -X utf8 -m src.cmd.test unit` 942 passed（新增 3 条）；去掉空连接分支后新用例以 `AttributeError` 失败，还原后通过；全套 1042 通过、1 失败（已知基线），658 秒。
-
 
 ### [2026-12-06] 会员资料修改页第五轮审计修正的验证（PR #31）
 - **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在上一轮文档提交 `1dbc2d6` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道；浏览器测试照旧先起 `npm run dev`、跑完按 PID 停掉并确认 5173 端口释放。
@@ -400,7 +453,7 @@
 - **单元**：`python -m unittest tests.unit.db.test_member_repo tests.unit.test_member_service tests.unit.test_member_logic`，106 项通过（新增 service `SetMemberStatusTest` 8 项、repo `SetStatusTest` 4 项并删除占位用例、logic `SetMemberStatusTest` 6 项）。覆盖：管理员归档与恢复的参数与返回、前台教练会员（含档案关联的会员本人）被拒、编号与状态值在触库前校验、同状态幂等返回、UPDATE 三列绑定与按主键回读、恢复绑定空归档时刻、行消失抛 `StorageError`、事务带 record_id、方向日志、业务异常不记日志。
 - **CLI 交互**：新建 `tests/unit/test_member_cli.py` 17 项通过（Mock 用例入口 + 模拟输入）。覆盖：建档打印请求编号（标准小写 UUID）与会员编号、空姓名重输、确认不通过不调 Logic、详情与查询入口提示行、列表筛选跨页保持、会员角色免问编号、修改先展示当前值、归档与恢复两条流、菜单按角色可见项与连续编号。
 - **菜单与合同核对**：`tests/unit/test_menu_operations.py` 17 项、`tests/contracts` 12 项、`pytest tests/api/test_members.py` 30 项通过——会员 Web API 回归不受影响（本单元不改 `src/web`）。
-- **MySQL 集成**：`tests/integration/test_member_profile.py` 新增 5 项（文件共 9 项）：归档写入满足 `ck_members_archive_state` 且恢复清空、非管理员与非法输入在真实库上被拒且不落库、归档前后预约卡课包收款逐行一致、两线程并发归档与改资料无死锁无丢失更新、重复归档归档时刻不刷新。专用测试环境按 `-k member_profile` 子集运行：首次对 `1bc2562` 跑 8 过 1 败，修正 seed 后对 `e3d2690` 重跑 **9 项全部通过**（`bash /tmp/gym-audit-run.sh <提交> be5-e3d2690 mysql '-k member_profile'`，约 80 秒，报告落盘服务器报告目录）。已知基线 `test_mysql_cli_reaches_login_and_exits` 不在本子集，不受影响。
+- **MySQL 集成**：`tests/integration/test_member_profile.py` 新增 5 项（文件共 9 项）：归档写入满足 `ck_members_archive_state` 且恢复清空、非管理员与非法输入在真实库上被拒且不落库、归档前后预约卡课包收款逐行一致、两线程并发归档与改资料无死锁无丢失更新、重复归档归档时刻不刷新。专用测试环境按 `-k member_profile` 子集运行：首次对 `1bc2562` 跑 8 过 1 败，修正 seed 后对 `e3d2690` 重跑 **9 项全部通过**（`bash /tmp/gym-audit-run.sh <提交> <标签> mysql '-k member_profile'`，约 80 秒，报告落盘服务器报告目录）。已知基线 `test_mysql_cli_reaches_login_and_exits` 不在本子集，不受影响。
 - **发现与修正**：仓储替身的行工厂补了状态与归档时刻参数（归档用例要预置 archived 行）；logic 替身补 `set_member_status` 记录调用；测试里生成归档时刻的断言改用「提交前后区间」而不是替身时钟（服务层 datetime 为方法内局部导入，patch 模块属性打不中）；预置课次的 INSERT 漏了 `course_sessions.capacity`（非空无默认列），首次 labs 运行触发 MySQL 1364 使关联数据保留用例失败，补 `capacity=1` 后通过——教训：本机跑不了 MySQL 时，seed 的每条 INSERT 要逐列对照建表语句里的非空无默认列。
 
 

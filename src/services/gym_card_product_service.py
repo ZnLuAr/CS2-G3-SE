@@ -10,7 +10,14 @@ from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 
 from src.db.gym_card_product_repo import GymCardProductRepository
-from src.errors.business import InvalidInputError, NotFoundError, PermissionDenied
+from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
+from src.db.lesson_package_product_repo import LessonPackageProductRepository
+from src.errors.business import (
+    InvalidInputError,
+    InvalidState,
+    NotFoundError,
+    PermissionDenied,
+)
 from src.errors.storage import StorageError
 from src.models.contracts import (
     Actor,
@@ -18,6 +25,7 @@ from src.models.contracts import (
     DurationGymCardProductView,
     GymCardProductTerms,
     GymCardProductView,
+    LessonPackageGiftRuleQuery,
     NamedQuery,
     Page,
     PageRequest,
@@ -232,10 +240,17 @@ class GymCardProductService:
 
         只有期限卡有赠送开关，其他种类抛 InvalidInputError；编号或布尔值非法抛
         InvalidInputError，不存在抛 NotFoundError，越权抛 PermissionDenied。
-        先锁定产品行再更新子表开关，返回的条款取自写入后的锁定读；事务由调用方
-        ProductLogic 提交或回滚。重复设置同一状态不报错，返回当前视图。
-        停用时"仍被启用赠卡规则引用"需要赠卡规则仓储（GIFT-01），当前该仓储仍为占位，
-        因此本方法暂不校验引用，待 GIFT-01 落地后补 InvalidState 分支。
+        重复设置同一状态不报错，返回当前视图；事务由调用方 ProductLogic 提交或回滚。
+        停用时按合同 12.3.2 的两段步骤：先以普通查询解析仍启用、以该产品为奖励的
+        赠卡规则；发现引用时在当前事务内按 lesson_package_product → gift_rule →
+        gym_card_product 加锁复核（先锁触发课包产品避免逆序补锁），引用仍在则抛
+        InvalidState；引用已消失则继续停用。普通查询无引用时，也在锁定健身卡产品
+        之前以 lock_active_for_reward 锁定读复核一次：普通查询是等锁前的快照，复核
+        非空说明并发事务刚启用了引用规则，直接抛 InvalidState（此时已持规则锁，
+        不回头锁课包产品，避免逆序补锁；空结果上的锁定读会挡住并发的启用事务直到
+        本事务提交）。锁定读非空与有引用路径的拒绝消息相同。kind 判断在加锁前完成，
+        不需要锁。返回视图的根记录取锁定行：锁前的普通读只用于判断存在、种类和
+        加锁范围，等锁期间其他事务提交的改写不在快照里。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "变更健身房卡产品赠送状态")
@@ -244,14 +259,105 @@ class GymCardProductService:
         flag = _normalize_enabled(enabled)
 
         products = GymCardProductRepository(session)
-        root = products.lock(target_id)
+        root = products.get(target_id)
         if root is None:
             raise NotFoundError("健身房卡产品不存在")
         if root.kind != "duration":
             raise InvalidInputError("只有期限卡产品可设置赠送状态")
 
-        child = products.set_duration_gift_enabled(target_id, flag)
-        return _to_view(root, child)
+        if flag:
+            return _set_gift(products, target_id, True)
+
+        trigger_ids = _find_active_reference_triggers(session, target_id)
+        if not trigger_ids:
+            # 普通查询无引用也要在写入前以锁定读复核：快照之后可能有事务启用了引用规则。
+            referenced = LessonPackageGiftRuleRepository(session).lock_active_for_reward(target_id)
+            if referenced:
+                raise InvalidState(
+                    f"仍有 {len(referenced)} 条启用的赠卡规则以该产品为奖励，请先停用相关规则"
+                )
+            return _set_gift(products, target_id, False)
+
+        return _disable_with_reference_check(session, products, target_id, trigger_ids)
+
+
+def _find_active_reference_triggers(session: Session, reward_product_id: int) -> list[int]:
+    """普通一致性读解析仍以该产品为奖励的启用规则，返回去重升序的触发产品编号。
+
+    用仓储既有 list 方法按奖励产品 + 启用筛选查询，读完全部引用：
+    page_size 取上限 100，total 大于已读条数时继续读下一页直到读完。
+    """
+    rules_repo = LessonPackageGiftRuleRepository(session)
+    trigger_ids: set[int] = set()
+    page = 1
+    while True:
+        query = LessonPackageGiftRuleQuery(
+            reward_gym_card_product_id=reward_product_id,
+            is_active=True,
+            paging=PageRequest(page=page, page_size=100),
+        )
+        rows, total = rules_repo.list(query)
+        trigger_ids.update(row.trigger_product_id for row in rows)
+        if len(rows) >= total:
+            break
+        page += 1
+    return sorted(trigger_ids)
+
+
+def _set_gift(
+    products: GymCardProductRepository,
+    target_id: int,
+    flag: bool,
+) -> GymCardProductView:
+    """启用或无引用停用时的单表路径：锁根记录 → 写子表赠送开关 → 回读视图。
+
+    返回视图的根记录取 products.lock 返回的锁定行：锁定读是当前读，能看到等锁
+    期间其他事务提交的销售状态或名称改写；锁前的普通读是快照，不用于组装视图。
+    """
+    locked_root = products.lock(target_id)
+    if locked_root is None:  # pragma: no cover - 本事务前面刚读过该行，仓库没有删除产品的路径
+        raise StorageError("变更健身房卡产品赠送状态失败")
+    child = products.set_duration_gift_enabled(target_id, flag)
+    return _to_view(locked_root, child)
+
+
+def _disable_with_reference_check(
+    session: Session,
+    products: GymCardProductRepository,
+    target_id: int,
+    trigger_ids: list[int],
+) -> GymCardProductView:
+    """停用时发现引用：按全局锁序补锁后复核，再决定放行或拒绝。
+
+    锁序为 lesson_package_product（触发产品按主键升序）→ gift_rule →
+    gym_card_product（根记录与期限卡子表）；子表紧随根记录，与锁序要求一致。
+    复核时引用已消失则继续停用（锁已取得，直接写入）；赠送资格已被另一事务
+    停用时按幂等取向返回当前视图，不再写入。幂等分支与写入分支返回视图的
+    根记录都取 products.lock 返回的锁定行，不用锁前的快照行。
+    """
+    package_repo = LessonPackageProductRepository(session)
+    for trigger_product_id in trigger_ids:
+        package_repo.lock(trigger_product_id)
+
+    referenced = LessonPackageGiftRuleRepository(session).lock_active_for_reward(target_id)
+
+    locked_root = products.lock(target_id)
+    if locked_root is None:  # pragma: no cover - 本事务前面刚读过该行，仓库没有删除产品的路径
+        raise StorageError("变更健身房卡产品赠送状态失败")
+    child = products.lock_duration(target_id)
+
+    if child is None:  # pragma: no cover - 外键保证子表存在
+        raise StorageError("期限卡产品条款缺失")
+    if not child.is_gift_enabled:
+        # 另一事务已先停用赠送资格：返回当前视图，不重复写入。
+        return _to_view(locked_root, child)
+    if referenced:
+        raise InvalidState(
+            f"仍有 {len(referenced)} 条启用的赠卡规则以该产品为奖励，请先停用相关规则"
+        )
+
+    updated = products.set_duration_gift_enabled(target_id, False)
+    return _to_view(locked_root, updated)
 
 
 # ---------------- 内部工具 ----------------

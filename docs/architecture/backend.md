@@ -4,7 +4,7 @@
 
 开发一个业务功能时，先在本分册找到对应的 Input、View 或 Page、权限和事务边界，再沿“交互入口 → Logic → Service → DB”实现。数据库操作使用调用方传入的 Session；Logic 统一管理一次用例的会话与提交。列表返回 `Page[T]`，详情返回固定 View，失败抛项目异常。
 
-本分册定义后端合同。当前已实现体测、收款查询、经营统计与 CSV 导出的 CLI、Logic、Service 和仓储，以及这些入口使用的身份复核、会员锁定和授课关系检查；健身房卡产品与私教课包产品的仓储、服务与用例入口已实现（写事务提交成功后记操作日志，赠卡规则方法仍为占位），CLI 与 Web 入口未接入。登录、销售编排及其余领域按各文件与功能清单标记实现状态。数据库脚本、初始化和结构检查使用 v4，建表与结构检查已随 CI（持续集成）在 MySQL 8.4 上运行；业务联调待验证。浏览器业务路由与 TUI 的当前状态见总架构与功能清单。
+本分册定义后端合同。当前已实现体测、收款查询、经营统计与 CSV 导出的 CLI、Logic、Service 和仓储，以及这些入口使用的身份复核、会员锁定和授课关系检查；健身房卡产品与私教课包产品的仓储、服务与用例入口已实现（写事务提交成功后记操作日志，产品的 CLI 与 Web 入口未接入），赠卡规则的仓储、服务、用例入口与命令行管理菜单已实现。登录、销售编排及其余领域按各文件与功能清单标记实现状态。数据库脚本、初始化和结构检查使用 v4，建表与结构检查已随 CI（持续集成）在 MySQL 8.4 上运行；业务联调待验证。浏览器业务路由与 TUI 的当前状态见总架构与功能清单。
 
 ## 后端目录
 
@@ -1962,7 +1962,7 @@ class GymCardProductService:
 
 上述六个方法都先复核身份。创建和修改返回写入后的固定 `GymCardProductView`；详情不存在抛 `NotFoundError`；列表按 `name ASC, id ASC` 返回 `Page[GymCardProductView]`；布尔参数或产品条款非法抛 `InvalidInputError`。创建、修改和销售启停各自使用一个事务并锁定目标产品。赠送停用先以普通查询解析引用规则及其触发课包产品，再在写事务中按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁和复核，避免逆序补锁。查询不修改数据。
 
-实现状态：六个方法已按本节实现，权限、条款校验与先锁后写顺序由单元测试覆盖，创建回读、同事务回滚、列表关键词字面量与行锁阻塞由 MySQL 集成用例覆盖。`set_gym_card_product_gift_enabled` 尚未实现「锁定并检查引用该产品的启用赠卡规则」，待赠卡规则（GIFT-01）交付后接入，当前停用赠送不检查引用。列表对当页全部产品读取两张子表并逐行校验，缺少匹配子表或两种条款并存时与详情路径一样抛 `StorageError`（12.5.4）；修改、销售启停与赠送启停返回的根记录与条款取自写入后的锁定读。产品的用例入口在产品用例层（`ProductLogic`）：创建、修改、销售启停与赠送启停的写事务提交成功后按 11.1 记操作日志（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`），详情与列表不记日志；提交结果未知时按 6.2 带上产品编号，修改与启停把编号传给事务，新建产品回填服务返回的编号。CLI 与 Web 入口未接入。
+实现状态：六个方法均已按本节合同实现，权限、条款校验与先锁后写顺序由单元测试覆盖，创建回读、同事务回滚、列表关键词字面量与行锁阻塞由 MySQL 集成用例覆盖。列表对当页全部产品读取两张子表并逐行校验，缺少匹配子表或两种条款并存时与详情路径一样抛 `StorageError`（12.5.4）；修改、销售启停与赠送启停返回的根记录与条款取自锁定读，其中赠送启停的根记录取产品锁定行的返回值，条款取写入后的锁定回读，不回退到取锁前的普通读。`set_gym_card_product_gift_enabled(False)` 在普通查询或写入前的锁定复核发现引用该产品的启用赠卡规则时抛 `InvalidState` 且不修改产品；无引用时也先以 `lock_active_for_reward` 锁定读复核，再按单表路径停用；加锁复核时引用已消失则继续停用；重复停用幂等返回当前 View。启用赠送资格（`True`）不做引用检查。锁定复核非空与有引用路径的拒绝消息相同；空结果上的锁定读会挡住并发事务启引用规则直到本事务提交，与先持根表锁的事务存在死锁面，死锁按全局决定不重试、转 `StorageError`，重试即可。产品的用例入口在产品用例层（`ProductLogic`）：创建、修改、销售启停与赠送启停的写事务提交成功后按 11.1 记操作日志（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`），详情与列表不记日志；提交结果未知时按 6.2 带上产品编号，修改与启停把编号传给事务，新建产品回填服务返回的编号。产品的 CLI 与 Web 入口未接入，与销售侧的联调随私教课包销售功能验收。
 
 #### 12.3.3 LessonPackageProductService 与赠卡规则
 
@@ -2031,7 +2031,7 @@ class LessonPackageProductService:
 
 课包产品的创建、修改、详情、列表和销售启停与健身房卡产品保持相同返回类型、分页和异常合同。规则详情输入正整数编号；规则列表按 `trigger_product_id ASC, version DESC, id DESC` 稳定分页。`replace_gift_rule` 返回新版本 View，`set_gift_rule_active` 返回目标版本的最新 View。规则写操作在一个事务内按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁，创建新版本、停用旧版本和写审计日志一起提交；任何校验失败均无数据变更。
 
-实现状态：产品的五个方法（创建、修改、详情、列表与销售启停）已按本节实现，写事务提交成功后由产品用例层（`ProductLogic`）按 11.1 记操作日志，操作名与 12.3.2 相同，提交结果未知时同样带上产品编号；赠卡规则的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）仍为占位，随 GIFT-01～GIFT-03 交付。CLI 与 Web 入口未接入。
+实现状态：产品的五个方法（创建、修改、详情、列表与销售启停）已按本节实现，写事务提交成功后由产品用例层（`ProductLogic`）按 11.1 记操作日志，操作名与 12.3.2 相同，提交结果未知时同样带上产品编号。赠卡的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）已按本节合同实现，查询方法仅管理员可用；写方法由 `ProductLogic` 同名入口在一个事务内调用，`IntegrityError` 的唯一键冲突（1062）映射为 `ConflictError`，其余数据库异常映射为 `StorageError`。`replace_gift_rule` 的新版本继承原版本的启用状态，启用状态与版本号比较取锁定当前读集合中的目标规则行，并要求原规则是最新版本（否则抛 `ConflictError`）；`set_gift_rule_active` 的幂等判断、返回视图与启用检查的奖励产品编号都取锁定当前读集合中的目标规则行，对重复停用和重复启用都幂等返回当前 View。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`；赠卡规则的命令行管理菜单已接入，产品的 CLI 与 Web 入口未接入；与销售侧的联调随私教课包销售功能验收。
 
 #### 12.3.4 EntitlementQueryService
 
@@ -2183,6 +2183,8 @@ class SalesService:
 - operation 类型不符抛 ConflictError。
 - 不存在或不可见抛 NotFoundError；查不到不证明原提交一定失败。
 - 查询不写数据，不再次收款、发卡或发课包。
+
+实现状态：`SalesService` 六个方法、`SalesLogic` 同名入口与命令行的「销售产品」「按请求编号核实销售」入口已按本节实现（`src/services/sales_service.py`、`src/logic/sales_logic.py`）。售卡与售课包在同一事务写入订单、付费项目、卡或课包、付款与操作记录；接续销售先锁定影响接续的期限卡再读最大到期日，全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，唯一约束冲突换新事务重试一次；锁定复核在未命中时于 `operation_records` 留间隙锁，空表或共享间隙上不同编号的并发销售可能互等成环、被 MySQL 以 1213 回滚其一，两个写入口对 1213 用同一编号的新事务重试一次（与报修、评价创建同款）；提交结果未知的错误携带请求编号与订单编号；赠卡不产生第二笔付款，锁内复核奖励产品只要求允许赠送，不要求可销售。查询入口不记成功日志。订单列表与详情等其余命令行入口未接入，Web 入口未接入。MySQL 集成用例见 `tests/integration/test_sales.py`。
 
 #### 12.3.6 BookingService 和 AttendanceService 对接
 
@@ -2772,6 +2774,8 @@ class GymCardRepository(Protocol):
 
 详情和分页列表返回完整的 `GymCardAggregate`，包含卡根记录及对应的期限卡或次卡详情；服务可据此构造固定的 `GymCardView`，并通过批量查询避免逐卡读取子表。`latest_term_end_locked` 只扫描未作废期限卡，包括尚未生效的期限卡，以锁定当前读返回最大 `valid_until`。`decrement_visit_entry` 要求已持有次卡行锁，并以 `remaining_entries > 0` 为条件原子减一；未命中时映射为 `GymCardNotEligible`。
 
+实现状态：本节 14 个方法已实现。三个创建方法在同一事务内先写根表再写子表，`kind` 与来源互斥的另一列在 SQL 中写字面量（购买卡 `gift_grant_id` 为 `NULL`，赠送卡 `purchase_sale_item_id` 为 `NULL`），写入后按详情的装配路径回读；`get` 与 `list` 用固定的六表 `LEFT JOIN`（根表、两个类型子表、购买销售项目、赠送记录及其触发销售项目）一次装载 `card`、`duration`、`visit` 与 `origin`，子表或来源列缺失抛 `StorageError`。锁定读只在名字带 `lock` 的方法与 `latest_term_end_locked`：`lock` 锁根表单行，`lock_duration`、`lock_visit` 锁子表行（调用方先锁根表），`lock_member_duration_cards_affecting_start` 锁会员全部未作废期限卡并按卡编号升序加锁，`latest_term_end_locked` 以 `ORDER BY valid_until DESC LIMIT 1 FOR UPDATE` 只锁失效日最大的行。`decrement_visit_entry` 以 `remaining_entries > 0` 为条件更新后锁定回读，未命中抛 `GymCardNotEligible`。`list` 的筛选只引用持久列，派生状态由服务计算；计数与分页同条件，排序 `id ASC`。`list_eligible_ids` 用两段 `UNION` 返回去重升序的卡编号，不扣次、不分页。`set_status` 不带当前状态条件，更新后锁定回读，行不存在抛 `StorageError`。单元用例在 `tests/unit/db/test_gym_card_repo.py`，MySQL 用例在 `tests/integration/test_gym_card_repo.py`。
+
 #### 12.5.6 LessonPackageProductRepository
 
 ```python
@@ -2851,6 +2855,8 @@ class LessonPackageGiftRuleRepository(Protocol):
 
 规则锁定结果按 `id` 升序返回。服务层先锁触发课包产品，再锁规则，最后锁奖励期限卡产品的根记录和子表；替换规则通过新增版本和停用旧版本完成。
 
+实现状态：本节九个方法已按合同实现（`src/db/lesson_package_gift_rule_repo.py`）。SQL 全部参数绑定，时间列与生成列 `active_trigger_product_id` 由数据库维护；布尔列在仓储层归一为 `bool`。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`。
+
 #### 12.5.8 LessonPackageRepository
 
 ```python
@@ -2888,7 +2894,7 @@ class LessonPackageRepository(Protocol):
 
 余额方法只发出带条件的更新或在已锁行上更新，不提交。服务层负责先检查状态、归属、日期和异常映射。
 
-实现状态：`lock`、`release_one`、`consume_reserved_one` 已按本节合同实现，供 13.4.4、13.4.5 的消课与缺席处理使用。`lock` 以 `FOR UPDATE` 读取整行；两个余额方法在条件不满足时不改动任何行并返回当前记录，由 `AttendanceService` 对照锁定时的余额映射为 `InvalidState`。`create`、`get`、`list`、`reserve_one`、`set_status` 仍为占位，随 PKG-04 交付。
+实现状态：本节全部方法已实现。`lock`、`release_one`、`consume_reserved_one` 供 13.4.4、13.4.5 的消课与缺席处理使用：`lock` 以 `FOR UPDATE` 读取整行；两个余额方法在条件不满足时不改动任何行并返回当前记录，由 `AttendanceService` 对照锁定时的余额映射为 `InvalidState`。`create` 只写 10 个业务列（`available_lessons` 生成列与两个时间列不写）并锁定回读；`get` 为普通读，直接返回生成列的值；`list` 的计数与分页同条件，排序 `id ASC`，`valid_on` 对无期限课包恒命中、`expires_before` 对无期限课包不命中，`available_lessons_at_most` 以生成列作谓词；`reserve_one` 以 `reserved_lessons + 1 <= remaining_lessons` 为条件更新，条件不满足时不改动任何行并返回当前记录，由服务对照锁定时的余额复核（并发预约最后一节时后获得锁的事务据此拒绝）；`set_status` 不带当前状态条件，更新后锁定回读。单元用例在 `tests/unit/db/test_lesson_package_repo.py`，MySQL 用例在 `tests/integration/test_lesson_package_repo.py`。
 
 #### 12.5.9 SaleOrderRepository 与 SaleItemRepository
 
@@ -2941,6 +2947,8 @@ class SaleItemRepository(Protocol):
 ```
 
 `get_detail` 使用固定 JOIN 和有界批量查询装载，不在循环中逐项查询。
+
+实现状态：两个仓储已按本节实现（`src/db/sale_order_repo.py`、`src/db/sale_item_repo.py`）。`get_detail` 按固定顺序装载：项目按订单编号一次读取，付款经 `PaymentRepository.get_by_order` 单行读取，赠送记录按项目编号集合一次读取，赠卡与课包再按各自编号集合一次读取；每个集合各一条查询，不在循环中逐项查询。付款记录缺失抛 `StorageError`。
 
 #### 12.5.10 PaymentRepository
 
@@ -3007,6 +3015,8 @@ class GiftGrantRepository(Protocol):
     ) -> GiftGrantAggregate | None: ...
 ```
 
+实现状态：本节方法已按合同实现（`src/db/gift_grant_repo.py`）。`create` 写入规则版本、激活策略与奖励产品快照，时间列由数据库维护；`list_for_sale_item` 按 sequence 与主键升序返回；`get_with_card` 复用健身卡聚合装载，赠送记录缺少对应赠卡抛 `StorageError`。方法实现与 MySQL 集成用例见 `tests/integration/test_sales.py`。
+
 #### 12.5.12 GymEntryRepository
 
 ```python
@@ -3046,7 +3056,7 @@ class GymEntryRepository(Protocol):
 
 `create` 只接受与 `source_kind` 匹配的一个来源编号；Repository 使用参数绑定写入单表，数据库三路 XOR `CHECK` 和复合外键再次验证来源判别与会员归属。
 
-聚合返回类型固定包含相应记录及其关联字段。`GymCardAggregate` 包含 `card: GymCard`、`duration: DurationGymCard | None` 和 `visit: VisitGymCard | None`；卡种对应的详情有值，另一详情为 `None`。销售订单创建与查询、赠送结果以及健身房卡详情和分页列表均返回完整的 `GymCardAggregate`，因此可组装固定的 `GymCardView`。`SaleOrderAggregate` 包含 `order: SaleOrder`、`items: tuple[SaleItem, ...]`、`payment: Payment`、`gym_cards: tuple[GymCardAggregate, ...]`、`lesson_packages: tuple[LessonPackage, ...]` 和 `gift_grants: tuple[GiftGrant, ...]`；`GiftGrantAggregate` 包含 `grant: GiftGrant` 与 `gym_card: GymCardAggregate`。`EntryAggregate` 包含 `entry: GymEntry`、`duration_gym_card: DurationGymCard | None`、`visit_gym_card: VisitGymCard | None` 和 `booking: Booking | None`，其中 `source_kind` 对应的关联字段有值，其余字段为 `None`。
+聚合返回类型固定包含相应记录及其关联字段。`GymCardAggregate` 包含 `card: GymCard`、`duration: DurationGymCard | None`、`visit: VisitGymCard | None` 和 `origin: GymCardOriginView`；卡种对应的详情有值，另一详情为 `None`；每张卡恰有一个来源（购买或赠送，由根表的来源互斥检查保证），因此 `origin` 取 `PurchasedGymCardOriginView` 或 `GiftedGymCardOriginView`，为必填字段。销售订单创建与查询、赠送结果以及健身房卡详情和分页列表均返回完整的 `GymCardAggregate`，因此可组装固定的 `GymCardView`。`SaleOrderAggregate` 包含 `order: SaleOrder`、`items: tuple[SaleItem, ...]`、`payment: Payment`、`gym_cards: tuple[GymCardAggregate, ...]`、`lesson_packages: tuple[LessonPackage, ...]` 和 `gift_grants: tuple[GiftGrant, ...]`；`GiftGrantAggregate` 包含 `grant: GiftGrant` 与 `gym_card: GymCardAggregate`。`EntryAggregate` 包含 `entry: GymEntry`、`duration_gym_card: DurationGymCard | None`、`visit_gym_card: VisitGymCard | None` 和 `booking: Booking | None`，其中 `source_kind` 对应的关联字段有值，其余字段为 `None`。
 
 ```python
 # src/models/gym_card.py
@@ -3055,6 +3065,7 @@ class GymCardAggregate:
     card: GymCard
     duration: DurationGymCard | None
     visit: VisitGymCard | None
+    origin: GymCardOriginView
 ```
 
 #### 12.5.13 OperationRepository
