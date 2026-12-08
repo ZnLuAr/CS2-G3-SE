@@ -7,7 +7,7 @@
         <p>无法区分它是这次提交建立的，还是此前就有的同值记录；资产编号唯一，同一编号不能再建。</p>
       </NoticeBar>
       <NoticeBar v-else-if="panel && note === 'conflict'" variant="err" title="这个资产编号已有器械">
-        <p v-if="foundView">已有同编号的器械（名称「{{ foundView.name }}」、位置「{{ foundView.location }}」），与这次提交的内容不一致，这次提交没有建立新器械。</p>
+        <p v-if="foundView">已有同编号的器械（名称「{{ foundView.name }}」、位置「{{ foundView.location }}」），与这次提交的内容不一致。它可能是这次提交建立后被别人改过，也可能是此前就有的；建档结果仍未确认。</p>
       </NoticeBar>
       <NoticeBar v-else-if="panel" variant="warn" title="录入结果待核实">
         <p>上次提交没有收到明确结果，器械可能已经建档。核对只按资产编号查询列表，不会重复提交。</p>

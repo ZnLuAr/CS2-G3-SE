@@ -236,7 +236,7 @@ describe('器械建档页（模拟响应）', () => {
       await submit(page)
     const notice = page.get('.notice--err')
     expect(notice.get('.notice__title').text()).toBe('这个资产编号已有器械')
-    expect(notice.text()).toContain('已有同编号的器械（名称「旧跑步机」、位置「一楼有氧区」），与这次提交的内容不一致，这次提交没有建立新器械。')
+    expect(notice.text()).toContain('已有同编号的器械（名称「旧跑步机」、位置「一楼有氧区」），与这次提交的内容不一致。它可能是这次提交建立后被别人改过，也可能是此前就有的；建档结果仍未确认。')
     // 「查看已有器械」在按钮区（主链接），指向查到的那件器械的详情。
     const link = page.get('a.btn-primary')
     expect(link.text()).toBe('查看已有器械')
