@@ -138,6 +138,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import axios from 'axios'
 import { useAppContext } from '../../../app/context'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog.vue'
 import ErrorState from '../../../shared/components/ErrorState.vue'
@@ -350,6 +351,12 @@ async function send(id: EntityId, input: EquipmentUpdateInput, mine: number): Pr
   } catch (error) {
     // 在途期间换器械或卸载：迟到的明确失败与结果未知都不再写页面状态。
     if (mine !== attempt) return
+    // 请求被取消（会话清除时客户端中止旧请求）：这次请求没有结果，不算结果未知，
+    // 页面回到可提交状态，不进待核实面板、不发核对请求。
+    if (axios.isCancel(error)) {
+      phase.value = 'form'
+      return
+    }
     if (!(error instanceof ApiError)) {
       enterPanel()
       return
@@ -467,10 +474,11 @@ async function verify(): Promise<void> {
     trackServerValue(view)
     retryBlocked.value = false
     conclude(view)
-  } catch {
+  } catch (error) {
     if (mine !== attempt) return
     phase.value = 'pending'
-    note.value = 'failed'
+    // 核对请求被取消（会话清除时客户端中止旧请求）：不算核对失败，待核实面板保留、核对说明不变。
+    if (!axios.isCancel(error)) note.value = 'failed'
   }
 }
 

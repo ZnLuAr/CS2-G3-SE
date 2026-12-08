@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import axios from 'axios'
 import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import EquipmentFaultReportPage from '../../src/features/equipment/pages/EquipmentFaultReportPage.vue'
@@ -325,6 +326,48 @@ describe('器械报修页（模拟响应）', () => {
     await flushPromises()
     expect(page.get('.notice--warn').text()).toContain('器械当前状态：维修中。')
     expect(reportFault).toHaveBeenCalledTimes(1)
+  })
+
+  it('提交在途时请求被取消（如会话清除时中止旧请求）：回到可提交状态，不转入待核实，也不发核对请求', async () => {
+    const reportFault = vi.fn()
+      .mockRejectedValueOnce(new axios.CanceledError('canceled'))
+      .mockResolvedValue(RECORD)
+    const { page, getEquipment } = await mountFault({ reportFault })
+    await page.get('#equipment-description').setValue('跑带打滑')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    // 取消的请求没有带回结果：不算结果未知，不进待核实面板，也不自动核对。
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(page.find('.result-block').exists()).toBe(false)
+    expect(getEquipment).toHaveBeenCalledTimes(1)
+    // 表单恢复可编辑、描述保留，可以再次提交。
+    expect(page.get('#equipment-description').attributes('readonly')).toBeUndefined()
+    expect((page.get('#equipment-description').element as HTMLTextAreaElement).value).toBe('跑带打滑')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['提交报修'])
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(reportFault).toHaveBeenCalledTimes(2)
+    expect(page.get('.result-block .notice--ok').text()).toContain('报修已登记')
+  })
+
+  it('待核实面板点「刷新状态」时请求被取消：面板保留、结论不变，不记成暂时无法查询', async () => {
+    const reportFault = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(IN_REPAIR)
+      .mockRejectedValueOnce(new axios.CanceledError('canceled'))
+    const { page } = await mountFault({ getEquipment, reportFault })
+    await submit(page, '跑带打滑')
+    expect(page.get('.notice--warn').text()).toContain('器械当前状态：维修中。')
+    await page.findAll('button').find(button => button.text() === '刷新状态')!.trigger('click')
+    await flushPromises()
+    expect(getEquipment).toHaveBeenCalledTimes(3)
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('报修结果未确认')
+    // 上一次的核对结论保留，不换成「暂时无法查询」。
+    expect(warn.text()).toContain('器械当前状态：维修中。')
+    expect(warn.text()).not.toContain('暂时无法查询')
+    expect(page.findAll('button').map(button => button.text())).toEqual(['刷新状态'])
   })
 
   it('上一次核对到可用、再次核对失败：结论回到暂时无法查询，不再提供「发起新报修」', async () => {

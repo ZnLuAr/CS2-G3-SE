@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import axios from 'axios'
 import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import EquipmentEditPage from '../../src/features/equipment/pages/EquipmentEditPage.vue'
@@ -543,6 +544,49 @@ describe('修改器械资料页（模拟响应）', () => {
     await save(second.page)
     expect(second.page.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再试。')
     expect(second.page.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+  })
+
+  it('提交在途时请求被取消（如会话清除时中止旧请求）：回到可提交状态，不转入待核实，也不发核对请求', async () => {
+    const updateEquipment = vi.fn()
+      .mockRejectedValueOnce(new axios.CanceledError('canceled'))
+      .mockResolvedValue(RENAMED)
+    const { page, getEquipment } = await mountEdit(undefined, { updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    // 取消的请求没有带回结果：不算结果未知，不进待核实面板，也不自动核对。
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(page.find('.result-block').exists()).toBe(false)
+    expect(getEquipment).toHaveBeenCalledTimes(1)
+    // 表单恢复可编辑、保留已填内容，可以再次提交。
+    expect(page.get('#equipment-name').attributes('readonly')).toBeUndefined()
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('跑步机 02')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['保存'])
+    await save(page)
+    expect(updateEquipment).toHaveBeenCalledTimes(2)
+    expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+  })
+
+  it('待核实面板点「刷新核对」时请求被取消：面板保留、核对说明不变，不记成核对失败', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(TREADMILL)
+      .mockRejectedValueOnce(new axios.CanceledError('canceled'))
+    const updateEquipment = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const { page } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    expect(page.get('.notice--warn').text()).toContain('刚刚核对过，这次保存还没有生效。')
+    await page.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await flushPromises()
+    expect(getEquipment).toHaveBeenCalledTimes(3)
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('保存结果待核实')
+    // 上一次的核对结论保留，不换成「暂时无法查询」。
+    expect(warn.text()).toContain('刚刚核对过，这次保存还没有生效。')
+    expect(warn.text()).not.toContain('暂时无法查询')
+    // 面板里的按钮照常可用。
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+    expect(page.findAll('button').find(button => button.text() === '重新保存')!.attributes('disabled')).toBeUndefined()
   })
 
   it('详情 404 与保存时 404 都显示「没有找到这件器械」，返回器械管理；非法编号不发请求', async () => {
