@@ -135,7 +135,7 @@ async function mountFront(options: {
 /** 通过选人面板的编号提交选中会员。 */
 async function selectMember(harness: Harness, memberId = '12'): Promise<void> {
   await harness.page.get('#picker-member-id').setValue(memberId)
-  await harness.page.get('form.member-picker__form').trigger('submit')
+  await harness.page.get('.member-picker form').trigger('submit')
   await flushPromises()
 }
 
@@ -147,7 +147,7 @@ beforeEach(() => sessionStorage.clear())
 describe('前台预约办理页（模拟响应）', () => {
   it('未选会员时只有选人面板，右侧列表照常渲染', async () => {
     const { page } = await mountFront()
-    expect(page.get('.member-picker').attributes('aria-label')).toBe('选择会员')
+    expect(page.get('.member-picker form').attributes('aria-label')).toBe('选择会员')
     expect(page.get('.member-picker__btns .btn-primary').text()).toBe('查询预约')
     expect(page.find('form.booking-form').exists()).toBe(false)
     const row = page.get('.booking-table tbody tr')
