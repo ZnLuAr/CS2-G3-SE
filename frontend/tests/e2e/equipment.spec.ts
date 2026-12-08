@@ -724,6 +724,29 @@ test('mock：报修结果未知按状态核对，显示未确认与当前状态'
   expect(posts).toHaveLength(1)
 })
 
+test('mock：报修结果未知且核对失败时不给发起新报修', async ({ page }) => {
+  await signIn(page, MEMBER)
+  let detailCount = 0
+  await page.route(DETAIL_URL, async route => {
+    detailCount += 1
+    // 挂载与首次核对都给可用；再次核对时查询失败。
+    if (detailCount <= 2) await route.fulfill({ json: TREADMILL })
+    else await route.fulfill({ status: 503, json: errorPayload('暂时无法查询', 'continue', 'HttpError') })
+  })
+  await page.route(FAULTS_URL, route => route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') }))
+  await page.goto('/equipment/9007199254740993/fault-report')
+  await page.locator('#equipment-description').fill('跑带打滑，速度调不上去。')
+  await page.getByRole('button', { name: '提交报修', exact: true }).click()
+  // 首次核对到可用：面板给出可用结论与「发起新报修」。
+  const warn = page.locator('.notice--warn')
+  await expect(warn).toContainText('器械当前状态：可用。')
+  await expect(page.getByRole('button', { name: '发起新报修' })).toBeVisible()
+  // 再次核对失败：结论回到暂时无法查询，结论与按钮都读当前核对结果，「发起新报修」不再提供。
+  await page.getByRole('button', { name: '刷新状态' }).click()
+  await expect(warn).toContainText('暂时无法查询，请稍后再试。')
+  await expect(page.getByRole('button', { name: '发起新报修' })).toHaveCount(0)
+})
+
 test('mock：结果未知且器械可用时，发起新报修先确认，确认后描述保留并可提交', async ({ page }) => {
   await signIn(page, MEMBER)
   const posts: object[] = []

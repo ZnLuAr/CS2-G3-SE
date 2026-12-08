@@ -243,6 +243,37 @@ describe('器械报修页（模拟响应）', () => {
     expect(malformed.getEquipment).toHaveBeenCalledTimes(1)
   })
 
+  it('2xx 形状不对进面板：说明可以点「刷新状态」查询而不是暂时无法查询，刷新后按状态给结论', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(IN_REPAIR)
+    const { page } = await mountFault({ getEquipment, reportFault: vi.fn().mockResolvedValueOnce(null) })
+    await submit(page, '跑带打滑')
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('报修结果未确认')
+    expect(warn.text()).toContain('点“刷新状态”查询器械当前状态。')
+    expect(warn.text()).not.toContain('暂时无法查询')
+    // 畸形成功体不自动核对：详情请求还是挂载那一次。
+    expect(getEquipment).toHaveBeenCalledTimes(1)
+
+    await page.findAll('button').find(button => button.text() === '刷新状态')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('器械当前状态：维修中。')
+  })
+
+  it('结果未知的响应是服务要求退出：进入待核实面板后不再发任何请求', async () => {
+    const reportFault = vi.fn().mockRejectedValueOnce(failure(503, '服务维护，请重新进入', 'exit'))
+    const getEquipment = vi.fn().mockResolvedValue(TREADMILL)
+    const { page } = await mountFault({ getEquipment, reportFault })
+    await submit(page, '跑带打滑')
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('报修结果未确认')
+    expect(warn.text()).toContain('点“刷新状态”查询器械当前状态。')
+    expect(reportFault).toHaveBeenCalledTimes(1)
+    // 退出响应由全局处理器接管：页面不再发新的详情请求，getEquipment 停在挂载那一次。
+    expect(getEquipment).toHaveBeenCalledTimes(1)
+  })
+
   it('结果未知核对到器械可用：停在待核实面板，描述冻结；「刷新状态」查到维修中后更新结论', async () => {
     const reportFault = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
     const getEquipment = vi.fn()
@@ -287,6 +318,24 @@ describe('器械报修页（模拟响应）', () => {
     await flushPromises()
     expect(page.get('.notice--warn').text()).toContain('器械当前状态：维修中。')
     expect(reportFault).toHaveBeenCalledTimes(1)
+  })
+
+  it('上一次核对到可用、再次核对失败：结论回到暂时无法查询，不再提供「发起新报修」', async () => {
+    const reportFault = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(TREADMILL)
+      .mockRejectedValueOnce(new TypeError('adapter crashed'))
+    const { page } = await mountFault({ getEquipment, reportFault })
+    await submit(page, '跑带打滑')
+    expect(page.findAll('button').map(button => button.text())).toEqual(['刷新状态', '发起新报修'])
+
+    await page.findAll('button').find(button => button.text() === '刷新状态')!.trigger('click')
+    await flushPromises()
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('暂时无法查询，请稍后再试。')
+    // 结论读当前详情状态：核对失败后没有状态结论，按钮不给。
+    expect(page.findAll('button').map(button => button.text())).toEqual(['刷新状态'])
   })
 
   it('结果未知核对到器械已报废：说明不能再报修，不提供「发起新报修」', async () => {
@@ -335,6 +384,53 @@ describe('器械报修页（模拟响应）', () => {
     expect((page.get('#equipment-description').element as HTMLTextAreaElement).value).toBe('跑带打滑')
     expect(page.get('#equipment-description-hint').text()).toBe('1～1000 个字符，写明故障现象，方便维修人员定位。')
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['提交报修'])
+  })
+
+  it('打开「发起新报修」确认框会重取详情：重取到维修中时面板结论换成当前状态，确认后保留面板、描述仍只读', async () => {
+    const reportFault = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(IN_REPAIR)
+    const { page } = await mountFault({ getEquipment, reportFault })
+    await submit(page, '跑带打滑')
+    expect(page.findAll('button').map(button => button.text())).toEqual(['刷新状态', '发起新报修'])
+
+    // 打开确认框触发一次详情重取：器械已转维修中，面板结论跟着换成当前状态，「发起新报修」消失。
+    await page.findAll('button').find(button => button.text() === '发起新报修')!.trigger('click')
+    await flushPromises()
+    expect(getEquipment).toHaveBeenCalledTimes(3)
+    expect(page.get('.notice--warn').text()).toContain('器械当前状态：维修中。')
+
+    // 确认「继续填写」时器械已不能报修：只关对话框，面板保留、表单不恢复。
+    await page.get('dialog').findAll('button').find(button => button.text() === '继续填写')!.trigger('click')
+    await flushPromises()
+    expect(page.find('dialog').exists()).toBe(false)
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('器械当前状态：维修中。')
+    expect(warn.text()).not.toContain('发起新报修')
+    expect(page.get('#equipment-description').attributes('readonly')).toBeDefined()
+    expect(page.get('#equipment-description-hint').text()).toBe('核实期间这项不能修改。')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查看器械详情'])
+  })
+
+  it('打开确认框重取到器械已报废：确认后同样保留待核实面板', async () => {
+    const reportFault = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(RETIRED)
+    const { page } = await mountFault({ getEquipment, reportFault })
+    await submit(page, '跑带打滑')
+    await page.findAll('button').find(button => button.text() === '发起新报修')!.trigger('click')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '继续填写')!.trigger('click')
+    await flushPromises()
+    expect(page.find('dialog').exists()).toBe(false)
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('器械当前状态：已报废。不能再报修，如有需要请联系前台。')
+    expect(page.get('#equipment-description').attributes('readonly')).toBeDefined()
+    expect(page.findAll('button').map(button => button.text())).toEqual(['刷新状态'])
   })
 
   it('首次 409 InvalidState（状态不允许报修）：显示后端原句并锁定提交，不出现「已登记」', async () => {

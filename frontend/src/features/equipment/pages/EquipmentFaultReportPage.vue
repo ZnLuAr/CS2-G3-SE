@@ -64,10 +64,11 @@
       <form v-else class="sheet form" novalidate aria-label="器械报修" @submit.prevent="submit">
         <NoticeBar v-if="panel" variant="warn" title="报修结果未确认">
           <p>上次提交没有收到明确结果，这条报修是否登记无法确认。核对只查询器械状态，不会重复提交。</p>
-          <p v-if="note === 'status' && observedStatus === 'maintenance'">器械当前状态：维修中。这件器械已有未完成的报修，但不能确认是这一次提交，请管理员在器械详情的维修记录中核对。</p>
-          <p v-else-if="note === 'status' && observedStatus === 'available'">器械当前状态：可用。如果刚才的报修已登记，维修也已经完成；需要报修请发起新报修。</p>
-          <p v-else-if="note === 'status' && observedStatus === 'retired'">器械当前状态：已报废。不能再报修，如有需要请联系前台。</p>
-          <p v-else>暂时无法查询，请稍后再试。</p>
+          <p v-if="note === 'status' && data?.status === 'maintenance'">器械当前状态：维修中。这件器械已有未完成的报修，但不能确认是这一次提交，请管理员在器械详情的维修记录中核对。</p>
+          <p v-else-if="note === 'status' && data?.status === 'available'">器械当前状态：可用。如果刚才的报修已登记，维修也已经完成；需要报修请发起新报修。</p>
+          <p v-else-if="note === 'status' && data?.status === 'retired'">器械当前状态：已报废。不能再报修，如有需要请联系前台。</p>
+          <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
+          <p v-else-if="phase !== 'verifying'">点“刷新状态”查询器械当前状态。</p>
         </NoticeBar>
         <NoticeBar v-else-if="formError" variant="err">
           <p>{{ formError }}</p>
@@ -99,7 +100,7 @@
             <button type="button" class="btn btn-secondary" :disabled="busy" @click="verify">
               {{ phase === 'verifying' ? '正在核对…' : '刷新状态' }}
             </button>
-            <button v-if="observedStatus === 'available'" type="button" class="btn btn-secondary" :disabled="busy" @click="confirmingNewFault = true">
+            <button v-if="note === 'status' && data?.status === 'available'" type="button" class="btn btn-secondary" :disabled="busy" @click="openNewFaultConfirm">
               发起新报修
             </button>
           </template>
@@ -147,7 +148,7 @@ import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { formatDateTime } from '../../../shared/format'
-import { isEquipmentView, isMaintenanceView, useEquipmentApi, type EquipmentStatus, type MaintenanceView } from '../api'
+import { isEquipmentView, isMaintenanceView, useEquipmentApi, type MaintenanceView } from '../api'
 import { equipmentDetailPath } from '../listQuery'
 import { normalizeDescription, type EquipmentFormErrors } from '../validation'
 import { useLeaveGuard } from '../leaveGuard'
@@ -218,8 +219,6 @@ const phase = ref<Phase>('form')
 /** 是否处于待核实面板：上次提交结果未知，页面只读器械状态核对，不再对同一次提交重发。 */
 const panel = ref(false)
 const note = ref<Note>('unchecked')
-/** 核对到的器械当前状态；null 表示还没有可显示的状态结论。 */
-const observedStatus = ref<EquipmentStatus | null>(null)
 /** 结果未知时记下的本次提交描述，核对路径以它为前提；「发起新报修」确认后清空。 */
 const frozenInput = ref<string | null>(null)
 const result = ref<FaultResult | null>(null)
@@ -292,7 +291,12 @@ async function send(id: EntityId, input: string, mine: number): Promise<void> {
       return
     }
     if (isUnknownOutcome(error)) {
-      // 结果未知（含服务要求先退出的响应）：只按器械状态核对，不对同一次提交发第二次 POST。
+      if (error.payload.action === 'exit') {
+        // 服务要求先退出：全局退出处理器已取消请求并开始跳转，页面不再发请求，只进入待核实面板。
+        enterPanel()
+        return
+      }
+      // 结果未知：只按器械状态核对，不对同一次提交发第二次 POST。
       await verify()
       return
     }
@@ -338,12 +342,12 @@ function enterPanel(): void {
   phase.value = 'pending'
   panel.value = true
   note.value = 'unchecked'
-  observedStatus.value = null
 }
 
 /**
- * 结果未知后的核对：只读器械详情，记下当前状态供面板给出结论；器械状态与本次提交没有绑定关系，
- * 不能据此判「已登记」。核对到的视图写回详情缓存（键与详情查询一致），顶部「报修对象」徽标随之更新。
+ * 结果未知后的核对：只读器械详情；器械状态与本次提交没有绑定关系，不能据此判「已登记」。
+ * 核对到的视图写回详情缓存（键与详情查询一致），面板的状态结论与「发起新报修」按钮读这份缓存
+ * 里的当前状态，顶部「报修对象」徽标随之更新。
  */
 async function verify(): Promise<void> {
   const id = equipmentId.value
@@ -359,7 +363,6 @@ async function verify(): Promise<void> {
       return
     }
     if (isEquipmentView(view)) {
-      observedStatus.value = view.status
       queryClient.setQueryData(['equipment', owner, 'detail', id], view)
       phase.value = 'pending'
       note.value = 'status'
@@ -384,17 +387,25 @@ function confirmedRecord(record: MaintenanceView): void {
   phase.value = 'success'
   panel.value = false
   note.value = 'unchecked'
-  observedStatus.value = null
 }
 
-/** 「发起新报修」确认后：回到可编辑表单，描述保留；再按「提交报修」登记的是一条新报修。 */
+/** 打开「发起新报修」的确认框：先重取一次详情，确认时按最新状态决定是否恢复表单。 */
+function openNewFaultConfirm(): void {
+  confirmingNewFault.value = true
+  void refetch()
+}
+
+/**
+ * 「发起新报修」确认后：回到可编辑表单，描述保留，再按「提交报修」登记的是一条新报修。
+ * 确认时器械已经不能报修（打开确认框后重取到了新状态）：面板保留，不恢复表单。
+ */
 function startNewFault(): void {
   confirmingNewFault.value = false
+  if (data.value?.status !== 'available') return
   panel.value = false
   phase.value = 'form'
   frozenInput.value = null
   note.value = 'unchecked'
-  observedStatus.value = null
 }
 
 // 同一路由记录内手改地址栏直跳其他器械（组件不重挂载）时整体重置：描述、待核实面板与结果面板都不带进新器械。
@@ -408,7 +419,6 @@ watch(equipmentId, () => {
   confirmingNewFault.value = false
   panel.value = false
   note.value = 'unchecked'
-  observedStatus.value = null
   frozenInput.value = null
   result.value = null
   phase.value = 'form'
