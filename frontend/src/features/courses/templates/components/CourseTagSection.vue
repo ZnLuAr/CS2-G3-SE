@@ -9,7 +9,8 @@
         <button type="button" class="btn" :class="verifyPrimary ? 'btn-primary' : 'btn-secondary'" :aria-disabled="verifying ? 'true' : undefined" :aria-busy="verifying ? 'true' : undefined" @click="refreshVerify">
           {{ verifying ? '正在查询…' : '重新确认' }}
       </button>
-        <button type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="busy" @click="resubmit">重新提交</button>
+        <!-- 「重新提交」在提交在途时置 aria-disabled 与 aria-busy 而不是 disabled：真禁用会把键盘用户的焦点交回 body，提交结束也不回来，点击由 resubmit 开头的守卫拦住。 -->
+        <button type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" :aria-disabled="busy ? 'true' : undefined" :aria-busy="busy ? 'true' : undefined" @click="resubmit">重新提交</button>
       </template>
     </NoticeBar>
     <NoticeBar v-else-if="notice" :variant="notice.variant" :title="notice.title">{{ notice.message }}</NoticeBar>

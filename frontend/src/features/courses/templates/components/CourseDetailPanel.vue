@@ -125,6 +125,7 @@ import NoticeBar from '../../../../shared/components/NoticeBar.vue'
 import { ApiError, invalidFields, isUnknownOutcome, loadFailureMessage } from '../../../../shared/api/errors'
 import type { EntityId } from '../../../../shared/api/types'
 import { formatDateTime } from '../../../../shared/format'
+import { revealThenFocus } from '../../../../shared/focus'
 import { useAppContext } from '../../../../app/context'
 import { COURSE_KIND_LABELS, isCourseView, useCourseApi, type CourseInput, type CourseView } from '../api'
 import { normalizeCourseInput, type CourseFormErrors, type CourseFormValues } from '../validation'
@@ -344,9 +345,11 @@ function enterEdit(): void {
   clearEditErrors()
   mode.value = 'edit'
   // 「修改模板」按钮随查看态一起消失了，把焦点移到课程名称输入框，不让它掉到页面顶部。
+  // 从已滚动的列表进来时输入框可能已在视口内但被吸顶顶栏盖住，聚焦滚动这时不滚：先按表单的 scroll-margin-top 滚到顶栏下方，再不滚动地聚焦。
   void nextTick(() => {
-    const nameInput = editFormEl.value?.querySelector<HTMLInputElement>('input[name="name"]')
-    nameInput?.focus()
+    const form = editFormEl.value
+    const nameInput = form?.querySelector<HTMLInputElement>('input[name="name"]')
+    if (form && nameInput) revealThenFocus(form, nameInput)
   })
 }
 
@@ -569,9 +572,10 @@ function close(): void {
 
 defineExpose({
   focusPanel: () => {
+    // 打开面板时同样先滚到顶栏下方再聚焦：焦点滚动不管吸顶顶栏，标题贴视口顶时面板上沿会被盖住。
     const title = document.getElementById('course-detail-title')
-    title?.focus()
-    title?.scrollIntoView({ block: 'nearest' })
+    const panel = title?.closest<HTMLElement>('.course-panel')
+    if (title && panel) revealThenFocus(panel, title)
   },
   // 页面在点行与「新建模板」前检查：保存、归档、恢复或核实在途时不切换目标，与面板内按钮的禁用一致。
   isBusy: busy,

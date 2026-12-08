@@ -367,6 +367,30 @@ describe('课程标签分区（模拟响应）', () => {
     wrapper.unmount()
   })
 
+  it('提交在途：「重新提交」置 aria-disabled 与 aria-busy、不带 disabled，焦点保持在按钮上', async () => {
+    // 第一次添加网络错误进入待核实；「重新提交」的请求挂起在途——按钮不能真禁用，禁用会把键盘用户的焦点交回 body。
+    const addCourseTag = vi.fn()
+      .mockRejectedValueOnce(failure(null, '网络错误', { errorType: 'NetworkError' }))
+      .mockImplementationOnce(() => new Promise<never>(() => {}))
+    const listAllCourseTags = vi.fn().mockResolvedValue([])
+    const { wrapper } = await mountSection({ addCourseTag, listAllCourseTags })
+
+    await fillAndSubmit(wrapper, 'core-strength')
+    expect(wrapper.get('.notice--warn').text()).toContain('这个模板上还没有标签「core-strength」')
+
+    const resubmit = wrapper.findAll('button').find(button => button.text() === '重新提交')!
+    resubmit.element.focus()
+    expect(document.activeElement, '聚焦后焦点立即落在按钮上').toBe(resubmit.element)
+    await resubmit.trigger('click')
+    await flushPromises()
+    expect(addCourseTag).toHaveBeenCalledTimes(2)
+    expect(resubmit.attributes('aria-disabled')).toBe('true')
+    expect(resubmit.attributes('aria-busy')).toBe('true')
+    expect(resubmit.attributes('disabled')).toBeUndefined()
+    expect(document.activeElement, '提交期间焦点保持在按钮上').toBe(resubmit.element)
+    wrapper.unmount()
+  })
+
   it('标签太多（取满 2000 条）时不做自动判定，停在待核实并提示翻页核对', async () => {
     const removeCourseTag = vi.fn().mockRejectedValue(failure(null, '网络错误', { errorType: 'NetworkError' }))
     const listAllCourseTags = vi.fn().mockResolvedValue(Array.from({ length: 2000 }, (_, index) => tag('7', `tag-${index}`)))

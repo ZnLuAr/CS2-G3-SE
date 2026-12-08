@@ -46,6 +46,7 @@ import ConfirmDialog from '../../../../shared/components/ConfirmDialog.vue'
 import NoticeBar from '../../../../shared/components/NoticeBar.vue'
 import { ApiError, invalidFields, isUnknownOutcome } from '../../../../shared/api/errors'
 import type { EntityId } from '../../../../shared/api/types'
+import { revealThenFocus } from '../../../../shared/focus'
 import { useAppContext } from '../../../../app/context'
 import { isCourseView, useCourseApi, type CourseInput, type CourseView } from '../api'
 import { normalizeCourseInput, type CourseFormErrors, type CourseFormValues } from '../validation'
@@ -327,9 +328,10 @@ watch(confirming, open => { if (!open) resolveLeave(false) })
 
 defineExpose({
   focusPanel: () => {
+    // 打开面板时先滚到顶栏下方再聚焦：焦点滚动不管吸顶顶栏，从已滚动的列表进来时面板上沿会被盖住。
     const title = document.getElementById('course-create-title')
-    title?.focus()
-    title?.scrollIntoView({ block: 'nearest' })
+    const form = title?.closest<HTMLElement>('.course-create')
+    if (title && form) revealThenFocus(form, title)
   },
   confirmLeave,
   openRow,

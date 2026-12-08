@@ -878,3 +878,41 @@ test('mock：抽屉打开期间弹出课程建档的离开确认对话框时，E
   expect(await isInert()).toBe(false)
   expect(await isOpen()).toBe(false)
 })
+
+test('mock：390 已滚动的列表进入编辑态：焦点在名称输入框，输入框与标签都不被吸顶顶栏盖住', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: ACTIVE }))
+  await openCourses(page)
+
+  // 列表滚到底部点最后一行：面板展开在表格上方，编辑表单随后替换查看态——名称输入框可能已在视口内但被吸顶顶栏盖住，浏览器的聚焦滚动这时不滚。
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await page.locator('tbody tr').nth(COURSES.length - 1).click()
+  const panel = page.locator('.course-panel')
+  await expect(panel).toBeVisible()
+  await panel.getByRole('button', { name: '修改模板', exact: true }).click()
+  await expect(page.locator('form.course-edit')).toBeVisible()
+
+  const read = await page.evaluate(() => {
+    const topbar = document.querySelector('.topbar')
+    const input = document.querySelector<HTMLElement>('form.course-edit input[name="name"]')
+    const label = [...document.querySelectorAll('form.course-edit label')].find(el => el.textContent?.includes('课程名称'))
+    const box = (el: Element) => el.getBoundingClientRect()
+    // 中心点的命中测试：元素被吸顶顶栏盖住时，命中的是顶栏里的元素而不是它自身。
+    const hitSelf = (el: Element) => {
+      const b = box(el)
+      const seen = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
+      return seen !== null && (seen === el || el.contains(seen))
+    }
+    return {
+      focused: input !== null && document.activeElement === input,
+      inputTop: input ? box(input).top : -1,
+      topbarBottom: topbar ? box(topbar).bottom : -1,
+      inputHit: input ? hitSelf(input) : false,
+      labelHit: label ? hitSelf(label) : false,
+    }
+  })
+  expect(read.focused, '进入编辑态后焦点在名称输入框').toBe(true)
+  expect(read.inputTop, '名称输入框的上缘不低于吸顶顶栏的下缘').toBeGreaterThanOrEqual(read.topbarBottom)
+  expect(read.inputHit, '名称输入框中心命中自身（不被顶栏盖住）').toBe(true)
+  expect(read.labelHit, '「课程名称」标签中心命中自身（不被顶栏盖住）').toBe(true)
+})
