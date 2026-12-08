@@ -86,8 +86,8 @@ class HasOpenForPackageTest(unittest.TestCase):
         session = _FakeSession([_Result()])
         self.assertFalse(BookingRepository(session).has_open_for_package(50, 10))
 
-    def test_uses_locking_current_read_on_member_index(self):
-        """会员与课包一起进条件以走会员预约索引，并用 FOR UPDATE 锁定当前读。"""
+    def test_uses_locking_current_read(self):
+        """会员与课包一起进条件以缩小扫描范围，并用 FOR UPDATE 锁定当前读。"""
         session = _FakeSession([_Result()])
         BookingRepository(session).has_open_for_package(50, 10)
 

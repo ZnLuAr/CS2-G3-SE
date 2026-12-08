@@ -675,8 +675,13 @@ def test_concurrent_void_single_writer(initialized_mysql_database, monkeypatch):
     败者的锁定读读到 void，按幂等路径直接返回，不再写入。
 
     变异点：把 GymCardRepository.lock 的 FOR UPDATE 去掉（改普通一致性读）。
-    预期失败断言：两个线程都读到 active 并各写一次，计数断言
-    len(set_status_calls) == 1 失败（实际为 2），而不是超时或其他异常。
+    预期失败断言：两个线程都读到 active 并各写一次；updated_at 列是
+    DATETIME(6) 且 ON UPDATE CURRENT_TIMESTAMP(6)，败者的第二次写入把
+    更新时刻改成更晚的值，用例先失败在视图等值断言
+    assert card_views[0] == card_views[1]（两个视图的更新时间不同），
+    只有两次写入落在同一微秒才会走到计数断言
+    assert set_status_calls == [101]（变异下实际为 [101, 101]）；
+    两种失败位置都不是超时或其他异常。
 
     预约竞态部分：作废线程（管理员 6）走完普通读课包后在会员行锁上等待；
     另一线程不等服务入口，直接用 SQL 连接插入一条 reserved 预约行并提交，
