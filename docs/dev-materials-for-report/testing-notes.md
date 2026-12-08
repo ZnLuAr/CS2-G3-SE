@@ -7,6 +7,13 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 赠卡规则修正的本地验证与并发用例窗口改法
+- **环境**：Windows 11，独立工作树（分支 `feat/gift-rules-pr`）；用主检出的虚拟环境解释器在工作树根目录运行。
+- **修正前失败形态**：先只加用例再改源码各跑一次。引用翻页回归用例（分页替身 101 条、每页 100）失败于防挂断言 `AssertionError: 引用规则的翻页没有结束`，不是挂死；启停回读用例失败于回读 SQL 不含 `FOR UPDATE`；规则写入编号回填用例失败于 `AssertionError: None != 11`（提交结果未知时异常不带规则编号）。
+- **本地验证**：改源码后定向单元 `pytest tests/unit/test_lesson_package_product_service.py tests/unit/db/test_lesson_package_gift_rule_repo.py tests/unit/test_product_logic.py tests/unit/test_gym_card_product_service.py tests/unit/test_gift_rule_cli.py -q` 171 项通过；`pytest tests/contracts tests/api tests/unit/test_menu_operations.py -q` 81 项通过；`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`pytest tests/integration/test_gift_rules.py --collect-only -q` 收集 18 项（含新增两条：101 条引用的停用拒绝、替换路径同值停用的锁定回读核对），本轮不运行集成用例。
+- **并发用例窗口改法**：替换与启用并发、停赠与启用并发两条用例由 Barrier 同时起跑改为双向握手的固定窗口——带 `gate.hold` 标记的被测线程在首次普通读（REPEATABLE READ 快照建立）后 `snapshot_ready.set()` 并等 `release`，竞争线程等 `snapshot_ready` 后写入、`finally` 里 `release.set()`——保证竞争写入落在被测线程快照建立之后；`_lock_after_snapshot_window` 定义上移到第一条使用它的用例之前，函数体不变。规则初始停用的并发用例改断言恰一方成功、失败方只能是业务拒绝或 1213 死锁；无引用路径回归的启用线程等待超时即抛 AssertionError，用例收尾再等线程退出。
+
+
 ### [2026-12-08] 赠送启停返回视图根记录的替身用例与固定窗口并发用例（GIFT-01～03）
 - **替身单元用例**：把 `_FakeRepo.get` 换成返回旧快照根记录（可销售）的函数，`repo.root` 是锁定行（已停售），四条路径（启用、无引用停用、锁定复核时引用已消失的停用、幂等分支）各断言返回视图的 `is_sale_enabled is False`——根记录若取快照行会带回可销售状态，断言按方向写、不恒真。
 - **MySQL 并发用例**：`test_gift_disable_view_reflects_concurrent_sale_toggle`——固定窗口助手 `_lock_after_snapshot_window` 加 `repo_class` 参数并包装 `GymCardProductRepository.get`（原三条用例的规则仓储窗口行为不变）：停赠线程在首次普通读（快照建立）后宣布并等放行，停售线程（OTHER_ADMIN）等宣布后停售产品 7 并提交，提交后在 `finally` 放行。断言两头：停赠返回视图 `is_sale_enabled is False` 且 `is_gift_enabled is False`；新连接查库根表销售状态与子表赠送状态都关闭。等待全部带 60 秒超时，超时抛 `AssertionError` 并写明是哪一步。
