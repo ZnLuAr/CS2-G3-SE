@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { signIn } from './support'
 
 // 设计系统（方向 A「运动表现 / 记分牌」，令牌与样式类见 src/app/styles.css）在真实渲染结果上的核对：
@@ -70,6 +70,25 @@ async function contrast(page: Page, foreground: string, background: string): Pro
     const b = luminance(bg)
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
   }, [foreground, background] as const)
+}
+
+/** 元素绘制出来的文字对底色对比度：在计算样式的颜色之上再乘它自己的 `filter: brightness(k)`——它同时压暗文字与底色，计算样式里的颜色不体现。 */
+async function paintedContrast(page: Page, selector: string): Promise<number> {
+  return page.locator(selector).first().evaluate(element => {
+    const style = getComputedStyle(element)
+    const channels = (css: string) => css.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+    const factor = Number(style.filter.match(/brightness\(([\d.]+)\)/)?.[1] ?? 1)
+    const luminance = ([r, g, b]: number[]) => {
+      const linear = (v: number) => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    const a = luminance(channels(style.color).map(value => value * factor))
+    const b = luminance(channels(style.backgroundColor).map(value => value * factor))
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  })
 }
 
 async function outline(page: Page, selector: string): Promise<[string, string, string]> {
@@ -427,6 +446,137 @@ test('建档页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主�
   await setTheme('light')
 })
 
+test('修改页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主按钮、控件 ≥ 44px、上下文行在字段上方、字段按「标签 → 帮助 → 输入」上下排布；错误行、err / warn 提示条与号牌对比度达标', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  // 第一次提交被 422 拒绝（姓名字段错误）；之后结果未知，核实第一次取回原值（保存没有成功），第二次取回第三方值（冲突提示）。
+  let puts = 0
+  let gets = 0
+  await page.route(DETAIL_URL, route => {
+    if (route.request().method() === 'PUT') {
+      puts += 1
+      return puts === 1
+        ? route.fulfill({ status: 422, json: errorPayload('请求字段格式不正确', 'continue', 'ValidationError', ['name']) })
+        : route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+    }
+    gets += 1
+    return route.fulfill({ json: gets === 3 ? { ...DETAIL_MEMBER, name: '顾清清', phone: '13900001111' } : DETAIL_MEMBER })
+  })
+  await page.goto('/front/members/1043/edit')
+  await expect(page.locator('#member-name')).toBeVisible()
+
+  const checkLayout = async (width: number) => {
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary')).toHaveCount(1)
+    for (const value of await heights(page, '.form .btn')) expect(value, '.form .btn').toBeGreaterThanOrEqual(44)
+    expect(await heights(page, '.form .input')).toEqual([44, 44])
+    // 上下文行（号牌 + 姓名）在必填说明上方，必填说明在第一个字段上方，按钮区在最后一个字段下方。
+    const context = (await page.locator('.form__context').boundingBox())!
+    const legend = (await page.locator('.form__legend').boundingBox())!
+    const fields = page.locator('.field')
+    await expect(fields).toHaveCount(2)
+    const boxes = await fields.evaluateAll(elements => elements.map(element => (element as HTMLElement).getBoundingClientRect().toJSON()))
+    expect(context.y + context.height).toBeLessThanOrEqual(legend.y)
+    expect(legend.y + legend.height).toBeLessThanOrEqual(boxes[0]!.top)
+    const actions = (await page.locator('.form__actions').boundingBox())!
+    expect(actions.y).toBeGreaterThanOrEqual(boxes[1]!.bottom)
+    // 两个上下排布的字段：姓名在联系方式上方；字段内按「标签 → 帮助 → 输入」，左缘对齐。
+    expect(boxes[0]!.bottom).toBeLessThanOrEqual(boxes[1]!.top)
+    for (const field of [fields.nth(0), fields.nth(1)]) {
+      const label = (await field.locator('.field__label').boundingBox())!
+      const input = (await field.locator('.input').boundingBox())!
+      // 有错误说明的字段不显示帮助文字。
+      const hint = await field.locator('.field__hint').count() ? await field.locator('.field__hint').boundingBox() : null
+      expect(label.y + label.height).toBeLessThanOrEqual(hint ? hint.y : input.y)
+      if (hint) expect(hint.y + hint.height).toBeLessThanOrEqual(input.y)
+      expect(label.x).toBe(input.x)
+    }
+    // 号牌是标识不是控件：24px 高，从上下文行左缘开始。
+    const plate = (await page.locator('.form__context .plate').boundingBox())!
+    expect(plate.height).toBe(24)
+    expect(plate.x).toBe(context.x)
+    expect(context.x).toBe(boxes[0]!.x)
+    if (width >= 720) {
+      // 表单纸最宽 640，不随视口拉宽。
+      expect((await page.locator('.sheet.form').boundingBox())!.width).toBeLessThanOrEqual(640)
+    } else {
+      expect((await heights(page, '.back'))[0]).toBeGreaterThanOrEqual(44)
+    }
+    // 提示条在表单最上方、上下文行之上，与输入框同宽（都在卡片的内边距里）。
+    if (await page.locator('.sheet.form .notice').count()) {
+      const notice = (await page.locator('.sheet.form .notice').boundingBox())!
+      const input = (await page.locator('#member-name').boundingBox())!
+      expect(notice.y + notice.height).toBeLessThanOrEqual(context.y)
+      expect(Math.abs(notice.width - input.width)).toBeLessThan(1)
+    }
+  }
+
+  const checkContrast = async (pairs: ReadonlyArray<[foreground: string, background: string]>, theme: string) => {
+    for (const [foreground, background] of pairs) {
+      expect(await contrast(page, foreground, background), `${theme}：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+  const basePairs: ReadonlyArray<[string, string]> = [
+    ['.field__label', '.sheet.form'], ['.form__legend', '.sheet.form'], ['.form__context', '.sheet.form'],
+    ['.form__context .plate', '.form__context .plate'], ['.back', 'body'],
+  ]
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+
+  await page.locator('#member-name').fill('林晓棠（已更新）')
+  await page.getByRole('button', { name: '保存修改', exact: true }).click()
+  await expect(page.locator('#member-name-error')).toBeVisible()
+  // 字段错误：输入框描边加粗为 2px 错误色，帮助让位给错误说明。
+  await expect(page.locator('#member-name')).toHaveCSS('border-top-width', '2px')
+  await expect(page.locator('#member-name-error')).toHaveAttribute('role', 'alert')
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await checkLayout(width)
+  }
+  const errorPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.field__error', '.sheet.form']]
+  await checkContrast(errorPairs, '浅色')
+  await setTheme('dark')
+  await checkContrast(errorPairs, '深色')
+  await setTheme('light')
+
+  // 结果未知、核实取回原值：err 提示条（没有动作按钮），输入保留且仍可编辑。
+  await page.getByRole('button', { name: '保存修改', exact: true }).click()
+  await expect(page.locator('.notice--err')).toBeVisible()
+  await expect(page.locator('.notice--err')).toHaveAttribute('role', 'alert')
+  await expect(page.locator('#member-name-error')).toHaveCount(0)
+  await expect(page.locator('#member-phone-hint')).toBeVisible()
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await checkLayout(width)
+  }
+  const errPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.notice--err', '.notice--err']]
+  await checkContrast(errPairs, '浅色')
+  await setTheme('dark')
+  await checkContrast(errPairs, '深色')
+  await setTheme('light')
+
+  // 再次保存、核实取回第三方值：warn 提示条带「载入最新值」次按钮，同样不挤窄。
+  await page.getByRole('button', { name: '保存修改', exact: true }).click()
+  await expect(page.locator('.notice--warn')).toBeVisible()
+  await expect(page.locator('.notice--err')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '载入最新值' })).toBeVisible()
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await checkLayout(width)
+  }
+  const warnPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.notice--warn', '.notice--warn']]
+  await checkContrast(warnPairs, '浅色')
+  await setTheme('dark')
+  await checkContrast(warnPairs, '深色')
+  await setTheme('light')
+  expect(puts).toBe(3)
+  expect(gets).toBe(3)
+})
+
 test('记分牌条：数字来自列表接口，筛选摘要复述地址栏条件，窄屏折成一行', async ({ page }) => {
   await openList(page)
   const board = page.locator('.board')
@@ -653,4 +803,226 @@ test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加
   expect(await page.evaluate(() => document.fonts.check('600 16px "Barlow Condensed"'))).toBe(true)
   await expect(page.locator('.board__big')).toHaveCSS('font-family', /Barlow Condensed/)
   await expect(page.locator('.plate').first()).toHaveCSS('font-family', /Barlow Condensed/)
+})
+
+test('低调按钮：清除筛选在两个主题下底色透明，文字对页面底色达到 4.5:1', async ({ page }) => {
+  // .btn 基类的颜色有 0.12 秒过渡，主题切换也走过渡：在减弱动效下量测，避免量到中途值。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  // 带一个筛选条件让「清除筛选」出现；视口与取证量测一致。
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openList(page, '/front/members?keyword=%E4%BC%9A%E5%91%98')
+  const clear = page.locator('.filters .btn-quiet')
+  await expect(clear).toHaveText('清除筛选')
+
+  for (const theme of ['light', 'dark'] as const) {
+    // 深色主题必须在导航之后设置：初始化脚本运行时 <html> 还没有解析出来。
+    await page.evaluate(value => {
+      if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+      else delete document.documentElement.dataset.theme
+    }, theme)
+    await expect(clear).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    // 底色透明后，可读性由文字对页面底色的对比度保证；筛选条与页面容器都没有自己的底色，量到 body。
+    const label = `${theme === 'dark' ? '深色' : '浅色'}：`
+    expect(await contrast(page, '.filters .btn-quiet', 'body'), `${label}清除筛选文字对页面底色`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('窄屏记分牌：筛选摘要放不下时「筛选」标签不折行', async ({ page }) => {
+  // 两个条件（长关键字 + 状态）把摘要压成两行：390 宽下摘要可用约 295px，两段合计放不下，
+  // 第二段折到下一行——修正前的缺陷正是这时触发（标签被挤掉不到 1px 后跟着折成两行）。
+  // 记分牌高度随内容增高（实测两个条件 145px、一个条件 111px，修正前后相同），
+  // 增高来自摘要本身折成两行，不给整条加高度上限。
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openList(page, '/front/members?keyword=%E5%81%A5%E8%BA%AB%E6%95%99%E7%BB%83%E5%BC%A0%E4%BC%9F%E6%98%8E%E7%94%B2&status=archived')
+  const cell = page.locator('.board__cell--filter')
+  await expect(cell.locator('.board__text')).toHaveText(['关键词「健身教练张伟明甲」', '状态 已归档'])
+  const rowHeight = (await heights(page, '.board__cell--filter .board__row'))[0]
+  expect(rowHeight, '摘要确实折成两行').toBeGreaterThanOrEqual(36)
+
+  const label = page.locator('.board__cell--filter .board__label')
+  await expect(label).toHaveCSS('white-space', 'nowrap')
+  await expect(label).toHaveCSS('flex-shrink', '0')
+  const box = (await label.boundingBox())!
+  expect(box.height, '标签保持一行 12px 字').toBeLessThanOrEqual(20)
+  expect(box.width, '「筛选」两字').toBeGreaterThanOrEqual(24)
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(scrollWidth).toBe(clientWidth)
+})
+
+// 共享页面网格的列定义修正：`.page` 是没有列模板的隐式单轨网格，网格项默认 `min-width: auto`，
+// 不折行的表格会把最小内容宽抬进轨道，记分牌、筛选条、表格、分页条一起变宽，整页横向滚动。
+// 修正是给容器一条可收缩的列（`grid-template-columns: minmax(0, 1fr)`），超宽的表格改为在列表面板内横向滚动。
+// 姓名列不限宽、合同上限 100 个码点，这里用 93 个汉字逼近上限。
+const LONG_NAME = '姓名很长'.repeat(23) + '长'
+const LONG_PAGE = {
+  items: [
+    { id: '1042', name: LONG_NAME, phone: '19480910001', status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: CREATED },
+    ...MEMBERS.slice(1),
+  ],
+  total: 128,
+  page: 1,
+  pageSize: 20,
+}
+
+test('页面网格：会员列表取较长姓名时 1024 / 1152 / 1280 宽无页面级横向滚动，表格在面板内横向滚动', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  await page.route(LIST_URL, route => route.fulfill({ json: LONG_PAGE }))
+  await page.goto('/front/members')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+
+  for (const width of [1024, 1152, 1280] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    const metrics = await page.evaluate(() => {
+      const doc = document.documentElement
+      const grid = document.querySelector('.page')
+      const sheet = document.querySelector('.table-block > .sheet')
+      const table = sheet ? sheet.querySelector('table.data') : null
+      const sheetBox = sheet ? sheet.getBoundingClientRect() : null
+      const tableBox = table ? table.getBoundingClientRect() : null
+      const widthOf = (selector: string): number | null => {
+        const element = document.querySelector(selector)
+        const box = element ? element.getBoundingClientRect() : null
+        return box ? box.width : null
+      }
+      return {
+        innerWidth: window.innerWidth,
+        scrollWidth: doc.scrollWidth,
+        clientWidth: doc.clientWidth,
+        pageContentWidth: grid ? grid.clientWidth : null,
+        sheetScrollWidth: sheet ? sheet.scrollWidth : null,
+        sheetClientWidth: sheet ? sheet.clientWidth : null,
+        sheetOverflowX: sheet ? getComputedStyle(sheet).overflowX : null,
+        sheetRight: sheetBox ? sheetBox.right : null,
+        tableRight: tableBox ? tableBox.right : null,
+        board: widthOf('.board'),
+        filters: widthOf('.filters'),
+        pager: widthOf('.pager'),
+      }
+    })
+    // 量测前先确认视口已切到目标宽度，避免量到上一档的布局还静默通过。
+    expect(metrics.innerWidth, `${width} 宽视口 innerWidth`).toBe(width)
+    // 页面级不出现横向滚动条：整页的滚动宽等于视口宽。
+    expect(metrics.scrollWidth, `${width} 宽页面 scrollWidth`).toBe(metrics.clientWidth)
+    // 表格确实超宽，滚动发生在列表面板里，而不是把页面撑宽。
+    expect(metrics.sheetScrollWidth!, `${width} 宽面板 scrollWidth`).toBeGreaterThan(metrics.sheetClientWidth!)
+    expect(metrics.sheetOverflowX, `${width} 宽面板 overflow-x`).toBe('auto')
+    // 记分牌、筛选条、分页条与页面网格同宽，没有被表格带宽。
+    for (const [label, value] of [['记分牌', metrics.board], ['筛选条', metrics.filters], ['分页条', metrics.pager]] as const) {
+      expect(Math.abs(value! - metrics.pageContentWidth!), `${width} 宽${label}外宽`).toBeLessThan(1)
+    }
+    // 建档时间列所在表格的右缘超出面板可见右缘：超宽部分收在面板里。
+    expect(metrics.tableRight!, `${width} 宽表格右缘`).toBeGreaterThan(metrics.sheetRight!)
+  }
+})
+
+test('页面网格：短数据下各区块宽度与修正前一致', async ({ page }) => {
+  for (const width of [1024, 390] as const) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+    await openList(page)
+    const metrics = await page.evaluate(() => {
+      const doc = document.documentElement
+      const grid = document.querySelector('.page')
+      const widthOf = (selector: string): number | null => {
+        const element = document.querySelector(selector)
+        const box = element ? element.getBoundingClientRect() : null
+        return box ? box.width : null
+      }
+      return {
+        scrollWidth: doc.scrollWidth,
+        clientWidth: doc.clientWidth,
+        pageContentWidth: grid ? grid.clientWidth : null,
+        board: widthOf('.board'),
+        filters: widthOf('.filters'),
+        sheet: widthOf('.table-block > .sheet'),
+        pager: widthOf('.pager'),
+      }
+    })
+    expect(metrics.scrollWidth, `${width} 宽页面 scrollWidth`).toBe(metrics.clientWidth)
+    // 短数据下列定义修正不改变各区块的宽度：都还等于页面网格的内容盒宽度（390 档卡片式同样）。
+    for (const [label, value] of [['记分牌', metrics.board], ['筛选条', metrics.filters], ['面板', metrics.sheet], ['分页条', metrics.pager]] as const) {
+      expect(Math.abs(value! - metrics.pageContentWidth!), `${width} 宽${label}外宽`).toBeLessThan(1)
+    }
+  }
+})
+
+// 破坏性按钮分两档：页面上的破坏性动作（报废、归档、停用）是红字次按钮（红字红边、纸白底，
+// 层级与 .btn-secondary 相同）；实色红只用于确认对话框里的确认按钮。两档在静止、悬停、按下三种状态下
+// 文字对底色都要达到 4.5:1。
+test('对比度：破坏性动作红字次按钮与确认对话框实色红确认按钮在静止、悬停、按下时都达到 4.5:1', async ({ page }) => {
+  await openList(page)
+  // 悬停与按下会触发底色过渡；按仓库的减少动效规则关掉过渡，量到的是过渡结束时的颜色。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+  /** 元素的颜色状态：压暗系数、底色、文字色，用来确认悬停与按下确实生效，而不是三次量到同一个静止状态。 */
+  const colorState = (selector: string) => page.locator(selector).first().evaluate(element => {
+    const style = getComputedStyle(element)
+    return `${style.filter}|${style.backgroundColor}|${style.color}`
+  })
+  /** 量一枚按钮在静止、悬停、按下三种状态下的对比度。按下后把鼠标移到 releaseOn 上再松开：mousedown 与 mouseup 落在不同元素上时，
+   *  click 派发到两者的共同祖先，不会点中这枚按钮（对话框里的「放弃」被点中会确认离开）。 */
+  const measure = async (selector: string, label: string, releaseOn: Locator) => {
+    const button = page.locator(selector).first()
+    const resting = await paintedContrast(page, selector)
+    const restingState = await colorState(selector)
+    await button.hover()
+    const hover = await paintedContrast(page, selector)
+    expect(await colorState(selector), `${label}：悬停已生效`).not.toBe(restingState)
+    await page.mouse.down()
+    const pressed = await paintedContrast(page, selector)
+    expect(await colorState(selector), `${label}：按下已生效`).not.toBe(restingState)
+    await releaseOn.hover()
+    await page.mouse.up()
+    expect(resting, `${label}：静止`).toBeGreaterThanOrEqual(4.5)
+    expect(hover, `${label}：悬停`).toBeGreaterThanOrEqual(4.5)
+    expect(pressed, `${label}：按下`).toBeGreaterThanOrEqual(4.5)
+  }
+  // 页面上暂时没有破坏性动作入口，插入一枚不带修饰符的红字按钮量完即移除。
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(theme)
+    await page.evaluate(() => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'btn btn-danger'
+      button.textContent = '停用'
+      document.querySelector('.filters')!.after(button)
+    })
+    await measure('.btn-danger', `${theme}：红字次按钮`, page.locator('h1').first())
+    await page.evaluate(() => document.querySelector('.btn-danger')?.remove())
+  }
+  await setTheme('light')
+
+  // 确认对话框里的实色红：建档页填了内容后点「返回会员列表」弹出的「放弃」对话框。
+  await page.goto('/front/members/new')
+  await page.locator('#member-name').fill('林晓棠')
+  await page.getByRole('link', { name: '返回会员列表' }).click()
+  const dialog = page.getByRole('dialog', { name: '放弃已填写的内容？' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '放弃' })).toHaveClass(/btn-danger--solid/)
+  // 实色红在悬停与按下时保持红底浅字、只整体压暗；量测把 filter 的压暗系数乘到文字与底色上。
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(theme)
+    await measure('.dialog .btn-danger--solid', `${theme}：实色红确认按钮`, dialog.locator('.dialog__title'))
+  }
+  await setTheme('light')
+})
+
+// 手形光标按表格启用：.data 表格的行默认是普通光标，整行可点击的表格（会员列表）加 .data--row-click 修饰类才是手形。
+test('手形光标：整行可点击的会员列表行是 pointer，不带修饰类的 .data 表格行是默认光标', async ({ page }) => {
+  await openList(page)
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector('.data tbody tr')!).cursor)).toBe('pointer')
+  // 页面上的 .data 表格目前都带修饰类，插入一张不带的量完即移除。
+  const plainRowCursor = await page.evaluate(() => {
+    const table = document.createElement('table')
+    table.className = 'data'
+    table.innerHTML = '<tbody><tr><td>体测值</td></tr></tbody>'
+    document.querySelector('.table-block')!.after(table)
+    const cursor = getComputedStyle(table.querySelector('tbody tr')!).cursor
+    table.remove()
+    return cursor
+  })
+  expect(plainRowCursor, '不带修饰类的 .data 表格行').toBe('auto')
 })

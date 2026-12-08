@@ -119,7 +119,8 @@ svg { display: block; }
 .content { display: grid; gap: var(--s-3); align-content: start; padding: var(--s-3) var(--s-4) var(--s-6); min-width: 0; }
 /* 「跳转到内容」的落点：环画在内侧，贴着视口边缘也不会被裁掉 */
 .content:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.page { display: grid; gap: var(--s-3); align-content: start; min-width: 0; }
+/* 列宽允许收缩：网格项默认 min-width: auto，不限宽的表格列会把最小内容宽抬进隐式轨道，整页被撑出横向滚动 */
+.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); align-content: start; min-width: 0; }
 
 /* ---------- 按钮：一页一个主按钮 ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1); min-height: var(--ctl-h); padding: 0 var(--s-3); border: 1px solid transparent; border-radius: var(--r-m); font-size: 14px; font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s; }
@@ -129,10 +130,16 @@ svg { display: block; }
 .btn-secondary { background: var(--bg-surface); color: var(--text); border-color: var(--line-control); }
 .btn-secondary:hover { border-color: var(--text); background: var(--bg); }
 .btn-secondary:active { background: var(--line); }
-/* 实色红的破坏性确认（放弃、删除）：只出现在确认对话框里，页面上不单独使用 */
-.btn-danger { background: var(--err); color: var(--bg-surface); border-color: var(--err); }
-.btn-danger:hover { filter: brightness(.92); }
-.btn-quiet { min-height: var(--ctl-h-sm); padding: 0 var(--s-2); color: var(--text-2); }
+/* 页面上的破坏性动作（报废、归档、停用）：红字次按钮，层级与 .btn-secondary 相同，红字红边提示后果 */
+.btn-danger { background: var(--bg-surface); color: var(--err); border-color: var(--err); }
+.btn-danger:hover { background: var(--bg); }
+.btn-danger:active { background: var(--line); }
+/* 实色红只用于确认对话框里的确认按钮（放弃、删除的二次确认）。悬停与按下保持红底浅字、只整体压暗；
+   选择器带上这两个状态，免得底色被上面 .btn-danger 的两条状态规则改成浅底、浅字变得看不清 */
+.btn-danger--solid, .btn-danger--solid:hover, .btn-danger--solid:active { background: var(--err); color: var(--bg-surface); border-color: var(--err); }
+.btn-danger--solid:hover { filter: brightness(.92); }
+.btn-danger--solid:active { filter: brightness(.84); }
+.btn-quiet { min-height: var(--ctl-h-sm); padding: 0 var(--s-2); color: var(--text-2); background: transparent; }
 .btn-quiet:hover { color: var(--text); background: var(--bg-surface); border-color: var(--line); }
 .btn:disabled { background: var(--line); border-color: var(--line); color: var(--text-3); cursor: not-allowed; }
 
@@ -191,7 +198,11 @@ svg { display: block; }
 /* 表单纸最宽 640，内边距 32，各项之间 32；图例紧贴第一项 */
 .form { display: grid; gap: var(--s-4); max-width: 640px; padding: var(--s-4); align-content: start; }
 .form__legend { font-size: 13px; color: var(--text-3); margin-bottom: calc(var(--s-2) * -1); }
+/* 修改资料表单的上下文行：号牌 + 姓名，说明正在改谁的档案 */
+.form__context { display: flex; align-items: center; gap: var(--s-2); font-weight: 500; overflow-wrap: anywhere; }
 .form__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* 修改资料表单上方的刷新失败提示（已有资料时保留表单）：与表单同宽 */
+.form-state { max-width: 640px; }
 /* 建档结果面板：成功提示、会员卡、动作与脚注纵向排，内容靠左 */
 .result-block { display: grid; gap: var(--s-3); max-width: 640px; padding: var(--s-4); align-content: start; justify-items: start; }
 .result-block .notice { justify-self: stretch; }
@@ -223,7 +234,9 @@ svg { display: block; }
 .data { width: 100%; border-collapse: collapse; font-size: 14px; }
 .data th { height: 40px; padding: 0 var(--s-2); text-align: left; font-size: 13px; font-weight: 500; color: var(--text-2); background: var(--bg); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .data td { height: var(--row-h); padding: 0 var(--s-2); border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
-.data tbody tr { position: relative; cursor: pointer; transition: background-color .12s; }
+.data tbody tr { position: relative; transition: background-color .12s; }
+/* 整行可点击的表格（如会员列表）加这个修饰类，行才是手形光标；不走的表格保持普通光标 */
+.data--row-click tbody tr { cursor: pointer; }
 .data tbody tr:last-child td { border-bottom: 0; }
 .data tbody tr:hover { background: var(--bg); }
 .data .c-id { width: 160px; }
@@ -242,6 +255,8 @@ svg { display: block; }
 
 /* 正在更新：浮在筛选条与表格之间间隙的右侧。.sheet 为了圆角裁切溢出，所以定位基准放在外层 .table-block 上 */
 .table-block { position: relative; }
+/* 列定义限宽后超宽的表格收进面板里滚动：横向可滚、纵向仍由 .sheet 裁切（圆角照旧），特异度高于 .sheet 的 overflow: hidden */
+.table-block > .sheet { overflow-x: auto; }
 .updating { position: absolute; right: 0; top: -22px; display: inline-flex; align-items: center; gap: var(--s-1); font-size: 12px; color: var(--text-3); }
 .updating::before { content: ""; width: 10px; height: 10px; border: 2px solid var(--line-control); border-top-color: var(--text); border-radius: 50%; animation: spin .8s linear infinite; }
 
@@ -430,7 +445,7 @@ svg { display: block; }
      格内垂直居中，两条骨架条回到同一水平线上。 */
   .board__cell--page .board__row { align-self: center; }
   .board__cell--filter { flex-basis: 100%; border-top: 1px solid var(--bg-rail-line); padding-top: var(--s-1); margin-top: var(--s-1); }
-  .board__cell--filter .board__label { display: inline; font-size: 12px; }
+  .board__cell--filter .board__label { display: inline; font-size: 12px; flex: none; white-space: nowrap; }
   .board__cell--filter.is-empty { display: none; }
   .board__text { font-size: 16px; }
   /* 卡片式布局不显示表头，但表头留在无障碍树里（视觉隐藏，不用 display: none）：读屏软件仍按列名读出每个值 */

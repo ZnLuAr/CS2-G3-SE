@@ -93,6 +93,8 @@ describe('确认对话框', () => {
     const buttons = wrapper.findAll('button')
     expect(buttons.map(button => button.text())).toEqual(['继续填写', '放弃'])
     expect(buttons[1]!.classes()).toContain('btn-danger')
+    // 对话框里的危险确认用实色红；页面上破坏性动作只用红字次按钮 .btn-danger。
+    expect(buttons[1]!.classes()).toContain('btn-danger--solid')
     expect(buttons[0]!.classes()).toContain('btn-primary')
 
     await buttons[0]!.trigger('click')
@@ -116,6 +118,9 @@ describe('确认对话框', () => {
 
   it('open 变为 false 时关闭对话框', async () => {
     const wrapper = mount(ConfirmDialog, { props: { open: true, title: 't', message: 'm', confirmLabel: 'ok' } })
+    // 非危险确认是普通次按钮，不带任何红。
+    expect(wrapper.findAll('button')[1]!.classes()).toContain('btn-secondary')
+    expect(wrapper.findAll('button')[1]!.classes()).not.toContain('btn-danger')
     await wrapper.setProps({ open: false })
     expect(wrapper.get('dialog').attributes('open')).toBeUndefined()
   })
