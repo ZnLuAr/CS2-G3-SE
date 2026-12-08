@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 课程推荐单元的替身路由测试、前端单元测试与两条实现期发现
+- **环境**：Windows 11，独立工作树（分支 `feat/web-recommendations`，基线 dev `21db7a5`）；本地虚拟环境跑 `pytest`，`frontend/` 下跑 Vitest 与构建；重型命令经项目闸门串行执行。
+- **命令与结果**：`pytest tests/api -q` 108 项通过（基线 91，`test_recommendations.py` 新增 17 项：四角色可见性、`memberId` / `topN` 参数 422、业务 403 / 404 / 503、教练联系方式不出现在响应、naive datetime 按 UTC 序列化）；`npx vitest run` 三个新文件 30 项通过（`recommendations-api.test.ts` 11、`member-recommendations-page.test.ts` 10、`front-recommendations-page.test.ts` 9，均为模拟响应）；`npm run build`（`vue-tsc --noEmit` 加 vite build）通过。浏览器用例（`recommendations.spec.ts` 8 项与 `design-system.spec.ts` 推荐页核对项）只写未跑。
+- **发现与修复**：FastAPI 0.150 下 `BusinessId = Query(...)` 旧式注解对查询参数不生效校验（`memberId=abc` 返回 200，最小应用复现后确认），改用语义等价的 `Annotated[BusinessId, Query(alias="memberId")]`；5xx 响应的消息由全局错误处理器统一替换，替身测试只在状态码小于 500 时断言消息原文；vue-router 的 query 值恒为字符串，`parseTopN` 先转数字再校验，否则 `?topN=7` 被误判为非法回落 3；前台选会员面板的编号输入在 `input` 事件剥掉非数字字符，字段错误提示只对「纯数字但不规范」的值（如以 0 开头）出现，测试输入相应取这类值。
+- **口径**：后端验证用替身 Logic、前端验证用拦截接口的模拟响应，均未接入真实 MySQL 与真实推荐快照；真实联调与浏览器测试执行待后续回填。
+
 ### [2026-12-08] 课表页 PR #59 第一轮自动审计四条意见的处理
 - **环境**：Windows 11，独立工作树（分支 `feat/web-schedule`）；四条审计意见先逐条用现有代码复现，再按复现结果修正。
 - **处理**：采纳 4 条。教练筛选标签与标签上的移除按钮在宽屏下从 32px 提到不低于 44px，移除按钮取 44×44（与触屏宽度的既有尺寸一致），窄屏覆盖只保留通栏与右贴声明，筛选条底对齐不变；会员课表教练列的文字按钮用 `min-height` 补足 44px，行高 48px 放得下，负外边距保持文字位置不变；起止都是 `9999-12-31` 的单日窗口发不出合法请求（结束日期无法再加一天、接口只接受开始早于结束），地址栏解析按无效日期回落，表单校验给行内错误、不发请求，多日范围到最大日期仍原样发送；空状态里的「清除筛选」改为先重置筛选条里的日期草稿再清地址栏条件（只按教练筛选时地址栏日期没有变化，同步的 watch 不触发），筛选条自己的清除按钮行为不变。

@@ -19,6 +19,13 @@
 
 ## 决策记录
 
+### [2026-12-08] 课程推荐的 topN 直传、分数只做排序呈现与课次详情角色放开
+- **背景**：推荐查询要给网页端用；领域查询 `RecommendationQuery` 只有「会员与取前 N 条」，没有分页字段；`score` 在合同里只有 0～1 排序分语义；`RecommendedCourseView` 没有快照生成时间字段；前端路由 `/sessions/:sessionId` 原本只允许会员，而验收要求员工能从课程推荐下钻到可约课次。
+- **选项**：`topN`——映射成 `page` / `pageSize` 假分页，或作为独立参数直传并恒返回第 1 页；`score`——换算百分比、画进度条或分档，或两位小数原样呈现；快照新鲜度——给 View 与 HTTP 响应补 `snapshotGeneratedAt`（要改 `contracts.py` 与 Service，超出本单元不改后端领域的边界），或用页面脚注说明定期刷新；课次详情——连教练一起放开，或只放开本单元涉及的会员、前台与管理员。
+- **决定**：`topN`（1～20，默认 3）独立直传，响应 `Page` 恒 `page=1`、`pageSize=topN`，页面不设分页条，用「显示数量」分段（3 / 5 / 10 / 20 快捷档）同步地址栏；`score` 用两位小数文本加「推荐分数」标签，不换算、不画条、不分档；本单元不加快照时间字段，脚注写「推荐结果由系统定期刷新」，需要精确时刻再单独开小单元补字段；`/sessions/:sessionId` 放开为 member、receptionist、admin，课次详情返回链接按角色指向课程安排或课程推荐，教练暂不放行、留待签到单元统一决定。
+- **理由**：领域 Query 无分页字段，假分页会制造可翻页的错觉，`topN` 直接表达「取前 N 条」；`score` 之外的一切呈现都是编造语义，两位小数与 CLI 口径一致；脚注说明与实际能力一致且不必改 View 合同；放开面只到本单元用户，避免两个单元先后改同一条路由。
+- **影响**：`src/web/routers/recommendations.py`、`src/web/schemas.py`、`frontend/src/features/recommendations/`、`frontend/src/features/courses/`（路由角色与返回链接）、`docs/architecture/backend.md` §17.2 与 §17.4、`docs/architecture/frontend.md` §3 与 §7。
+
 ### [2026-12-07] 课表查询的日期窗口用门店营业日，内嵌教练不带联系方式
 
 - **背景**：课次列表要支持按日期筛选；`SessionView` 内嵌的教练带联系方式；课次查询要与报表的日期参数保持同一种口径。
