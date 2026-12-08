@@ -14,6 +14,7 @@ from src.web.errors import register_error_handlers
 from src.web.routers.auth import router as auth_router
 from src.web.routers.members import router as members_router
 from src.web.routers.sessions import router as sessions_router
+from src.web.routers.attendance import router as attendance_router
 from src.web.security import TokenManager
 
 
@@ -54,6 +55,7 @@ def create_app(settings: AppSettings) -> FastAPI:
     application.include_router(auth_router)
     application.include_router(members_router)
     application.include_router(sessions_router)
+    application.include_router(attendance_router)
     register_error_handlers(application)
     return application
 

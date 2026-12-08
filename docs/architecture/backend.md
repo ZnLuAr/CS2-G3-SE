@@ -5435,7 +5435,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号维护和日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、到课路由（`GET /api/sessions/{id}/bookings` 与 `POST /api/bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号维护和日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5476,8 +5476,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 教练 `COACH-01`～`COACH-05` | `/coaches` 列表、创建、详情、编辑、`/{id}/active`；`GET /coaches/{id}/sessions` | CoachView、SessionView、Page |
 | 课程与场地 `COURSE-01`、`COURSE-04`～`COURSE-09`、`COURSE-11` | `/courses`、`/rooms` 列表、创建、详情、编辑、状态动作 | CourseView、RoomView、Page |
 | 课次 `COURSE-02`、`COURSE-03`、`COURSE-10` | `/sessions` 列表、创建、详情；`POST /sessions/{id}/cancel`、`/complete` | SessionView、Page |
-| 预约 `BOOK-01`～`BOOK-05` | `/bookings` 创建、列表、详情；`POST /bookings/{id}/cancel`；`GET /sessions/{id}/attendees` | BookingView、Page |
-| 到课 `ATT-01`～`ATT-04` | `POST /bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show` | BookingView 或 ConsumptionView，按操作固定 |
+| 预约 `BOOK-01`～`BOOK-05` | `/bookings` 创建、列表、详情；`POST /bookings/{id}/cancel` | BookingView、Page |
+| 到课 `ATT-01`～`ATT-04` | `GET /sessions/{id}/bookings`；`POST /bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show` | BookingView 或 ConsumptionView，按操作固定 |
 | 评价 `REVIEW-01`、`REVIEW-02` | `/reviews` 创建、按角色范围查询 | ReviewView、Page |
 | 体测 `MEASURE-01`～`MEASURE-03` | `/measurements` 创建、列表、详情；`GET /measurements/compare` | MeasurementView、MeasurementComparison、Page |
 | 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/{id}/retire`；维修完成动作 | EquipmentView、MaintenanceView、Page |
@@ -5491,6 +5491,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 `/measurements/compare` 等固定动作路由优先于 `/{id}` 匹配。路径的完整请求类型、返回类型和允许角色随对应 Logic 的字段与权限合同登记在路由声明中，OpenAPI 由同一类型声明生成。公开路由只连接用户用例；递补、关闭队列、快照刷新和 Worker 调度按系统用例执行。
 
 课次查询路由 `GET /api/sessions`、`GET /api/sessions/{session_id}` 与 `GET /api/coaches/{coach_id}/sessions` 的允许角色是 member、coach、receptionist 与 admin，数据范围由 Service 判定：会员只得到尚未开始的已排课课次，教练传入的教练编号被本人编号覆盖为强制范围，前台与管理员不做范围限制；会员查询不到或越权查看的课次统一按 404 处理。列表路由的查询参数为 `page`、`pageSize`（1～100）、`kind`、`coachId`、`roomId`、`start`、`end` 与 `status`，教练课表路由不声明 `coachId` 查询参数，路径中的教练编号交给 Service 判定归属。响应类型为 `CourseSessionResponse`，内嵌教练只含编号、姓名、启用标记与创建、更新时间，不含联系方式，这是与 `SessionView` 的唯一差异。`start`、`end` 组成前含后不含的日期窗口：前端把用户选择的结束日期加一天后作为 `end` 发送，后端按门店营业时区把两个日期换成当天零点。
+
+到课路由族已接入 Logic：学员名单 `GET /api/sessions/{session_id}/bookings` 的查询参数为 `page`、`pageSize`（1～100），响应 `Page[BookingResponse]`，允许角色 member、coach、receptionist 与 admin，数据范围由 Service 判定（会员只得到本人预约、教练只得到本人课次的预约、前台与管理员得到全部）。名单页按课次维度展示全部状态的预约，因此不声明状态或会员筛选参数。响应类型 `BookingResponse` 内嵌课次沿用 `CourseSessionResponse` 的脱敏形态（教练不带联系方式）。签到 `POST /api/bookings/{booking_id}/check-in` 允许 member（仅本人预约）、coach（本课）、receptionist 与 admin，无请求体，返回签到后的 `BookingResponse`；普通签到仅在开课后、下课前办理，课后补签与到场更正同用 `POST /api/bookings/{booking_id}/attendance`，请求体为 `{"present": boolean}`（严格 JSON 布尔，缺失、非布尔或多余字段返回 422），允许 coach（本课）与 admin，`present=true` 得到已签到、`present=false` 清空签到时间回到已预约。消课 `POST /api/bookings/{booking_id}/complete` 与缺席 `POST /api/bookings/{booking_id}/no-show` 允许 coach（本课）与 admin，均无请求体；消课返回 `ConsumptionResponse`（`id`、`bookingId`、`lessonPackageId`、`lessonsUsed` 固定为 1、`completedAt`、`operatorId`），缺席返回 `BookingResponse`。只有已签到的预约可以消课，课次结束后办理；已签到的预约不能标记缺席，需先更正到场。
 
 ### 17.5 请求恢复与错误响应
 
@@ -5510,7 +5512,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 核实复用第 12.7.1 节的 Logic 结果查询方法；创建和取消分别核实对应操作记录，类型不匹配返回 `409`。查询不到记录返回 `404`，权限沿用各用例的原操作者或管理员规则。首次核实为未找到时页面允许再次查询；确认重试时继续使用原请求编号及原载荷。
 
-签到、结算、已读、标签和启停等操作依照自然主键、状态检查或唯一约束返回当前结果或固定冲突。超时后先刷新目标记录；是否重试由该操作的状态和输入决定。
+签到、结算、已读、标签和启停等操作依照自然主键、状态检查或唯一约束返回当前结果或固定冲突。超时后先刷新目标记录；是否重试由该操作的状态和输入决定。到课操作没有请求编号，提交结果未知时按预约编号重读学员名单并比对状态字段核实结果。
 
 ```json
 {
