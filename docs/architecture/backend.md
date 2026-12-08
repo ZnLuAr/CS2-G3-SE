@@ -5445,7 +5445,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 销售 `CARD-02`、`CARD-08`、`PKG-04`、`SALE-01` | `POST /sales/gym-cards`、`POST /sales/lesson-packages`；`GET /sale-orders` 和 `/{id}` | GymCardSaleResultView / LessonPackageSaleResultView；查询返回 SaleOrderView、SaleOrderDetailView 或 Page |
 | 卡、课包和资格 `CARD-03`、`CARD-09`、`CARD-10`、`CARD-12`、`PKG-05`、`PKG-06`、`PKG-08` | `/gym-cards`、`/lesson-packages` 列表与详情、`/{id}/void`；`GET /members/{id}/gym-membership` | 卡、课包、资格 View、Page |
 | 入场 `CARD-11` | `POST /entries`、`GET /entries/today?memberId=...` | EntryView |
-| 教练 `COACH-01`～`COACH-05` | `/coaches` 列表、创建、详情、编辑、`/{id}/active`（请求体 `{isActive: boolean}`，返回 CoachView）；`GET /coaches/{id}/sessions` | CoachView、SessionView、Page |
+| 教练 `COACH-01`～`COACH-05` | `/coaches` 列表、创建（请求体带 `requestId`：规范 UUID，同一请求编号重复提交返回首次创建的档案）、详情、编辑、`/{id}/active`（请求体 `{isActive: boolean}`，返回 CoachView）；`GET /coaches/{id}/sessions` | CoachView、SessionView、Page |
 | 课程与场地 `COURSE-01`、`COURSE-04`～`COURSE-09`、`COURSE-11` | `/courses`、`/rooms` 列表、创建、详情、编辑、状态动作 | CourseView、RoomView、Page |
 | 课次 `COURSE-02`、`COURSE-03`、`COURSE-10` | `/sessions` 列表、创建、详情；`POST /sessions/{id}/cancel`、`/complete` | SessionView、Page |
 | 预约 `BOOK-01`～`BOOK-05` | `/bookings` 创建、列表、详情；`POST /bookings/{id}/cancel`；`GET /sessions/{id}/attendees` | BookingView、Page |
@@ -5482,7 +5482,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 签到、结算、已读、标签和启停等操作依照自然主键、状态检查或唯一约束返回当前结果或固定冲突。超时后先刷新目标记录；是否重试由该操作的状态和输入决定。
 
-教练域的写操作不带 `requestId`（操作结果登记表只收固定操作名），也不提供按请求编号核实的路由；提交结果未知时 `recordId` 携带教练编号——修改与启停在开启事务时传入教练编号，建档的主键在服务返回后才确定、由 Logic 在提交未知时补进错误。
+教练域的创建操作带 `requestId`，按 `create_coach` 操作名记录操作结果，并提供按请求编号核实的路由；修改与启停不带 `requestId`，提交结果未知时 `recordId` 携带教练编号（开启事务时传入教练编号）。
 
 ```json
 {
