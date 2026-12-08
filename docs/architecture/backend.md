@@ -1958,7 +1958,7 @@ class GymCardProductService:
 - 前台只能查看 `is_sale_enabled=True` 的产品；管理员可查询全部产品及两个启用状态。
 - `is_sale_enabled=False` 只阻止直接销售。`is_gift_enabled` 只属于期限卡并控制赠送；次卡不能作为赠品。启停不作废已发卡。
 - 将 `is_gift_enabled` 改为 `False` 前，服务锁定并检查引用该产品的启用赠卡规则；存在时抛 `InvalidState`，不修改产品。
-- 异常：PermissionDenied、InvalidInputError、NotFoundError、ConflictError。
+- 异常：PermissionDenied、InvalidInputError、NotFoundError、InvalidState、ConflictError。
 
 上述六个方法都先复核身份。创建和修改返回写入后的固定 `GymCardProductView`；详情不存在抛 `NotFoundError`；列表按 `name ASC, id ASC` 返回 `Page[GymCardProductView]`；布尔参数或产品条款非法抛 `InvalidInputError`。创建、修改和销售启停各自使用一个事务并锁定目标产品。赠送停用先以普通查询解析引用规则及其触发课包产品，再在写事务中按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁和复核，避免逆序补锁。查询不修改数据。
 
@@ -2079,9 +2079,11 @@ class EntitlementQueryService:
 
 查询不修改数据。会员越权和记录不存在统一抛 NotFoundError。
 
+列表的日期筛选口径：`valid_on=d` 表示在日期 d 有效，期限卡按半开区间 `valid_from <= d AND d < valid_until` 匹配，次卡与没有到期日的课包没有到期限制、照常命中；`expires_before=d` 表示在日期 d 之前到期，按 `valid_until < d` 匹配，次卡与没有到期日的课包不命中。
+
 作废接口仅管理员可调用，返回作废后的固定 View。作废不可恢复；已作废时返回当前 View。`void_gym_card` 锁卡并设置 `status="void"`，保留历史订单、付款和入场。`void_lesson_package` 按会员、课包、预约顺序锁定，要求 `reserved_lessons=0` 且不存在 `reserved/checked_in` 预约，否则抛 `InvalidState`；成功后设置 `status="void"`，保留历史订单、付款和消课。两个接口均记录结构化审计日志；不存在抛 `NotFoundError`，越权抛 `PermissionDenied`，存储故障抛项目存储异常。
 
-实现状态：七个方法均已按本节实现（`src/services/entitlement_query_service.py`），`EntitlementLogic` 同名入口管理会话与事务（`src/logic/entitlement_logic.py`），作废写事务提交成功后按 11.1 记操作日志（`gym_card.void`、`lesson_package.void`），提交结果未知时按 6.2 带上记录编号；查询入口不记成功日志。命令行的「会员卡列表」「会员卡详情」「课包列表与余额」「课包详情」「会员资格查询」「作废会员卡」「作废课包」入口已接入（`src/ui/cli/handlers/product.py`，菜单键 10～16）。`business_date=None` 的门店当天由构造注入的时区换算（`src/app.py` 装配 `timezone_name`）。会员调用列表未传 `member_id` 时按本人查询，显式传他人编号与记录不存在统一抛 `NotFoundError`，不做静默改写。`void_lesson_package` 的开放预约检查用锁定当前读（`BookingRepository.has_open_for_package`），不沿用等锁前的一致性读快照；两个作废接口对已作废记录重复调用都幂等返回当前 View。单元用例在 `tests/unit/test_entitlement_query_service.py` 与 `tests/unit/test_entitlement_logic.py`，MySQL 集成用例在 `tests/integration/test_entitlements.py`（8 条已编写，待专用测试环境执行，其中 `test_concurrent_void_single_writer` 一条用例内含同卡并发作废与作废对并发插入预约的锁定读复核两个并发场景）。
+实现状态：七个方法均已按本节实现（`src/services/entitlement_query_service.py`），`EntitlementLogic` 同名入口管理会话与事务（`src/logic/entitlement_logic.py`），作废写事务提交成功后按 11.1 记操作日志（`gym_card.void`、`lesson_package.void`），提交结果未知时按 6.2 带上记录编号；查询入口不记成功日志。命令行的「会员卡列表」「会员卡详情」「课包列表与余额」「课包详情」「会员资格查询」「作废会员卡」「作废课包」入口已接入（`src/ui/cli/handlers/product.py`，菜单键 10～16）。`business_date=None` 的门店当天由构造注入的时区换算（`src/app.py` 装配 `timezone_name`）。会员调用列表未传 `member_id` 时按本人查询，显式传他人编号与记录不存在统一抛 `NotFoundError`，不做静默改写。`void_lesson_package` 的开放预约检查用锁定当前读（`BookingRepository.has_open_for_package`），不沿用等锁前的一致性读快照；两个作废接口对已作废记录重复调用都幂等返回当前 View。单元用例在 `tests/unit/test_entitlement_query_service.py` 与 `tests/unit/test_entitlement_logic.py`，MySQL 集成用例在 `tests/integration/test_entitlements.py`（8 条已在专用测试环境通过，其中 `test_concurrent_void_single_writer` 一条用例内含同卡并发作废与作废对并发插入预约的锁定读复核两个并发场景，两个并发场景各做过一次变异核对）。
 
 #### 12.3.5 SalesService
 
