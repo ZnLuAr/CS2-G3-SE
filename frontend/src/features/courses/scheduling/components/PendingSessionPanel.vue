@@ -20,7 +20,7 @@ import NoticeBar from '../../../../shared/components/NoticeBar.vue'
 export type PendingNote = 'checking' | 'unchecked' | 'missing' | 'failed'
 
 /**
- * 结果待核实的说明面板：排课管理页上，一次写请求（创建、取消、结束课次）没有拿到明确结果时出现。
+ * 结果待核实的说明面板：排课管理页与课次详情页上，一次写请求（创建、取消、结束课次）没有拿到明确结果时出现。
  * 面板只做两件事——「再查一次」只发查询请求，「去列表查看」回到列表核对；不提供重新提交。
  * title 是待核实的操作名（如「排课结果待核实」），summary 复述那次提交的内容与时间。
  */

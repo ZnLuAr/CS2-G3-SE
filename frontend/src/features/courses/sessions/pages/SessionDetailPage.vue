@@ -1,11 +1,11 @@
 <template>
   <div class="page">
     <!-- 「没有找到这个课次」时状态卡自己带返回动作，顶部链接让位，避免同一页面出现两个同名链接 -->
-    <RouterLink v-if="!notFound" class="back" to="/sessions">返回课程安排</RouterLink>
+    <RouterLink v-if="!notFound" class="back" :to="backTarget">返回课程安排</RouterLink>
 
     <ErrorState v-if="notFound" title="没有找到这个课次" :message="notFoundMessage">
       <template #actions>
-        <RouterLink class="btn btn-secondary" to="/sessions">返回课程安排</RouterLink>
+        <RouterLink class="btn btn-secondary" :to="backTarget">返回课程安排</RouterLink>
       </template>
     </ErrorState>
     <LoadingState v-else-if="isPending" message="正在加载课次详情…" />
@@ -64,14 +64,30 @@
             </dd>
           </dl>
         </div>
+        <!-- 动作区（教练本课与管理员）：学员名单、结束课次；会员的预约动作不在这一段 -->
+        <section v-if="canManage" class="detail-block scheduling-action-area" aria-label="课次操作">
+          <div class="scheduling-actions">
+            <RouterLink class="btn btn-secondary" :to="rosterPathFor(role, data.id)">学员名单</RouterLink>
+            <button
+              v-if="data.status === 'scheduled'"
+              type="button"
+              class="btn btn-secondary"
+              :disabled="ending || !canEnd"
+              :aria-describedby="canEnd ? undefined : 'session-end-hint'"
+              @click="completing = true"
+            >结束课次</button>
+          </div>
+          <p v-if="data.status === 'scheduled' && !canEnd" id="session-end-hint" class="scheduling-note">下课后才能结束课次。</p>
+          <SessionCompleteDialog :key="data.id" ref="completeDialog" v-model:open="completing" :session="data" @browse="goBack" />
+        </section>
         <p class="footnote">时间按浏览器时区显示。</p>
       </section>
     </template>
   </div>
 </template>
 <script setup lang="ts">
-import { computed } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { computed, ref } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { useAppContext } from '../../../../app/context'
 import ErrorState from '../../../../shared/components/ErrorState.vue'
@@ -82,6 +98,8 @@ import { formatDateTime } from '../../../../shared/format'
 import { invalidCourseSessionResponse, isCourseSessionView, useCourseSessionApi } from '../api'
 import { sessionTimeParts } from '../sessionFormat'
 import SessionStatusBadge from '../components/SessionStatusBadge.vue'
+import SessionCompleteDialog from '../../scheduling/components/SessionCompleteDialog.vue'
+import { canCompleteSession, rosterPathFor, sessionsPathFor } from '../../scheduling/sessionActions'
 
 const api = useCourseSessionApi()
 const route = useRoute()
@@ -117,4 +135,36 @@ const notFoundMessage = computed(() => {
   if (sessionId.value !== undefined) return '这个课次不存在，或当前账号无法查看。'
   return '课次编号应是不以 0 开头的正整数，请从课程安排重新进入。'
 })
+
+// ---------- 教练本课与管理员的操作：学员名单、结束课次 ----------
+
+const router = useRouter()
+// 角色与教练编号只在 setup 读一次：切换账号会卸载本页。
+const { auth } = useAppContext()
+const role = auth.actor?.role
+const coachId = auth.actor?.coachId
+
+/** 头部返回链接的目标：会员回课程安排，教练回我的课表，管理员回排课管理。 */
+const backTarget = computed(() => sessionsPathFor(role))
+
+/** 动作区只对管理员与这节课的教练显示。 */
+const canManage = computed(() => {
+  if (data.value === undefined) return false
+  return role === 'admin' || (role === 'coach' && coachId === data.value.coach.id)
+})
+
+/** 现在能不能结束课次：已排课且已经下课。最终以后端的判断为准，这里只提前拦住明显不可用的情况。 */
+const canEnd = computed(() => data.value !== undefined && canCompleteSession(data.value))
+
+const completing = ref(false)
+const completeDialog = ref<InstanceType<typeof SessionCompleteDialog> | null>(null)
+
+/** 结束课次的请求在途或结果待核实：结束入口暂停，结果未确认前不重发。 */
+const ending = computed(() => completeDialog.value?.submitting === true
+  || (completeDialog.value?.pending ?? null) !== null)
+
+/** 待核实面板的「去列表查看」：回到当前角色的课次列表，课次状态以列表为准。 */
+function goBack(): void {
+  void router.push(backTarget.value)
+}
 </script>

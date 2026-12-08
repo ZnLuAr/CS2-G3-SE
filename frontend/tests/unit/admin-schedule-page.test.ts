@@ -14,9 +14,10 @@ import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 
 /**
- * 排课管理页（课次列表、创建课次表单、结果待核实面板、离开确认）的单元测试，全部用模拟响应。
+ * 排课管理页（课次列表、创建课次表单、取消与结束课次、结果待核实面板、离开确认）的单元测试，全部用模拟响应。
  * 挂载方式沿用建档页测试：内存路由经 RouterView 渲染页面（离开守卫才挂得到路由上），接口用 vi.fn 模拟。
- * 单元测试固定在 UTC+8 运行（vitest.config.ts 的 test.env.TZ）；课次放在 2099 年，保证开始时间晚于当前时间。
+ * 单元测试固定在 UTC+8 运行（vitest.config.ts 的 test.env.TZ）；默认的课次放在 2099 年，保证开始时间晚于当前时间，
+ * 取消与结束课次的部分另用 2020 年的课次（已经下课，结束课次的入口才可用）。
  */
 
 // jsdom 没有实现 <dialog> 的 showModal / close：打桩让 showModal 加 open 属性、close 去掉并派发 close 事件，和浏览器一致。
@@ -99,8 +100,9 @@ const serverDown = () => failure(500, '服务暂时不可用，请稍后重试�
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
-  return { promise, resolve }
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 /** 只实现 Storage 接口，setItem 可以按需抛错。 */
@@ -176,6 +178,7 @@ async function mountPage(options: MountOptions = {}): Promise<Harness> {
     routes: [
       { path: '/admin/sessions', component: AdminSchedulePage },
       { path: '/admin/members', component: { template: '<div>会员管理</div>' } },
+      { path: '/admin/attendance/sessions/:sessionId', component: { template: '<div>到课管理</div>' } },
       { path: '/login', component: { template: '<div>登录页</div>' } },
     ],
   })
@@ -536,6 +539,8 @@ describe('排课管理页：创建课次表单', () => {
     const createButton = formOf(page).get('button[type="submit"]')
     expect(createButton.text()).toBe('正在创建…')
     expect(createButton.attributes('disabled')).toBeDefined()
+    // 请求还在途：记录虽然已经写入，但还没有结果，不显示待核实面板。
+    expect(page.find('.notice--warn').exists()).toBe(false)
     expect(page.get('#session-create-start').attributes('readonly')).toBeDefined()
     expect(page.get('#session-create-course').attributes('disabled')).toBeDefined()
 
@@ -854,5 +859,352 @@ describe('排课管理页：离开确认与整页刷新', () => {
     expect(fireBeforeUnload().defaultPrevented).toBe(true)
     pending.root.unmount()
     expect(fireBeforeUnload().defaultPrevented).toBe(false)
+  })
+})
+
+describe('排课管理页：取消与结束课次', () => {
+  // 已经下课的已排课课次：结束课次的入口才可用。
+  const PAST = session({ startsAt: '2020-01-05T02:00:00Z', endsAt: '2020-01-05T03:00:00Z' })
+  const COMPLETE_LEAVE = '结束课次的请求还没有确认结果。离开后页面不再跟进核实；课次是否已结束，以列表里的状态为准。'
+  const UNSETTLED = '仍有已预约或已签到的学员，结算后才能结束课次'
+  const side = (page: Wrapper) => page.get('.scheduling-side__selected')
+  const selectedCard = (page: Wrapper) => cardTitled(page, '所选课次')
+  const buttonsOf = (scope: Wrapper) => scope.findAll('button').map(button => button.text())
+  const statusBadge = (card: Wrapper) => card.get('.scheduling-card__name .badge').text()
+
+  async function selectRow(page: Wrapper, index: number): Promise<void> {
+    await page.findAll('tbody tr')[index]!.trigger('click')
+    await flushPromises()
+  }
+
+  /** 打开取消课次的确认对话框并点「确认取消」。 */
+  async function confirmCancel(page: Wrapper): Promise<void> {
+    await buttonNamed(selectedCard(page), '取消课次').trigger('click')
+    await flushPromises()
+    await buttonNamed(page.get('dialog'), '确认取消').trigger('click')
+    await flushPromises()
+  }
+
+  /** 打开结束课次的确认对话框并点「确认结束」。 */
+  async function confirmComplete(page: Wrapper): Promise<void> {
+    await buttonNamed(selectedCard(page), '结束课次').trigger('click')
+    await flushPromises()
+    await buttonNamed(page.get('dialog'), '确认结束').trigger('click')
+    await flushPromises()
+  }
+
+  it('选中已排课的课次：卡片上有学员名单与取消、结束课次入口；还没下课时结束不可用并说明原因；其他状态的课次没有这两个入口', async () => {
+    const h = await mountPage()
+    const page = h.page
+    expect(page.find('.scheduling-actions').exists()).toBe(false)
+    await selectRow(page, 0)
+    const card = selectedCard(page)
+    expect(card.get('a.btn').text()).toBe('学员名单')
+    expect(card.get('a.btn').attributes('href')).toBe('/admin/attendance/sessions/9001')
+    expect(buttonsOf(card)).toEqual(['结束课次', '取消课次'])
+    const end = buttonNamed(card, '结束课次')
+    expect(end.attributes('disabled')).toBeDefined()
+    expect(end.attributes('aria-describedby')).toBe('schedule-end-hint')
+    expect(card.get('#schedule-end-hint').text()).toBe('下课后才能结束课次。')
+    expect(buttonNamed(card, '取消课次').attributes('disabled')).toBeUndefined()
+    // 页面仍然只有创建课次一个主按钮；没有点确认就不发请求。
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['创建课次'])
+    expect(page.find('h1').exists()).toBe(false)
+    expect(h.mocks.cancelSession).not.toHaveBeenCalled()
+    expect(h.mocks.completeSession).not.toHaveBeenCalled()
+
+    await selectRow(page, 1)
+    const done = selectedCard(page)
+    expect(done.get('a.btn').attributes('href')).toBe('/admin/attendance/sessions/9002')
+    expect(buttonsOf(done)).toEqual([])
+    expect(done.find('#schedule-end-hint').exists()).toBe(false)
+  })
+
+  it('已下课的已排课课次：结束课次可用；取消课次的确认对话框写明课次与已约人数，点「不取消」什么都不发', async () => {
+    const h = await mountPage({
+      mocks: { listSessions: vi.fn().mockResolvedValue(reply([PAST], 1, 1, 20)), countSessionBookings: vi.fn().mockResolvedValue(2) },
+    })
+    const page = h.page
+    await selectRow(page, 0)
+    const card = selectedCard(page)
+    expect(buttonNamed(card, '结束课次').attributes('disabled')).toBeUndefined()
+    expect(buttonNamed(card, '结束课次').attributes('aria-describedby')).toBeUndefined()
+    expect(card.find('#schedule-end-hint').exists()).toBe(false)
+    expect(h.mocks.countSessionBookings).not.toHaveBeenCalled()
+
+    await buttonNamed(card, '取消课次').trigger('click')
+    await flushPromises()
+    expect(h.mocks.countSessionBookings).toHaveBeenCalledTimes(1)
+    expect(page.get('dialog .dialog__title').text()).toBe('取消课次')
+    expect(page.get('dialog .dialog__message').text()).toBe(
+      '课次编号 9001，体态评估体验课，2020-01-05 10:00–11:00。该课次当前已约 2 人。取消后：预约将被取消并释放课包占用，候补队列将关闭。',
+    )
+    expect(page.get('dialog .btn-primary').text()).toBe('不取消')
+    expect(buttonNamed(page.get('dialog'), '确认取消').classes()).toContain('btn-danger')
+    await buttonNamed(page.get('dialog'), '不取消').trigger('click')
+    await flushPromises()
+    expect(page.find('dialog').exists()).toBe(false)
+    expect(h.mocks.cancelSession).not.toHaveBeenCalled()
+    expect(storedKeys()).toEqual([])
+    expect(side(page).find('.notice').exists()).toBe(false)
+    expect(buttonNamed(selectedCard(page), '取消课次').attributes('disabled')).toBeUndefined()
+  })
+
+  it('取消课次：确认后只发一次请求；成功后卡片与这一行显示已取消、入口撤掉，「已取消课次」，列表、详情与课次名单缓存失效', async () => {
+    const cancelled = session({ status: 'cancelled' })
+    const h = await mountPage({
+      mocks: { listSessions: vi.fn().mockResolvedValueOnce(LIST).mockResolvedValue(reply([cancelled, SECOND], 2, 1, 20)) },
+    })
+    const page = h.page
+    await selectRow(page, 0)
+    const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+    await confirmCancel(page)
+    expect(h.mocks.cancelSession).toHaveBeenCalledTimes(1)
+    expect(h.mocks.cancelSession.mock.calls[0]![0]).toBe('9001')
+    expect(h.mocks.cancelSession.mock.calls[0]![1]).toMatch(/^[0-9a-f-]{36}$/)
+    expect(storedKeys()).toEqual([])
+    expect(side(page).get('.notice--ok').text()).toBe('已取消课次')
+    // 卡片与这一行立刻换成服务端返回的状态；取消、结束入口随状态撤掉。
+    const card = selectedCard(page)
+    expect(statusBadge(card)).toBe('已取消')
+    expect(buttonsOf(card)).toEqual([])
+    expect(card.get('a.btn').attributes('href')).toBe('/admin/attendance/sessions/9001')
+    expect(rowCells(page)[5]!.text()).toBe('已取消')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSessions'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSession', '4', '9001'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sessionBookings'] })
+    expect(h.mocks.listSessions).toHaveBeenCalledTimes(2)
+    expect(h.mocks.getSessionByRequest).not.toHaveBeenCalled()
+  })
+
+  it('取消课次请求在途：入口暂停、不能换选课次，也不显示待核实面板；结果未知后才出现面板并自动按请求编号核实，「再查一次」只发 GET', async () => {
+    const pending = deferred<CourseSessionView>()
+    const cancelled = session({ status: 'cancelled' })
+    const h = await mountPage({
+      mocks: {
+        cancelSession: vi.fn().mockReturnValue(pending.promise),
+        // 自动核实先查不到（404），点「再查一次」才查到课次已取消。
+        getSessionByRequest: vi.fn().mockRejectedValueOnce(byRequestMissing()).mockResolvedValue(cancelled),
+        listSessions: vi.fn().mockResolvedValueOnce(LIST).mockResolvedValue(reply([cancelled, SECOND], 2, 1, 20)),
+      },
+    })
+    const page = h.page
+    await selectRow(page, 0)
+    const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+    await confirmCancel(page)
+    // 在途：原位置显示提交中的提示，两个入口暂停，课程名按钮也暂不可点；换选另一行不起作用。
+    expect(h.mocks.cancelSession).toHaveBeenCalledTimes(1)
+    expect(side(page).get('[role="status"]').text()).toBe('正在取消课次…')
+    expect(buttonNamed(selectedCard(page), '结束课次').attributes('disabled')).toBeDefined()
+    expect(buttonNamed(selectedCard(page), '取消课次').attributes('disabled')).toBeDefined()
+    expect(page.findAll('.scheduling-row-button').every(button => button.attributes('disabled') !== undefined)).toBe(true)
+    await selectRow(page, 1)
+    expect(selectedCard(page).text()).toContain('9001')
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(fireBeforeUnload().defaultPrevented).toBe(true)
+
+    // 结果未知（网络错误）：记录保留，面板出现在表单按钮下方；自动核实一次，查不到时面板只给「再查一次」与「去列表查看」。
+    pending.reject(failure(null, '网络连接中断'))
+    await flushPromises()
+    const requestId = h.mocks.cancelSession.mock.calls[0]![1]
+    expect(storedKeys()).toEqual([`gym.pending.4.cancel_session.${requestId}`])
+    expect(h.mocks.getSessionByRequest).toHaveBeenCalledTimes(1)
+    expect(h.mocks.getSessionByRequest).toHaveBeenCalledWith(requestId)
+    const panel = formOf(page).get('.notice--warn')
+    expect(panel.get('.notice__title').text()).toBe('取消课次结果待核实')
+    expect(panel.text()).toContain('课次 9001，提交于 ')
+    expect(panel.text()).toContain(PENDING_LEAD)
+    expect(panel.text()).toContain(PENDING_MISSING)
+    expect(panel.findAll('button').map(button => button.text())).toEqual(['再查一次', '去列表查看'])
+
+    // 「再查一次」只发 GET：查到课次已取消后显示服务端记录，记录清除，缓存失效（含课次名单）。
+    await buttonNamed(panel, '再查一次').trigger('click')
+    await flushPromises()
+    expect(h.mocks.cancelSession).toHaveBeenCalledTimes(1)
+    expect(h.mocks.getSessionByRequest).toHaveBeenCalledTimes(2)
+    expect(storedKeys()).toEqual([])
+    expect(formOf(page).get('.notice--ok').text()).toBe('服务端记录：课次已取消。')
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(statusBadge(selectedCard(page))).toBe('已取消')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSessions'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSession', '4', '9001'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sessionBookings'] })
+    // 课次已取消：入口随状态撤掉，可以换选课次。
+    expect(buttonsOf(selectedCard(page))).toEqual([])
+    await selectRow(page, 1)
+    expect(selectedCard(page).text()).toContain('9002')
+  })
+
+  it('取消课次被拒绝（409）：卡片下方说明后端原因，列表重新读取，记录清除', async () => {
+    const h = await mountPage({
+      mocks: { cancelSession: vi.fn().mockRejectedValue(failure(409, '课次已完成，不能取消', 'InvalidState')) },
+    })
+    const page = h.page
+    await selectRow(page, 0)
+    await confirmCancel(page)
+    expect(h.mocks.cancelSession).toHaveBeenCalledTimes(1)
+    expect(storedKeys()).toEqual([])
+    const notice = side(page).get('.notice--err')
+    expect(notice.get('.notice__title').text()).toBe('没有取消课次')
+    expect(notice.text()).toContain('课次已完成，不能取消')
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(h.mocks.getSessionByRequest).not.toHaveBeenCalled()
+    expect(h.mocks.listSessions).toHaveBeenCalledTimes(2)
+    expect(buttonNamed(selectedCard(page), '取消课次').attributes('disabled')).toBeUndefined()
+  })
+
+  it('结束课次：确认对话框写明课次与结束后不能再预约或签到；确认后只发一次请求，卡片与这一行显示已完成、入口撤掉，列表与详情缓存失效', async () => {
+    const completed = session({ status: 'completed' })
+    const h = await mountPage({
+      mocks: { listSessions: vi.fn().mockResolvedValueOnce(reply([PAST], 1, 1, 20)).mockResolvedValue(reply([completed], 1, 1, 20)) },
+    })
+    const page = h.page
+    await selectRow(page, 0)
+    const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+    await buttonNamed(selectedCard(page), '结束课次').trigger('click')
+    await flushPromises()
+    expect(h.mocks.completeSession).not.toHaveBeenCalled()
+    expect(page.get('dialog .dialog__title').text()).toBe('结束课次')
+    expect(page.get('dialog .dialog__message').text()).toBe('课次编号 9001，体态评估体验课，2020-01-05 10:00–11:00。结束后不能再预约或签到。')
+    // 取消是主按钮；结束课次不按危险操作处理。
+    expect(page.get('dialog .btn-primary').text()).toBe('不结束')
+    expect(page.get('dialog').find('.btn-danger').exists()).toBe(false)
+    await buttonNamed(page.get('dialog'), '确认结束').trigger('click')
+    await flushPromises()
+
+    expect(h.mocks.completeSession).toHaveBeenCalledTimes(1)
+    expect(h.mocks.completeSession.mock.calls[0]![0]).toBe('9001')
+    // 结束课次没有请求编号：不写记录。
+    expect(storedKeys()).toEqual([])
+    expect(page.find('dialog').exists()).toBe(false)
+    expect(side(page).get('.notice--ok').text()).toBe('已结束课次')
+    expect(statusBadge(selectedCard(page))).toBe('已完成')
+    expect(buttonsOf(selectedCard(page))).toEqual([])
+    expect(rowCells(page)[5]!.text()).toBe('已完成')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSessions'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSession', '4', '9001'] })
+    // 结束课次不改动课次名单。
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['sessionBookings'] })
+    expect(h.mocks.listSessions).toHaveBeenCalledTimes(2)
+    expect(h.mocks.getSession).not.toHaveBeenCalled()
+  })
+
+  it('结束课次被拒绝：显示后端说明；仍有学员没结算时附「去名单页结算」，其他原因不带入口', async () => {
+    const h = await mountPage({
+      mocks: {
+        listSessions: vi.fn().mockResolvedValue(reply([PAST], 1, 1, 20)),
+        completeSession: vi.fn()
+          .mockRejectedValueOnce(failure(409, UNSETTLED, 'InvalidState'))
+          .mockRejectedValueOnce(failure(409, '课次尚未下课，不能结束', 'InvalidState')),
+      },
+    })
+    const page = h.page
+    await selectRow(page, 0)
+    const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+    await confirmComplete(page)
+    let notice = side(page).get('.notice--err')
+    expect(notice.get('.notice__title').text()).toBe('没有结束课次')
+    expect(notice.text()).toContain(UNSETTLED)
+    expect(notice.get('a.btn').text()).toBe('去名单页结算')
+    expect(notice.get('a.btn').attributes('href')).toBe('/admin/attendance/sessions/9001')
+    expect(invalidate).toHaveBeenCalledTimes(2)
+    expect(storedKeys()).toEqual([])
+
+    await confirmComplete(page)
+    notice = side(page).get('.notice--err')
+    expect(notice.text()).toContain('课次尚未下课，不能结束')
+    expect(notice.find('a').exists()).toBe(false)
+    expect(h.mocks.completeSession).toHaveBeenCalledTimes(2)
+    // 课次还是已排课：入口留着。
+    expect(buttonNamed(selectedCard(page), '结束课次').attributes('disabled')).toBeUndefined()
+  })
+
+  it('结束课次结果未知：面板出现在卡片下方并自动按课次编号查一次，入口暂停；「再查一次」只发 GET，「去列表查看」让列表重新拉取', async () => {
+    const completed = session({ status: 'completed' })
+    const h = await mountPage({
+      mocks: {
+        listSessions: vi.fn().mockResolvedValueOnce(reply([PAST], 1, 1, 20)).mockResolvedValue(reply([completed], 1, 1, 20)),
+        completeSession: vi.fn().mockRejectedValue(failure(null, '网络连接中断')),
+        getSession: vi.fn().mockRejectedValueOnce(failure(500, '服务暂时不可用。')).mockResolvedValue(completed),
+      },
+    })
+    const page = h.page
+    await selectRow(page, 0)
+    await confirmComplete(page)
+    // 整个流程只发过一次写请求；自动核实只发 GET。
+    expect(h.mocks.completeSession).toHaveBeenCalledTimes(1)
+    expect(h.mocks.getSession).toHaveBeenCalledTimes(1)
+    expect(h.mocks.getSession.mock.calls[0]![0]).toBe('9001')
+    expect(storedKeys()).toEqual([])
+    const panel = side(page).get('.notice--warn')
+    expect(panel.get('.notice__title').text()).toBe('结束课次结果待核实')
+    expect(panel.text()).toContain('课次编号 9001，体态评估体验课，2020-01-05 10:00–11:00。提交于 ')
+    expect(panel.text()).toContain(PENDING_LEAD)
+    expect(panel.text()).toContain('暂时无法查询，请稍后再试。')
+    expect(panel.findAll('button').map(button => button.text())).toEqual(['再查一次', '去列表查看'])
+    expect(buttonNamed(selectedCard(page), '结束课次').attributes('disabled')).toBeDefined()
+    expect(buttonNamed(selectedCard(page), '取消课次').attributes('disabled')).toBeDefined()
+
+    // 「去列表查看」：只让列表重新拉取，面板留着。
+    await buttonNamed(panel, '去列表查看').trigger('click')
+    await flushPromises()
+    expect(h.mocks.listSessions).toHaveBeenCalledTimes(2)
+    expect(h.mocks.getSession).toHaveBeenCalledTimes(1)
+    expect(side(page).find('.notice--warn').exists()).toBe(true)
+
+    // 「再查一次」：查到课次已结束后显示服务端记录，入口随状态撤掉。
+    await buttonNamed(side(page).get('.notice--warn'), '再查一次').trigger('click')
+    await flushPromises()
+    expect(h.mocks.getSession).toHaveBeenCalledTimes(2)
+    expect(h.mocks.completeSession).toHaveBeenCalledTimes(1)
+    expect(side(page).get('.notice--ok').text()).toBe('服务端记录：课次已结束。')
+    expect(statusBadge(selectedCard(page))).toBe('已完成')
+    expect(buttonsOf(selectedCard(page))).toEqual([])
+  })
+
+  it('结束课次的结果待核实时离开先确认：说明离开后不再核实、以列表为准；整页刷新也拦', async () => {
+    const h = await mountPage({
+      mocks: {
+        listSessions: vi.fn().mockResolvedValue(reply([PAST], 1, 1, 20)),
+        completeSession: vi.fn().mockRejectedValue(failure(null, '网络连接中断')),
+        getSession: vi.fn().mockRejectedValue(failure(500, '服务暂时不可用。')),
+      },
+    })
+    const page = h.page
+    await selectRow(page, 0)
+    await confirmComplete(page)
+    expect(fireBeforeUnload().defaultPrevented).toBe(true)
+    const staying = h.router.push('/admin/members')
+    await flushPromises()
+    expect(page.get('dialog').text()).toContain('离开排课管理？')
+    expect(page.get('dialog').text()).toContain(COMPLETE_LEAVE)
+    await answerDialog(page, staying, '留在这页')
+    expect(h.router.currentRoute.value.path).toBe('/admin/sessions')
+    // 结束课次没有记录可留：重新进入页面不会再核实这一笔。
+    expect(storedKeys()).toEqual([])
+  })
+
+  it('进入页面时已有取消课次的待核实记录：自动核实一次；查到后清记录，显示「服务端记录：课次已取消。」并让列表、详情与课次名单缓存失效', async () => {
+    const stored: PendingCommand = { requestId: REQUEST_ID, operation: 'cancel_session', input: { sessionId: '9001' }, savedAt: '2026-12-08T06:32:00.000Z' }
+    // 自动核实从页面创建时就发出，结果由这里控制：返回前装上监视，才能看到核实成功后的缓存失效。
+    const answer = deferred<CourseSessionView>()
+    const h = await mountPage({ seed: [stored], mocks: { getSessionByRequest: vi.fn().mockReturnValue(answer.promise) } })
+    const page = pageOf(h)
+    const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
+    expect(page.get('.notice--warn').text()).toContain('正在查询服务端记录…')
+
+    answer.resolve(session({ status: 'cancelled' }))
+    await flushPromises()
+    expect(h.mocks.getSessionByRequest).toHaveBeenCalledTimes(1)
+    expect(h.mocks.getSessionByRequest).toHaveBeenCalledWith(REQUEST_ID)
+    expect(storedKeys()).toEqual([])
+    expect(formOf(page).get('.notice--ok').text()).toBe('服务端记录：课次已取消。')
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    // 列表重新拉取；详情与课次名单的缓存一并失效。没有重发过取消请求。
+    expect(h.mocks.listSessions).toHaveBeenCalledTimes(2)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSessions'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSession', '4', '9001'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sessionBookings'] })
+    expect(h.mocks.cancelSession).not.toHaveBeenCalled()
   })
 })

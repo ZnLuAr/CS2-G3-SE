@@ -570,7 +570,12 @@ svg { display: block; }
 .scheduling-status { display: grid; gap: var(--s-3); }
 /* 键值卡第一行：课程名与状态徽标同行，放不下时折行 */
 .scheduling-card__name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
-.scheduling-hint { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 两处小字说明样式相同、类名分开：scheduling-hint 是还没选课次时的占位说明与提交中的提示，scheduling-note 是操作按钮旁的说明（如下课后才能结束课次） */
+.scheduling-hint, .scheduling-note { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 课次的操作按钮（学员名单、结束课次、取消课次）：排课管理页的所选课次卡与课次详情页的动作区共用，放不下时折行 */
+.scheduling-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+/* 课次详情页的动作区：在详情卡与页脚说明之间各多留一段距离，加上区块自身的 8px 间距后与排课管理页卡片之间的距离一致 */
+.scheduling-action-area { margin-block: var(--s-2); }
 /* 课程名是整行可点之外给键盘用的入口：文字按钮补足 44px 触控目标，点击不再冒泡到行 */
 .scheduling-row-button { display: inline-flex; align-items: center; padding: 2px 4px; margin: 0 -4px; min-height: var(--ctl-h); font: inherit; font-weight: 500; color: var(--text); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; text-align: left; }
 .scheduling-row-button:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }

@@ -157,6 +157,7 @@
                           type="button"
                           class="scheduling-row-button"
                           :aria-pressed="row.id === selectedId"
+                          :disabled="busy"
                           @click.stop="select(row)"
                         >{{ row.courseName }}</button>
                       </td>
@@ -206,13 +207,53 @@
                 <NoticeBar variant="ok" :title="createOutcome.title" />
                 <SessionKeyValueCard title="新课次" :session="createOutcome.session" compact />
               </template>
+              <!-- 取消课次的待核实记录有了结论：结果说明显示在原来面板的位置 -->
+              <NoticeBar v-if="cancelOutcome" variant="ok" :title="cancelOutcome" />
             </div>
           </template>
         </SessionCreateForm>
 
         <div ref="selectedZone" class="scheduling-side__selected">
-          <SessionKeyValueCard v-if="selected" title="所选课次" :session="selected" />
+          <SessionKeyValueCard v-if="selected" title="所选课次" :session="selected">
+            <template #actions>
+              <!-- 这节课次的操作：学员名单是链接，取消与结束先弹确认对话框；有请求在途或结束课次的结果待核实时暂停 -->
+              <div class="scheduling-actions">
+                <RouterLink class="btn btn-secondary" :to="rosterPath">学员名单</RouterLink>
+                <template v-if="scheduled">
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    :disabled="busy || !canEnd"
+                    :aria-describedby="canEnd ? undefined : 'schedule-end-hint'"
+                    @click="completeOpen = true"
+                  >结束课次</button>
+                  <button type="button" class="btn btn-secondary" :disabled="busy" @click="cancelOpen = true">取消课次</button>
+                </template>
+              </div>
+              <p v-if="scheduled && !canEnd" id="schedule-end-hint" class="scheduling-note">下课后才能结束课次。</p>
+            </template>
+          </SessionKeyValueCard>
           <p v-else class="scheduling-hint">点列表里的课次，这里会显示它的详细信息。</p>
+          <!-- 两个对话框跟着所选课次走：换一节课次就换一份新的状态（上一次的提示不带到下一节课次） -->
+          <template v-if="selected">
+            <SessionCancelDialog
+              :key="`cancel-${selected.id}`"
+              ref="cancelDialog"
+              v-model:open="cancelOpen"
+              :session="selected"
+              @sent="onSent"
+              @confirmed="adopt"
+              @unknown="onUnknown"
+            />
+            <SessionCompleteDialog
+              :key="`complete-${selected.id}`"
+              ref="completeDialog"
+              v-model:open="completeOpen"
+              :session="selected"
+              @confirmed="adopt"
+              @browse="refreshList"
+            />
+          </template>
         </div>
       </aside>
     </div>
@@ -233,7 +274,7 @@
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../../app/context'
 import ConfirmDialog from '../../../../shared/components/ConfirmDialog.vue'
@@ -255,8 +296,11 @@ import { SESSION_STATUS_LABELS, seatsText, sessionTimeParts } from '../../sessio
 import { isSessionCancelInput, isSessionCreateInput, useSchedulingApi, type ScheduleListParams } from '../api'
 import { useSchedulingCandidates } from '../candidates'
 import PendingSessionPanel, { type PendingNote } from '../components/PendingSessionPanel.vue'
+import SessionCancelDialog from '../components/SessionCancelDialog.vue'
+import SessionCompleteDialog from '../components/SessionCompleteDialog.vue'
 import SessionCreateForm from '../components/SessionCreateForm.vue'
 import SessionKeyValueCard from '../components/SessionKeyValueCard.vue'
+import { canCompleteSession, rosterPathFor } from '../sessionActions'
 import {
   DEFAULT_SCHEDULE_STATUS, SCHEDULE_STATUS_OPTIONS, dateWindowError, hasScheduleFilters, parseScheduleQuery,
   toScheduleListParams, toScheduleLocationQuery, type ScheduleQuery,
@@ -264,12 +308,13 @@ import {
 
 const DRAFT_LEAVE = '排课内容还没有提交，离开后需要重新填写。'
 const PENDING_LEAVE = '有提交还没有确认结果。离开后页面不再跟进核实；重新进入排课管理时会继续核实。'
+const COMPLETE_LEAVE = '结束课次的请求还没有确认结果。离开后页面不再跟进核实；课次是否已结束，以列表里的状态为准。'
 const REQUEST_ID_TAKEN = '请求编号已被其他操作使用，请从列表核对这次操作是否已生效。'
 const REQUEST_ID_INVALID = '请求编号格式不对，请从列表核对这次操作是否已生效。'
 
 /**
  * 排课管理页：左边是全部课次的列表（筛选与分页以地址栏为准），右边是创建课次表单与所选课次的详情。
- * 点列表里的行只是选中，不跳转——课次详情在这里的键值卡里看。
+ * 点列表里的行只是选中，不跳转——课次详情在这里的键值卡里看，取消与结束课次也从这张卡上发起。
  */
 const api = useSchedulingApi()
 const route = useRoute()
@@ -421,6 +466,8 @@ const selected = computed<CourseSessionView | null>(() => {
 })
 
 async function select(session: CourseSessionView): Promise<void> {
+  // 有请求在途或结束课次的结果待核实时不换所选课次：这两个对话框跟着所选课次走，换了会把还没返回的请求丢在一边。
+  if (busy.value) return
   selectedId.value = session.id
   selectedSnapshot.value = session
   // 单列布局（1023 以下）时卡片排在列表后面，可能离点的行很远：把它带进视野。
@@ -449,15 +496,23 @@ const pendingRecords = computed(() => pendingCommands.listFor(owner).filter(reco
 const checks = reactive(new Map<string, PendingNote>())
 const recordNotice = ref<string | null>(null)
 const createOutcome = ref<{ title: string; session: CourseSessionView } | null>(null)
+/** 取消课次的待核实记录有了结论后的说明（如「服务端记录：课次已取消。」）。 */
+const cancelOutcome = ref<string | null>(null)
 
-const pendingPanels = computed(() => pendingRecords.value.map(record => ({
-  record,
-  note: checks.get(record.requestId) ?? 'checking',
-  title: pendingSpecs[record.operation].label,
-  summary: summaryOf(record),
-})))
+/** 已经发出、还没有结论的请求编号：这些记录还在等结果，不按待核实显示。 */
+const inflightRequests = reactive(new Set<string>())
 
-const statusVisible = computed(() => createOutcome.value !== null || recordNotice.value !== null || pendingPanels.value.length > 0)
+const pendingPanels = computed(() => pendingRecords.value
+  .filter(record => !inflightRequests.has(record.requestId))
+  .map(record => ({
+    record,
+    note: checks.get(record.requestId) ?? 'checking',
+    title: pendingSpecs[record.operation].label,
+    summary: summaryOf(record),
+  })))
+
+const statusVisible = computed(() => createOutcome.value !== null || cancelOutcome.value !== null
+  || recordNotice.value !== null || pendingPanels.value.length > 0)
 
 /** 面板的摘要行：那次提交是什么、什么时候提交的。 */
 function summaryOf(record: PendingCommand): string {
@@ -521,7 +576,12 @@ function verified(record: PendingCommand, session: CourseSessionView): void {
   checks.delete(record.requestId)
   refreshCaches(session.id, record.operation === 'cancel_session')
   if (unmounted) return
-  if (record.operation === 'create_session') createOutcome.value = { title: '服务端记录：课次已创建。', session }
+  if (record.operation === 'create_session') {
+    createOutcome.value = { title: '服务端记录：课次已创建。', session }
+    return
+  }
+  cancelOutcome.value = session.status === 'cancelled' ? '服务端记录：课次已取消。' : '服务端记录：课次尚未取消。'
+  adopt(session)
 }
 
 /** 「去列表查看」：让列表重新拉取；排课的记录再按那次提交的时间与教练筛选，同值的课次会出现在结果里。 */
@@ -541,19 +601,26 @@ async function scrollToStatus(): Promise<void> {
   statusZone.value?.scrollIntoView?.({ block: 'nearest' })
 }
 
-function onSent(): void {
-  // 上一次的创建结果留到下一次提交时再撤掉。
+/** 创建或取消课次的请求已经发出：撤掉上一次的结果说明，记下这个在途的请求编号。 */
+function onSent(requestId: string): void {
   createOutcome.value = null
+  cancelOutcome.value = null
   recordNotice.value = null
+  // 记录已经清除（成功或被拒绝）的请求编号不再需要记作在途。
+  for (const id of [...inflightRequests]) {
+    if (!pendingRecords.value.some(record => record.requestId === id)) inflightRequests.delete(id)
+  }
+  inflightRequests.add(requestId)
 }
 
 function onCreated(session: CourseSessionView): void {
   createOutcome.value = { title: '已创建课次', session }
 }
 
-/** 表单的请求已经发出但没有拿到明确结果：按请求编号核实一次，并把面板带进视野。 */
+/** 创建或取消课次的请求已经发出但没有拿到明确结果：按请求编号核实一次，并把面板带进视野。 */
 function onUnknown(requestId: string): void {
   recordNotice.value = null
+  inflightRequests.delete(requestId)
   const record = pendingRecords.value.find(item => item.requestId === requestId)
   if (!record) return
   void check(record)
@@ -563,11 +630,56 @@ function onUnknown(requestId: string): void {
 // 进入页面时已有排课或取消课次的待核实记录（刷新、或从横幅进来）：各自动查询一次，并把说明面板带进视野。
 for (const record of pendingRecords.value) void check(record)
 
+// ---------- 取消与结束课次 ----------
+
+const cancelOpen = ref(false)
+const completeOpen = ref(false)
+/** 两个确认对话框的模板引用：按钮是否可用与离开确认都要读它们公开的「正在提交」与「结果待核实」。 */
+const cancelDialog = ref<InstanceType<typeof SessionCancelDialog> | null>(null)
+const completeDialog = ref<InstanceType<typeof SessionCompleteDialog> | null>(null)
+
+/** 现在能不能结束课次：已排课且已经下课。最终以后端的判断为准，这里只提前拦住明显不可用的情况。 */
+const canEnd = computed(() => selected.value !== null && canCompleteSession(selected.value))
+
+/** 还在已排课状态时才有取消与结束课次。 */
+const scheduled = computed(() => selected.value?.status === 'scheduled')
+
+/** 学员名单页的地址：管理员在到课管理里看这节课次的名单。 */
+const rosterPath = computed(() => (selected.value === null ? '' : rosterPathFor('admin', selected.value.id)))
+
+/** 结束课次的请求在途或结果待核实。结束课次没有请求编号，这个状态只留在本页。 */
+const completeUncertain = computed(() => completeDialog.value?.submitting === true
+  || (completeDialog.value?.pending ?? null) !== null)
+
+/** 有请求在途，或结束课次的结果待核实：这节课次的操作暂停，也不能换成别的课次。 */
+const busy = computed(() => cancelDialog.value?.submitting === true || completeUncertain.value)
+
+/**
+ * 取消或结束成功后用服务端返回的课次更新所选课次：列表里这一行与卡片立刻换成最新状态，
+ * 不等重新读取；筛选或翻页后列表里不再有它时，卡片靠点选时的那一份快照继续显示。
+ */
+function adopt(session: CourseSessionView): void {
+  if (selectedId.value !== session.id) return
+  selectedSnapshot.value = session
+  queryClient.setQueriesData<Page<CourseSessionView>>({ queryKey: ['courseSessions', owner] }, (page) => (
+    page === undefined ? page : { ...page, items: page.items.map(item => (item.id === session.id ? session : item)) }
+  ))
+}
+
+/** 结束课次待核实面板的「去列表查看」：让列表重新拉取，课次状态以列表为准。 */
+function refreshList(): void {
+  void queryClient.invalidateQueries({ queryKey: ['courseSessions'] })
+}
+
 // ---------- 离开确认 ----------
+
+/** 有待核实的记录，或创建、取消课次的请求在途：这些提交都有记录，离开后回来还会继续核实。 */
+const withRecord = computed(() => pendingRecords.value.length > 0
+  || (createForm.value?.submitting ?? false) || (cancelDialog.value?.submitting ?? false))
 
 /** 有未提交内容、正在提交，或还有待核实的记录时，离开页面要先确认。 */
 function needsGuard(): boolean {
-  return pendingRecords.value.length > 0 || (createForm.value?.draft ?? false) || (createForm.value?.submitting ?? false)
+  return withRecord.value || completeUncertain.value || (createForm.value?.draft ?? false)
 }
 
 /** 刷新或关闭标签页（beforeunload）要不要拦：判定与站内离开守卫同源（needsGuard）。 */
@@ -586,10 +698,10 @@ const { confirming, resolveLeave } = useLeaveGuard(needsGuard, DRAFT_LEAVE)
 
 /** 对话框文案按原因分两种：只是没提交的内容，或还有提交没确认结果（此时若表单也有内容，一并说明会丢）。 */
 const leaveCopy = computed(() => {
-  if (pendingRecords.value.length > 0 || (createForm.value?.submitting ?? false)) {
+  if (withRecord.value || completeUncertain.value) {
     const message = createForm.value?.draft
       ? '有提交还没有确认结果，表单里也有未提交的内容。离开后页面不再跟进核实，返回时需要重新填写。'
-      : PENDING_LEAVE
+      : withRecord.value ? PENDING_LEAVE : COMPLETE_LEAVE
     return { title: '离开排课管理？', confirm: '离开', cancel: '留在这页', message }
   }
   return { title: '放弃已填写的内容？', confirm: '放弃', cancel: '继续填写', message: DRAFT_LEAVE }
