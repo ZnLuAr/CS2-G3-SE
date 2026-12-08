@@ -19,13 +19,15 @@ function paramsDiffer(to: RouteLocationNormalizedGeneric, from: RouteLocationNor
  * 由调用方用 ConfirmDialog 展示（标题「放弃已填写的内容？」，正文取 message，「放弃」为 danger）。
  * 同一条路由记录上的参数更新（如浏览器后退到同一路由的另一条记录）走同一个确认；
  * 只改 query、hash 的更新直接放行。上一次还没回答的离开请求按「继续填写」处理，只保留最新的一次；
- * 页面卸载时直接放行。
+ * 页面卸载时直接放行。登录失效回登录页与服务不可用页是全局跳转，不经过确认。
  */
 export function useLeaveGuard(dirty: MaybeRefOrGetter<boolean>, message: string) {
   const confirming = ref(false)
   let leaveResolver: ((leave: boolean) => void) | null = null
 
-  function guard(): boolean | Promise<boolean> {
+  function guard(to: RouteLocationNormalizedGeneric): boolean | Promise<boolean> {
+    // 登录失效回登录页与服务不可用页是全局处理发起的跳转，直接放行，也不影响上一次还没回答的请求。
+    if (to.name === 'login' || to.name === 'unavailable') return true
     if (!toValue(dirty)) return true
     // 上一次还没回答的离开请求按「继续填写」处理，只保留最新的一次。
     resolveLeave(false)
@@ -34,7 +36,7 @@ export function useLeaveGuard(dirty: MaybeRefOrGetter<boolean>, message: string)
   }
 
   onBeforeRouteLeave(guard)
-  onBeforeRouteUpdate((to, from) => (paramsDiffer(to, from) ? guard() : true))
+  onBeforeRouteUpdate((to, from) => (paramsDiffer(to, from) ? guard(to) : true))
 
   function resolveLeave(leave: boolean): void {
     confirming.value = false

@@ -105,17 +105,28 @@ describe('会员选择器（MemberPicker）', () => {
     expect(wrapper.get('.member-picker__search-state').text()).toBe('没有找到匹配的会员，换个关键字再搜。')
   })
 
-  it('有结果时候选表显示编号、姓名与状态徽标，点「选择」发出 select', async () => {
+  it('表单按工作面排布：外层是 member-picker 容器，form 带必填图例；编号输入框不带占位符，姓名占位符保留', () => {
+    const { wrapper } = mountPicker()
+    expect(wrapper.get('.member-picker > form.sheet.form').attributes('aria-label')).toBe('选择会员')
+    expect(wrapper.get('form .form__legend').text()).toBe('带 * 的为必填项')
+    expect((wrapper.get('#picker-member-id').element as HTMLInputElement).placeholder).toBe('')
+    expect((wrapper.get('#picker-keyword').element as HTMLInputElement).placeholder).toBe('按姓名搜索')
+  })
+
+  it('有结果时候选表显示号牌编号、姓名与状态徽标，四个单元格各带列类，点「选择」发出 select', async () => {
     const searchMembers = vi.fn().mockResolvedValue(CANDIDATES)
     const { wrapper, button } = mountPicker(searchMembers)
     await button('搜索会员').trigger('click')
     await flushPromises()
+    // 候选表收在下方的独立纸面里，与表单工作面分开。
+    expect(wrapper.find('.member-picker > .sheet table.data.member-picker__results').exists()).toBe(true)
     const rows = wrapper.findAll('tbody tr')
     expect(rows).toHaveLength(2)
-    expect(rows[0]!.get('td.num').text()).toBe('7')
-    expect(rows[0]!.findAll('td')[1]!.text()).toBe('顾清言')
-    expect(rows[0]!.get('.badge-ok').text()).toBe('有效')
-    expect(rows[1]!.get('.badge-muted').text()).toBe('已归档')
+    expect(rows[0]!.get('td.c-id .plate.num').text()).toBe('7')
+    expect(rows[0]!.get('td.c-name').text()).toBe('顾清言')
+    expect(rows[0]!.get('td.c-status .badge-ok').text()).toBe('有效')
+    expect(rows[0]!.get('td.member-picker__action').text()).toBe('选择')
+    expect(rows[1]!.get('td.c-status .badge-muted').text()).toBe('已归档')
     await rows[0]!.findAll('button').find(candidate => candidate.text() === '选择')!.trigger('click')
     expect(wrapper.emitted('select')).toEqual([['7']])
   })

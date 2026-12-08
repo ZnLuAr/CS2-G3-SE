@@ -538,15 +538,16 @@ svg { display: block; }
 }
 
 /* ---------- 共用会员选择器 ---------- */
-/* 选会员面板：字段纵向排布，两个动作按钮同行；窄屏按钮等分一行 */
-.member-picker { display: grid; gap: var(--s-3); padding: var(--s-3); }
-.member-picker__form { display: grid; gap: var(--s-3); }
+/* 选会员：表单工作面在上，搜索状态与候选表在下，两者间距 24 */
+.member-picker { display: grid; gap: var(--s-3); }
 .member-picker__btns { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .member-picker__btns .btn { min-height: var(--ctl-h); }
 .member-picker__search-state { margin: 0; font-size: 14px; color: var(--text-2); }
 .member-picker__results td.member-picker__action { text-align: right; }
 @media (max-width: 719px) {
   .member-picker__btns .btn { flex: 1 1 auto; }
+  /* 卡片式下编号、姓名、状态在第一行，「选择」独占第二行并靠右 */
+  .data td.member-picker__action { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
 }
 
 /* ---------- 预约办理：我的预约、前台代办的两栏布局与预约表格 ---------- */
