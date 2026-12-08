@@ -9,8 +9,9 @@
 
 ### [2026-12-08] 赠卡规则评审修正后提交的专用测试环境结果（含翻页页号断言的变异核对）
 - **环境**：专用测试环境（真实 MySQL），被测提交 `cd32efa`（`cd32efa92d8dc8ba863843b7b7ae4ec3016e191f`）；相对上一条的被测提交 `66f21a6` 只改了文档和集成用例的断言，`src/` 逐字相同。
+- **命令**：与 `tests/README.md` 的专用 MySQL 入口是同一条命令，在专用测试环境检出被测提交后的仓库根目录执行：设置 `PYTEST_ADDOPTS="tests/integration/test_gift_rules.py -q -p no:cacheprovider"`，运行 `python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`。
 - **整文件**：`tests/integration/test_gift_rules.py` 18 passed，320.97 秒。
-- **变异核对**：每个变异对象以被测提交为父、只改一个源码文件，临时构造、不入分支；每个对象单独运行一次，用 `-k` 只选被守护的那条用例。五个对象都失败在用例守护的断言上，不是超时：
+- **变异核对**：每个变异对象以被测提交为父、只改一个源码文件，临时构造、不入分支；每个对象单独运行一次，同一条命令，`PYTEST_ADDOPTS` 里加 `-k <被守护的用例名>` 只选那一条用例。五个对象都失败在用例守护的断言上，不是超时：
 
 | 变异 | 对象 | 改法 | 被守护的用例与失败点 | 结果 |
 |---|---|---|---|---|
@@ -25,6 +26,7 @@
 
 ### [2026-12-08] 赠卡规则修正后提交的专用测试环境结果
 - **环境**：专用测试环境（真实 MySQL），被测提交 `66f21a6`（`66f21a6683899a37d67708838b5e6bd09e04fad4`）。
+- **命令**：同上一条——设置 `PYTEST_ADDOPTS="tests/integration/test_gift_rules.py -q -p no:cacheprovider"`，运行 `python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`；变异对象单独运行时在 `PYTEST_ADDOPTS` 里加 `-k <被守护的用例名>`。
 - **整文件**：`tests/integration/test_gift_rules.py` 18 passed，383.47 秒。
 - **变异核对**：四处修正各做过一次单独运行，去掉或改回修正后各 1 failed / 17 deselected，都失败在用例守护的断言上、不是超时（变异对象临时构造、不入分支）：
   - 替换规则时新版本的启用状态改取锁前快照行：`test_replace_and_toggle_concurrency_max_one_active` 失败于 `assert replaced.is_active is True`（实际 False），22.52 秒。
@@ -37,7 +39,7 @@
 ### [2026-12-08] 赠卡规则修正的本地验证与并发用例窗口改法
 - **环境**：Windows 11，独立工作树（分支 `feat/gift-rules-pr`）；用主检出的虚拟环境解释器在工作树根目录运行。
 - **修正前失败形态**：先只加用例再改源码各跑一次。引用翻页回归用例（分页替身 101 条、每页 100）失败于防挂断言 `AssertionError: 引用规则的翻页没有结束`，不是挂死；启停回读用例失败于回读 SQL 不含 `FOR UPDATE`；规则写入编号回填用例失败于 `AssertionError: None != 11`（提交结果未知时异常不带规则编号）。
-- **本地验证**：改源码后定向单元 `pytest tests/unit/test_lesson_package_product_service.py tests/unit/db/test_lesson_package_gift_rule_repo.py tests/unit/test_product_logic.py tests/unit/test_gym_card_product_service.py tests/unit/test_gift_rule_cli.py -q` 171 项通过；`pytest tests/contracts tests/api tests/unit/test_menu_operations.py -q` 81 项通过；`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`pytest tests/integration/test_gift_rules.py --collect-only -q` 收集 18 项（含新增两条：101 条引用的停用拒绝、替换路径同值停用的锁定回读核对），集成用例随后在专用测试环境运行，见下一条。
+- **本地验证**：改源码后定向单元 `pytest tests/unit/test_lesson_package_product_service.py tests/unit/db/test_lesson_package_gift_rule_repo.py tests/unit/test_product_logic.py tests/unit/test_gym_card_product_service.py tests/unit/test_gift_rule_cli.py -q` 171 项通过；`pytest tests/contracts tests/api tests/unit/test_menu_operations.py -q` 81 项通过；`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`pytest tests/integration/test_gift_rules.py --collect-only -q` 收集 18 项（含新增两条：101 条引用的停用拒绝、替换路径同值停用的锁定回读核对），集成用例随后在专用测试环境运行，结果见上一条。
 - **并发用例窗口改法**：替换与启用并发、停赠与启用并发两条用例由 Barrier 同时起跑改为双向握手的固定窗口——带 `gate.hold` 标记的被测线程在首次普通读（REPEATABLE READ 快照建立）后 `snapshot_ready.set()` 并等 `release`，竞争线程等 `snapshot_ready` 后写入、`finally` 里 `release.set()`——保证竞争写入落在被测线程快照建立之后；`_lock_after_snapshot_window` 定义上移到第一条使用它的用例之前，函数体不变。规则初始停用的并发用例改断言恰一方成功、失败方只能是业务拒绝或 1213 死锁；无引用路径回归的启用线程等待超时即抛 AssertionError，用例收尾再等线程退出。
 
 
