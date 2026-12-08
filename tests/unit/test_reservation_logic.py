@@ -2,7 +2,9 @@
 
 会话工厂、事务上下文、领域服务、日志函数与各仓储都用替身，不连接数据库；
 真实回滚、行锁与并发由 MySQL 集成用例验证。cancel_session 的当前时刻用
-固定时钟替换，保证开课边界判定稳定。
+固定时钟替换，保证开课边界判定稳定。基类把会话开关、事务开始与结束、仓储
+加锁和日志的先后记入 events，供断言「日志在提交之后」与加锁顺序；候补
+入口的用例在 test_reservation_logic_waitlist.py，复用这里的基类与替身。
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from src.logic.reservation_logic import ReservationLogic
 RID = str(uuid.uuid4())
 SESSION_ID = 5
 SESSION_START = datetime(2026, 11, 8, 8, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 7, 8, tzinfo=timezone.utc)  # 基类的固定时钟，早于开课时刻
 
 MEMBER = Actor(account_id=11, role="member", member_id=1, coach_id=None)
 ADMIN = Actor(account_id=16, role="admin", member_id=None, coach_id=None)
@@ -48,8 +51,9 @@ class _FixedClock:
         return self.now_value
 
 
-def _session_view(session_id=7) -> SimpleNamespace:
-    return SimpleNamespace(id=session_id)
+def _session_view(session_id=7, course_session_id=SESSION_ID) -> SimpleNamespace:
+    """预约替身返回的视图：id 是预约编号，session.id 是预约所在的课次。"""
+    return SimpleNamespace(id=session_id, session=SimpleNamespace(id=course_session_id))
 
 
 def _booking_row(booking_id, member_id=1, package_id=16) -> SimpleNamespace:
@@ -58,6 +62,21 @@ def _booking_row(booking_id, member_id=1, package_id=16) -> SimpleNamespace:
 
 def _waitlist_row(entry_id) -> SimpleNamespace:
     return SimpleNamespace(id=entry_id)
+
+
+def _waitlist_entry(
+    entry_id, member_id=1, session_id=SESSION_ID, package_id=16, status="waiting",
+) -> SimpleNamespace:
+    """候补替身返回的视图：编号、会员、课次与课包供递补加锁，status 供锁后复核。"""
+    return SimpleNamespace(
+        id=entry_id, member_id=member_id, session_id=session_id,
+        lesson_package_id=package_id, status=status,
+    )
+
+
+def _scheduled_session() -> SimpleNamespace:
+    """课次替身的默认行：仍在可预约状态且未开课。"""
+    return SimpleNamespace(starts_at=SESSION_START, status="scheduled")
 
 
 class _Duplicate(Exception):
@@ -89,32 +108,40 @@ def _deadlock_error() -> OperationalError:
 
 
 class _FakeSession:
-    def __init__(self):
+    def __init__(self, events=None):
         self.closed = False
+        self._events = events if events is not None else []
+        self._events.append("session open")
 
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc, tb):
         self.closed = True
+        self._events.append("session close")
         return False
 
 
 class _FakeTransaction:
-    def __init__(self, session, *, request_id=None, record_id=None, fail_commit=False):
+    def __init__(
+        self, session, *, request_id=None, record_id=None, fail_commit=False, events=None,
+    ):
         self._session = session
         self.request_id = request_id
         self.record_id = record_id
         self._fail_commit = fail_commit
+        self._events = events if events is not None else []
         self.entered = False
         self.exited_with = None
 
     def __enter__(self):
         self.entered = True
+        self._events.append("transaction begin")
         return self._session
 
     def __exit__(self, exc_type, exc, tb):
         self.exited_with = exc_type
+        self._events.append("transaction commit" if exc_type is None else "transaction rollback")
         if exc_type is None and self._fail_commit:
             raise OutcomeUnknownError(
                 "事务提交结果未知", request_id=self.request_id, record_id=self.record_id
@@ -156,6 +183,9 @@ class _FakeBookingService:
     def cancel_for_session(self, session, booking_id, closed_at):
         return self._handle(("cancel_for_session", booking_id, closed_at))
 
+    def reserve_for_waitlist(self, session, data, booked_at):
+        return self._handle(("reserve_for_waitlist", data, booked_at))
+
 
 class _FakeCourseService:
     """课程服务替身：取消课次与按编号核实分别记录调用与结果队列。"""
@@ -184,35 +214,112 @@ class _FakeCourseService:
 
 
 class _FakeWaitlistService:
-    """候补服务替身：按队列返回课次候选，耗尽后恒返回空元组。"""
+    """候补服务替身：各方法按脚本返回结果或抛出异常，并把调用记入 calls。
 
-    def __init__(self, outcomes=()):
-        self.calls: list[int] = []
-        self._outcomes = list(outcomes)
+    listing、locking、reconciliation 分别是候选读取、候补锁定读取与核对候选
+    读取的脚本，entries 是用户入口与转正、关闭写入共用的脚本。脚本按调用次序
+    消费，耗尽后重复最后一项，脚本项是异常时抛出。没有脚本时候选读取返回空
+    元组，锁定读取返回等待中的占位视图，其余方法返回 None。calls 每项是方法名
+    加去掉会话的位置参数。
+    """
+
+    def __init__(self, listing=(), locking=(), reconciliation=(), entries=()):
+        self.calls: list[tuple] = []
+        self._listing = list(listing)
+        self._locking = list(locking)
+        self._reconciliation = list(reconciliation)
+        self._entries = list(entries)
+
+    @staticmethod
+    def _take(outcomes, default):
+        if not outcomes:
+            return default
+        outcome = outcomes.pop(0) if len(outcomes) > 1 else outcomes[0]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    def _entry(self, call):
+        self.calls.append(call)
+        return self._take(self._entries, None)
 
     def list_waiting_for_session(self, session, session_id):
-        self.calls.append(session_id)
-        if not self._outcomes:
-            return ()
-        outcome = self._outcomes.pop(0) if len(self._outcomes) > 1 else self._outcomes[0]
-        return outcome
+        self.calls.append(("list_waiting_for_session", session_id))
+        return self._take(self._listing, ())
+
+    def list_reconciliation_session_ids(self, session, as_of):
+        self.calls.append(("list_reconciliation_session_ids", as_of))
+        return self._take(self._reconciliation, ())
+
+    def lock_waitlist_entry(self, session, waitlist_id):
+        self.calls.append(("lock_waitlist_entry", waitlist_id))
+        return self._take(self._locking, _waitlist_entry(waitlist_id))
+
+    def promote_waitlist(self, session, waitlist_id, booking_id, closed_at):
+        return self._entry(("promote_waitlist", waitlist_id, booking_id, closed_at))
+
+    def close_waitlist(self, session, waitlist_id, closed_at):
+        return self._entry(("close_waitlist", waitlist_id, closed_at))
+
+    def join_waitlist(self, session, actor, data, request_id):
+        return self._entry(("join_waitlist", actor, data, request_id))
+
+    def leave_waitlist(self, session, actor, waitlist_id):
+        return self._entry(("leave_waitlist", actor, waitlist_id))
+
+    def get_waitlist(self, session, actor, waitlist_id):
+        return self._entry(("get_waitlist", waitlist_id))
+
+    def get_waitlist_by_request(self, session, actor, request_id):
+        return self._entry(("get_waitlist_by_request", request_id))
+
+    def list_waitlist(self, session, actor, query):
+        return self._entry(("list_waitlist", query))
+
+    def get_waitlist_summary(self, session, actor, session_id):
+        return self._entry(("get_waitlist_summary", session_id))
 
     def has_waiting_for_member_session(self, session, member_id, session_id):
         return False
 
 
-class _FakeLockRepo:
-    """记录 lock 调用次序的仓储替身；脚本耗尽后返回 default 构造的行对象。"""
+class _FakeNotificationService:
+    """通知服务替身：记录候补通知的会员、课次、种类与时刻；脚本耗尽后重复最后一项。"""
 
-    def __init__(self, outcomes=(), default=None):
-        self.lock_calls: list[int] = []
+    def __init__(self, outcomes=()):
+        self.calls: list[tuple] = []
         self._outcomes = list(outcomes)
+
+    def create_waitlist_notification(self, session, member_id, session_id, kind, created_at):
+        self.calls.append((member_id, session_id, kind, created_at))
+        if not self._outcomes:
+            return None
+        outcome = self._outcomes.pop(0) if len(self._outcomes) > 1 else self._outcomes[0]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+
+class _FakeLockRepo:
+    """记录 lock 与 get 调用的仓储替身；脚本耗尽后返回 default 构造的行对象。"""
+
+    def __init__(self, outcomes=(), default=None, get_outcomes=()):
+        self.lock_calls: list[int] = []
+        self.get_calls: list[int] = []
+        self._outcomes = list(outcomes)
+        self._get_outcomes = list(get_outcomes)
         self._default = default if default is not None else SimpleNamespace()
 
     def lock(self, item_id):
         self.lock_calls.append(item_id)
         if self._outcomes:
             return self._outcomes.pop(0)
+        return self._default
+
+    def get(self, item_id):
+        self.get_calls.append(item_id)
+        if self._get_outcomes:
+            return self._get_outcomes.pop(0)
         return self._default
 
 
@@ -247,41 +354,70 @@ class ReservationLogicTestBase(unittest.TestCase):
         self.transactions: list[_FakeTransaction] = []
         self.logged: list[dict] = []
         self.reported: list[tuple] = []
+        self.failures: list[tuple] = []
+        # 会话开关、事务开始与结束、仓储加锁与日志的先后，供次序断言使用。
+        self.events: list[str] = []
         self._fail_commit = False
+        self._fail_commit_unkeyed = False
 
         def transaction_factory(session, *, request_id=None, record_id=None):
-            # 提交未知只模拟在写事务上：取消课次的只读候选事务不携带请求编号。
+            # 提交未知默认只模拟在带请求编号的写事务上：取消课次的只读候选事务
+            # 不携带请求编号；候补的系统写入同样没有请求编号，由另一个开关打开。
+            fail = self._fail_commit and (request_id is not None or self._fail_commit_unkeyed)
             tx = _FakeTransaction(
                 session, request_id=request_id, record_id=record_id,
-                fail_commit=self._fail_commit and request_id is not None,
+                fail_commit=fail, events=self.events,
             )
             self.transactions.append(tx)
             return tx
 
         def session_factory():
-            session = _FakeSession()
+            session = _FakeSession(self.events)
             self.opened.append(session)
             return session
 
         def log_event(level, **fields):
+            self.events.append("log")
             self.logged.append(fields)
 
         def report_log_failure(operation, exc):
             self.reported.append((operation, exc))
 
+        def log_failure(operation, error):
+            self.events.append("log failure")
+            self.failures.append((operation, error))
+
         for patch_target, replacement in (
             ("transaction", transaction_factory),
             ("log_event", log_event),
             ("report_log_failure", report_log_failure),
+            ("log_failure", log_failure),
         ):
             item = patch.object(reservation_logic_module, patch_target, replacement)
             item.start()
             self.addCleanup(item.stop)
-        clock = _FixedClock(datetime(2026, 11, 7, 8, tzinfo=timezone.utc))
+        clock = _FixedClock(NOW)
         clock_patch = patch.object(reservation_logic_module, "datetime", clock)
         clock_patch.start()
         self.addCleanup(clock_patch.stop)
         self.logic = ReservationLogic(session_factory, None, None, None, None)  # type: ignore[arg-type]
+        # 取消提交后的候补递补另开事务。既有取消用例只关心取消本身，这里换成
+        # 记录被调用课次的替身；需要真实入口的用例直接调用类上的原方法。
+        self.promoted_sessions: list[int] = []
+        self.logic._try_promote_after_cancel = self.promoted_sessions.append
+
+    def _trace(self, service, method_name, label):
+        """把替身某方法的每次调用记入 events，用来断言它相对加锁与提交的先后。
+
+        label 是固定文字，或一个接收该方法位置参数、返回文字的函数。
+        """
+        original = getattr(service, method_name)
+
+        def traced(*args, **kwargs):
+            self.events.append(label(*args) if callable(label) else label)
+            return original(*args, **kwargs)
+
+        setattr(service, method_name, traced)
 
     def _wire(
         self,
@@ -289,13 +425,19 @@ class ReservationLogicTestBase(unittest.TestCase):
         cancel_outcomes=(),
         replay_outcomes=(),
         waitlist_outcomes=(),
+        waitlist=None,
+        notifications=None,
     ) -> tuple[_FakeBookingService, _FakeCourseService, _FakeWaitlistService]:
         booking = _FakeBookingService(booking_outcomes)
         course = _FakeCourseService(cancel_outcomes, replay_outcomes)
-        waitlist = _FakeWaitlistService(waitlist_outcomes)
+        waitlist = waitlist if waitlist is not None else _FakeWaitlistService(waitlist_outcomes)
         self.logic._booking_service = booking
         self.logic._course_service = course
         self.logic._waitlist_service = waitlist
+        # 通知服务只在没有操作者的候补递补与关闭里用到，默认换成一个记录调用的替身。
+        self.logic._notification_service = (
+            notifications if notifications is not None else _FakeNotificationService()
+        )
         return booking, course, waitlist
 
     def _wire_repos(
@@ -310,15 +452,19 @@ class ReservationLogicTestBase(unittest.TestCase):
         operation = operation or _FakeOperationRepo()
         booking = booking or _FakeBookingRepo()
         member = member or _FakeLockRepo()
-        session_repo = session or _FakeLockRepo(default=SimpleNamespace(starts_at=SESSION_START))
+        session_repo = session or _FakeLockRepo(default=_scheduled_session())
         packages = packages or _FakeLockRepo()
-        for class_name, fake in (
-            ("OperationRepository", operation),
-            ("BookingRepository", booking),
-            ("MemberRepository", member),
-            ("SessionRepository", session_repo),
-            ("LessonPackageRepository", packages),
+        for class_name, fake, label in (
+            ("OperationRepository", operation, None),
+            ("BookingRepository", booking, "booking"),
+            ("MemberRepository", member, "member"),
+            ("SessionRepository", session_repo, "session"),
+            ("LessonPackageRepository", packages, "package"),
         ):
+            if label is not None:
+                # 仓储的锁定读与普通读也记入 events，用来断言加锁顺序。
+                self._trace(fake, "lock", lambda item_id, name=label: f"{name} lock {item_id}")
+                self._trace(fake, "get", lambda item_id, name=label: f"{name} get {item_id}")
             item = patch.object(reservation_logic_module, class_name, lambda s, fake=fake: fake)
             item.start()
             self.addCleanup(item.stop)
