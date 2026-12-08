@@ -570,6 +570,72 @@ def test_gift_disable_vs_activate_from_disabled_concurrent(product_logic, initia
         assert active_rule == 0
 
 
+def test_gift_disable_rejects_101_reference_rules(
+    product_logic, initialized_mysql_database, monkeypatch,
+):
+    """引用规则超过单页（101 条）时停赠的引用翻页按累计条数读完：停用被拒。"""
+    engine = initialized_mysql_database
+    with engine.begin() as connection:
+        # 101 个课包产品，编号从 1001 起避开夹具已有编号；插入列与
+        # sql/001_initial_schema.sql 里 lesson_package_products 建表语句逐列对照，
+        # 启用开关与时间列用默认值。
+        connection.execute(
+            text(
+                "INSERT INTO lesson_package_products "
+                "(id, name, price, lesson_credits, valid_days) "
+                "VALUES (:id, :name, :price, :lesson_credits, :valid_days)"
+            ),
+            [
+                {
+                    "id": 1000 + seq,
+                    "name": f"引用课包 {seq}",
+                    "price": 100.00,
+                    "lesson_credits": 10,
+                    "valid_days": 180,
+                }
+                for seq in range(1, 102)
+            ],
+        )
+        # 101 条启用规则：各以一个不同的课包产品为触发产品、都以期限卡产品 7
+        # 为奖励；生成列 active_trigger_product_id 不插，插入列与
+        # lesson_package_gift_rules 建表语句逐列对照。
+        connection.execute(
+            text(
+                "INSERT INTO lesson_package_gift_rules "
+                "(trigger_product_id, reward_gym_card_product_id, reward_quantity, "
+                "activation_policy, version, is_active) "
+                "VALUES (:trigger_product_id, 7, 1, 'immediate', 1, TRUE)"
+            ),
+            [{"trigger_product_id": 1000 + seq} for seq in range(1, 102)],
+        )
+
+    from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
+
+    original_list = LessonPackageGiftRuleRepository.list
+    list_calls = []
+
+    def list_with_hang_guard(self, query):
+        # 防止修正回归时用例挂死（旧结束条件对 101 条永不成立），属于用例的
+        # 防护，不是被测逻辑的一部分。
+        list_calls.append(query)
+        if len(list_calls) > 3:
+            raise AssertionError("引用规则的翻页超过 3 页仍未结束")
+        return original_list(self, query)
+
+    monkeypatch.setattr(LessonPackageGiftRuleRepository, "list", list_with_hang_guard)
+
+    with pytest.raises(InvalidState, match="101"):
+        product_logic.set_gym_card_product_gift_enabled(ADMIN, 7, False)
+
+    # 第 1 页读 100 条、第 2 页读 1 条即读完（total 恒为 101），翻页到此结束。
+    assert len(list_calls) == 2
+    with engine.connect() as connection:
+        gift_enabled = connection.execute(text(
+            "SELECT is_gift_enabled FROM duration_gym_card_products WHERE product_id = 7"
+        )).scalar_one()
+    assert bool(gift_enabled) is True
+
+
 def _lock_after_snapshot_window(
     monkeypatch, snapshot_ready: Event, release: Event, gate, repo_class=None,
 ):
@@ -652,6 +718,83 @@ def test_replace_after_concurrent_deactivate_inherits_disabled(
             "SELECT is_active FROM lesson_package_gift_rules WHERE id = :id"
         ), {"id": replaced.id}).scalar_one()
     assert bool(is_active) is False
+
+
+def test_replace_same_value_deactivate_readback_uses_locked_row(
+    product_logic, initialized_mysql_database, monkeypatch,
+):
+    """替换线程的同值停用后，仓储回读用锁定行：返回并发停用后的状态，不带快照旧值。
+
+    替换线程的快照里原版本仍启用；另一管理员在替换取锁前停用并提交。替换沿合同
+    无条件停用原版本：行当前已是停用，同值 UPDATE 不产生可见变更，回读若用普通
+    一致性读会带回快照里的启用行（旧状态）。替换的返回视图取自新版本，不受回读
+    影响，本用例直接核对仓储 set_active 两次调用的回读行。
+    """
+    from src.db.lesson_package_gift_rule_repo import LessonPackageGiftRuleRepository
+
+    original = product_logic.create_gift_rule(ADMIN, _rule_input())
+    engine = initialized_mysql_database
+
+    original_set_active = LessonPackageGiftRuleRepository.set_active
+    set_active_returns = []
+
+    def set_active_and_record(self, rule_id, active):
+        updated = original_set_active(self, rule_id, active)
+        set_active_returns.append(updated)
+        return updated
+
+    monkeypatch.setattr(
+        LessonPackageGiftRuleRepository, "set_active", set_active_and_record
+    )
+
+    start = Barrier(2)
+    snapshot_ready = Event()
+    deactivate_done = Event()
+    gate = local()
+    _lock_after_snapshot_window(monkeypatch, snapshot_ready, deactivate_done, gate)
+
+    def deactivate():
+        start.wait(timeout=60)
+        # 等替换线程宣布快照已建立后再执行停用，保证停用提交晚于快照建立。
+        if not snapshot_ready.wait(60):
+            raise AssertionError("替换线程未在 60 秒内建立快照，固定窗口失败")
+        try:
+            return product_logic.set_gift_rule_active(OTHER_ADMIN, original.id, False)
+        finally:
+            deactivate_done.set()
+
+    def replace():
+        gate.hold = True
+        start.wait(timeout=60)
+        return product_logic.replace_gift_rule(
+            ADMIN, original.id, GiftRuleRevisionInput(
+                reward_gym_card_product_id=8, reward_quantity=1,
+                activation_policy="immediate",
+            )
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(replace)
+        second = workers.submit(deactivate)
+        replaced = first.result(timeout=60)
+        deactivated = second.result(timeout=60)
+
+    assert deactivated.is_active is False
+    assert replaced.version == 2
+    assert replaced.is_active is False
+    # set_active 被调用两次：先到的停用真改写行；替换线程那次是同值 UPDATE。
+    # 两次的回读都必须是停用行——替换线程那次带回启用行即回读了快照旧值。
+    assert len(set_active_returns) == 2
+    assert all(rule.is_active is False for rule in set_active_returns)
+    with engine.connect() as connection:
+        replaced_active = connection.execute(text(
+            "SELECT is_active FROM lesson_package_gift_rules WHERE id = :id"
+        ), {"id": replaced.id}).scalar_one()
+        original_active = connection.execute(text(
+            "SELECT is_active FROM lesson_package_gift_rules WHERE id = :id"
+        ), {"id": original.id}).scalar_one()
+    assert bool(replaced_active) is False
+    assert bool(original_active) is False
 
 
 def test_deactivate_after_concurrent_activate_writes_disabled(
