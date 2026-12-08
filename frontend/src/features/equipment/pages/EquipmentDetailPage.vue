@@ -321,8 +321,8 @@ function invalidateEquipment(): void {
   void queryClient.invalidateQueries({ queryKey: ['equipment', owner] })
 }
 
-/** 报废成功（或核实到已生效）：写入详情缓存并显示提示条。 */
-function retiredDone(view: EquipmentView): void {
+/** 报废成功（或核实到已生效）：写入详情缓存并显示提示条；noticeBody 覆盖默认文案（重新提交被拒后核对到已报废时说明无需重复操作）。 */
+function retiredDone(view: EquipmentView, noticeBody?: string): void {
   queryClient.setQueryData(['equipment', owner, 'detail', view.id], view)
   invalidateEquipment()
   if (unmounted) return
@@ -330,7 +330,7 @@ function retiredDone(view: EquipmentView): void {
   pending.value = null
   pendingNote.value = 'unchecked'
   pendingRejection.value = null
-  noticing.value = { variant: 'info', title: '器械已报废', body: `「${view.name}」已报废。维修记录仍然可以查看。` }
+  noticing.value = { variant: 'info', title: '器械已报废', body: noticeBody ?? `「${view.name}」已报废。维修记录仍然可以查看。` }
 }
 
 /** 明确被拒绝（403 / 404 / 409 / 422）：显示后端说明，随后失效缓存让页面反映服务端当前状态。 */
@@ -540,7 +540,8 @@ async function verifyPending(): Promise<void> {
       }
       verifying.value = false
       if (isEquipmentView(view) && view.status === 'retired') {
-        retiredDone(view)
+        // 重新提交被拒后核对到已报废：这次重发没有必要，原报废早已生效，不声称是这次提交成功。
+        retiredDone(view, pendingRejection.value !== null ? '这件器械已经报废，无需重复操作。' : undefined)
         return
       }
       pendingNote.value = 'pending'
@@ -579,7 +580,7 @@ async function verifyPending(): Promise<void> {
   }
 }
 
-/** 待核实面板里的「重新提交」：完成维修幂等重发（按成功处理）；报废再发一次，首次其实已生效时服务端答 409「器械已报废」，按已生效处理。 */
+/** 待核实面板里的「重新提交」：完成维修幂等重发（按成功处理）；报废再发一次，被明确拒绝时只拒绝这次重发，原报废结果仍按核对展示。 */
 async function resubmitPending(): Promise<void> {
   const action = pending.value
   if (action === null) return
@@ -611,23 +612,6 @@ async function resubmitPending(): Promise<void> {
       enterPendingRetire()
       return
     }
-    if (error.status === 409) {
-      // 服务端明确说器械已报废：核对详情确认后按已生效展示，不声称是这次提交成功。
-      try {
-        const view = await api.getEquipment(id)
-        if (mine !== attempt) return
-        if (isEquipmentView(view) && view.status === 'retired') {
-          retiredDone(view)
-          if (!unmounted) noticing.value = { variant: 'info', title: '器械已报废', body: '这件器械已经报废，无需重复操作。' }
-        } else {
-          pendingNote.value = 'pending'
-        }
-      } catch {
-        if (mine !== attempt) return
-        pendingNote.value = 'failed'
-      }
-      return
-    }
     if (isUnknownOutcome(error)) {
       if (error.payload.action === 'exit') {
         pending.value = { kind: 'retire' }
@@ -642,7 +626,9 @@ async function resubmitPending(): Promise<void> {
       // 401 由全局处理器回登录页：不再失效缓存或显示马上被盖掉的提示。
       return
     }
-    actionRejected(error.payload.message)
+    // 明确拒绝（403 / 404 / 409 / 422）只拒绝这次重发：原来的报废结果仍未知（409 也可能是因为新报修
+    // 留下了未完成维修），保留待核实并记下后端原句，立即重新核对；核对到已报废才按已生效展示。
+    retryRejected(error.payload.message)
   }
 }
 

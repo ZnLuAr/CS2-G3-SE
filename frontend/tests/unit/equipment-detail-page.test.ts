@@ -537,6 +537,100 @@ describe('器械详情页（模拟响应）', () => {
     expect(wrapper.get('.detail-block .badge').text()).toBe('已报废')
   })
 
+  it('待核实面板里重新提交报废被 409 拒绝（原因是有未完成维修）：保留待核实并记下原因，核对期间动作禁用，被拒处理不另发详情请求', async () => {
+    let resolveVerify!: (value: EquipmentView) => void
+    let resolveRefetch!: (value: EquipmentView) => void
+    const verifyRead = new Promise<EquipmentView>(done => { resolveVerify = done })
+    const refetchRead = new Promise<EquipmentView>(done => { resolveRefetch = done })
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL) // 挂载
+      .mockResolvedValueOnce(TREADMILL) // 结果未知后的自动核对：仍未生效
+      .mockReturnValueOnce(verifyRead)  // 被拒后核对
+      .mockReturnValueOnce(refetchRead) // 失效后的缓存重取
+    const retireEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+      .mockRejectedValueOnce(failure(409, '器械有未完成的维修，不能报废'))
+    const { wrapper, queryClient } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, retireEquipment })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await wrapper.findAll('.detail-actions button').find(button => button.text() === '报废')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认报废')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+
+    await wrapper.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(retireEquipment).toHaveBeenCalledTimes(2)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+    // 被拒的处理只让器械查询失效并发起核对：详情请求新增核对与缓存重取各一次，被拒分支自己不另发详情请求。
+    expect(getEquipment).toHaveBeenCalledTimes(4)
+    // 核对在途：面板里的「刷新核对」与「重新提交」都禁用。
+    const panel = buttons(wrapper.get('.notice--warn'))
+    expect(panel['正在核对…']).toBe('disabled')
+    expect(panel['重新提交']).toBe('disabled')
+
+    resolveVerify(REPAIRING)
+    resolveRefetch(REPAIRING)
+    await flushPromises()
+    // 核对到维修中：面板保留并显示后端原句，没有成功提示。
+    const warn = wrapper.get('.notice--warn')
+    expect(warn.text()).toContain('重新提交被拒绝：器械有未完成的维修，不能报废')
+    expect(warn.text()).toContain('刚刚核对过，这次操作还没有生效。')
+    expect(wrapper.find('.notice--ok').exists()).toBe(false)
+    expect(wrapper.find('.notice--info').exists()).toBe(false)
+  })
+
+  it('重新提交报废被 409 拒绝（原因是有未完成维修）且核对到已报废：说明无需重复操作，不声称这次成功', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValue(RETIRED)
+    const retireEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+      .mockRejectedValueOnce(failure(409, '器械有未完成的维修，不能报废'))
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, retireEquipment })
+
+    await wrapper.findAll('.detail-actions button').find(button => button.text() === '报废')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认报废')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+
+    // 拒绝的原因与器械实际状态无关：以核对到的详情为准，按已生效展示并说明无需重复操作。
+    await wrapper.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(retireEquipment).toHaveBeenCalledTimes(2)
+    const info = wrapper.get('.notice--info')
+    expect(info.text()).toContain('器械已报废')
+    expect(info.text()).toContain('这件器械已经报废，无需重复操作。')
+    expect(wrapper.get('.detail-block .badge').text()).toBe('已报废')
+  })
+
+  it('重新提交报废被 403 拒绝：待核实面板保留并显示原因，不再被清掉', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValue(TREADMILL)
+    const retireEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+      .mockRejectedValueOnce(failure(403, '没有报废权限', 'ForbiddenError'))
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, retireEquipment })
+
+    await wrapper.findAll('.detail-actions button').find(button => button.text() === '报废')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认报废')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+
+    // 403 只拒绝这次重发，原来的报废结果仍未知：面板保留、记下后端原句并立即重新核对。
+    await wrapper.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(retireEquipment).toHaveBeenCalledTimes(2)
+    const warn = wrapper.get('.notice--warn')
+    expect(warn.text()).toContain('重新提交被拒绝：没有报废权限')
+    expect(warn.text()).toContain('刚刚核对过，这次操作还没有生效。')
+    expect(wrapper.find('.notice--err').exists()).toBe(false)
+  })
+
   it('报废在途时切到另一件器械：迟到的成功不写新页面，只让器械查询缓存失效', async () => {
     let resolve!: (value: EquipmentView) => void
     const pending = new Promise<EquipmentView>(done => { resolve = done })
