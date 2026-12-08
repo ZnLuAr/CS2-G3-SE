@@ -79,6 +79,8 @@ class Operation(str, Enum):
 
     # 入场
     ENTRY_REGISTER = "entry.register"
+    ENTRY_QUERY = "entry.query"
+    ENTRY_REQUEST_QUERY = "entry_request.query"
 
     # 教练
     COACH_CREATE = "coach.create"
