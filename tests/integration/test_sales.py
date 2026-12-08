@@ -7,15 +7,16 @@
 本机没有 MySQL，推送前经 labs 推送测试通道在服务器上执行；
 编写阶段只以 pytest --collect-only 核对用例可收集。
 
-并发用例两条，均照 tests/integration/test_member_idempotency.py 的既有模式：
+并发用例四条，均照 tests/integration/test_member_idempotency.py 的既有模式：
 两个线程用不同的前台账号；竞态窗口用带超时的同步原语固定（预查未命中后的
-Barrier，需要确定后续交错处再叠加 Event），超时消息写明等待的是哪一步。
+Barrier，需要确定后续交错处再叠加 Event 或对称 Barrier），同步原语超时抛
+BrokenBarrierError 后转成 AssertionError 并写明等待的是哪一步。
 每条用例的变异点与预期失败断言写在 docstring。
 """
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
-from threading import Barrier, Event, local
+from threading import Barrier, BrokenBarrierError, Event, local
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -179,7 +180,10 @@ def _synchronize_on_first_miss(barrier):
         record = original_get(repository, request_id)
         if record is None and not getattr(thread_state, "synchronized", False):
             thread_state.synchronized = True
-            barrier.wait(timeout=15, message="等待另一线程完成预查未命中")
+            try:
+                barrier.wait(timeout=15)
+            except BrokenBarrierError:
+                raise AssertionError("等待另一线程完成预查未命中超时") from None
         return record
 
     return synchronize_first_miss
@@ -311,9 +315,10 @@ def test_concurrent_same_request_id_single_commit(initialized_mysql_database, mo
 
     变异点：去掉 SalesService._replay_gym_card 的整个冲突判断（操作者、
     内容摘要与操作名三条件的那个 if）。预期失败断言：败者拿等锁前的
-    一致性读快照去 get_detail，看不到胜者刚提交的订单，得到
-    StorageError("原请求对应的销售订单不完整，无法回放结果")，
-    「败者是 ConflictError」必然失败，而不是超时或其他异常。
+    一致性读快照去 get_detail，看不到胜者刚提交的订单，败者的
+    StorageError("原请求对应的销售订单不完整，无法回放结果") 从收结果处
+    （future.result()）直接抛出——sell 闭包只捕获 ConflictError，用例
+    以该异常收场，而不是超时或其他异常。
     """
     engine = initialized_mysql_database
     _seed_base(engine)
@@ -456,23 +461,24 @@ def test_concurrent_different_request_deadlock_retries_and_both_commit(
     """不同请求编号的并发售卡都提交：间隙锁互等由 1213 重试兜底。
 
     变异点：去掉 _sell_gym_card_once 的 1213 重试。预期失败断言：被回滚
-    的一方以 StorageError("保存销售订单失败") 收场，「两个线程都返回
-    视图」与「_sell_gym_card_once 共调用 3 次」两条断言失败，而不是
-    超时或其他异常。
+    一方的 StorageError("保存销售订单失败") 从收结果处（future.result()）
+    直接抛出，用例以该异常收场，而不是超时或其他异常。
     """
     engine = initialized_mysql_database
     _seed_base(engine)
     logic = _logic(engine)
     _hold_lock_review_gap(monkeypatch)
 
-    once_calls = []
-    original_once = SalesLogic._sell_gym_card_once
+    # 1213 重试在 _once 内部的循环里完成，重试不会多调一次 _once；
+    # 计数放在服务层：每次尝试（含被回滚一方的新事务重试）各调一次。
+    attempts = []
+    original_sell = SalesService.sell_gym_card
 
-    def counting_once(self, actor, data, request_id):
-        once_calls.append(request_id)
-        return original_once(self, actor, data, request_id)
+    def counting_sell(self, session, actor, data, request_id):
+        attempts.append(request_id)
+        return original_sell(self, session, actor, data, request_id)
 
-    monkeypatch.setattr(SalesLogic, "_sell_gym_card_once", counting_once)
+    monkeypatch.setattr(SalesService, "sell_gym_card", counting_sell)
 
     def sell(actor, member_id, product_id, request_id):
         return logic.sell_gym_card(
@@ -487,10 +493,12 @@ def test_concurrent_different_request_deadlock_retries_and_both_commit(
         # 两个任务都提交后再收结果：先收会阻塞到对方到齐 Barrier 之前。
         results = [first.result(timeout=30), second.result(timeout=30)]
 
-    # 牺牲者经重试成功：两个结果都是视图，共调用 3 次（胜者 1 + 牺牲者 2）。
+    # 牺牲者经重试成功：两个结果都是视图，共尝试 3 次（胜者 1 + 牺牲者 2），
+    # 被回滚一方用同一编号重试，两个编号的出现次数是 [1, 2]。
     for result in results:
         assert result.order.kind == "gym_card"
-    assert len(once_calls) == 3
+    assert len(attempts) == 3
+    assert sorted(attempts.count(rid) for rid in (REQUEST_ID, OTHER_REQUEST_ID)) == [1, 2]
     with engine.connect() as connection:
         order_count, payment_count, card_count = connection.execute(text(
             "SELECT (SELECT COUNT(*) FROM sale_orders), "
@@ -512,9 +520,8 @@ def test_concurrent_lesson_package_deadlock_retries_and_both_commit(
     """不同请求编号的并发售课包都提交：间隙锁互等由 1213 重试兜底。
 
     变异点：去掉 _sell_lesson_package_once 的 1213 重试。预期失败断言：
-    被回滚的一方以 StorageError("保存销售订单失败") 收场，「两个线程都
-    返回视图」与「_sell_lesson_package_once 共调用 3 次」两条断言失败，
-    而不是超时或其他异常。
+    被回滚一方的 StorageError("保存销售订单失败") 从收结果处
+    （future.result()）直接抛出，用例以该异常收场，而不是超时或其他异常。
     """
     engine = initialized_mysql_database
     _seed_base(engine)
@@ -523,14 +530,15 @@ def test_concurrent_lesson_package_deadlock_retries_and_both_commit(
     logic = _logic(engine)
     _hold_lock_review_gap(monkeypatch)
 
-    once_calls = []
-    original_once = SalesLogic._sell_lesson_package_once
+    # 计数放在服务层：每次尝试（含被回滚一方的新事务重试）各调一次。
+    attempts = []
+    original_sell = SalesService.sell_lesson_package
 
-    def counting_once(self, actor, data, request_id):
-        once_calls.append(request_id)
-        return original_once(self, actor, data, request_id)
+    def counting_sell(self, session, actor, data, request_id):
+        attempts.append(request_id)
+        return original_sell(self, session, actor, data, request_id)
 
-    monkeypatch.setattr(SalesLogic, "_sell_lesson_package_once", counting_once)
+    monkeypatch.setattr(SalesService, "sell_lesson_package", counting_sell)
 
     def sell(actor, member_id, product_id, request_id):
         return logic.sell_lesson_package(
@@ -546,7 +554,8 @@ def test_concurrent_lesson_package_deadlock_retries_and_both_commit(
 
     for result in results:
         assert result.order.kind == "lesson_package"
-    assert len(once_calls) == 3
+    assert len(attempts) == 3
+    assert sorted(attempts.count(rid) for rid in (REQUEST_ID, OTHER_REQUEST_ID)) == [1, 2]
     with engine.connect() as connection:
         order_count, payment_count, package_count = connection.execute(text(
             "SELECT (SELECT COUNT(*) FROM sale_orders), "
@@ -848,7 +857,7 @@ def test_sale_order_detail_and_list(initialized_mysql_database):
         ))
     logic = _logic(engine)
     member_actor = Actor(account_id=3, role="member", member_id=7, coach_id=None)
-    coach_actor = Actor(account_id=4, role="coach", member_id=None, coach_id=None)
+    coach_actor = Actor(account_id=4, role="coach", member_id=None, coach_id=5)
 
     card_result = logic.sell_gym_card(
         ACTOR1, GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"), REQUEST_ID,

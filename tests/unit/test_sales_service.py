@@ -608,7 +608,7 @@ class SellGymCardServiceTests(SalesServiceTestBase):
         )
 
         self.assertEqual(view.card.valid_from, TODAY)
-        # append 按修正 A 的顺序：先锁全部未作废期限卡，再读最大到期日。
+        # append 先锁全部未作废期限卡，再读最大到期日。
         self.assertEqual(_FakeGymCardRepo.calls, [
             "lock_member_duration_cards_affecting_start",
             "latest_term_end_locked",
