@@ -268,6 +268,8 @@ const editPath = computed(() => (data.value ? equipmentEditPath(data.value.id) :
 let attempt = 0
 /** 页面已卸载：之后请求才成功时只失效缓存。 */
 let unmounted = false
+/** 核对用的中止控制器：换器械或卸载时中止在途核对，管理员离开后不再翻旧器械的维修记录页。 */
+let verifyController: AbortController | null = null
 
 const confirmingRetire = ref(false)
 /** 要完成维修的记录编号；null 表示没有打开完成维修的确认框。 */
@@ -431,7 +433,7 @@ async function finish(maintenanceId?: EntityId): Promise<void> {
       invalidateEquipment()
       return
     }
-    if (!isMaintenanceView(view) || view.equipmentId !== id || view.id !== record) {
+    if (!isMaintenanceView(view) || view.equipmentId !== id || view.id !== record || !isCompleted(view)) {
       enterPendingFinish(record)
       return
     }
@@ -488,22 +490,31 @@ function retryRejected(message: string): void {
   void verifyPending()
 }
 
+/** 记录是否已完成：完成时间是非空字符串才算，null 或空白字符串都不按已完成显示。 */
+function isCompleted(record: MaintenanceView): boolean {
+  return typeof record.resolvedAt === 'string' && record.resolvedAt.trim() !== ''
+}
+
 /**
  * 在器械的维修记录里按记录编号查找：先查点按钮时那一页（preferredPage），找不到再从第 1 页起
  * 以每页 100 条逐页翻查，直到找到或翻完；维修记录按报修时间倒序，新报修可能把旧记录挤到后面。
- * total 缺失或不是有限非负整数时无法判断还有没有下一页：抛错，由调用方按核对失败处理。
+ * 只认形状合法、属于这件器械且编号相同的记录：别的器械的同号记录与形状不完整的命中项都跳过，继续找。
+ * 每个请求都带调用方的中止信号，每页开始前先看信号：已中止就不再发请求。total 缺失或不是有限非负整数时
+ * 无法判断还有没有下一页：抛错，由调用方按核对失败处理。
  */
-async function findMaintenanceRecord(id: EntityId, maintenanceId: EntityId, preferredPage: number, preferredPageSize: number): Promise<MaintenanceView | null> {
-  const preferred = await api.listMaintenance(id, { page: preferredPage, pageSize: preferredPageSize })
-  const hit = preferred.items.find(item => item.id === maintenanceId)
+async function findMaintenanceRecord(id: EntityId, maintenanceId: EntityId, preferredPage: number, preferredPageSize: number, signal: AbortSignal): Promise<MaintenanceView | null> {
+  const matches = (item: unknown): item is MaintenanceView => isMaintenanceView(item) && item.equipmentId === id && item.id === maintenanceId
+  const preferred = await api.listMaintenance(id, { page: preferredPage, pageSize: preferredPageSize }, signal)
+  const hit = preferred.items.find(matches)
   if (hit) return hit
   const pageSize = 100
   for (let page = 1; ; page += 1) {
-    const result = await api.listMaintenance(id, { page, pageSize })
+    if (signal.aborted) throw new axios.CanceledError()
+    const result = await api.listMaintenance(id, { page, pageSize }, signal)
     if (typeof result.total !== 'number' || !Number.isFinite(result.total) || result.total < 0) {
       throw new Error('malformed page total')
     }
-    const found = result.items.find(item => item.id === maintenanceId)
+    const found = result.items.find(matches)
     if (found) return found
     if (page * pageSize >= result.total) return null
   }
@@ -515,10 +526,14 @@ async function verifyPending(): Promise<void> {
   const action = pending.value
   if (!id || action === null || busy.value) return
   const mine = ++attempt
+  // 中止上一次核对（若有）再新建控制器：换器械与卸载时中止它，翻查不再翻旧器械的页。
+  verifyController?.abort()
+  const controller = new AbortController()
+  verifyController = controller
   verifying.value = true
   if (action.kind === 'retire') {
     try {
-      const view = await api.getEquipment(id)
+      const view = await api.getEquipment(id, controller.signal)
       if (mine !== attempt) {
         invalidateEquipment()
         return
@@ -532,15 +547,15 @@ async function verifyPending(): Promise<void> {
     } catch (error) {
       if (mine !== attempt) return
       verifying.value = false
-      // 核对请求被取消：不是核对失败，待核实面板与核对说明保持原样。
-      if (axios.isCancel(error)) return
+      // 核对请求被取消（会话清除或页面离开）：不是核对失败，待核实面板与核对说明保持原样。
+      if (axios.isCancel(error) || controller.signal.aborted) return
       pendingNote.value = 'failed'
     }
     return
   }
   // 完成维修：按维修记录是否已有完成时间核对；核对期间不发完成请求，翻完仍找不到按无法核对处理。
   try {
-    const record = await findMaintenanceRecord(id, action.maintenanceId, action.page, action.pageSize)
+    const record = await findMaintenanceRecord(id, action.maintenanceId, action.page, action.pageSize, controller.signal)
     if (mine !== attempt) {
       invalidateEquipment()
       return
@@ -550,7 +565,7 @@ async function verifyPending(): Promise<void> {
       pendingNote.value = 'unverifiable'
       return
     }
-    if (record.resolvedAt !== null) {
+    if (isCompleted(record)) {
       finishDone(record)
       return
     }
@@ -558,8 +573,8 @@ async function verifyPending(): Promise<void> {
   } catch (error) {
     if (mine !== attempt) return
     verifying.value = false
-    // 核对请求被取消：不是核对失败，待核实面板与核对说明保持原样。
-    if (axios.isCancel(error)) return
+    // 核对请求被取消（会话清除或页面离开）：不是核对失败，待核实面板与核对说明保持原样。
+    if (axios.isCancel(error) || controller.signal.aborted) return
     pendingNote.value = 'failed'
   }
 }
@@ -644,6 +659,8 @@ function changeMaintenancePageSize(pageSize: number): void {
 watch(equipmentId, () => {
   // 代号自增：在途的提交与核实醒来后不再写状态（无在途时自增没有副作用）。
   attempt += 1
+  // 中止在途的核对翻查：不再翻旧器械的维修记录页。
+  verifyController?.abort()
   confirmingRetire.value = false
   confirmingFinish.value = null
   submitting.value = null
@@ -656,5 +673,5 @@ watch(equipmentId, () => {
 })
 
 const maintenanceTitle = useId()
-onBeforeUnmount(() => { unmounted = true; attempt += 1 })
+onBeforeUnmount(() => { unmounted = true; attempt += 1; verifyController?.abort() })
 </script>
