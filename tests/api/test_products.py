@@ -432,13 +432,21 @@ def test_create_lesson_package_product_missing_validdays_422(client):
 ])
 def test_create_gym_card_product_term_combination_422_without_fields(client, body, message):
     """种类与条款字段的组合约束在路由里判断：422 不带 fields，Logic 不被调用。"""
-    for path in ("/api/gym-card-products", "/api/lesson-package-products"):
-        if path.endswith("lesson-package-products"):
-            continue
-        response = client.post(path, headers=auth(ADMIN), json=body)
-        assert response.status_code == 422
-        assert "fields" not in response.json()
-        assert response.json()["message"] == message
+    response = client.post("/api/gym-card-products", headers=auth(ADMIN), json=body)
+    assert response.status_code == 422
+    assert "fields" not in response.json()
+    assert response.json()["message"] == message
+    assert logic().calls == []
+
+
+def test_create_lesson_package_product_gym_card_body_422_with_fields(client):
+    """期限卡请求体发到课包路由：在请求模型层就被拦下（多出的键与缺少的课时数列在 fields 里），Logic 不被调用。"""
+    response = client.post(
+        "/api/lesson-package-products", headers=auth(ADMIN),
+        json={"kind": "duration", "name": "月卡", "price": "199.00", "startPolicy": "immediate", "validDays": None},
+    )
+    assert response.status_code == 422
+    assert response.json()["fields"] == ["lessonCredits", "kind", "startPolicy"]
     assert logic().calls == []
 
 
