@@ -2344,9 +2344,9 @@ class AccessService:
 
 异常：
 
-- GymCardNotEligible：卡归属、状态或日期不满足。
-- BookingEntryNotEligible：预约归属、状态、日期或窗口不满足。
-- PermissionDenied、NotFoundError、InvalidState、ConflictError。
+- GymCardNotEligible：已确认归属的健身房卡状态或日期不满足。
+- BookingEntryNotEligible：已确认归属的预约状态、业务日期或窗口不满足。
+- 会员、健身房卡或预约不存在或不属于该会员时抛 `NotFoundError`（同 13.5.1，不泄露他人记录的存在）；另有 `PermissionDenied`、`InvalidState`、`ConflictError`。
 - OutcomeUnknownError 携带 request_id。
 
 健身房卡资格失败使用 `GymCardNotEligible`，预约入场资格失败使用 `BookingEntryNotEligible`。课包不适用预约时使用 `LessonPackageNotEligible`，课节不足使用 `InsufficientLessonCredits`。
