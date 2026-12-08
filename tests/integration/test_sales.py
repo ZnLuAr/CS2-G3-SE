@@ -447,7 +447,10 @@ def _hold_lock_review_gap(monkeypatch):
         record = original_for_update(repository, request_id)
         if not getattr(waited, "done", False):
             waited.done = True
-            holding_gap.wait(timeout=15)
+            try:
+                holding_gap.wait(timeout=15)
+            except BrokenBarrierError:
+                raise AssertionError("等待另一事务到齐锁定复核屏障超时") from None
         return record
 
     monkeypatch.setattr(
