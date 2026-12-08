@@ -769,6 +769,32 @@ test('mock：报废结果未知按详情核对后显示已报废', async ({ page
   await expect(page.locator('dl.kv .badge')).toHaveText('已报废')
 })
 
+test('mock：详情待核实时「修改资料」是禁用按钮并说明原因，核实完成后恢复为链接', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let detail = TREADMILL
+  await page.route(DETAIL_URL, route => route.fulfill({ json: detail }))
+  // 报废请求答结果未知；应答之后详情仍是可用，自动核对停在待核实面板。
+  await page.route(RETIRE_URL, route => route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') }))
+  await page.route(MAINTENANCE_URL, route => route.fulfill({ json: listPage([DONE_RECORD]) }))
+  await page.goto('/equipment/9007199254740993')
+  await expect(page.getByRole('link', { name: '修改资料' })).toHaveAttribute('href', '/admin/equipment/9007199254740993/edit')
+  await page.getByRole('button', { name: '报废', exact: true }).click()
+  await page.getByRole('dialog', { name: '报废这件器械？' }).getByRole('button', { name: '确认报废' }).click()
+  await expect(page.locator('.notice--warn')).toContainText('结果待核实')
+  // 待核实期间「修改资料」换成禁用按钮，经说明关联指向动作栏底部那句共用说明；页面上没有进修改页的链接。
+  const edit = page.getByRole('button', { name: '修改资料', exact: true })
+  await expect(edit).toBeDisabled()
+  await expect(edit).toHaveAttribute('aria-describedby', 'equipment-actions-note')
+  await expect(page.locator('#equipment-actions-note')).toHaveText('上次操作结果待核实，核实完成前不能修改资料、报修或报废，请先刷新核对。')
+  await expect(page.getByRole('link', { name: '修改资料' })).toHaveCount(0)
+  // 核实到已报废后按报废完成展示，「修改资料」恢复为进入修改页的链接。
+  detail = { ...TREADMILL, status: 'retired' }
+  await page.getByRole('button', { name: '刷新核对' }).click()
+  await expect(page.locator('.notice--info')).toContainText('器械已报废')
+  await expect(page.getByRole('link', { name: '修改资料' })).toHaveAttribute('href', '/admin/equipment/9007199254740993/edit')
+  await expect(page.getByRole('button', { name: '修改资料', exact: true })).toHaveCount(0)
+})
+
 test('mock：报修结果未知按状态核对，显示未确认与当前状态', async ({ page }) => {
   await signIn(page, MEMBER)
   const posts: object[] = []

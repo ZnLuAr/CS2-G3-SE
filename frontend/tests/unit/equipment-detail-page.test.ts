@@ -333,18 +333,120 @@ describe('器械详情页（模拟响应）', () => {
     const state = buttons(wrapper.get('.detail-actions'))
     expect(state['报修']).toBe('disabled')
     expect(state['报废']).toBe('disabled')
-    // 待核实期间两枚禁用按钮都指向动作栏底部那句非空说明，不再渲染各自按状态的空说明节点。
+    // 待核实期间三枚禁用按钮（修改资料、报修、报废）都指向动作栏底部那句非空说明，不再渲染各自按状态的空说明节点。
+    expect(state['修改资料']).toBe('disabled')
     const locked = wrapper.get('.detail-actions')
-    expect(locked.get('#equipment-actions-note').text()).toBe('上次操作结果待核实，核实完成前不能报修或报废，请先刷新核对。')
-    expect(locked.get('button[aria-describedby="equipment-actions-note"]').text()).toBe('报修')
+    expect(locked.get('#equipment-actions-note').text()).toBe('上次操作结果待核实，核实完成前不能修改资料、报修或报废，请先刷新核对。')
+    expect(locked.findAll('button[aria-describedby="equipment-actions-note"]').map(button => button.text())).toEqual(['修改资料', '报修', '报废'])
     expect(locked.findAll('.detail-actions .action-note, .action-note')).toHaveLength(1)
-    // 待核实期间「修改资料」降为次按钮，主按钮是提示条里的「刷新核对」。
+    // 待核实期间主按钮是提示条里的「刷新核对」。
     expect(wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
 
     await wrapper.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
     await flushPromises()
     expect(wrapper.get('.notice--info').text()).toContain('器械已报废')
     expect(wrapper.get('.detail-block .badge').text()).toBe('已报废')
+    // 核实完成后「修改资料」恢复为进入修改页的链接。
+    expect(wrapper.get('.detail-actions a.btn-primary').attributes('href')).toBe('/admin/equipment/9007199254740993/edit')
+  })
+
+  it('待核实时「修改资料」是禁用按钮并引用共用说明，点击不跳转；核实完成后恢复为进入修改页的链接', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValue(RETIRED)
+    const retireEquipment = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+    const { wrapper, router } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, retireEquipment })
+
+    await wrapper.findAll('.detail-actions button').find(button => button.text() === '报废')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认报废')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+
+    // 待核实期间没有进修改页的链接；「修改资料」是禁用的次按钮，经说明关联指向动作栏底部的共用说明。
+    expect(wrapper.find('.detail-actions a[href$="/edit"]').exists()).toBe(false)
+    const edit = wrapper.findAll('.detail-actions button').find(button => button.text() === '修改资料')!
+    expect(edit.attributes('disabled')).toBeDefined()
+    expect(edit.attributes('type')).toBe('button')
+    expect(edit.attributes('aria-describedby')).toBe('equipment-actions-note')
+    expect(edit.classes()).toContain('btn-secondary')
+    await edit.trigger('click')
+    await flushPromises()
+    // 跟进去会卸载详情页、丢掉待核实状态：点击不跳转。
+    expect(router.currentRoute.value.path).toBe('/equipment/9007199254740993')
+    expect(wrapper.text()).not.toContain('编辑 9007199254740993')
+
+    // 核实到已报废后按报废完成展示，「修改资料」恢复为链接。
+    await wrapper.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--info').text()).toContain('器械已报废')
+    const link = wrapper.get('.detail-actions a.btn-primary')
+    expect(link.text()).toBe('修改资料')
+    expect(link.attributes('href')).toBe('/admin/equipment/9007199254740993/edit')
+    expect(wrapper.findAll('.detail-actions button').some(button => button.text() === '修改资料')).toBe(false)
+  })
+
+  it('待核实面板里「重新提交」完成维修收到 401：不发维修记录查询，面板保留，不显示拒绝提示', async () => {
+    const listMaintenance = vi.fn().mockResolvedValue(maintenance([OPEN_RECORD, DONE_RECORD]))
+    const finishMaintenance = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+      .mockRejectedValueOnce(failure(401, '登录已失效', 'HttpError', 'login'))
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { listMaintenance, finishMaintenance })
+
+    await wrapper.findAll('.related-block tbody button').find(button => button.text() === '完成维修')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '完成维修')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+    // 挂载时的维修记录查询加结果未知后的自动核对，共两次。
+    expect(listMaintenance).toHaveBeenCalledTimes(2)
+
+    // 重新提交遇到登录失效：会话已由全局处理清掉、即将回登录页，不再发起没有令牌的核对，也不显示拒绝原因。
+    await wrapper.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(finishMaintenance).toHaveBeenCalledTimes(2)
+    expect(listMaintenance).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+    expect(wrapper.find('.notice--err').exists()).toBe(false)
+  })
+
+  it('报废提交与待核实面板里重新提交报废收到 401：不失效缓存、不显示拒绝提示，待核实面板保留', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValue(TREADMILL)
+    const retireEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(401, '登录已失效', 'HttpError', 'login'))
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+      .mockRejectedValueOnce(failure(401, '登录已失效', 'HttpError', 'login'))
+    const { wrapper, queryClient } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, retireEquipment })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    // 确认框里的提交遇到登录失效：不进待核实面板，不失效缓存，不显示拒绝原因，按钮恢复可点。
+    await wrapper.findAll('.detail-actions button').find(button => button.text() === '报废')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认报废')!.trigger('click')
+    await flushPromises()
+    expect(retireEquipment).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    expect(wrapper.find('.notice--err').exists()).toBe(false)
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(buttons(wrapper.get('.detail-actions'))['报废']).toBe('enabled')
+
+    // 再提交结果未知：停在待核实面板。
+    await wrapper.findAll('.detail-actions button').find(button => button.text() === '报废')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认报废')!.trigger('click')
+    await flushPromises()
+    expect(retireEquipment).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+
+    // 面板里重新提交遇到登录失效：面板保留，不再失效缓存（等于再发一轮没有令牌的重取），不显示拒绝原因。
+    await wrapper.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(retireEquipment).toHaveBeenCalledTimes(3)
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+    expect(wrapper.find('.notice--err').exists()).toBe(false)
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(getEquipment).toHaveBeenCalledTimes(2)
   })
 
   it('待核实面板里「重新提交」遇 409「器械已报废」：按详情核对为已生效，说明无需重复操作，不声称这次成功', async () => {

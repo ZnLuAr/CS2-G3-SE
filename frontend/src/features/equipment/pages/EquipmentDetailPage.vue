@@ -72,9 +72,17 @@
               <dd class="num">{{ formatDateTime(data.updatedAt) || '—' }}</dd>
             </dl>
             <div class="detail-actions">
-              <!-- 待核实期间四个动作全部禁用，「修改资料」降为次按钮，提示条里的「刷新核对」是主按钮 -->
+              <!-- 待核实期间动作全部禁用：「修改资料」换成禁用的次按钮并引用共用说明（跟进去会卸载详情页、
+                   丢掉待核实状态），提示条里的「刷新核对」是主按钮；不是待核实时仍是进入修改页的链接 -->
               <div v-if="isAdmin" class="action">
-                <RouterLink class="btn" :class="pending ? 'btn-secondary' : 'btn-primary'" :to="editPath">修改资料</RouterLink>
+                <button
+                  v-if="pending"
+                  type="button"
+                  class="btn btn-secondary"
+                  disabled
+                  aria-describedby="equipment-actions-note"
+                >修改资料</button>
+                <RouterLink v-else class="btn btn-primary" :to="editPath">修改资料</RouterLink>
               </div>
               <div class="action">
                 <button
@@ -97,8 +105,8 @@
                 >报废</button>
                 <p v-if="!canRetire && retireNote" id="equipment-retire-note" class="action-note">{{ retireNote }}</p>
               </div>
-              <!-- 待核实期间两枚按钮都指这句说明；任何状态下都不渲染空的说明节点 -->
-              <p v-if="actionsLocked" id="equipment-actions-note" class="action-note">上次操作结果待核实，核实完成前不能报修或报废，请先刷新核对。</p>
+              <!-- 待核实期间三枚按钮都指这句说明；任何状态下都不渲染空的说明节点 -->
+              <p v-if="actionsLocked" id="equipment-actions-note" class="action-note">上次操作结果待核实，核实完成前不能修改资料、报修或报废，请先刷新核对。</p>
             </div>
           </div>
         </div>
@@ -384,6 +392,10 @@ async function retire(): Promise<void> {
       enterPendingRetire()
       return
     }
+    if (error.status === 401) {
+      // 401 由全局处理器回登录页：不再失效缓存或显示马上被盖掉的提示。
+      return
+    }
     actionRejected(error.payload.message)
   }
 }
@@ -432,6 +444,10 @@ async function finish(maintenanceId?: EntityId): Promise<void> {
         return
       }
       enterPendingFinish(record)
+      return
+    }
+    if (error.status === 401) {
+      // 401 由全局处理器回登录页：待核实面板里的重新提交也不再发起核对。
       return
     }
     if (pending.value !== null) {
@@ -589,6 +605,10 @@ async function resubmitPending(): Promise<void> {
         return
       }
       enterPendingRetire()
+      return
+    }
+    if (error.status === 401) {
+      // 401 由全局处理器回登录页：不再失效缓存或显示马上被盖掉的提示。
       return
     }
     actionRejected(error.payload.message)
