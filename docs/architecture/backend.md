@@ -2351,6 +2351,8 @@ class AccessService:
 
 健身房卡资格失败使用 `GymCardNotEligible`，预约入场资格失败使用 `BookingEntryNotEligible`。课包不适用预约时使用 `LessonPackageNotEligible`，课节不足使用 `InsufficientLessonCredits`。
 
+实现状态：`AccessService` 三个方法、`AccessLogic` 同名入口与命令行的「今日入场查询」「登记入场」「按请求编号核实在场记录」入口（菜单键 21～23）已按本节实现（`src/services/access_service.py`、`src/logic/access_logic.py`）。门店业务日期与当前时刻由构造注入的时区换算（`src/app.py` 装配 `timezone_name`），全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，锁定复核命中后的回放读与返回视图取 `GymEntryRepository.lock` 主键锁定读的返回值——胜者指向的入场行可能在等锁期间才提交，不在事务先前的一致性读快照里，取锁前的预查回放仍用普通读；同日唯一键与同预约唯一键的并发冲突以 1062 到达，Logic 回滚后换新事务按原请求编号核实回放；锁定复核与当日锁定读在记录不存在时于唯一索引间隙留间隙锁，空表或共享间隙上不同请求编号的并发登记可能互等成环、被 MySQL 以 1213 回滚其一，登记入口对 1213 用同一请求编号的新事务重试一次（与报修、评价创建同款）；提交结果未知的错误携带请求编号与入场编号。查询入口不记成功日志。单元用例在 `tests/unit/test_access_service.py`、`tests/unit/test_access_logic.py` 与 `tests/unit/test_product_cli.py`，MySQL 集成用例在 `tests/integration/test_gym_entries.py`（11 条已编写，待专用测试环境执行，其中并发用例 4 条）。
+
 ### 12.4 事务、并发和锁顺序
 
 #### 12.4.1 事务边界
@@ -3047,6 +3049,8 @@ class GymEntryRepository(Protocol):
 
     def get(self, entry_id: int) -> GymEntry | None: ...
 
+    def lock(self, entry_id: int) -> GymEntry | None: ...
+
     def get_by_booking(
         self, booking_id: int
     ) -> EntryAggregate | None: ...
@@ -3069,6 +3073,8 @@ class GymCardAggregate:
     visit: VisitGymCard | None
     origin: GymCardOriginView
 ```
+
+实现状态：本节方法已按合同实现（`src/db/gym_entry_repo.py`）。`lock` 按主键锁定当前读（`FOR UPDATE`），供锁定复核命中后的回放与视图组装使用——胜者指向的入场行可能在等锁期间才提交，不在事务先前的一致性读快照里；取锁前的预查回放仍用普通读 `get`。`get_by_booking` 与 `lock_by_booking` 按预约编号分别以普通读与锁定当前读装载聚合，供取消预约与登记入场对同一预约互斥。单元用例在 `tests/unit/db/test_gym_entry_repo.py`，MySQL 集成用例在 `tests/integration/test_gym_entries.py`（11 条已编写，待专用测试环境执行，其中并发用例 4 条）。
 
 #### 12.5.13 OperationRepository
 
@@ -4356,7 +4362,7 @@ def register_entry(
 - **异常**：来源类型非法抛 `InvalidInputError`；会员或资格记录不存在、所有权不匹配抛 `NotFoundError`；卡资格失败抛 `GymCardNotEligible`；预约资格失败抛 `BookingEntryNotEligible`；请求编号与输入冲突抛 `ConflictError`。
 - **数据变更**：首次期限卡或预约入场只创建 `gym_entries`；首次次卡入场同时原子扣减一次余额。同日重复返回首次记录，不再次扣次。每个成功处理的新请求都创建一条指向该入场记录的操作记录。
 
-本节复用第 12.3.7 节的完整事务、资格和锁序合同：先锁会员，再锁期限卡根表与子表、次卡根表与子表，或课次与预约；随后锁当日 `gym_entries` 记录或唯一键范围；取得全部业务锁后最后复核 `operation_records`。期限卡按日期校验，次卡按余额校验并仅在当日首次成功入场时扣一次，预约按课次业务日期和状态校验。归档会员拒绝卡来源，只允许归档前已经存在且仍为 `reserved/checked_in` 的预约来源。
+本节复用第 12.3.7 节的完整事务、资格和锁序合同：先锁会员，再锁期限卡根表与子表、次卡根表与子表，或课次与预约；随后锁当日 `gym_entries` 记录或唯一键范围；取得全部业务锁后最后复核 `operation_records`。期限卡按日期校验，次卡按余额校验并仅在当日首次成功入场时扣一次，预约按课次业务日期和状态校验。归档会员拒绝卡来源，只允许归档前已经存在且仍为 `reserved/checked_in` 的预约来源。锁定复核与当日 `gym_entries` 锁定读在记录不存在时于唯一索引间隙留间隙锁，空表或共享间隙上不同请求编号的并发登记可能互等成环、被 MySQL 以 1213 回滚其一；登记入口对 1213 用同一请求编号的新事务重试一次（与报修、评价创建同款）。
 
 #### 13.5.2 查询入场
 
