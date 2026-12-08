@@ -27,18 +27,20 @@
 - **理由**：调用方不必自己算门店的零点；会员也能调用课次查询，页面上没有显示联系方式的地方，响应里不带就不需要脱敏。
 - **影响**：页面的日期筛选在发送前把结束日期加一天；教练管理单元如果复用内嵌模型，需要确认它的页面是否需要联系方式。
 ### [2026-12-08] 表格行手形光标按表格启用
-
 - **背景**：共享规则 `.data tbody tr` 对所有表格把行光标设为 `cursor: pointer`，不走整行点击的表格（体测列表等）也显示手形光标，误导读者以为行可点。
 - **选项**：一是不走整行点击的表格各自在组件里覆盖回普通光标；二是把 `cursor: pointer` 从共享规则挪到启用修饰类，整行点击的表格显式加它。
 - **决定**：选修饰类方案，定为 `.data--row-click`，命名沿用共享样式既有的 `--` 后缀修饰符写法（如 `.notice--warn`）；`.data tbody tr` 只保留定位与过渡，新增 `.data--row-click tbody tr { cursor: pointer; }` 紧随其后。
 - **理由**：走整行点击的表格是少数（当前只有会员列表），白名单式启用比全量启用再逐个改回不容易漏；没加修饰类的表格光标自然回到默认，不再暗示可点。悬停底色、姓名下划线与焦点环等其他行规则不动，改动面最小。
 - **影响**：`frontend/src/app/styles.css` 与 `frontend/src/features/members/components/MemberTable.vue`；`design-system.spec.ts` 补量测用例；`docs/architecture/frontend.md` 设计系统段与 `frontend/tests/README.md` 同步。
+
+
 ### [2026-12-08] 修改页的刷新与关闭拦截用浏览器自带的 beforeunload 确认，不自定义对话框（PR #31 合并后的界外小修正）
 - **背景**：#31 的「待决定」Q3 确认为「刷新或关闭标签页也拦截」。站内导航的离开确认用页面自己的 `ConfirmDialog`（「继续修改」 / 「放弃」），刷新或关闭标签页时页面即将销毁，没有地方挂自定义对话框，需要另选交互。
 - **选项**：一是 `beforeunload` 监听里条件成立时 `preventDefault()` 并给 `returnValue` 赋值，确认框交给浏览器自带实现，页面不写提示文案；二是拦下 `beforeunload` 后先 `preventDefault` 再设法弹出页面自己的对话框——但事件处理返回后浏览器立刻按是否取消决定去留，自定义对话框来不及参与，此路不通。
 - **决定**：取一。判定与站内守卫共用 `noLeaveGuard()`（保存已确认回详情、档案已不存在、表单干净且空闲任一成立时不拦），`beforeunload` 另加一条：已确认离开（`departing`）导航在途时不拦。挂载时监听、卸载时移除。
 - **理由**：`beforeunload` 是平台为「离开会丢内容」准备的机制，Chromium 与 Firefox 的既有写法（`preventDefault` 加 `returnValue` 赋值）都能触发自带确认框；自定义对话框在事件模型上不可行。与站内守卫的差别写在注释里：守卫在 `departing` 为真时还要认这次导航是不是已确认的那次（改向链上的延续放行，别的新导航先作废旧确认再重新问），刷新与关闭没有导航对象可认，一律不拦。
 - **影响**：`MemberEditPage.vue`（`noLeaveGuard` 与两个守卫复用、`needsUnloadGuard`、监听的挂载与移除）；`member-edit-page.test.ts` 5 条单元用例、`member-edit.spec.ts` 1 条浏览器用例；`docs/architecture/frontend.md` 修改页合同离开句与第 8 节、`frontend/README.md`、`frontend/tests/README.md`；开发日志与测试笔记各一条。
+
 
 ### [2026-12-08] 改向链上保持已确认的目标对象，失败复位不再比较 from 路径；保存响应的含义写成事务里写入的值（PR #31，对应 CodeRabbit 第十三轮增量审计）
 - **背景**：三个问题。其一（代码，审计线程 4830417996）：上一轮的沿用分支放行时把 `departureTarget` 换成改向后的路由，而 Vue Router 4.6.4 里改向链上每一跳的 `redirectedFrom` 都是最初的目标对象（`pushWithRedirect` 递归时一路传最初目标，不是上一跳）——换过之后第二跳就对不上，保存在途时会再弹一次确认框；今天首页只改向一次（`/` → 角色首页）不触发，离开目标被连续改向两次时会。其二（注释与文档，审计线程 4830417980）：`afterEach` 注释、前端架构分册与设计决策里沿用了第十一轮的错误前提——失败复位还在 `from` 上比较路径，并把守卫改向后的离开目标当作会进入后续导航的 `from`。实际 `from` 是发起导航时的当前路由，已确认的离开没结束前它始终是修改页路由，离开目标不会进入 `from`，`afterEach` 里 `from.fullPath !== departurePath.value` 的比较因此恒为假（离开守卫只在去另一条路由记录时才被调用；换会员的原地导航完成后 `watch(memberId)` 触发的 `reset()` 已把 `departing` 清掉）。其三（文档，审计线程 4830417970）：保存响应被说成 `PUT` 返回时的服务器值——后端在 `PUT` 的事务里锁行、写入并用锁内行构造返回视图，事务由 Logic 提交后才返回；提交之后、响应到达之前别人还能再改，响应不是服务器此刻的值。
