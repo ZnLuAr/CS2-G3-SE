@@ -1,10 +1,12 @@
-"""会员档案路由：列表、建档、详情、编辑与按请求编号核实。
+"""会员档案路由：列表、建档、详情、编辑、按请求编号核实与健身资格。
 
 按合同 17.4 的 `/members` 路由族和 17.5 的核实路由，把 HTTP 请求映射为
 `MemberLogic` 合同；权限、输入校验和事务由 Service 与 Logic 完成。
 """
 
 from __future__ import annotations
+
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
@@ -13,6 +15,8 @@ from src.models.contracts import Actor, MemberInput, MemberQuery, MemberStatus, 
 from src.web.deps import get_current_actor, get_logic_bundle
 from src.web.schemas import (
     BusinessId,
+    CourseSessionDate,
+    GymMembershipResponse,
     MemberCreateRequest,
     MemberPageResponse,
     MemberResponse,
@@ -85,3 +89,24 @@ def update_member(
         actor, int(member_id), MemberInput(name=payload.name, phone=payload.phone),
     )
     return MemberResponse.from_view(view)
+
+
+@router.get("/{member_id}/gym-membership", response_model=GymMembershipResponse)
+def get_gym_membership(
+    member_id: BusinessId,
+    business_date: Annotated[CourseSessionDate | None, Query(alias="businessDate")] = None,
+    actor: Actor = Depends(get_current_actor),
+    logic: LogicBundle = Depends(get_logic_bundle),
+) -> GymMembershipResponse:
+    """会员健身资格：某业务日期是否普通会员与可作为入场来源的健身卡。
+
+    允许角色：member（仅本人，查他人的会员档案不存在一样 404）、receptionist、
+    admin（教练 403；数据归属在 Service 判定）。`businessDate` 不带时按门店时区
+    当天换算（Service 决定）。
+    """
+    view = logic.entitlements.get_gym_membership(
+        actor,
+        int(member_id),
+        None if business_date is None else business_date,
+    )
+    return GymMembershipResponse.from_view(view)

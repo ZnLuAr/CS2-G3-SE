@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +14,15 @@ from fastapi.testclient import TestClient
 from src.config import AppSettings, DatabaseConfig, WebConfig
 from src.errors.business import ConflictError, NotFoundError, PermissionDenied
 from src.errors.storage import OutcomeUnknownError
-from src.models.contracts import Actor, MemberInput, MemberQuery, MemberView, Page, PageRequest
+from src.models.contracts import (
+    Actor,
+    GymMembershipView,
+    MemberInput,
+    MemberQuery,
+    MemberView,
+    Page,
+    PageRequest,
+)
 from src.web.main import create_app
 from src.web.security import TokenManager
 
@@ -66,12 +74,32 @@ class FakeMemberLogic:
         return self._reply(self.view)
 
 
+class FakeMembershipLogic:
+    """会员路由里资格摘要一条调用的替身；记录参数并返回预设结果。"""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.error: Exception | None = None
+        self.membership = GymMembershipView(
+            member_id=BIG_ID, business_date=date(2026, 12, 9),
+            is_member=True, eligible_card_ids=(31, 32),
+        )
+
+    def get_gym_membership(
+        self, actor: Actor, member_id: int, business_date: date | None = None,
+    ) -> GymMembershipView:
+        self.calls.append(("membership", actor, member_id, business_date))
+        if self.error is not None:
+            raise self.error
+        return self.membership
+
+
 class FakeRuntime:
     last: FakeRuntime | None = None
 
     def __init__(self, settings: AppSettings) -> None:
         self.settings = settings
-        self.logic_bundle = SimpleNamespace(members=FakeMemberLogic())
+        self.logic_bundle = SimpleNamespace(members=FakeMemberLogic(), entitlements=FakeMembershipLogic())
         FakeRuntime.last = self
 
     def start(self, *, with_worker: bool = False) -> None:
@@ -252,3 +280,43 @@ def test_naive_datetimes_are_serialized_as_utc(client):
     response = client.get("/api/members/7", headers=auth(RECEPTIONIST))
     assert response.status_code == 200
     assert response.json()["createdAt"] == "2026-10-19T02:00:00Z"
+
+
+MEMBER = Actor(account_id=7, role="member", member_id=BIG_ID, coach_id=None)
+
+
+def membership_logic() -> FakeMembershipLogic:
+    assert FakeRuntime.last is not None
+    return FakeRuntime.last.logic_bundle.entitlements
+
+
+def test_get_member_gym_membership_route(client):
+    response = client.get(f"/api/members/{BIG_ID}/gym-membership", headers=auth(RECEPTIONIST))
+    assert response.status_code == 200
+    assert response.json() == {
+        "memberId": str(BIG_ID), "businessDate": "2026-12-09", "isMember": True,
+        "eligibleCardIds": ["31", "32"],
+    }
+    assert membership_logic().calls[-1] == ("membership", RECEPTIONIST, BIG_ID, None)
+
+    with_date = client.get(
+        f"/api/members/{BIG_ID}/gym-membership?businessDate=2026-12-25", headers=auth(ADMIN),
+    )
+    assert with_date.status_code == 200
+    assert membership_logic().calls[-1] == ("membership", ADMIN, BIG_ID, date(2026, 12, 25))
+
+    invalid = client.get(
+        f"/api/members/{BIG_ID}/gym-membership?businessDate=2026-13-01", headers=auth(RECEPTIONIST),
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["fields"] == ["businessDate"]
+
+    membership_logic().error = PermissionDenied("教练不能查询会员资格")
+    denied = client.get(f"/api/members/{BIG_ID}/gym-membership", headers=auth(COACH))
+    assert denied.status_code == 403
+    assert denied.json()["errorType"] == "PermissionDenied"
+
+    membership_logic().error = NotFoundError("会员档案不存在")
+    missing = client.get("/api/members/999/gym-membership", headers=auth(MEMBER))
+    assert missing.status_code == 404
+    assert missing.json()["message"] == "会员档案不存在"
