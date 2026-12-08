@@ -274,11 +274,13 @@ describe('修改器械资料页（模拟响应）', () => {
   })
 
   it('结果未知后核实：名称未生效、位置被他人改过（用户没改位置）→ 待核实面板，「重新保存」的位置取跟随后的新值', async () => {
+    // 核实取回的视图里名称还是旧名称；「重新保存」成功后服务端返回的是这次保存生效后的资料。
     const verified: EquipmentView = { ...TREADMILL, location: '二楼力量区' }
-    const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValueOnce(verified)
+    const saved: EquipmentView = { ...verified, name: '跑步机 02' }
+    const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValueOnce(verified).mockResolvedValue(saved)
     const updateEquipment = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
-      .mockResolvedValueOnce(verified)
+      .mockResolvedValueOnce(saved)
     const { page } = await mountEdit(undefined, { getEquipment, updateEquipment })
     await page.get('#equipment-name').setValue('跑步机 02')
     await save(page)
@@ -289,7 +291,9 @@ describe('修改器械资料页（模拟响应）', () => {
     await flushPromises()
     expect(updateEquipment).toHaveBeenCalledTimes(2)
     expect(updateEquipment.mock.calls[1]![1]).toEqual({ name: '跑步机 02', location: '二楼力量区' } satisfies EquipmentUpdateInput)
+    // 结果面板显示的是这次保存生效后的名称与位置，不是核实取回的那份。
     expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+    expect(page.findAll('dl.kv dd').map(dd => dd.text())).toEqual(['跑步机 02', '二楼力量区'])
   })
 
   it('结果未知、用户改过的位置核实发现被他人改过：面板里出现冲突提示条，「重新保存」禁用；放弃我的修改后表单等于服务端值，重新保存不发请求', async () => {
@@ -329,11 +333,13 @@ describe('修改器械资料页（模拟响应）', () => {
   })
 
   it('结果未知、用户改过的位置核实发现被他人改过：「以我的修改保存」直接按用户的位置发 PUT', async () => {
+    // 核实取回的视图里位置是另一位管理员改的；「以我的修改保存」成功后服务端返回的是这次保存生效后的资料。
     const verified: EquipmentView = { ...TREADMILL, location: '三楼动感单车区' }
-    const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValueOnce(verified)
+    const saved: EquipmentView = { ...TREADMILL, location: '二楼力量区' }
+    const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValueOnce(verified).mockResolvedValue(saved)
     const updateEquipment = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
-      .mockResolvedValueOnce(verified)
+      .mockResolvedValueOnce(saved)
     const { page } = await mountEdit(undefined, { getEquipment, updateEquipment })
     await page.get('#equipment-location').setValue('二楼力量区')
     await save(page)
@@ -342,7 +348,9 @@ describe('修改器械资料页（模拟响应）', () => {
     await flushPromises()
     expect(updateEquipment).toHaveBeenCalledTimes(2)
     expect(updateEquipment.mock.calls[1]![1]).toEqual({ name: '跑步机 01', location: '二楼力量区' } satisfies EquipmentUpdateInput)
+    // 结果面板显示的是这次保存生效后的名称与位置，不是核实取回的那份。
     expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+    expect(page.findAll('dl.kv dd').map(dd => dd.text())).toEqual(['跑步机 01', '二楼力量区'])
   })
 
   it('结果态提示条正文说明名称与位置已保存并列出当前值', async () => {
