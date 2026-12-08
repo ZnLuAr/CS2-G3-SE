@@ -200,7 +200,7 @@ def test_create_session_conflict_and_adjacent_windows(course_logic, initialized_
     logic = course_logic
     engine = initialized_mysql_database
     course, coach_id, room = _catalog(logic)
-    other_coach = logic.create_coach(ADMIN, CoachInput(name="李教练", phone=None))
+    other_coach = logic.create_coach(ADMIN, CoachInput(name="李教练", phone=None), str(uuid.uuid4()))
     other_room = logic.create_room(ADMIN, RoomInput(name="二号房", location=None))
 
     first = logic.create_session(ADMIN, _session_data(course.id, coach_id, room.id), str(uuid.uuid4()))

@@ -190,8 +190,8 @@ def test_verify_before_and_after_commit(coach_request_env):
         interrupted.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
 
     # 提交结果未知时异常带请求编号与新教练编号；行已回滚，按编号核实查不到结果。
-    assert ctx.exception.request_id == REQUEST_ID
-    assert ctx.exception.record_id is not None
+    assert ctx.value.request_id == REQUEST_ID
+    assert ctx.value.record_id is not None
     assert _scalar(engine, "SELECT COUNT(*) FROM coaches") == 0
     with pytest.raises(NotFoundError, match="该请求编号没有对应的教练建档结果"):
         logic.get_coach_by_request(ADMIN, REQUEST_ID)

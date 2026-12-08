@@ -7,10 +7,11 @@
 
 ## 测试思路与策略
 
-### [2026-12-08] 创建教练请求编号幂等的验证（单元完成，MySQL 待运行）
+### [2026-12-08] 创建教练请求编号幂等的验证（单元完成，集成子集首轮已运行）
 - **环境**：Windows 11 独立工作树（分支 `feat/coach-request-id`，基于合并提交 `9f5e9ac`）；解释器用主检出的虚拟环境；MySQL 集成用例只编写不运行，待接入专用测试环境后执行。
 - **单元**：`pytest tests/unit/test_coach_service.py` 34 项、`tests/unit/test_course_logic.py` 与相邻两文件合计 68 项、`tests/unit/test_course_catalog_cli.py` 与 `tests/unit/test_menu_operations.py` 合计 47 项、契约 `tests/contracts/test_backend_contracts.py` 9 项、`tests/api` 52 项通过；收尾全量 `src.cmd.test unit` 1312 项通过、170 项按入口 deselect。
 - **MySQL 集成**：新建 `tests/integration/test_coach_request.py` 8 条（落行与操作记录、归一化输入重放、同号不同内容与不同操作者拒绝、CHECK 拒绝未登记操作名、提交结果未知前后核实、同号并发单教练、异号并发 1213 重试双成功），`--collect-only` 核对条数一致。并发写法遵守既有规则：两个线程用不同管理员账号（无会员或教练档案关联，不在账号行锁与档案关联上互挡）；固定窗口用第二个 Barrier（`threading.local` 只在线程首次调用处等待）与 Event；所有同步原语与结果收集带超时。服务层替身断言预查、锁定复核、回放三核对与操作记录写入的调用次序。
+- **首轮结果**：三个集成文件（建档请求编号、课程目录、排课）合计 42 条，24 通过 18 失败；17 条失败是课程目录与排课的既有用例仍按旧签名调用创建教练（缺少请求编号参数），1 条失败是建档核实用例把 pytest 的异常信息对象当成 unittest 的上下文读取；已在后续修正提交里逐处补上请求编号并改正读取方式。
 - **发现与修正**：① 服务层替身预置的操作记录最初用占位摘要（64 个 `a`），与服务按 `CoachInput` 现算的 SHA-256 不一致，回放用例以 `ConflictError` 失败——加 `_matching_hash` 助手按同一函数现算摘要，预置记录全部改用；② `CourseLogicTestBase` 原本只替换事务边界与成功日志，`create_coach` 改走更名后的 `_log_request_operation`（`log_event`）后单测会触达真实日志——基类补 `log_event` 替身并记入独立列表，不与成功日志混淆；③ `test_course_session_cli.py` 的课程菜单编号断言（21 排课、22 核实课次、23 结束课次）随新菜单项插入顺移为 22/23/24，设计清单未列该文件，全量单元跑出该失败后同步修正。
 - **变异点**（写入两条并发用例的 docstring，待专用环境核对）：同号用例去掉 `_replay_create` 的三项冲突核对——败者拿到记录后直接按 `result_id` 读教练行，回放里的一致性读沿用等锁前快照读不到胜者提交的教练行，败者以 `StorageError("原请求的教练档案不存在，无法重放结果")` 收场；异号用例去掉 `_create_coach_once` 的 1213 重试开关——被回滚一方不再重试，以 `StorageError("保存教练档案失败")` 收场，间歇窗口下也可能双方如此。
 
