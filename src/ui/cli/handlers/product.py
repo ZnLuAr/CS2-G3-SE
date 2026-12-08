@@ -234,7 +234,12 @@ class ProductHandler:
             )
 
     def set_product_active(self) -> None:
-        """管理员变更产品销售状态；期限卡可另改赠送状态，课包只有销售状态。"""
+        """管理员变更产品销售状态；期限卡可另改赠送状态，课包只有销售状态。
+
+        销售状态与赠送状态是两次独立的事务，各自提交：销售状态变更提交
+        并展示后才询问赠送状态；赠送状态变更失败或跳过不影响已提交的
+        销售状态。
+        """
         actor = self._get_actor()
         kind = self._product_kind_choice()
         product_id = prompts.prompt_int("产品编号（q 取消）：", minimum=1)
@@ -259,6 +264,7 @@ class ProductHandler:
         print(formatters.format_product(view, timezone_name=self._timezone_name))
         if kind != 1:
             return
+        print("销售状态已单独提交；赠送状态可以跳过，或稍后在同一入口调整。")
         gift_choice = prompts.prompt_int(
             "赠送状态（1 允许赠送 / 2 停止赠送 / 0 跳过，q 取消）：",
             minimum=0, maximum=2,

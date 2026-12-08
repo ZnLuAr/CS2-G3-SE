@@ -41,7 +41,12 @@ from src.services.validation import MAX_ID, require_positive_id
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from src.models.gym_card import GymCardAggregate
+    from src.models.gym_card import (
+        DurationGymCard,
+        GymCard,
+        GymCardAggregate,
+        VisitGymCard,
+    )
     from src.models.lesson_package import LessonPackage
     from src.models.sale_item import SaleItem
 
@@ -282,26 +287,30 @@ class EntitlementQueryService:
 
         重复作废返回当前结果，不再写入；历史订单、付款、赠送与入场记录
         不动。不存在抛 NotFoundError，非管理员抛 PermissionDenied。
-        锁序：卡根行、kind 对应的子表行；写入由 Logic 统一提交。
+        锁序：卡根行、kind 对应的子表行；返回视图的根记录与子表行取锁定
+        读返回的行，只有来源沿用聚合读（来源行建卡后不再变化），等锁之后
+        不用锁前快照拼视图。写入由 Logic 统一提交。
         """
         current = self._auth.verify_actor(session, actor)
-        require_positive_id(gym_card_id, "健身房卡编号")
         if current.role != "admin":
             raise PermissionDenied("仅管理员可以作废健身房卡")
+        require_positive_id(gym_card_id, "健身房卡编号")
         repository = GymCardRepository(session)
         card = repository.lock(gym_card_id)
         if card is None:
             raise NotFoundError("健身房卡不存在")
-        if card.status == "void":
-            return self._card_after_write(repository, gym_card_id)
         if card.kind == "duration":
-            if repository.lock_duration(gym_card_id) is None:
-                raise StorageError("健身房卡详情缺失")
+            duration = repository.lock_duration(gym_card_id)
+            visit = None
         else:
-            if repository.lock_visit(gym_card_id) is None:
-                raise StorageError("健身房卡详情缺失")
-        repository.set_status(gym_card_id, "void")
-        return self._card_after_write(repository, gym_card_id)
+            duration = None
+            visit = repository.lock_visit(gym_card_id)
+        if duration is None and visit is None:
+            raise StorageError("健身房卡详情缺失")
+        if card.status == "void":
+            return self._view_from_locked_rows(repository, card, duration, visit)
+        updated = repository.set_status(gym_card_id, "void")
+        return self._view_from_locked_rows(repository, updated, duration, visit)
 
     def void_lesson_package(
         self, session: Session, actor: Actor, lesson_package_id: int
@@ -315,9 +324,9 @@ class EntitlementQueryService:
         写入由 Logic 统一提交。
         """
         current = self._auth.verify_actor(session, actor)
-        require_positive_id(lesson_package_id, "课包编号")
         if current.role != "admin":
             raise PermissionDenied("仅管理员可以作废课包")
+        require_positive_id(lesson_package_id, "课包编号")
         repository = LessonPackageRepository(session)
         package = repository.get(lesson_package_id)
         if package is None:
@@ -336,14 +345,22 @@ class EntitlementQueryService:
             raise InvalidState("课包存在未结束的预约，不能作废")
         return _package_view(repository.set_status(lesson_package_id, "void"), session)
 
-    def _card_after_write(
-        self, repository: GymCardRepository, gym_card_id: int
+    def _view_from_locked_rows(
+        self,
+        repository: GymCardRepository,
+        card: GymCard,
+        duration: DurationGymCard | None,
+        visit: VisitGymCard | None,
     ) -> GymCardView:
-        """写入后按聚合路径重建卡视图；聚合缺失视为持久化完整性错误。"""
-        aggregate = repository.get(gym_card_id)
+        """用锁定读返回的根记录与子表行拼视图，来源取聚合读。
+
+        一致性读快照在身份复核阶段建立，聚合里的根记录与子表行可能是等锁
+        之前的旧值，这里只用聚合携带的来源；聚合缺失视为持久化完整性错误。
+        """
+        aggregate = repository.get(card.id)
         if aggregate is None:
             raise StorageError("健身房卡详情缺失")
-        return _card_view(aggregate)
+        return _card_view(replace(aggregate, card=card, duration=duration, visit=visit))
 
 
 def _validated_card_query(query: GymCardQuery) -> GymCardQuery:
