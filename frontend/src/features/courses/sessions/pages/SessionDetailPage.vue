@@ -176,12 +176,12 @@ function handledGlobally(failure: unknown): boolean {
 }
 
 async function confirmBooking({ lessonPackageId }: { lessonPackageId: EntityId }): Promise<void> {
+  const actor = auth.actor
   const session = data.value
-  const memberId = auth.actor?.memberId
-  if (!session || memberId === null || bookPending.value) return
+  if (!session || actor === null || actor.memberId === null || bookPending.value) return
   bookPending.value = true
   bookError.value = null
-  const input = { memberId, sessionId: session.id, lessonPackageId }
+  const input = { memberId: actor.memberId, sessionId: session.id, lessonPackageId }
   const requestId = newRequestId()
   let view: unknown
   try {

@@ -33,14 +33,19 @@ function booking(overrides: Partial<BookingView> = {}): BookingView {
   }
 }
 
+/** 形状不对的响应体样本：直接覆盖字段，不受 Partial<BookingView> 的类型约束。 */
+function badBooking(overrides: Record<string, unknown>): unknown {
+  return { ...booking(), ...overrides }
+}
+
 describe('预约 API 适配', () => {
   it('isBookingView 判断 2xx 响应体是不是合同形状的预约对象', () => {
     expect(isBookingView(booking())).toBe(true)
     expect(isBookingView(booking({ status: 'no_show', closedAt: '2026-12-01T12:00:00Z' }))).toBe(true)
     const bad = [
-      null, '', {}, booking({ id: '0501' }), booking({ memberId: 12 }), booking({ memberName: '' }),
-      booking({ lessonPackageId: '' }), booking({ status: 'pending' }), booking({ bookedAt: '' }),
-      booking({ checkedInAt: 1 }), booking({ session: { ...session(), id: '' } }), booking({ session: null }),
+      null, '', {}, badBooking({ id: '0501' }), badBooking({ memberId: 12 }), badBooking({ memberName: '' }),
+      badBooking({ lessonPackageId: '' }), badBooking({ status: 'pending' }), badBooking({ bookedAt: '' }),
+      badBooking({ checkedInAt: 1 }), badBooking({ session: { ...session(), id: '' } }), badBooking({ session: null }),
     ]
     for (const value of bad) expect(isBookingView(value), JSON.stringify(value)).toBe(false)
   })

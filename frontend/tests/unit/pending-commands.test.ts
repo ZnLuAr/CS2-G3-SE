@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia } from 'pinia'
 import { ref } from 'vue'
 import { isMemberInput } from '../../src/features/members/validation'
+import { isBookingCancelInput, isBookingInput } from '../../src/features/reservations/validation'
 import {
   createPendingCommandsStore, parsePendingKey, pendingKey, usePendingCommands, type OperationSpecs, type PendingCommand,
 } from '../../src/shared/pendingCommands'
@@ -9,6 +10,8 @@ import {
 // 记录读写用 jsdom 的 sessionStorage；每个用例开始前清空。
 const SPECS: OperationSpecs = {
   create_member: { validate: isMemberInput, label: '建档结果待核实', describe: () => '', path: '/front/members/new' },
+  book: { validate: isBookingInput, label: '预约结果待核实', describe: () => '', path: '/bookings' },
+  cancel_booking: { validate: isBookingCancelInput, label: '取消预约结果待核实', describe: () => '', path: '/bookings' },
 }
 const ID_A = '550e8400-e29b-41d4-a716-446655440000'
 const ID_B = '0b1e8a5e-6f1d-4d2b-9c3a-7e5f1a2b3c4d'

@@ -107,14 +107,14 @@ const summaryLines = computed<readonly string[]>(() => {
   ]
 })
 
-/** 会员态的课包编号草稿：打开时清空，服务端拒绝时保留输入。 */
+/** 会员态的课包编号草稿：打开时清空，服务端拒绝时保留输入。错误说明为 undefined 表示没有错误，与 FormField 的 error 属性类型一致。 */
 const packageIdDraft = ref('')
-const packageError = ref<string | null>(null)
+const packageError = ref<string | undefined>(undefined)
 
 watch(() => props.open, open => {
   if (open) {
     packageIdDraft.value = ''
-    packageError.value = null
+    packageError.value = undefined
     dialogEl.value?.showModal()
   } else {
     dialogEl.value?.close()
@@ -128,7 +128,7 @@ function onPackageInput(event: Event): void {
   const next = input.value.replace(/\D/g, '')
   if (input.value !== next) input.value = next
   packageIdDraft.value = next
-  packageError.value = null
+  packageError.value = undefined
 }
 
 function submit(): void {
