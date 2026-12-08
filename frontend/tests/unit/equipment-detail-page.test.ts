@@ -285,6 +285,51 @@ describe('器械详情页（模拟响应）', () => {
     expect(paged.wrapper.findAll('.related-block tbody tr')).toHaveLength(1)
   })
 
+  it('换到另一件器械、新器械的维修请求未返回时不沿用上一件的维修行，返回后显示新器械的记录', async () => {
+    const otherRecord: MaintenanceView = { id: '40', equipmentId: '6', description: '把手松动。', reportedAt: REPORTED, resolvedAt: null, operatorId: '3', resolvedBy: null }
+    let resolveLater!: (value: ReturnType<typeof maintenance>) => void
+    const slow = new Promise<ReturnType<typeof maintenance>>(done => { resolveLater = done })
+    const listMaintenance = vi.fn()
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
+      .mockReturnValueOnce(slow)
+    const getEquipment = vi.fn().mockResolvedValueOnce(REPAIRING).mockResolvedValue(IN_REPAIR)
+    const { wrapper, router } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, listMaintenance })
+    expect(wrapper.findAll('.related-block tbody tr')).toHaveLength(2)
+    expect(wrapper.findAll('button').some(button => button.text() === '完成维修')).toBe(true)
+
+    await router.push('/equipment/6')
+    await flushPromises()
+    // 新器械的维修请求未返回：不渲染上一件的维修行，也没有可点的「完成维修」。
+    expect(wrapper.findAll('.related-block tbody tr')).toHaveLength(0)
+    expect(wrapper.text()).toContain('正在加载维修记录')
+    expect(wrapper.findAll('button').some(button => button.text() === '完成维修')).toBe(false)
+
+    resolveLater(maintenance([otherRecord]))
+    await flushPromises()
+    expect(wrapper.findAll('.related-block tbody tr')).toHaveLength(1)
+    expect(wrapper.get('.related-block tbody tr').text()).toContain('把手松动')
+  })
+
+  it('同一件器械翻页期间仍显示上一页的数据，新页返回后替换', async () => {
+    let resolveLater!: (value: ReturnType<typeof maintenance>) => void
+    const slow = new Promise<ReturnType<typeof maintenance>>(done => { resolveLater = done })
+    const listMaintenance = vi.fn()
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD], 25))
+      .mockReturnValueOnce(slow)
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { listMaintenance })
+
+    await wrapper.findAll('.pages button').find(button => button.text() === '下一页')!.trigger('click')
+    await flushPromises()
+    // 第 2 页请求未返回：同一件器械内占位数据照旧沿用，仍显示第 1 页的记录。
+    expect(wrapper.findAll('.related-block tbody tr')).toHaveLength(1)
+    expect(wrapper.get('.related-block tbody tr').text()).toContain('跑带打滑')
+
+    resolveLater(maintenance([DONE_RECORD], 25, 2))
+    await flushPromises()
+    expect(wrapper.findAll('.related-block tbody tr')).toHaveLength(1)
+    expect(wrapper.get('.related-block tbody tr').text()).toContain('显示屏不亮')
+  })
+
   it('报废先弹确认对话框，确认后提交并显示结果提示，详情与列表缓存失效', async () => {
     const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValue(RETIRED)
     const retireEquipment = vi.fn().mockResolvedValue(RETIRED)

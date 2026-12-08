@@ -177,7 +177,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog.vue'
 import EmptyState from '../../../shared/components/EmptyState.vue'
@@ -240,7 +240,12 @@ const {
   queryKey: ['equipment', owner, 'maintenance', equipmentId, maintenanceParams],
   queryFn: ({ queryKey, signal }) => api.listMaintenance(queryKey[3] as EntityId, queryKey[4] as MaintenanceListParams, signal),
   enabled: computed(() => isAdmin && equipmentId.value !== undefined),
-  placeholderData: keepPreviousData,
+  // 占位数据只在同一账号、同一件器械内沿用：换器械后新请求未返回时不拿上一件的维修行冒充
+  //（那些行上的「完成维修」会把新器械编号配上旧记录编号），同一件器械内翻页与改每页条数照旧沿用。
+  // 首次挂载还没有上一次查询（previousQuery 为 undefined），直接返回 undefined。
+  placeholderData: (previousData, previousQuery) => (
+    previousQuery !== undefined && previousQuery.queryKey[1] === owner && previousQuery.queryKey[3] === equipmentId.value ? previousData : undefined
+  ),
 })
 const maintenanceSettled = computed(() => maintenanceData.value !== undefined && !maintenancePlaceholder.value)
 
