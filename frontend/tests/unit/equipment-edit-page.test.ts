@@ -273,7 +273,7 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(invalid.page.get('[role="alert"]').text()).toContain('器械编号应是不以 0 开头的正整数')
   })
 
-  it('保存 404 后同路由直跳另一件器械：重置页面状态，「没有找到」不再显示', async () => {
+  it('保存 404 后同路由直跳另一件器械：改动未保存先确认，放弃后重置页面状态，「没有找到」不再显示', async () => {
     const dumbbell: EquipmentView = { id: '6', assetCode: 'DB-02', name: '哑铃架 02', location: '二楼力量区', status: 'available', createdAt: CREATED, updatedAt: UPDATED }
     const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValue(dumbbell)
     const { page, router } = await mountEdit(undefined, {
@@ -285,11 +285,45 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(page.get('[role="alert"]').text()).toContain('没有找到这件器械')
     expect(page.find('form').exists()).toBe(false)
 
-    // 同一条路由记录上手改地址栏直跳器械 6：组件不重挂载，页面应整体重置。
-    await router.push('/admin/equipment/6/edit')
+    // 同一条路由记录上手改地址栏直跳器械 6：表单里的改动没有保存，先弹离开确认。
+    const leaving = router.push('/admin/equipment/6/edit')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/equipment/9007199254740993/edit')
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
     await flushPromises()
     expect(page.find('[role="alert"]').exists()).toBe(false)
     expect(page.get('form').attributes('aria-label')).toBe('修改器械资料')
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('哑铃架 02')
+    expect((page.get('#equipment-location').element as HTMLInputElement).value).toBe('二楼力量区')
+  })
+
+  it('同一路由换器械编号：有改动先确认，继续填写保留表单值；仅 query 变化不弹确认', async () => {
+    const dumbbell: EquipmentView = { id: '6', assetCode: 'DB-02', name: '哑铃架 02', location: '二楼力量区', status: 'available', createdAt: CREATED, updatedAt: UPDATED }
+    const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValue(dumbbell)
+    const { page, router } = await mountEdit(undefined, { getEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+
+    // 浏览器后退到同一路由的另一件器械也是路由更新：先弹确认，确认期间路由不变、草稿保留。
+    const staying = router.push('/admin/equipment/6/edit')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/equipment/9007199254740993/edit')
+    await page.get('dialog').findAll('button').find(button => button.text() === '继续填写')!.trigger('click')
+    await staying
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('跑步机 02')
+
+    // 只改 query 的路由更新直接放行，不弹确认，表单不动。
+    await router.push({ path: '/admin/equipment/9007199254740993/edit', query: { foo: '1' } })
+    await flushPromises()
+    expect(page.find('dialog').exists()).toBe(false)
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('跑步机 02')
+
+    const leaving = router.push('/admin/equipment/6/edit')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/equipment/6/edit')
     expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('哑铃架 02')
     expect((page.get('#equipment-location').element as HTMLInputElement).value).toBe('二楼力量区')
   })
