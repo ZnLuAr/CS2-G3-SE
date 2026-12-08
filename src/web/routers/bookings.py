@@ -99,8 +99,9 @@ def get_booking_by_request(
 ) -> BookingResponse:
     """按请求编号核实预约或取消请求的结果，返回当前预约视图。
 
-    允许角色：原操作者本人，或其他身份按预约详情的同一可见范围。路径编号不校验
-    UUID 格式，格式不合法或查不到记录统一 404；编号对应其他操作为 409。
+    允许角色：原操作者本人，或其他身份按预约详情的同一可见范围。路径编号的
+    UUID 格式校验在 Logic 开启会话前完成：格式不合法 422，查不到记录 404；
+    编号对应其他操作为 409。
     """
     return BookingResponse.from_view(logic.reservations.get_booking_by_request(actor, request_id))
 

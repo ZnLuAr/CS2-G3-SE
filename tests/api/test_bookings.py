@@ -132,11 +132,8 @@ class FakeReservationLogic:
 
     def get_booking_by_request(self, actor: Actor, request_id: str) -> BookingView:
         self.calls.append(("by_request", actor, request_id))
-        # 与合同一致：核实路径的编号格式不合法与查不到记录统一 404。
-        try:
-            UUID(request_id)
-        except (AttributeError, TypeError, ValueError):
-            raise NotFoundError("该请求编号没有对应的预约结果") from None
+        # 与 Logic 合同一致：开启会话前先校验编号格式（422），查不到才 404。
+        _require_uuid(request_id)
         return self._reply(self.view)  # type: ignore[return-value]
 
     def list_bookings(self, actor: Actor, query: BookingQuery) -> Page[BookingView]:
@@ -532,11 +529,14 @@ def test_by_request_maps_missing_record_to_404(client):
 
 
 @pytest.mark.parametrize("request_id", ["not-a-uuid", "含中文的编号"])
-def test_by_request_maps_malformed_request_id_to_404(client, request_id):
-    """核实的路径编号不做 UUID 格式校验：格式不合法与查不到统一 404。"""
+def test_by_request_rejects_malformed_request_id_with_422(client, request_id):
+    """路径编号在查询前先校验格式：格式不合法返回 422，与 Logic 的口径一致。"""
     response = client.get(f"/api/bookings/by-request/{request_id}", headers=auth(ADMIN))
-    assert response.status_code == 404
-    assert response.json()["message"] == "该请求编号没有对应的预约结果"
+    assert response.status_code == 422
+    body = response.json()
+    assert body["action"] == "continue"
+    assert body["message"] == "请求编号格式不合法"
+    assert "fields" not in body
 
 
 def test_by_request_maps_other_operation_to_409(client):
