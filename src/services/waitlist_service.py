@@ -222,20 +222,22 @@ class WaitlistService:
     ) -> WaitlistView:
         """原操作者按 join_waitlist 请求核实候补的当前 View。
 
-        无记录或非原操作者统一抛 NotFoundError（仅允许原操作者核实，代办场景
-        下被代办的会员同样按不可见处理）；操作类型不符抛 ConflictError。原请求
-        的候补记录被删除属于存储不一致，抛 StorageError。查询只读候补与操作
-        记录，不触碰预约与课包；查不到不能证明原提交失败。
+        先复核原操作者，再判断操作类型：无记录或非原操作者统一抛 NotFoundError
+        （仅允许原操作者核实，代办场景下被代办的会员同样按不可见处理），非原
+        操作者对任何编号都得到同一结果，不能凭冲突与不存在的区别探知该编号在
+        别的操作上存在；只有原操作者的编号属于别的操作才抛 ConflictError。
+        原请求的候补记录被删除属于存储不一致，抛 StorageError。查询只读候补与
+        操作记录，不触碰预约与课包；查不到不能证明原提交失败。
         """
         current = self._auth_service.verify_actor(session, actor)
         canonical_request_id = normalize_request_id(request_id)
         record = OperationRepository(session).get_by_request(canonical_request_id)
         if record is None:
             raise NotFoundError("该请求编号没有对应的候补结果")
-        if record.operation != "join_waitlist":
-            raise ConflictError("该请求编号对应其他操作")
         if record.actor_id != current.account_id:
             raise NotFoundError("该请求编号没有对应的候补结果")
+        if record.operation != "join_waitlist":
+            raise ConflictError("该请求编号对应其他操作")
         view = WaitlistRepository(session).get(record.result_id)
         if view is None:
             raise StorageError("原请求的候补记录不存在")
@@ -306,10 +308,10 @@ class WaitlistService:
     def has_waiting_for_member_session(
         self, session: Session, member_id: int, session_id: int,
     ) -> bool:
-        """内部互斥检查：取得会员、课次、课包和预约锁后用当前读判断waiting。
+        """内部互斥检查：取得会员、课次、课包和预约锁后用当前读判断 waiting。
 
-        锁定当前读，不沿用等锁前的一致性读快照；返回固定bool，不写数据。
-        数据库失败抛StorageError。
+        锁定当前读，不沿用等锁前的一致性读快照；返回固定 bool，不写数据。
+        SQL 失败原样传播，由用例层映射 StorageError。
         """
         require_positive_id(member_id, "会员编号")
         require_positive_id(session_id, "课次编号")
@@ -320,7 +322,7 @@ class WaitlistService:
     def list_waiting_for_session(
         self, session: Session, session_id: int,
     ) -> tuple[WaitlistView, ...]:
-        """系统按joined_at/id读取课次候选，返回元组；写入前由用例层锁内复核。
+        """系统按 joined_at、id 读取课次候选，返回元组；写入前由用例层锁内复核。
 
         普通一致性读，不加锁、不提交；取消课次的候选读取与复核比对使用本方法。
         """
@@ -330,7 +332,7 @@ class WaitlistService:
     def lock_waitlist_entry(
         self, session: Session, waitlist_id: int,
     ) -> WaitlistView:
-        """系统在会员至预约锁取得后锁定候补记录，返回最新View。
+        """系统在会员至预约锁取得后锁定候补记录，返回最新 View。
 
         锁定当前读；调用前提是用例层已按全局顺序取得会员、课次、课包（、预约）
         锁，候补记录锁排在预约之后。不存在抛 NotFoundError；不提交事务。

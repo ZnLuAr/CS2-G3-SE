@@ -595,6 +595,17 @@ class TestGetWaitlistByRequest:
             with Session(waitlist_env.engine) as session:
                 waitlist_env.waitlist.get_waitlist_by_request(session, MEMBER, RID)
 
+    def test_verify_other_actor_with_other_operation_is_not_found(self, waitlist_env):
+        # 前台用这个编号做过预约：会员核实候补结果时先判原操作者，得到的结果
+        # 与编号不存在相同，不会因为编号属于预约操作而变成冲突提示。
+        _add_operation(
+            waitlist_env, RID, actor_id=DESK.account_id, operation="book",
+            payload_hash=_waitlist_hash(), result_id=1,
+        )
+        with pytest.raises(NotFoundError, match="没有对应的候补结果"):
+            with Session(waitlist_env.engine) as session:
+                waitlist_env.waitlist.get_waitlist_by_request(session, MEMBER, RID)
+
     def test_verify_returns_current_view_to_original_actor(self, waitlist_env):
         _add_entry(waitlist_env, 1, status="cancelled", closed_at="2026-11-06 09:00:00")
         _add_operation(
