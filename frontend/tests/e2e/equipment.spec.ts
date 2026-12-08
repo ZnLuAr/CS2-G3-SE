@@ -573,6 +573,66 @@ test('mock：报废结果未知按详情核对后显示已报废', async ({ page
   await expect(page.locator('dl.kv .badge')).toHaveText('已报废')
 })
 
+test('mock：报修结果未知按状态核对，显示未确认与当前状态', async ({ page }) => {
+  await signIn(page, MEMBER)
+  const posts: object[] = []
+  let detail = TREADMILL
+  await page.route(DETAIL_URL, route => route.fulfill({ json: detail }))
+  await page.route(FAULTS_URL, async route => {
+    posts.push(route.request().postDataJSON())
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+    detail = { ...TREADMILL, status: 'maintenance' }
+  })
+  await page.goto('/equipment/9007199254740993/fault-report')
+  await page.locator('#equipment-description').fill('跑带打滑，速度调不上去。')
+  await page.getByRole('button', { name: '提交报修', exact: true }).click()
+  const warn = page.locator('.notice--warn')
+  await expect(warn).toContainText('报修结果未确认')
+  await expect(warn).toContainText('核对只查询器械状态，不会重复提交。')
+  await expect(warn).toContainText('器械当前状态：维修中。这件器械已有未完成的报修，但不能确认是这一次提交')
+  // 器械状态不能证实这次提交：没有结果面板，也没有重发按钮；核对写回缓存后顶部徽标更新。
+  await expect(page.locator('.result-block')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '重新提交' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '发起新报修' })).toHaveCount(0)
+  await expect(page.locator('.fault-target .badge')).toHaveText('维修中')
+  expect(posts).toHaveLength(1)
+})
+
+test('mock：结果未知且器械可用时，发起新报修先确认，确认后描述保留并可提交', async ({ page }) => {
+  await signIn(page, MEMBER)
+  const posts: object[] = []
+  const record = { ...OPEN_RECORD, id: '36', equipmentId: '9007199254740993', description: '跑带打滑，速度调不上去。' }
+  let fulfilled = false
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
+  await page.route(FAULTS_URL, async route => {
+    posts.push(route.request().postDataJSON())
+    if (fulfilled) await route.fulfill({ json: record })
+    else {
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+      fulfilled = true
+    }
+  })
+  await page.goto('/equipment/9007199254740993/fault-report')
+  await page.locator('#equipment-description').fill('跑带打滑，速度调不上去。')
+  await page.getByRole('button', { name: '提交报修', exact: true }).click()
+  await expect(page.locator('.notice--warn')).toContainText('器械当前状态：可用。')
+  await page.getByRole('button', { name: '发起新报修' }).click()
+  const dialog = page.getByRole('dialog', { name: '作为新报修再提交？' })
+  await expect(dialog).toContainText('上一次提交的结果未确认。继续后描述保留、可以修改，按「提交报修」会登记一条新的报修。')
+  await dialog.getByRole('button', { name: '继续填写' }).click()
+  await expect(page.locator('.notice--warn')).toHaveCount(0)
+  await expect(page.locator('#equipment-description')).toHaveValue('跑带打滑，速度调不上去。')
+  await expect(page.locator('#equipment-description')).not.toHaveAttribute('readonly')
+  await page.getByRole('button', { name: '提交报修', exact: true }).click()
+  const result = page.getByRole('region', { name: '报修结果' })
+  await expect(result).toContainText('报修已登记')
+  await expect(result).toContainText('36')
+  expect(posts).toEqual([
+    { description: '跑带打滑，速度调不上去。' },
+    { description: '跑带打滑，速度调不上去。' },
+  ])
+})
+
 test('mock：表单有内容时离开先确认', async ({ page }) => {
   await signIn(page, MEMBER)
   await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))

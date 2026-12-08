@@ -265,7 +265,7 @@ const submitting = ref<'retire' | 'finish' | null>(null)
 const verifying = ref(false)
 /** 结果待核实的动作；进入后四个动作全部禁用，页面只提供核对与重新提交。 */
 const pending = ref<PendingAction | null>(null)
-/** 待核实面板里的核对说明：unchecked 还没有核对结果，pending 核对到尚未生效，failed 核对本身失败，unverifiable 两页都找不到这条记录。 */
+/** 待核实面板里的核对说明：unchecked 还没有核对结果，pending 核对到尚未生效，failed 核对本身失败，unverifiable 翻完维修记录都找不到这条记录。 */
 const pendingNote = ref<'unchecked' | 'pending' | 'failed' | 'unverifiable'>('unchecked')
 const noticing = ref<Notice | null>(null)
 const busy = computed(() => submitting.value !== null || verifying.value)
@@ -433,6 +433,27 @@ function enterPendingFinish(maintenanceId: EntityId): void {
   void verifyPending()
 }
 
+/**
+ * 在器械的维修记录里按记录编号查找：先查点按钮时那一页（preferredPage），找不到再从第 1 页起
+ * 以每页 100 条逐页翻查，直到找到或翻完；维修记录按报修时间倒序，新报修可能把旧记录挤到后面。
+ * total 缺失或不是有限非负整数时无法判断还有没有下一页：抛错，由调用方按核对失败处理。
+ */
+async function findMaintenanceRecord(id: EntityId, maintenanceId: EntityId, preferredPage: number, preferredPageSize: number): Promise<MaintenanceView | null> {
+  const preferred = await api.listMaintenance(id, { page: preferredPage, pageSize: preferredPageSize })
+  const hit = preferred.items.find(item => item.id === maintenanceId)
+  if (hit) return hit
+  const pageSize = 100
+  for (let page = 1; ; page += 1) {
+    const result = await api.listMaintenance(id, { page, pageSize })
+    if (typeof result.total !== 'number' || !Number.isFinite(result.total) || result.total < 0) {
+      throw new Error('malformed page total')
+    }
+    const found = result.items.find(item => item.id === maintenanceId)
+    if (found) return found
+    if (page * pageSize >= result.total) return null
+  }
+}
+
 /** 核对待核实动作是否已生效：报废按详情状态，完成维修按维修记录是否已有完成时间。 */
 async function verifyPending(): Promise<void> {
   const id = equipmentId.value
@@ -460,35 +481,18 @@ async function verifyPending(): Promise<void> {
     }
     return
   }
-  // 完成维修：详情与点按钮时那一页维修记录一起取；记录按报修时间排序，完成后位置不变。
+  // 完成维修：详情与记录查找一起做；核对期间不发完成请求，翻完仍找不到按无法核对处理。
   try {
-    const [detail, page] = await Promise.all([
+    const [detail, record] = await Promise.all([
       api.getEquipment(id),
-      api.listMaintenance(id, { page: action.page, pageSize: action.pageSize }),
+      findMaintenanceRecord(id, action.maintenanceId, action.page, action.pageSize),
     ])
     if (mine !== attempt) {
       invalidateEquipment()
       return
     }
-    const name = isEquipmentView(detail) ? detail.name : (data.value?.name ?? '')
-    let record = page.items.find(item => item.id === action.maintenanceId) ?? null
-    if (record === null && action.page !== 1) {
-      // 那一页找不到这条记录（新报修把它挤到了后面）：再查第 1 页。
-      try {
-        const first = await api.listMaintenance(id, { page: 1, pageSize: action.pageSize })
-        if (mine !== attempt) {
-          invalidateEquipment()
-          return
-        }
-        record = first.items.find(item => item.id === action.maintenanceId) ?? null
-      } catch {
-        if (mine !== attempt) return
-        verifying.value = false
-        pendingNote.value = 'failed'
-        return
-      }
-    }
     verifying.value = false
+    const name = isEquipmentView(detail) ? detail.name : (data.value?.name ?? '')
     if (record === null) {
       pendingNote.value = 'unverifiable'
       return

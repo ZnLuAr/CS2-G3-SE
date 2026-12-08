@@ -35,46 +35,39 @@
         <p class="fault-target__meta">资产编号 <span class="num">{{ data.assetCode }}</span></p>
       </section>
 
-      <!-- 报修成功后的结果面板：核对到已登记时器械已是维修中，面板的显示优先于状态说明块 -->
+      <!-- 报修成功后的结果面板：只有服务端返回了维修记录才进入，优先于状态说明块显示 -->
       <section v-if="result" class="sheet result-block" aria-label="报修结果">
         <NoticeBar variant="ok" title="报修已登记">器械已转为维修中，维修完成前不能再次报修。</NoticeBar>
         <dl class="kv">
-          <template v-if="result.record">
-            <dt>维修记录编号</dt>
-            <dd class="num">{{ result.record.id }}</dd>
-            <dt>故障描述</dt>
-            <dd>{{ result.record.description }}</dd>
-            <dt>报修时间</dt>
-            <dd class="num">{{ formatDateTime(result.record.reportedAt) }}</dd>
-            <dt>状态</dt>
-            <dd>未完成</dd>
-          </template>
-          <template v-else>
-            <dt>故障描述</dt>
-            <dd>{{ result.description }}</dd>
-            <dt>器械状态</dt>
-            <dd>维修中</dd>
-          </template>
+          <dt>维修记录编号</dt>
+          <dd class="num">{{ result.record.id }}</dd>
+          <dt>故障描述</dt>
+          <dd>{{ result.record.description }}</dd>
+          <dt>报修时间</dt>
+          <dd class="num">{{ formatDateTime(result.record.reportedAt) }}</dd>
+          <dt>状态</dt>
+          <dd>未完成</dd>
         </dl>
-        <p v-if="!result.record" class="footnote">这次提交的返回没有送达，已按器械当前状态核对为已登记。维修记录编号未取回，可请管理员在器械详情的维修记录中查看。</p>
         <div class="form__actions">
           <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
           <RouterLink class="btn btn-secondary" :to="exitTo">{{ exitLabel }}</RouterLink>
         </div>
       </section>
 
-      <!-- 状态不可报修：不显示表单，说明原因并给返回入口 -->
-      <EmptyState v-else-if="data.status !== 'available'" :title="stateTitle" :message="stateMessage">
+      <!-- 状态不可报修：不显示表单，说明原因并给返回入口（待核实面板在表单里，核对期间面板优先） -->
+      <EmptyState v-else-if="data.status !== 'available' && !panel" :title="stateTitle" :message="stateMessage">
         <template #actions>
           <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
         </template>
       </EmptyState>
 
       <form v-else class="sheet form" novalidate aria-label="器械报修" @submit.prevent="submit">
-        <NoticeBar v-if="panel" variant="warn" title="报修结果待核实">
-          <p>上次提交没有收到明确结果，这条报修可能已经登记。核对只查询器械详情，不会重复提交。</p>
-          <p v-if="note === 'notFound'">刚刚核对过，这次报修还没有生效。</p>
-          <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
+        <NoticeBar v-if="panel" variant="warn" title="报修结果未确认">
+          <p>上次提交没有收到明确结果，这条报修是否登记无法确认。核对只查询器械状态，不会重复提交。</p>
+          <p v-if="note === 'status' && observedStatus === 'maintenance'">器械当前状态：维修中。这件器械已有未完成的报修，但不能确认是这一次提交，请管理员在器械详情的维修记录中核对。</p>
+          <p v-else-if="note === 'status' && observedStatus === 'available'">器械当前状态：可用。如果刚才的报修已登记，维修也已经完成；需要报修请发起新报修。</p>
+          <p v-else-if="note === 'status' && observedStatus === 'retired'">器械当前状态：已报废。不能再报修，如有需要请联系前台。</p>
+          <p v-else>暂时无法查询，请稍后再试。</p>
         </NoticeBar>
         <NoticeBar v-else-if="formError" variant="err">
           <p>{{ formError }}</p>
@@ -102,11 +95,12 @@
 
         <div class="form__actions">
           <template v-if="panel">
-            <button type="button" class="btn btn-primary" :disabled="busy" @click="verify">
-              {{ phase === 'verifying' ? '正在核对…' : '刷新核对' }}
+            <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
+            <button type="button" class="btn btn-secondary" :disabled="busy" @click="verify">
+              {{ phase === 'verifying' ? '正在核对…' : '刷新状态' }}
             </button>
-            <button type="button" class="btn btn-secondary" :disabled="busy" @click="resubmit">
-              {{ phase === 'submitting' ? '正在提交…' : '重新提交' }}
+            <button v-if="observedStatus === 'available'" type="button" class="btn btn-secondary" :disabled="busy" @click="confirmingNewFault = true">
+              发起新报修
             </button>
           </template>
           <template v-else>
@@ -127,6 +121,16 @@
       danger
       @confirm="leave.resolveLeave(true)"
     />
+    <!-- 「发起新报修」是显式的新提交：先说明后果，确认后表单才恢复可编辑 -->
+    <ConfirmDialog
+      v-if="confirmingNewFault"
+      v-model:open="confirmingNewFault"
+      title="作为新报修再提交？"
+      message="上一次提交的结果未确认。继续后描述保留、可以修改，按「提交报修」会登记一条新的报修。"
+      confirm-label="继续填写"
+      cancel-label="返回核对"
+      @confirm="startNewFault"
+    />
   </div>
 </template>
 <script setup lang="ts">
@@ -143,26 +147,17 @@ import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { formatDateTime } from '../../../shared/format'
-import { isEquipmentView, isMaintenanceView, useEquipmentApi, type MaintenanceView } from '../api'
+import { isEquipmentView, isMaintenanceView, useEquipmentApi, type EquipmentStatus, type MaintenanceView } from '../api'
 import { equipmentDetailPath } from '../listQuery'
 import { normalizeDescription, type EquipmentFormErrors } from '../validation'
 import { useLeaveGuard } from '../leaveGuard'
 import EquipmentStatusBadge from '../components/EquipmentStatusBadge.vue'
 
 const FROZEN_HINT = '核实期间这项不能修改。'
-/**
- * 409 的两种来源按错误类型区分：ConflictError（errorType 为 'ConflictError'）表示已有未完成的维修，
- * 即上次提交其实已生效；InvalidState 表示器械状态不允许报修（如维修中、已报废）。
- * errorType 缺失或取值不明时退回按消息文案匹配的兜底。
- */
-const DUPLICATE_FAULT_TYPES = new Set(['ConflictError'])
-/** Service 对「已有未完成的维修」的拒绝句；兜底分支按它识别已登记。 */
-const DUPLICATE_FAULT_MESSAGE = '这件器械已有未完成的维修，不能重复报修'
 
-/** 报修结果面板：record 为空表示按器械状态核对为已登记、记录编号未取回。 */
+/** 报修结果面板：只有服务端返回了维修记录（POST 2xx 且形状合法）才进入。 */
 interface FaultResult {
-  record: MaintenanceView | null
-  description: string
+  record: MaintenanceView
 }
 
 /**
@@ -170,8 +165,8 @@ interface FaultResult {
  * pending 核对后仍未生效；success 已进入结果面板。
  */
 type Phase = 'form' | 'submitting' | 'verifying' | 'pending' | 'success'
-/** 待核实面板里的核对说明：unchecked 还没有核对结果，notFound 核对到尚未生效，failed 核对本身失败。 */
-type Note = 'unchecked' | 'notFound' | 'failed'
+/** 待核实面板里的核对说明：unchecked 还没有核对结果，status 核对到器械当前状态，failed 核对本身失败。 */
+type Note = 'unchecked' | 'status' | 'failed'
 
 const api = useEquipmentApi()
 const queryClient = useQueryClient()
@@ -220,14 +215,18 @@ watch(description, () => { delete errors.description })
 
 const formError = ref<string | null>(null)
 const phase = ref<Phase>('form')
-/** 是否处于待核实面板：上次提交结果未知，页面只提供核对与按原描述重新提交。 */
+/** 是否处于待核实面板：上次提交结果未知，页面只读器械状态核对，不再对同一次提交重发。 */
 const panel = ref(false)
 const note = ref<Note>('unchecked')
-/** 结果未知时冻结的原描述；重新提交复用这一份。 */
+/** 核对到的器械当前状态；null 表示还没有可显示的状态结论。 */
+const observedStatus = ref<EquipmentStatus | null>(null)
+/** 结果未知时记下的本次提交描述，核对路径以它为前提；「发起新报修」确认后清空。 */
 const frozenInput = ref<string | null>(null)
 const result = ref<FaultResult | null>(null)
 /** 409「当前不能报修」后提交按钮禁用；输入与顶部提示保留。 */
 const conflictLocked = ref(false)
+/** 「发起新报修」的确认对话框是否打开。 */
+const confirmingNewFault = ref(false)
 /**
  * 提交代号：开始一次提交或核对、换器械、卸载时自增；在途请求醒来后代号不一致就丢弃结果，
  * 不写页面状态（迟到的报修成功只让器械查询缓存失效）。
@@ -266,20 +265,10 @@ async function submit(): Promise<void> {
   const mine = ++attempt
   frozenInput.value = normalized.description
   phase.value = 'submitting'
-  await send(id, normalized.description, mine, false)
+  await send(id, normalized.description, mine)
 }
 
-/** 待核实面板里的「重新提交」：复用冻结的原描述再发一次。 */
-async function resubmit(): Promise<void> {
-  const id = equipmentId.value
-  const input = frozenInput.value
-  if (!id || !input || busy.value) return
-  const mine = ++attempt
-  phase.value = 'submitting'
-  await send(id, input, mine, true)
-}
-
-async function send(id: EntityId, input: string, mine: number, isResubmit: boolean): Promise<void> {
+async function send(id: EntityId, input: string, mine: number): Promise<void> {
   let record: MaintenanceView
   try {
     record = await api.reportFault(id, input)
@@ -298,20 +287,12 @@ async function send(id: EntityId, input: string, mine: number, isResubmit: boole
       return
     }
     if (error.status === 409) {
-      // 「重新提交」遇到「不能重复报修」（后端 ConflictError）说明上次其实已生效：核对状态后按已登记处理，不声称这次提交成功。
-      if (isResubmit && (DUPLICATE_FAULT_TYPES.has(error.payload.errorType) || error.payload.message.includes(DUPLICATE_FAULT_MESSAGE))) {
-        await verifyAsRegistered(id, mine)
-        return
-      }
+      // 首次提交被明确拒绝：409 只说明服务端现有未完成的维修或状态不允许，不说明这次提交已登记。
       rejectConflict(error)
       return
     }
     if (isUnknownOutcome(error)) {
-      if (error.payload.action === 'exit') {
-        enterPanel()
-        return
-      }
-      // 结果未知：只按器械状态核对，不再自动发第二次 POST。
+      // 结果未知（含服务要求先退出的响应）：只按器械状态核对，不对同一次提交发第二次 POST。
       await verify()
       return
     }
@@ -357,9 +338,13 @@ function enterPanel(): void {
   phase.value = 'pending'
   panel.value = true
   note.value = 'unchecked'
+  observedStatus.value = null
 }
 
-/** 核对报修是否已登记：器械状态转为维修中即已登记（记录编号未取回）。 */
+/**
+ * 结果未知后的核对：只读器械详情，记下当前状态供面板给出结论；器械状态与本次提交没有绑定关系，
+ * 不能据此判「已登记」。核对到的视图写回详情缓存（键与详情查询一致），顶部「报修对象」徽标随之更新。
+ */
 async function verify(): Promise<void> {
   const id = equipmentId.value
   if (!id || frozenInput.value === null) return
@@ -373,34 +358,15 @@ async function verify(): Promise<void> {
       invalidateEquipment()
       return
     }
-    if (isEquipmentView(view) && view.status === 'maintenance') {
-      confirmedNoRecord(frozenInput.value)
-      return
-    }
-    phase.value = 'pending'
-    note.value = 'notFound'
-  } catch {
-    if (mine !== attempt) return
-    phase.value = 'pending'
-    note.value = 'failed'
-  }
-}
-
-/** 409 后按状态核对为已登记（「重新提交」路径共用）。 */
-async function verifyAsRegistered(id: EntityId, mine: number): Promise<void> {
-  panel.value = true
-  phase.value = 'verifying'
-  try {
-    const view = await api.getEquipment(id)
-    if (mine !== attempt) {
-      invalidateEquipment()
-      return
-    }
-    const input = frozenInput.value ?? ''
-    if (isEquipmentView(view) && view.status === 'maintenance') confirmedNoRecord(input)
-    else {
+    if (isEquipmentView(view)) {
+      observedStatus.value = view.status
+      queryClient.setQueryData(['equipment', owner, 'detail', id], view)
       phase.value = 'pending'
-      note.value = 'notFound'
+      note.value = 'status'
+    } else {
+      // 核对拿到的视图形状不合法：与查询失败同样处理。
+      phase.value = 'pending'
+      note.value = 'failed'
     }
   } catch {
     if (mine !== attempt) return
@@ -414,21 +380,21 @@ function confirmedRecord(record: MaintenanceView): void {
   invalidateEquipment()
   if (unmounted) return
   clearErrors()
-  result.value = { record, description: record.description }
+  result.value = { record }
   phase.value = 'success'
   panel.value = false
   note.value = 'unchecked'
+  observedStatus.value = null
 }
 
-/** 核对为已登记但记录编号未取回：进无编号结果面板。 */
-function confirmedNoRecord(description: string): void {
-  invalidateEquipment()
-  if (unmounted) return
-  clearErrors()
-  result.value = { record: null, description }
-  phase.value = 'success'
+/** 「发起新报修」确认后：回到可编辑表单，描述保留；再按「提交报修」登记的是一条新报修。 */
+function startNewFault(): void {
+  confirmingNewFault.value = false
   panel.value = false
+  phase.value = 'form'
+  frozenInput.value = null
   note.value = 'unchecked'
+  observedStatus.value = null
 }
 
 // 同一路由记录内手改地址栏直跳其他器械（组件不重挂载）时整体重置：描述、待核实面板与结果面板都不带进新器械。
@@ -439,8 +405,10 @@ watch(equipmentId, () => {
   clearErrors()
   saveNotFound.value = false
   conflictLocked.value = false
+  confirmingNewFault.value = false
   panel.value = false
   note.value = 'unchecked'
+  observedStatus.value = null
   frozenInput.value = null
   result.value = null
   phase.value = 'form'
