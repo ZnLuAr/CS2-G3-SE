@@ -154,4 +154,38 @@ describe('外壳的待核实横幅', () => {
     expect(banner.get('a').text()).toBe('去处理')
     expect(banner.get('a').attributes('href')).toBe('/front/members/new')
   })
+
+  it('预约与取消的待核实记录说明课次或预约编号并指向 /bookings；我的预约页是处理页，横幅不再重复显示', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+    const actor: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+    const records: PendingCommand[] = [
+      { requestId: '550e8400-e29b-41d4-a716-446655440000', operation: 'book', input: { memberId: '12', sessionId: '9001', lessonPackageId: '77' }, savedAt: '2026-12-08T20:00:00.000Z' },
+      { requestId: '0b1e8a5e-6f1d-4d2b-9c3a-7e5f1a2b3c4d', operation: 'cancel_booking', input: { bookingId: '501' }, savedAt: '2026-12-08T20:05:00.000Z' },
+    ]
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/bookings', component: { template: '<div>我的预约</div>' }, meta: { title: '我的预约', roles: ['member'] } },
+        { path: '/sessions', component: { template: '<div>课程安排</div>' }, meta: { title: '课程安排', roles: ['member'] } },
+      ],
+    })
+    router.push('/sessions')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router], provide: contextFor(actor, records) } })
+    await flushPromises()
+    const banners = wrapper.findAll('.notice--warn')
+    expect(banners).toHaveLength(2)
+    expect(banners[0]!.text()).toContain('预约结果待核实：课次 9001')
+    expect(banners[1]!.text()).toContain('取消预约结果待核实：预约 501')
+    for (const banner of banners) {
+      expect(banner.get('a').text()).toBe('去处理')
+      expect(banner.get('a').attributes('href')).toBe('/bookings')
+    }
+
+    // 处理页不显示横幅，面板由页面自己画。
+    await router.push('/bookings')
+    await flushPromises()
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    expect(wrapper.get('.content').text()).toBe('我的预约')
+  })
 })

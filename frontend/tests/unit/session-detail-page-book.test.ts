@@ -1,0 +1,189 @@
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { reactive, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import SessionDetailPage from '../../src/features/courses/sessions/pages/SessionDetailPage.vue'
+import { appContextKey } from '../../src/app/context'
+import { courseSessionApiKey, type CourseSessionApi, type CourseSessionView } from '../../src/features/courses/sessions/api'
+import { reservationApiKey, type BookingView, type ReservationsApi } from '../../src/features/reservations/api'
+import type { PendingCommandsStore } from '../../src/shared/pendingCommands'
+import { ApiError } from '../../src/shared/api/errors'
+import type { Actor } from '../../src/shared/api/types'
+
+// jsdom 没有实现 <dialog> 的 showModal / close：打桩让 showModal 加 open 属性、close 去掉并派发 close 事件。
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
+})
+
+const MEMBER: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+const RECEPTIONIST: Actor = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
+
+function session(overrides: Partial<CourseSessionView> = {}): CourseSessionView {
+  return {
+    id: '9001',
+    course: { id: '21', name: '体态评估体验课', description: '第一次来店的建议入口。', kind: 'private', durationMinutes: 60, isActive: true, createdAt: '2026-11-21T06:30:00Z', updatedAt: '2026-11-21T06:30:00Z' },
+    coach: { id: '13', name: '李教练', isActive: true, createdAt: '2026-10-01T02:00:00Z', updatedAt: '2026-10-01T02:00:00Z' },
+    room: { id: '4', name: '私教室 B', location: '2 层东区', isActive: true, createdAt: '2026-10-01T02:00:00Z', updatedAt: '2026-10-01T02:00:00Z' },
+    courseName: '体态评估体验课',
+    kind: 'private',
+    durationMinutes: 60,
+    startsAt: '2099-01-05T02:00:00Z',
+    endsAt: '2099-01-05T03:00:00Z',
+    capacity: 1,
+    occupiedCount: 0,
+    availableCount: 1,
+    status: 'scheduled',
+    createdAt: '2026-11-21T06:30:00Z',
+    updatedAt: '2026-11-21T06:30:00Z',
+    ...overrides,
+  }
+}
+
+function booking(): BookingView {
+  return {
+    id: '501', memberId: '12', memberName: '顾清言', lessonPackageId: '77', session: session(),
+    status: 'reserved', bookedAt: '2026-12-01T10:00:00Z', checkedInAt: null, closedAt: null,
+  }
+}
+
+interface Harness {
+  page: VueWrapper
+  book: ReturnType<typeof vi.fn>
+  save: ReturnType<typeof vi.fn>
+  queryClient: QueryClient
+}
+
+async function mountDetail(options: {
+  actor?: Actor
+  session?: CourseSessionView
+  book?: ReturnType<typeof vi.fn>
+  saveThrows?: boolean
+} = {}): Promise<Harness> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/sessions', component: { template: '<div>列表页</div>' } },
+      { path: '/sessions/:sessionId', component: SessionDetailPage },
+      { path: '/bookings', component: { template: '<div>我的预约</div>' } },
+    ],
+  })
+  router.push('/sessions/9001')
+  await router.isReady()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const book = options.book ?? vi.fn().mockResolvedValue(booking())
+  const save = vi.fn(() => { if (options.saveThrows) throw new DOMException('QuotaExceededError') })
+  const pendingCommands = { save, remove: vi.fn(), listFor: () => [] } as unknown as PendingCommandsStore
+  const wrapper = mount(SessionDetailPage, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [courseSessionApiKey as symbol]: { listSessions: vi.fn(), getSession: vi.fn().mockResolvedValue(options.session ?? session()) } as unknown as CourseSessionApi,
+        [reservationApiKey as symbol]: { book } as unknown as ReservationsApi,
+        [appContextKey as symbol]: {
+          auth: reactive({ actor: options.actor ?? MEMBER }), fatalMessage: ref<string | null>(null), pendingCommands,
+        },
+      },
+    },
+  })
+  await flushPromises()
+  return { page: wrapper, book, save, queryClient }
+}
+
+const dialogButton = (page: VueWrapper, text: string) =>
+  page.get('dialog[open]').findAll('button').find(button => button.text() === text)!
+
+describe('课次详情页的会员预约动作（模拟响应）', () => {
+  it('会员看已排且未开课的课次时出现「预约」主按钮；前台与管理员、已下课的课次都没有动作区', async () => {
+    const member = await mountDetail()
+    expect(member.page.get('.booking-panel').attributes('aria-label')).toBe('预约该课次')
+    expect(member.page.get('.booking-panel .btn-primary').text()).toBe('预约')
+
+    const staff = await mountDetail({ actor: RECEPTIONIST })
+    expect(staff.page.find('.booking-panel').exists()).toBe(false)
+    expect(staff.page.find('.btn-primary').exists()).toBe(false)
+
+    const finished = await mountDetail({ session: session({ status: 'completed', occupiedCount: 1, availableCount: 0 }) })
+    expect(finished.page.find('.booking-panel').exists()).toBe(false)
+  })
+
+  it('确认框展示课次摘要与课包输入；空课包在字段下提示，不发请求', async () => {
+    const { page, book } = await mountDetail()
+    await page.get('.booking-panel .btn-primary').trigger('click')
+    const dialog = page.get('dialog[open]')
+    expect(dialog.get('.dialog__title').text()).toBe('确认预约该课次？')
+    expect(dialog.text()).toContain('余位 1')
+    expect(dialog.text()).toContain('课次编号 9001')
+    await dialogButton(page, '确认预约').trigger('click')
+    await flushPromises()
+    expect(page.get('#book-package-id-error').text()).toBe('请填写课包编号。')
+    expect(book).not.toHaveBeenCalled()
+  })
+
+  it('预约成功：以会员本人的编号发预约命令，提示已预约并给「查看我的预约」链接，失效课次与预约缓存，动作按钮让位给提示条', async () => {
+    const { page, book, queryClient } = await mountDetail()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await page.get('.booking-panel .btn-primary').trigger('click')
+    await page.get('#book-package-id').setValue('77')
+    await dialogButton(page, '确认预约').trigger('click')
+    await flushPromises()
+    expect(book).toHaveBeenCalledTimes(1)
+    expect(book.mock.calls[0]![0]).toEqual({ memberId: '12', sessionId: '9001', lessonPackageId: '77' })
+    expect(book.mock.calls[0]![1]).toMatch(/^[0-9a-f-]{36}$/)
+    const notice = page.get('.notice--ok')
+    expect(notice.text()).toBe('已预约。查看我的预约')
+    expect(notice.get('a').attributes('href')).toBe('/bookings')
+    expect(page.find('.booking-panel .btn-primary').exists()).toBe(false)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSession', '7', '9001'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSessions'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['bookings'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['booking', '7', '501'] })
+  })
+
+  it('满员 409：去向说明显示在确认框内，框不关闭、输入保留；重复预约 409 展示服务端文案', async () => {
+    const capacity = new ApiError({ message: '课次剩余名额不足', action: 'continue', errorType: 'CapacityExceeded', requestId: null, recordId: null }, 409)
+    const first = await mountDetail({ book: vi.fn().mockRejectedValue(capacity) })
+    await first.page.get('.booking-panel .btn-primary').trigger('click')
+    await first.page.get('#book-package-id').setValue('77')
+    await dialogButton(first.page, '确认预约').trigger('click')
+    await flushPromises()
+    expect(first.page.get('dialog[open]').get('.notice--err').text()).toBe('该课次已满。候补功能随后开放。')
+    expect((first.page.get('#book-package-id').element as HTMLInputElement).value).toBe('77')
+
+    const conflict = new ApiError({ message: '已有预约记录', action: 'continue', errorType: 'InvalidState', requestId: null, recordId: null }, 409)
+    const second = await mountDetail({ book: vi.fn().mockRejectedValue(conflict) })
+    await second.page.get('.booking-panel .btn-primary').trigger('click')
+    await second.page.get('#book-package-id').setValue('77')
+    await dialogButton(second.page, '确认预约').trigger('click')
+    await flushPromises()
+    expect(second.page.get('dialog[open]').get('.notice--err').text()).toBe('已有预约记录')
+  })
+
+  it('结果未知：只发一次预约命令，请求编号存进待核实记录，提示去我的预约核实；存储不可用时说明恢复办法', async () => {
+    const crashed = await mountDetail({ book: vi.fn().mockRejectedValue(new TypeError('adapter crashed')) })
+    await crashed.page.get('.booking-panel .btn-primary').trigger('click')
+    await crashed.page.get('#book-package-id').setValue('77')
+    await dialogButton(crashed.page, '确认预约').trigger('click')
+    await flushPromises()
+    expect(crashed.book).toHaveBeenCalledTimes(1)
+    expect(crashed.save).toHaveBeenCalledTimes(1)
+    const record = crashed.save.mock.calls[0]![1] as { operation: string; input: unknown }
+    expect(record.operation).toBe('book')
+    expect(record.input).toEqual({ memberId: '12', sessionId: '9001', lessonPackageId: '77' })
+    expect(crashed.page.find('dialog[open]').exists()).toBe(false)
+    expect(crashed.page.get('.notice--warn').text()).toContain('预约提交结果还没有核实')
+    expect(crashed.page.get('.notice--warn').get('a').attributes('href')).toBe('/bookings')
+
+    const noStorage = await mountDetail({ book: vi.fn().mockRejectedValue(new TypeError('adapter crashed')), saveThrows: true })
+    await noStorage.page.get('.booking-panel .btn-primary').trigger('click')
+    await noStorage.page.get('#book-package-id').setValue('77')
+    await dialogButton(noStorage.page, '确认预约').trigger('click')
+    await flushPromises()
+    expect(noStorage.page.get('.notice--warn').text()).toContain('浏览器存储不可用')
+    expect(noStorage.page.get('.notice--warn').find('a').exists()).toBe(false)
+  })
+})
