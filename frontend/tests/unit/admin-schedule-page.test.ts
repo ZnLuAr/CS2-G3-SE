@@ -9,6 +9,7 @@ import { appContextKey } from '../../src/app/context'
 import { pendingSpecs } from '../../src/app/pendingOperations'
 import { createPendingCommandsStore, pendingKey, type PendingCommand, type PendingCommandsStore } from '../../src/shared/pendingCommands'
 import { schedulingApiKey, type SchedulingApi, type SessionCreateInput } from '../../src/features/courses/scheduling/api'
+import { COMPLETE_LEAVE } from '../../src/features/courses/scheduling/sessionActions'
 import type { CourseSessionView } from '../../src/features/courses/sessions/api'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
@@ -179,7 +180,9 @@ async function mountPage(options: MountOptions = {}): Promise<Harness> {
       { path: '/admin/sessions', component: AdminSchedulePage },
       { path: '/admin/members', component: { template: '<div>会员管理</div>' } },
       { path: '/admin/attendance/sessions/:sessionId', component: { template: '<div>到课管理</div>' } },
-      { path: '/login', component: { template: '<div>登录页</div>' } },
+      // 全局处理器在登录失效 / 服务不可用时跳去的两页，带路由名，用来核对离开守卫对它们放行。
+      { path: '/login', name: 'login', component: { template: '<div>登录页</div>' } },
+      { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务暂时不可用</div>' } },
     ],
   })
   router.push(options.url ?? '/admin/sessions')
@@ -860,12 +863,23 @@ describe('排课管理页：离开确认与整页刷新', () => {
     pending.root.unmount()
     expect(fireBeforeUnload().defaultPrevented).toBe(false)
   })
+
+  it('全局跳转不弹离开确认：有未提交内容时 push 到 login / unavailable 直接放行', async () => {
+    for (const name of ['login', 'unavailable']) {
+      const h = await mountPage()
+      await h.page.get('#session-create-coach').setValue('5')
+      await h.router.push({ name })
+      await flushPromises()
+      expect(h.router.currentRoute.value.name, name).toBe(name)
+      expect(h.page.find('dialog').exists(), name).toBe(false)
+      expect(h.page.exists(), name).toBe(false)
+    }
+  })
 })
 
 describe('排课管理页：取消与结束课次', () => {
   // 已经下课的已排课课次：结束课次的入口才可用。
   const PAST = session({ startsAt: '2020-01-05T02:00:00Z', endsAt: '2020-01-05T03:00:00Z' })
-  const COMPLETE_LEAVE = '结束课次的请求还没有确认结果。离开后页面不再跟进核实；课次是否已结束，以列表里的状态为准。'
   const UNSETTLED = '仍有已预约或已签到的学员，结算后才能结束课次'
   const side = (page: Wrapper) => page.get('.scheduling-side__selected')
   const selectedCard = (page: Wrapper) => cardTitled(page, '所选课次')

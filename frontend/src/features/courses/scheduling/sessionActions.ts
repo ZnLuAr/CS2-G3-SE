@@ -37,3 +37,6 @@ export function sessionTarget(session: CourseSessionView): string {
   const parts = sessionTimeParts(session.startsAt, session.endsAt)
   return `课次编号 ${session.id}，${session.courseName}，${parts.date} ${parts.time}。`
 }
+
+/** 结束课次的请求还没有确认结果时，站内离开确认的说明：排课管理页与课次详情页共用这一条。 */
+export const COMPLETE_LEAVE = '结束课次的请求还没有确认结果。离开后页面不再跟进核实；课次是否已结束，以列表里的状态为准。'

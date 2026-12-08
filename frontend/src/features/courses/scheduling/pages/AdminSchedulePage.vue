@@ -300,7 +300,7 @@ import SessionCancelDialog from '../components/SessionCancelDialog.vue'
 import SessionCompleteDialog from '../components/SessionCompleteDialog.vue'
 import SessionCreateForm from '../components/SessionCreateForm.vue'
 import SessionKeyValueCard from '../components/SessionKeyValueCard.vue'
-import { canCompleteSession, rosterPathFor } from '../sessionActions'
+import { canCompleteSession, COMPLETE_LEAVE, rosterPathFor } from '../sessionActions'
 import {
   DEFAULT_SCHEDULE_STATUS, SCHEDULE_STATUS_OPTIONS, dateWindowError, hasScheduleFilters, parseScheduleQuery,
   toScheduleListParams, toScheduleLocationQuery, type ScheduleQuery,
@@ -308,7 +308,6 @@ import {
 
 const DRAFT_LEAVE = '排课内容还没有提交，离开后需要重新填写。'
 const PENDING_LEAVE = '有提交还没有确认结果。离开后页面不再跟进核实；重新进入排课管理时会继续核实。'
-const COMPLETE_LEAVE = '结束课次的请求还没有确认结果。离开后页面不再跟进核实；课次是否已结束，以列表里的状态为准。'
 const REQUEST_ID_TAKEN = '请求编号已被其他操作使用，请从列表核对这次操作是否已生效。'
 const REQUEST_ID_INVALID = '请求编号格式不对，请从列表核对这次操作是否已生效。'
 
