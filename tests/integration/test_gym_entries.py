@@ -7,7 +7,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta, timezone
-from threading import Barrier, local
+from threading import Barrier, Event, local
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from src.config import LogConfig
+from src.db.member_repo import MemberRepository
 from src.db.operation_repo import OperationRepository
 from src.errors import (
     BookingEntryNotEligible,
@@ -243,7 +244,8 @@ def test_same_member_same_day_concurrent_registers_produce_one_entry(
 ):
     """同会员同日两次并发登记：恰一条入场记录，两次都返回首次的入场视图。
 
-    两名操作者共用会员行锁排队：后到者经同日路径为本次请求建指向首次记录的
+    两名操作者用不同的前台账号，避免身份复核的账号行锁把两次登记提前串行化；
+    两次登记共用会员行锁排队，后到者经同日路径为本次请求建指向首次记录的
     操作记录，不再扣次；次卡余额只被扣 1 次。
     """
     engine = initialized_mysql_database
@@ -256,7 +258,8 @@ def test_same_member_same_day_concurrent_registers_produce_one_entry(
     def register(index):
         barrier.wait(barrier_timeout)
         request_id = REQUEST_A if index == 0 else REQUEST_B
-        return access_logic.register_entry(DESK1, EntryInput(
+        actor = DESK1 if index == 0 else DESK2
+        return access_logic.register_entry(actor, EntryInput(
             member_id=10, source=_visit_source(102),
         ), request_id)
 
@@ -274,12 +277,14 @@ def test_same_member_same_day_concurrent_registers_produce_one_entry(
 
 
 def test_visit_card_concurrent_entry_deducts_once(
-    initialized_mysql_database, access_logic,
+    initialized_mysql_database, access_logic, monkeypatch,
 ):
-    """余额 1 的次卡被卡来源与预约来源两路并发登记：至多扣一次、余额不为负。
+    """余额 1 的次卡被卡来源与预约来源两路并发登记：预约先提交，次卡后到不扣次。
 
-    胜者决定唯一入场记录的来源：次卡来源胜出时扣减到 0；预约来源胜出时
-    次卡完全不扣。两种结果都满足「同日首次成功入场扣一次」。
+    交错钉死为预约来源先提交、次卡来源后到：后到的次卡来源当天已有记录，
+    经同日路径返回首次记录，不再扣次，余额保持 1。核对办法：去掉「同日路径
+    不再扣次」这项保护（同日路径上对次卡来源也扣一次）后，余额会被扣到 0，
+    `remaining == 1` 的断言失败。
     """
     engine = initialized_mysql_database
     _seed_visit_card(engine, member_id=10, card_id=102, item_id=502, order_id=902, remaining=1)
@@ -289,15 +294,33 @@ def test_visit_card_concurrent_entry_deducts_once(
     )
     barrier = Barrier(2)
     barrier_timeout = 60
+    booking_committed = Event()
+    flags = local()
+    original_lock = MemberRepository.lock
+
+    def gated_lock(self, member_id):
+        if getattr(flags, "wait_booking", False):
+            # 只等一次：被数据库死锁回滚后的重试事务不再等。
+            flags.wait_booking = False
+            if not booking_committed.wait(barrier_timeout):
+                raise AssertionError("预约来源的登记没有在限定时间内提交")
+        return original_lock(self, member_id)
+
+    monkeypatch.setattr(MemberRepository, "lock", gated_lock)
 
     def register(source):
+        flags.wait_booking = source == "visit"
         barrier.wait(barrier_timeout)
         request_id = REQUEST_A if source == "visit" else REQUEST_B
         actor = DESK1 if source == "visit" else DESK2
         source_input = _visit_source(102) if source == "visit" else _booking_source(801)
-        return access_logic.register_entry(
+        view = access_logic.register_entry(
             actor, EntryInput(member_id=10, source=source_input), request_id,
         )
+        if source == "booking":
+            # 预约来源的调用返回即事务已提交，之后才放行等在会员行锁前的次卡来源。
+            booking_committed.set()
+        return view
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(register, "visit"), pool.submit(register, "booking")]
@@ -311,11 +334,8 @@ def test_visit_card_concurrent_entry_deducts_once(
         remaining = connection.scalar(text(
             "SELECT remaining_entries FROM visit_gym_cards WHERE gym_card_id = 102"
         ))
-    assert remaining >= 0
-    if entry.source_kind == "visit_gym_card":
-        assert remaining == 0
-    else:
-        assert remaining == 1
+    assert entry.source_kind == "booking"
+    assert remaining == 1
 
 
 def test_entry_decrement_and_operation_rollback_together(
