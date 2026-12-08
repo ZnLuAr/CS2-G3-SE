@@ -1,0 +1,602 @@
+"""CARD-11：在 MySQL 上验证门禁入场的并发恰一、原子扣次、幂等回放与结构约束。
+
+预约来源所需的预约、课次与课包数据按当前结构逐列直接插入（预约办理功能
+落地前的事实夹具）；列对照 sql/001_initial_schema.sql 的对应 CREATE TABLE。
+运行方式与其余 MySQL 用例一致：python -m src.cmd.test mysql --config <配置>。
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, time, timedelta, timezone
+from threading import Barrier, local
+from zoneinfo import ZoneInfo
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
+from sqlalchemy.orm import sessionmaker
+
+from src.config import LogConfig
+from src.db.operation_repo import OperationRepository
+from src.errors import (
+    BookingEntryNotEligible,
+    ConflictError,
+    InvalidState,
+    NotFoundError,
+    StorageError,
+)
+from src.logic.access_logic import AccessLogic
+from src.models.contracts import (
+    Actor,
+    BookingEntrySourceInput,
+    DurationGymCardEntrySourceInput,
+    EntryInput,
+    VisitGymCardEntrySourceInput,
+)
+from src.services.access_service import AccessService
+from src.services.auth_service import AuthService
+
+
+ZONE = "Asia/Shanghai"
+TODAY = datetime.now(ZoneInfo(ZONE)).date()
+# 课次的 starts_at 按无时区 UTC 存储、读取时补回 UTC：门店当天上午的课次存为
+# UTC 01:00（门店 = UTC+8），门店日期与业务日期一致。
+SESSION_STARTS_TODAY = datetime.combine(TODAY, time(1, 0))
+DESK1 = Actor(account_id=1, role="receptionist", member_id=None, coach_id=None)
+DESK2 = Actor(account_id=2, role="receptionist", member_id=None, coach_id=None)
+REQUEST_A = "6f1c1c2a-8f8f-4f6a-9d2b-2a7f4c0f5e11"
+REQUEST_B = "5d41402a-bcf4-4a60-98de-6d5c1e7d2f10"
+
+
+def _duration_source(card_id):
+    return DurationGymCardEntrySourceInput(kind="duration_gym_card", gym_card_id=card_id)
+
+
+def _visit_source(card_id):
+    return VisitGymCardEntrySourceInput(kind="visit_gym_card", gym_card_id=card_id)
+
+
+def _booking_source(booking_id):
+    return BookingEntrySourceInput(kind="booking", booking_id=booking_id)
+
+
+@pytest.fixture
+def access_logic(initialized_mysql_database):
+    """基础账号、档案与产品：两名前台、两名 active 会员、课次所需的课程/场地/教练。
+
+    列对照 accounts(id, username, password_hash, role)、members(id, name)、
+    courses(id, name, duration_minutes)、rooms(id, name)、coaches(id, name)、
+    gym_card_products(id, kind, name, price) 及两类产品子表、
+    lesson_package_products(id, name, price, lesson_credits)。
+    """
+    engine = initialized_mysql_database
+    statements = [
+        """INSERT INTO accounts (id, username, password_hash, role) VALUES
+           (1, 'entry_front1', 'unused', 'receptionist'),
+           (2, 'entry_front2', 'unused', 'receptionist')""",
+        "INSERT INTO members (id, name) VALUES (10, 'Entry member 1'), (11, 'Entry member 2')",
+        "INSERT INTO coaches (id, name) VALUES (20, 'Entry coach')",
+        "INSERT INTO courses (id, name, duration_minutes) VALUES (1, 'Private session', 60)",
+        "INSERT INTO rooms (id, name) VALUES (1, 'Entry room')",
+        """INSERT INTO gym_card_products (id, kind, name, price) VALUES
+           (1, 'duration', 'Year card', 1999.00), (2, 'visit', 'Entry card', 500.00)""",
+        "INSERT INTO duration_gym_card_products (product_id, kind, valid_days, start_policy) "
+        "VALUES (1, 'duration', 365, 'immediate')",
+        "INSERT INTO visit_gym_card_products (product_id, kind, total_entries) "
+        "VALUES (2, 'visit', 10)",
+        "INSERT INTO lesson_package_products (id, name, price, lesson_credits) "
+        "VALUES (4, 'PT pack', 3000.00, 10)",
+    ]
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+    return AccessLogic(
+        sessionmaker(bind=engine),
+        AccessService(AuthService(log_config=LogConfig()), timezone_name=ZONE),
+    )
+
+
+def _seed_duration_card(
+    engine, *, member_id, card_id, item_id, order_id, valid_from=None, valid_days=365,
+):
+    """一张期限卡：订单、销售项目、卡项目、卡根与期限子行的完整购买链路。
+
+    列对照 sale_orders(id, member_id, kind, total_amount, sold_at, operator_id)、
+    sale_items(id, sale_order_id, member_id, kind, product_name, quantity,
+    unit_price, line_amount)、gym_card_sale_items(sale_item_id, member_id,
+    gym_card_product_id)、gym_cards(id, member_id, product_id, kind,
+    purchase_sale_item_id, name)、duration_gym_cards(gym_card_id, member_id,
+    valid_days, start_policy, valid_from, valid_until)；CHECK 要求
+    DATEDIFF(valid_until, valid_from) = valid_days。
+    """
+    valid_from = valid_from or TODAY
+    valid_until = valid_from + timedelta(days=valid_days)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO sale_orders (id, member_id, kind, total_amount, sold_at, operator_id) "
+            "VALUES (:order_id, :member_id, 'gym_card', 1999.00, '2026-01-01 09:00:00', 1)"
+        ), {"order_id": order_id, "member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO sale_items (id, sale_order_id, member_id, kind, product_name, "
+            "quantity, unit_price, line_amount) "
+            "VALUES (:item_id, :order_id, :member_id, 'gym_card', 'Year card', 1, 1999.00, 1999.00)"
+        ), {"item_id": item_id, "order_id": order_id, "member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO gym_card_sale_items (sale_item_id, member_id, gym_card_product_id) "
+            "VALUES (:item_id, :member_id, 1)"
+        ), {"item_id": item_id, "member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO gym_cards (id, member_id, product_id, kind, purchase_sale_item_id, name) "
+            "VALUES (:card_id, :member_id, 1, 'duration', :item_id, 'Year card')"
+        ), {"card_id": card_id, "item_id": item_id, "member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO duration_gym_cards (gym_card_id, member_id, valid_days, start_policy, "
+            "valid_from, valid_until) "
+            "VALUES (:card_id, :member_id, :valid_days, 'immediate', :valid_from, :valid_until)"
+        ), {
+            "card_id": card_id, "member_id": member_id, "valid_days": valid_days,
+            "valid_from": valid_from.isoformat(), "valid_until": valid_until.isoformat(),
+        })
+
+
+def _seed_visit_card(engine, *, member_id, card_id, item_id, order_id, remaining):
+    """一张次卡：订单、销售项目、卡项目、卡根与次卡子行（总次数固定 10）。"""
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO sale_orders (id, member_id, kind, total_amount, sold_at, operator_id) "
+            "VALUES (:order_id, :member_id, 'gym_card', 500.00, '2026-01-01 09:00:00', 1)"
+        ), {"order_id": order_id, "member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO sale_items (id, sale_order_id, member_id, kind, product_name, "
+            "quantity, unit_price, line_amount) "
+            "VALUES (:item_id, :order_id, :member_id, 'gym_card', 'Entry card', 1, 500.00, 500.00)"
+        ), {"item_id": item_id, "order_id": order_id, "member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO gym_card_sale_items (sale_item_id, member_id, gym_card_product_id) "
+            "VALUES (:item_id, :member_id, 2)"
+        ), {"item_id": item_id, "member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO gym_cards (id, member_id, product_id, kind, purchase_sale_item_id, name) "
+            "VALUES (:card_id, :member_id, 2, 'visit', :item_id, 'Entry card')"
+        ), {"card_id": card_id, "item_id": item_id, "member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO visit_gym_cards (gym_card_id, member_id, total_entries, remaining_entries) "
+            "VALUES (:card_id, :member_id, 10, :remaining)"
+        ), {"card_id": card_id, "member_id": member_id, "remaining": remaining})
+
+
+def _seed_today_booking(
+    engine, *, member_id, session_id, package_id, item_id, order_id,
+    booking_id, status="reserved",
+):
+    """一个今天开课的课次、一个课包和一张该课次的预约。
+
+    列对照 course_sessions(id, course_id, coach_id, room_id, course_name, kind,
+    starts_at, ends_at, capacity)、sale_orders/sale_items/lesson_package_sale_items
+    的课包购买链路、lesson_packages(id, member_id, product_id,
+    purchase_sale_item_id, name, total_lessons, remaining_lessons, reserved_lessons,
+    valid_from)、bookings(id, member_id, session_id, lesson_package_id, status,
+    booked_at, checked_in_at, closed_at)；completed 预约的签到与结束时刻由
+    CHECK 要求同时非空。
+    """
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO course_sessions (id, course_id, coach_id, room_id, course_name, kind, "
+            "starts_at, ends_at, capacity) "
+            "VALUES (:id, 1, 20, 1, 'Private session', 'private', :starts_at, :ends_at, 1)"
+        ), {
+            "id": session_id, "starts_at": SESSION_STARTS_TODAY,
+            "ends_at": SESSION_STARTS_TODAY + timedelta(minutes=60),
+        })
+        connection.execute(text(
+            "INSERT INTO sale_orders (id, member_id, kind, total_amount, sold_at, operator_id) "
+            "VALUES (:order_id, :member_id, 'lesson_package', 3000.00, '2026-01-01 09:00:00', 1)"
+        ), {"order_id": order_id, "member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO sale_items (id, sale_order_id, member_id, kind, product_name, "
+            "quantity, unit_price, line_amount) "
+            "VALUES (:item_id, :order_id, :member_id, 'lesson_package', 'PT pack', 1, 3000.00, 3000.00)"
+        ), {"item_id": item_id, "order_id": order_id, "member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO lesson_package_sale_items (sale_item_id, member_id, lesson_package_product_id) "
+            "VALUES (:item_id, :member_id, 4)"
+        ), {"item_id": item_id, "member_id": member_id})
+        connection.execute(text(
+            "INSERT INTO lesson_packages (id, member_id, product_id, purchase_sale_item_id, name, "
+            "total_lessons, remaining_lessons, reserved_lessons, valid_from) "
+            "VALUES (:id, :member_id, 4, :item_id, 'PT pack', 10, 10, 1, :valid_from)"
+        ), {
+            "id": package_id, "item_id": item_id, "member_id": member_id,
+            "valid_from": (TODAY - timedelta(days=10)).isoformat(),
+        })
+        if status == "reserved":
+            checked_in_at = None
+            closed_at = None
+        else:  # completed：签到与结束时刻按成对 CHECK 同时非空
+            checked_in_at = "2026-01-02 09:00:00"
+            closed_at = "2026-01-02 10:00:00"
+        connection.execute(text(
+            "INSERT INTO bookings (id, member_id, session_id, lesson_package_id, status, "
+            "booked_at, checked_in_at, closed_at) "
+            "VALUES (:id, :member_id, :session_id, :package_id, :status, "
+            "'2026-01-01 09:00:00', :checked_in_at, :closed_at)"
+        ), {
+            "id": booking_id, "member_id": member_id, "session_id": session_id,
+            "package_id": package_id, "status": status,
+            "checked_in_at": checked_in_at, "closed_at": closed_at,
+        })
+
+
+def _archive_member(engine, member_id):
+    """把会员档案置为已归档（归档时刻由成对 CHECK 要求同时非空）。"""
+    with engine.begin() as connection:
+        connection.execute(text(
+            "UPDATE members SET status = 'archived', archived_at = '2026-01-03 08:00:00' "
+            "WHERE id = :id"
+        ), {"id": member_id})
+
+
+# ---- 并发恰一与原子扣次 ----
+
+
+def test_same_member_same_day_concurrent_registers_produce_one_entry(
+    initialized_mysql_database, access_logic,
+):
+    """同会员同日两次并发登记：恰一条入场记录，两次都返回首次的入场视图。
+
+    两名操作者共用会员行锁排队：后到者经同日路径为本次请求建指向首次记录的
+    操作记录，不再扣次；次卡余额只被扣 1 次。
+    """
+    engine = initialized_mysql_database
+    _seed_visit_card(engine, member_id=10, card_id=102, item_id=502, order_id=902, remaining=1)
+    barrier = Barrier(2)
+    # 超时让 Barrier 破裂并抛 BrokenBarrierError；卡在数据库调用上的 worker 另由
+    # 测试引擎继承的 30 秒客户端读写超时兜底，用例在有限时间内结束。
+    barrier_timeout = 60
+
+    def register(index):
+        barrier.wait(barrier_timeout)
+        request_id = REQUEST_A if index == 0 else REQUEST_B
+        return access_logic.register_entry(DESK1, EntryInput(
+            member_id=10, source=_visit_source(102),
+        ), request_id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        views = list(pool.map(register, range(2)))
+
+    assert views[0].id == views[1].id
+    assert views[0].authorization == views[1].authorization
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM gym_entries")) == 1
+        assert connection.scalar(text(
+            "SELECT remaining_entries FROM visit_gym_cards WHERE gym_card_id = 102"
+        )) == 0
+        assert connection.scalar(text("SELECT COUNT(*) FROM operation_records")) == 2
+
+
+def test_visit_card_concurrent_entry_deducts_once(
+    initialized_mysql_database, access_logic,
+):
+    """余额 1 的次卡被卡来源与预约来源两路并发登记：至多扣一次、余额不为负。
+
+    胜者决定唯一入场记录的来源：次卡来源胜出时扣减到 0；预约来源胜出时
+    次卡完全不扣。两种结果都满足「同日首次成功入场扣一次」。
+    """
+    engine = initialized_mysql_database
+    _seed_visit_card(engine, member_id=10, card_id=102, item_id=502, order_id=902, remaining=1)
+    _seed_today_booking(
+        engine, member_id=10, session_id=30, package_id=401, item_id=601,
+        order_id=701, booking_id=801,
+    )
+    barrier = Barrier(2)
+    barrier_timeout = 60
+
+    def register(source):
+        barrier.wait(barrier_timeout)
+        request_id = REQUEST_A if source == "visit" else REQUEST_B
+        actor = DESK1 if source == "visit" else DESK2
+        source_input = _visit_source(102) if source == "visit" else _booking_source(801)
+        return access_logic.register_entry(
+            actor, EntryInput(member_id=10, source=source_input), request_id,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(register, "visit"), pool.submit(register, "booking")]
+        views = [future.result(timeout=60) for future in futures]
+
+    assert views[0].id == views[1].id
+    with engine.connect() as connection:
+        entry = connection.execute(text(
+            "SELECT source_kind FROM gym_entries"
+        )).one()
+        remaining = connection.scalar(text(
+            "SELECT remaining_entries FROM visit_gym_cards WHERE gym_card_id = 102"
+        ))
+    assert remaining >= 0
+    if entry.source_kind == "visit_gym_card":
+        assert remaining == 0
+    else:
+        assert remaining == 1
+
+
+def test_entry_decrement_and_operation_rollback_together(
+    initialized_mysql_database, access_logic, monkeypatch,
+):
+    """操作记录写失败时，入场行与已执行的扣次在同一事务里一起回滚。"""
+    engine = initialized_mysql_database
+    _seed_visit_card(engine, member_id=10, card_id=102, item_id=502, order_id=902, remaining=1)
+
+    def failing_create(self, **kwargs):
+        raise SQLAlchemyError("operation write failed")
+
+    monkeypatch.setattr(OperationRepository, "create", failing_create)
+    with pytest.raises(StorageError):
+        access_logic.register_entry(DESK1, EntryInput(
+            member_id=10, source=_visit_source(102),
+        ), REQUEST_A)
+
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM gym_entries")) == 0
+        assert connection.scalar(text(
+            "SELECT remaining_entries FROM visit_gym_cards WHERE gym_card_id = 102"
+        )) == 1
+
+
+# ---- 同日重复与幂等回放 ----
+
+
+def test_same_day_duplicate_keeps_first_source(
+    initialized_mysql_database, access_logic,
+):
+    """同日换来源再登记：入场记录保持首次来源与视图，第二次不再扣次。"""
+    engine = initialized_mysql_database
+    _seed_visit_card(engine, member_id=10, card_id=102, item_id=502, order_id=902, remaining=1)
+    _seed_duration_card(engine, member_id=10, card_id=101, item_id=501, order_id=901)
+
+    first = access_logic.register_entry(DESK1, EntryInput(
+        member_id=10, source=_visit_source(102),
+    ), REQUEST_A)
+    second = access_logic.register_entry(DESK1, EntryInput(
+        member_id=10, source=_duration_source(101),
+    ), REQUEST_B)
+
+    assert second.id == first.id
+    assert second.authorization == first.authorization
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM gym_entries")) == 1
+        assert connection.scalar(text(
+            "SELECT source_kind FROM gym_entries"
+        )) == "visit_gym_card"
+        assert connection.scalar(text(
+            "SELECT remaining_entries FROM visit_gym_cards WHERE gym_card_id = 102"
+        )) == 0
+        assert connection.scalar(text("SELECT COUNT(*) FROM operation_records")) == 2
+
+
+def test_entry_request_replay_after_commit(initialized_mysql_database, access_logic):
+    """登记提交后按请求编号核实返回原记录；核实不写新入场或操作记录。"""
+    engine = initialized_mysql_database
+    _seed_visit_card(engine, member_id=10, card_id=102, item_id=502, order_id=902, remaining=1)
+    view = access_logic.register_entry(DESK1, EntryInput(
+        member_id=10, source=_visit_source(102),
+    ), REQUEST_A)
+
+    replayed = access_logic.get_entry_by_request(DESK1, REQUEST_A)
+
+    assert replayed == view
+    with pytest.raises(NotFoundError, match="该请求编号没有对应的入场结果"):
+        access_logic.get_entry_by_request(DESK1, REQUEST_B)
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM gym_entries")) == 1
+        assert connection.scalar(text("SELECT COUNT(*) FROM operation_records")) == 1
+
+
+# ---- 归档会员的两条入场规则 ----
+
+
+def test_archived_member_card_source_rejected(initialized_mysql_database, access_logic):
+    """已归档会员用健身房卡来源登记被拒，且不写任何入场记录。"""
+    engine = initialized_mysql_database
+    _seed_duration_card(engine, member_id=10, card_id=101, item_id=501, order_id=901)
+    _archive_member(engine, 10)
+
+    with pytest.raises(InvalidState, match="会员已归档，不能使用健身房卡入场"):
+        access_logic.register_entry(DESK1, EntryInput(
+            member_id=10, source=_duration_source(101),
+        ), REQUEST_A)
+
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM gym_entries")) == 0
+
+
+def test_archived_member_booking_source_allowed_and_completed_rejected(
+    initialized_mysql_database, access_logic,
+):
+    """已归档会员的当日 reserved 预约仍可作入场来源，completed 预约被拒。"""
+    engine = initialized_mysql_database
+    _seed_today_booking(
+        engine, member_id=10, session_id=30, package_id=401, item_id=601,
+        order_id=701, booking_id=801, status="reserved",
+    )
+    _seed_today_booking(
+        engine, member_id=11, session_id=31, package_id=411, item_id=611,
+        order_id=711, booking_id=811, status="completed",
+    )
+    _archive_member(engine, 10)
+    _archive_member(engine, 11)
+
+    view = access_logic.register_entry(DESK1, EntryInput(
+        member_id=10, source=_booking_source(801),
+    ), REQUEST_A)
+    assert view.authorization.kind == "booking"
+
+    with pytest.raises(BookingEntryNotEligible, match="预约状态不允许作为入场来源"):
+        access_logic.register_entry(DESK1, EntryInput(
+            member_id=11, source=_booking_source(811),
+        ), REQUEST_B)
+
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM gym_entries")) == 1
+
+
+# ---- 结构约束 ----
+
+
+def test_source_xor_check_rejects_multiple_sources(initialized_mysql_database, access_logic):
+    """结构约束负向用例：两路来源编号同时非空的行被 CHECK（3819）拒绝。
+
+    先绕过业务层直接插入两路编号齐备的行，断言数据库以 CHECK 违反拒绝且没有
+    写入；再用只有期限卡一路的同一行做对照插入，确认拒绝来自来源互斥约束
+    而不是缺列或外键等其他错误。
+    """
+    engine = initialized_mysql_database
+    _seed_duration_card(engine, member_id=10, card_id=101, item_id=501, order_id=901)
+    _seed_visit_card(engine, member_id=10, card_id=102, item_id=502, order_id=902, remaining=1)
+    with pytest.raises((IntegrityError, OperationalError)) as rejected:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO gym_entries (member_id, source_kind, duration_gym_card_id, "
+                "visit_gym_card_id, booking_id, business_date, entered_at, operator_id) "
+                "VALUES (10, 'duration_gym_card', 101, 102, NULL, :business_date, "
+                ":entered_at, 1)"
+            ), {
+                "business_date": TODAY.isoformat(),
+                "entered_at": "2026-01-01 01:00:00",
+            })
+    assert rejected.value.orig.args[0] == 3819
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO gym_entries (member_id, source_kind, duration_gym_card_id, "
+            "visit_gym_card_id, booking_id, business_date, entered_at, operator_id) "
+            "VALUES (10, 'duration_gym_card', 101, NULL, NULL, :business_date, "
+            ":entered_at, 1)"
+        ), {
+            "business_date": TODAY.isoformat(),
+            "entered_at": "2026-01-01 01:00:00",
+        })
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM gym_entries")) == 1
+
+
+def test_booking_unique_constraint(initialized_mysql_database, access_logic):
+    """结构约束负向用例：同一预约第二次入场插入被 uq_entry_booking（1062）拒绝。"""
+    engine = initialized_mysql_database
+    _seed_today_booking(
+        engine, member_id=10, session_id=30, package_id=401, item_id=601,
+        order_id=701, booking_id=801,
+    )
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO gym_entries (member_id, source_kind, duration_gym_card_id, "
+            "visit_gym_card_id, booking_id, business_date, entered_at, operator_id) "
+            "VALUES (10, 'booking', NULL, NULL, 801, :business_date, :entered_at, 1)"
+        ), {
+            "business_date": TODAY.isoformat(),
+            "entered_at": "2026-01-01 01:00:00",
+        })
+    with pytest.raises((IntegrityError, OperationalError)) as rejected:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO gym_entries (member_id, source_kind, duration_gym_card_id, "
+                "visit_gym_card_id, booking_id, business_date, entered_at, operator_id) "
+                "VALUES (10, 'booking', NULL, NULL, 801, :business_date, :entered_at, 1)"
+            ), {
+                "business_date": (TODAY + timedelta(days=1)).isoformat(),
+                "entered_at": "2026-01-02 01:00:00",
+            })
+    assert rejected.value.orig.args[0] == 1062
+
+
+# ---- 并发幂等与死锁重试 ----
+
+
+def test_concurrent_same_request_id_different_operators_conflict(
+    initialized_mysql_database, access_logic,
+):
+    """两名前台用同一请求编号并发登记：恰一人成功，另一人按幂等冲突拒绝。
+
+    会员行锁把两次登记串行化：后到者经预查或锁定复核读到先到者的请求记录，
+    操作者不符抛 ConflictError；入场记录与操作记录都只有先到者的一条。
+    """
+    engine = initialized_mysql_database
+    _seed_visit_card(engine, member_id=10, card_id=102, item_id=502, order_id=902, remaining=1)
+    barrier = Barrier(2)
+    barrier_timeout = 60
+
+    def register(actor):
+        barrier.wait(barrier_timeout)
+        try:
+            return access_logic.register_entry(actor, EntryInput(
+                member_id=10, source=_visit_source(102),
+            ), REQUEST_A), None
+        except ConflictError as exc:
+            return None, exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(register, (DESK1, DESK2)))
+    wins = [view for view, _ in outcomes if view is not None]
+    conflicts = [exc for _, exc in outcomes if exc is not None]
+    assert len(wins) == 1 and len(conflicts) == 1
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM gym_entries")) == 1
+        assert connection.scalar(text("SELECT COUNT(*) FROM operation_records")) == 1
+
+
+def test_concurrent_first_day_registers_deadlock_retry(
+    initialized_mysql_database, access_logic, monkeypatch,
+):
+    """两名前台给两个会员做当日首次登记：间隙锁互等成环，1213 后重试都成功。
+
+    lock_for_day 与 get_by_request_for_update 在记录不存在时都在唯一索引上留
+    间隙锁；两个事务各自取得全部间隙锁后同时插入，插入意向锁与对方间隙锁
+    冲突，MySQL 以 1213 回滚其一，被回滚的一方在同一请求编号上重试后成功。
+    不同的操作者账号避免 verify_actor 的账号行锁把两次登记提前串行化。
+    变异点：去掉 _register_once 的 1213 重试，败者抛 StorageError，只剩一条入场。
+    """
+    engine = initialized_mysql_database
+    _seed_duration_card(engine, member_id=10, card_id=101, item_id=501, order_id=901)
+    _seed_duration_card(engine, member_id=11, card_id=111, item_id=511, order_id=911)
+    barrier = Barrier(2)
+    # 超时让 Barrier 破裂并抛 BrokenBarrierError；卡在数据库调用上的 worker 另由
+    # 测试引擎继承的 30 秒客户端读写超时兜底，用例在有限时间内结束。
+    barrier_timeout = 60
+    # 两个事务都取得间隙锁之后才继续插入：死锁每次都发生，不依赖线程时序。
+    holding_gap = Barrier(2)
+    waited = local()
+    original_recheck = OperationRepository.get_by_request_for_update
+
+    def recheck_then_wait(self, request_id):
+        found = original_recheck(self, request_id)
+        if not getattr(waited, "done", False):
+            # 只在首次尝试时等待；被回滚的一方用新事务重试时不再等。
+            waited.done = True
+            holding_gap.wait(barrier_timeout)
+        return found
+
+    monkeypatch.setattr(OperationRepository, "get_by_request_for_update", recheck_then_wait)
+
+    calls = []
+    original_register = AccessService.register_entry
+
+    def counting_register(self, session, actor, data, request_id):
+        calls.append(request_id)
+        return original_register(self, session, actor, data, request_id)
+
+    monkeypatch.setattr(AccessService, "register_entry", counting_register)
+
+    def register(member_id, card_id, actor, request_id):
+        return access_logic.register_entry(
+            actor, EntryInput(member_id=member_id, source=_duration_source(card_id)),
+            request_id,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_future = pool.submit(register, 10, 101, DESK1, REQUEST_A)
+        second_future = pool.submit(register, 11, 111, DESK2, REQUEST_B)
+        views = [first_future.result(timeout=60), second_future.result(timeout=60)]
+
+    assert sorted(view.member_id for view in views) == [10, 11]
+    # 首次尝试 2 次 + 死锁被回滚一方的重试 1 次。
+    assert len(calls) == 3
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM gym_entries")) == 2
+        assert connection.scalar(text("SELECT COUNT(*) FROM operation_records")) == 2
