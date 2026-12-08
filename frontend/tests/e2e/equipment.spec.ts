@@ -1,0 +1,571 @@
+import { expect, test, type Page } from '@playwright/test'
+import { signIn } from './support'
+
+// 器械单元 e2e（mock，只写不跑，由持锁的「e2e 与截图」子代理执行）：
+// 用 page.route() 拦截 /api/equipment 族接口，核对列表、筛选、详情、建档、修改、报修、完成维修与报废的整条回路。
+// 响应形状按合同 EquipmentView / MaintenanceView 与错误体；模拟数据的切换放在触发请求的 route 回调里、fulfill 之后。
+const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const MEMBER = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+const CREATED = '2026-11-30T02:00:00Z'
+const UPDATED = '2026-12-01T08:00:00Z'
+const REPORTED = '2026-12-02T02:30:00Z'
+const RESOLVED = '2026-12-03T09:00:00Z'
+
+// 三件器械：可用、维修中、已报废各一；编号含一个超过 2^53 的（前端按十进制字符串处理）。
+const TREADMILL = { id: '9007199254740993', assetCode: 'TM-01', name: '跑步机 01', location: '一楼有氧区', status: 'available', createdAt: CREATED, updatedAt: UPDATED }
+const DUMBBELL = { id: '6', assetCode: 'DB-02', name: '可调哑铃架', location: '二楼力量区', status: 'maintenance', createdAt: CREATED, updatedAt: UPDATED }
+const BENCH = { id: '11', assetCode: 'BB-07', name: '卧推架', location: '一楼力量区', status: 'retired', createdAt: CREATED, updatedAt: UPDATED }
+const EQUIPMENT = [TREADMILL, DUMBBELL, BENCH]
+
+// 两条维修记录：一条未完成（挂在维修中的哑铃架上）、一条已完成。
+const OPEN_RECORD = { id: '35', equipmentId: '6', description: '二层托架变形，放不下哑铃。', reportedAt: REPORTED, resolvedAt: null, operatorId: '7', resolvedBy: null }
+const DONE_RECORD = { id: '34', equipmentId: '6', description: '调节销卡死。', reportedAt: REPORTED, resolvedAt: RESOLVED, operatorId: '3', resolvedBy: '4' }
+
+const LIST_URL = /\/api\/equipment(\?|$)/
+// 详情：/api/equipment/ 后跟编号结尾，不匹配 maintenance、faults、retire 等子路径。
+const DETAIL_URL = /\/api\/equipment\/\d+$/
+const MAINTENANCE_URL = /\/api\/equipment\/\d+\/maintenance(\?|$)/
+const FAULTS_URL = /\/api\/equipment\/\d+\/faults$/
+const FINISH_URL = /\/api\/equipment\/\d+\/maintenance\/\d+\/finish$/
+const RETIRE_URL = /\/api\/equipment\/\d+\/retire$/
+
+function errorPayload(message: string, action: string, errorType: string, fields?: string[]) {
+  return { message, action, errorType, requestId: null, recordId: null, ...(fields ? { fields } : {}) }
+}
+
+function listPage<T>(items: T[], total = items.length, page = 1, pageSize = 20) {
+  return { items, total, page, pageSize }
+}
+
+function rows(page: Page) {
+  return page.locator('tbody tr')
+}
+
+/** 拦列表 GET，按 URL 的 keyword 与 status 过滤样例器械（子串匹配，同后端 keyword 语义）；items 用 getter 以便状态翻转后生效。 */
+async function mockEquipmentList(page: Page, getItems: () => object[] = () => EQUIPMENT): Promise<void> {
+  await page.route(LIST_URL, route => {
+    if (route.request().method() !== 'GET') return route.fulfill({ status: 405, json: errorPayload('方法不允许', 'continue', 'HttpError') })
+    const url = new URL(route.request().url())
+    const keyword = (url.searchParams.get('keyword') ?? '').toLowerCase()
+    const status = url.searchParams.get('status')
+    const matched = getItems().filter(item => {
+      const equipment = item as { assetCode: string; name: string; location: string; status: string }
+      return (!keyword || `${equipment.assetCode} ${equipment.name} ${equipment.location}`.toLowerCase().includes(keyword))
+        && (!status || equipment.status === status)
+    })
+    return route.fulfill({ json: listPage(matched) })
+  })
+}
+
+async function openEquipmentList(page: Page, path: string, actor: object = ADMIN): Promise<void> {
+  await signIn(page, actor)
+  await mockEquipmentList(page)
+  await page.goto(path)
+  await expect(rows(page)).toHaveCount(3)
+}
+
+test('mock：管理员进入器械管理，按合同响应渲染表格、状态与分页', async ({ page }) => {
+  await openEquipmentList(page, '/admin/equipment')
+  await expect(page.getByRole('heading', { level: 1, name: '器械管理' })).toBeVisible()
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(rows(page).nth(0)).toContainText('9007199254740993')
+  await expect(rows(page).nth(0)).toContainText('TM-01')
+  await expect(rows(page).nth(0).locator('.badge')).toHaveText('可用')
+  await expect(rows(page).nth(1).locator('.badge')).toHaveText('维修中')
+  await expect(rows(page).nth(2).locator('.badge')).toHaveText('已报废')
+  await expect(page.getByText('共 3 件器械')).toBeVisible()
+  await expect(page.getByText('时间按浏览器时区显示。')).toBeVisible()
+  // 管理员有录入入口且是筛选条上的主按钮。
+  await expect(page.locator('.filters .btn-primary')).toHaveText('录入器械')
+  await expect(page.getByRole('button', { name: '清除筛选' })).toHaveCount(0)
+})
+
+test('mock：会员进入器械与报修，没有录入与维修记录入口', async ({ page }) => {
+  await openEquipmentList(page, '/equipment', MEMBER)
+  await expect(page.getByRole('heading', { level: 1, name: '器械与报修' })).toBeVisible()
+  await expect(rows(page)).toHaveCount(3)
+  await expect(page.getByRole('link', { name: '录入器械' })).toHaveCount(0)
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+
+  // 会员详情只看资料与报修，不请求维修记录。
+  let maintenanceCalls = 0
+  await page.route(MAINTENANCE_URL, async route => {
+    maintenanceCalls += 1
+    await route.fulfill({ json: listPage([OPEN_RECORD]) })
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
+  await rows(page).nth(0).click()
+  await expect(page).toHaveURL(/\/equipment\/9007199254740993$/)
+  await expect(page.getByText('维修记录')).toHaveCount(0)
+  expect(maintenanceCalls).toBe(0)
+  await expect(page.locator('.btn-primary')).toHaveText('报修')
+})
+
+test('mock：筛选写入地址栏，刷新后还原同一页', async ({ page }) => {
+  const searches: string[] = []
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    const url = new URL(route.request().url())
+    searches.push(url.search)
+    const keyword = (url.searchParams.get('keyword') ?? '').toLowerCase()
+    const status = url.searchParams.get('status')
+    const matched = EQUIPMENT.filter(item =>
+      !keyword || `${item.assetCode} ${item.name} ${item.location}`.toLowerCase().includes(keyword))
+      .filter(item => !status || item.status === status)
+    await route.fulfill({ json: listPage(matched) })
+  })
+  await page.goto('/admin/equipment')
+  await expect(rows(page)).toHaveCount(3)
+  expect(searches.at(-1)).toBe('?page=1&pageSize=20')
+
+  await page.getByLabel('关键词', { exact: true }).fill('哑铃')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/admin\/equipment\?keyword=%E5%93%91%E9%93%83$/)
+  await expect(rows(page)).toHaveCount(1)
+  expect(searches.at(-1)).toBe('?page=1&pageSize=20&keyword=%E5%93%91%E9%93%83')
+
+  await page.getByRole('button', { name: '已报废', exact: true }).click()
+  await expect(page).toHaveURL(/status=retired/)
+  await expect(page.getByText('没有找到匹配的器械')).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByLabel('关键词', { exact: true })).toHaveValue('哑铃')
+  await expect(page.getByRole('button', { name: '已报废', exact: true })).toHaveAttribute('aria-pressed', 'true')
+
+  await page.getByRole('button', { name: '清除筛选' }).first().click()
+  await expect(page).toHaveURL(/\/admin\/equipment$/)
+  await expect(rows(page)).toHaveCount(3)
+})
+
+test('mock：空库、筛选无结果与越界页显示各自的空状态', async ({ page }) => {
+  await signIn(page, ADMIN)
+  // 阶段推进：空库（含筛选无结果）→ 越界页；一个拦截里按阶段回答，避免同一 URL 注册两次。
+  let phase = 'empty'
+  await page.route(LIST_URL, async route => {
+    const pageNo = Number(new URL(route.request().url()).searchParams.get('page') ?? '1')
+    if (phase === 'empty') return route.fulfill({ json: listPage([]) })
+    return route.fulfill({ json: pageNo > 1 ? listPage([], 3, pageNo) : listPage(EQUIPMENT) })
+  })
+  await page.goto('/admin/equipment')
+  await expect(page.getByText('还没有器械档案')).toBeVisible()
+  await expect(page.getByText('录入第一件器械后，会员、教练和前台就能在这里查询和报修。')).toBeVisible()
+  await expect(page.locator('.state--empty .btn-primary')).toHaveText('录入器械')
+  await expect(page.locator('.filters a.btn')).toHaveClass(/btn-secondary/)
+
+  await page.getByLabel('关键词', { exact: true }).fill('不存在的器械')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('没有找到匹配的器械')).toBeVisible()
+  await expect(page.getByText('换个关键词或状态再筛，或清除筛选查看全部。')).toBeVisible()
+
+  phase = 'paged'
+  await page.goto('/admin/equipment?page=2')
+  await expect(rows(page)).toHaveCount(3)
+  await expect(page).toHaveURL(/\/admin\/equipment$/)
+})
+
+test('mock：列表加载失败显示原因，重试后恢复', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let attempts = 0
+  await page.route(LIST_URL, async route => {
+    attempts += 1
+    if (attempts === 1) await route.abort()
+    else await route.fulfill({ json: listPage(EQUIPMENT) })
+  })
+  await page.goto('/admin/equipment')
+  const alert = page.getByRole('alert')
+  await expect(alert.getByRole('heading', { name: '器械列表加载失败' })).toBeVisible()
+  await expect(alert).toContainText('暂时无法连接服务。请检查网络后重试。')
+  await alert.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(rows(page)).toHaveCount(3)
+  expect(attempts).toBe(2)
+})
+
+test('mock：从列表进入详情，管理员看到资料、维修记录与动作', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await mockEquipmentList(page)
+  // 详情页的器械本身处于维修中，维修记录两条正好覆盖未完成与已完成。
+  await page.route(DETAIL_URL, route => route.fulfill({ json: DUMBBELL }))
+  await page.route(MAINTENANCE_URL, route => route.fulfill({ json: listPage([OPEN_RECORD, DONE_RECORD]) }))
+  await page.goto('/admin/equipment')
+  await rows(page).nth(1).click()
+  await expect(page).toHaveURL(/\/equipment\/6$/)
+  await expect(page.locator('.asset-card__num')).toHaveText('6')
+  await expect(page.locator('.asset-card__name')).toHaveText('可调哑铃架')
+  await expect(page.locator('dl.kv .badge')).toHaveText('维修中')
+  await expect(page.locator('dl.kv')).toContainText('DB-02')
+  await expect(rows(page)).toHaveCount(2)
+  await expect(rows(page).nth(0)).toContainText('未完成')
+  await expect(rows(page).nth(1)).toContainText('已完成')
+  // 管理员的动作：修改资料是主按钮；维修中的器械「报修」与「报废」禁用并写明原因；未完成记录行有「完成维修」。
+  await expect(page.locator('.btn-primary')).toHaveText('修改资料')
+  await expect(page.getByRole('button', { name: '报修', exact: true })).toBeDisabled()
+  await expect(page.getByText('维修中：这件器械已有未完成的维修，完成后再报修。')).toBeVisible()
+  await expect(page.getByRole('button', { name: '报废', exact: true })).toBeDisabled()
+  await expect(page.getByText('器械有未完成的维修，先完成维修再报废。')).toBeVisible()
+  await expect(page.getByRole('button', { name: '完成维修', exact: true })).toHaveCount(1)
+})
+
+test('mock：会员详情只有报修入口，不请求维修记录', async ({ page }) => {
+  await signIn(page, MEMBER)
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
+  let maintenanceCalls = 0
+  await page.route(MAINTENANCE_URL, async route => {
+    maintenanceCalls += 1
+    await route.fulfill({ json: listPage([OPEN_RECORD]) })
+  })
+  await page.goto('/equipment/9007199254740993')
+  await expect(page.locator('.btn-primary')).toHaveText('报修')
+  await expect(page.getByText('维修记录')).toHaveCount(0)
+  expect(maintenanceCalls).toBe(0)
+
+  await page.getByRole('button', { name: '报修', exact: true }).click()
+  await expect(page).toHaveURL(/\/equipment\/9007199254740993\/fault-report$/)
+})
+
+test('mock：详情 404 显示没有找到并按角色返回', async ({ page }) => {
+  await signIn(page, MEMBER)
+  await page.route(DETAIL_URL, route => route.fulfill({ status: 404, json: errorPayload('器械不存在', 'continue', 'NotFoundError') }))
+  await page.goto('/equipment/999')
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('没有找到这件器械')
+  await expect(alert.getByRole('link', { name: '返回器械列表' })).toHaveAttribute('href', '/equipment')
+
+  await signIn(page, ADMIN)
+  // 器械详情页对全部角色都在 /equipment/:id；管理员的 404 返回链接回器械管理。
+  await page.goto('/equipment/999')
+  await expect(page.getByRole('alert').getByRole('link', { name: '返回器械管理' })).toHaveAttribute('href', '/admin/equipment')
+})
+
+test('mock：维修中与已报废的器械显示禁用说明', async ({ page }) => {
+  await signIn(page, MEMBER)
+  await page.route(DETAIL_URL, route => {
+    const id = new URL(route.request().url()).pathname.split('/').pop()
+    return route.fulfill({ json: id === '11' ? BENCH : DUMBBELL })
+  })
+  await page.goto('/equipment/6')
+  await expect(page.getByRole('button', { name: '报修', exact: true })).toBeDisabled()
+  await expect(page.getByText('维修中：这件器械已有未完成的维修，完成后再报修。')).toBeVisible()
+
+  await page.goto('/equipment/11')
+  await expect(page.getByRole('button', { name: '报修', exact: true })).toBeDisabled()
+  await expect(page.getByText('已报废的器械不能报修。')).toBeVisible()
+})
+
+test('mock：器械建档成功进入详情', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const posts: object[] = []
+  const created = { ...TREADMILL, id: '12', assetCode: 'TM-02', name: '跑步机 02' }
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: listPage(EQUIPMENT) })
+    posts.push(route.request().postDataJSON())
+    await route.fulfill({ json: created })
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: created }))
+  await page.goto('/admin/equipment/new')
+  await expect(page.getByRole('heading', { level: 1, name: '器械建档' })).toBeVisible()
+  await page.locator('#equipment-asset-code').fill(' TM-02 ')
+  await page.locator('#equipment-name').fill(' 跑步机 02 ')
+  await page.locator('#equipment-location').fill(' 一楼有氧区 ')
+  await page.getByRole('button', { name: '录入器械', exact: true }).click()
+  await expect(page).toHaveURL(/\/equipment\/12$/)
+  await expect(page.locator('.asset-card__name')).toHaveText('跑步机 02')
+  expect(posts).toEqual([{ assetCode: 'TM-02', name: '跑步机 02', location: '一楼有氧区' }])
+})
+
+test('mock：建档重复资产编号返回 409 并保留输入', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: listPage([TREADMILL]) })
+    await route.fulfill({ status: 409, json: errorPayload('资产编号已存在', 'continue', 'ConflictError') })
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
+  await page.goto('/admin/equipment/new')
+  await page.locator('#equipment-asset-code').fill('TM-01')
+  await page.locator('#equipment-name').fill('跑步机 01')
+  await page.locator('#equipment-location').fill('一楼有氧区')
+  await page.getByRole('button', { name: '录入器械', exact: true }).click()
+  const notice = page.locator('.notice--err')
+  await expect(notice).toContainText('资产编号已存在')
+  await expect(notice.getByRole('link', { name: /已有器械/ })).toHaveAttribute('href', '/equipment/9007199254740993')
+  await expect(page.locator('#equipment-asset-code')).toHaveValue('TM-01')
+})
+
+test('mock：建档结果未知按资产编号核对，查到进入详情', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const posts: object[] = []
+  const created = { ...TREADMILL, id: '12', assetCode: 'TM-02', name: '跑步机 02' }
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') {
+      const keyword = new URL(route.request().url()).searchParams.get('keyword')
+      return route.fulfill({ json: keyword === 'TM-02' ? listPage([created]) : listPage(EQUIPMENT) })
+    }
+    posts.push(route.request().postDataJSON())
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: created }))
+  await page.goto('/admin/equipment/new')
+  await page.locator('#equipment-asset-code').fill('TM-02')
+  await page.locator('#equipment-name').fill('跑步机 02')
+  await page.locator('#equipment-location').fill('一楼有氧区')
+  await page.getByRole('button', { name: '录入器械', exact: true }).click()
+  // 结果未知后自动按资产编号核对：列表里查到 TM-02 就直接进入详情，不发第二次 POST。
+  await expect(page).toHaveURL(/\/equipment\/12$/)
+  expect(posts).toHaveLength(1)
+})
+
+test('mock：建档结果未知核对不到时停在待核实面板', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') {
+      const keyword = new URL(route.request().url()).searchParams.get('keyword')
+      return route.fulfill({ json: keyword === 'TM-02' ? listPage([]) : listPage(EQUIPMENT) })
+    }
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
+  await page.goto('/admin/equipment/new')
+  await page.locator('#equipment-asset-code').fill('TM-02')
+  await page.locator('#equipment-name').fill('跑步机 02')
+  await page.locator('#equipment-location').fill('一楼有氧区')
+  await page.getByRole('button', { name: '录入器械', exact: true }).click()
+  const notice = page.locator('.notice--warn')
+  await expect(notice.locator('.notice__title')).toHaveText('录入结果待核实')
+  await expect(page.locator('#equipment-asset-code')).toBeEditable({ editable: false })
+  await expect(page.locator('.btn-primary')).toHaveText('刷新核对')
+  await expect(page.getByRole('button', { name: '重新提交' })).toBeVisible()
+})
+
+test('mock：修改资料回填、失败保留输入、成功显示已保存', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const posts: object[] = []
+  const renamed = { ...TREADMILL, name: '跑步机 01（东）' }
+  let updateFails = true
+  await page.route(DETAIL_URL, async route => {
+    const method = route.request().method()
+    if (method === 'GET') return route.fulfill({ json: updateFails ? TREADMILL : renamed })
+    if (method === 'PUT') {
+      posts.push(route.request().postDataJSON())
+      if (updateFails) {
+        await route.fulfill({ status: 422, json: errorPayload('名称包含不允许的字符', 'continue', 'ValidationError', ['name']) })
+        // 第一次保存被拒后在应答之后翻转：下一次 PUT 成功，随后的 GET 也回新资料。
+        updateFails = false
+        return
+      }
+      return route.fulfill({ json: renamed })
+    }
+    return route.fulfill({ status: 405, json: errorPayload('方法不允许', 'continue', 'HttpError') })
+  })
+  await page.goto('/admin/equipment/9007199254740993/edit')
+  await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01')
+  // 资产编号在修改页是只读文本，不是输入框。
+  await expect(page.locator('.field__value')).toHaveText('TM-01')
+  await page.locator('#equipment-name').fill('跑步机 01（东）')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.locator('#equipment-name-error')).toBeVisible()
+  await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01（东）')
+
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.getByRole('region', { name: '保存结果' }).locator('.notice__title')).toHaveText('资料已保存')
+  // 第一次 PUT 被 422 拒绝、第二次成功，两次提交体相同。
+  expect(posts).toEqual([
+    { name: '跑步机 01（东）', location: '一楼有氧区' },
+    { name: '跑步机 01（东）', location: '一楼有氧区' },
+  ])
+})
+
+test('mock：会员提交报修后显示维修记录与状态', async ({ page }) => {
+  await signIn(page, MEMBER)
+  const record = { ...OPEN_RECORD, id: '36', equipmentId: '9007199254740993', description: '跑带打滑，速度调不上去。' }
+  const posts: object[] = []
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
+  await page.route(FAULTS_URL, async route => {
+    posts.push(route.request().postDataJSON())
+    await route.fulfill({ json: record })
+  })
+  await page.goto('/equipment/9007199254740993/fault-report')
+  await expect(page.getByRole('region', { name: '报修对象' })).toContainText('跑步机 01')
+  await page.locator('#equipment-description').fill(' 跑带打滑，速度调不上去。 ')
+  await page.getByRole('button', { name: '提交报修', exact: true }).click()
+  const result = page.getByRole('region', { name: '报修结果' })
+  await expect(result).toContainText('报修已登记')
+  await expect(result).toContainText('36')
+  await expect(result).toContainText('跑带打滑，速度调不上去。')
+  await expect(result).toContainText('未完成')
+  expect(posts).toEqual([{ description: '跑带打滑，速度调不上去。' }])
+})
+
+test('mock：维修中的器械提交报修返回 409 并保留描述', async ({ page }) => {
+  await signIn(page, MEMBER)
+  // 详情还是可用（表单才显示）；提交时服务端按已有未完成维修拒绝。
+  await page.route(DETAIL_URL, route => route.fulfill({ json: { ...DUMBBELL, status: 'available' } }))
+  await page.route(FAULTS_URL, route => route.fulfill({ status: 409, json: errorPayload('这件器械已有未完成的维修，不能重复报修', 'continue', 'InvalidState') }))
+  await page.goto('/equipment/6/fault-report')
+  await page.locator('#equipment-description').fill('托架又松了')
+  await page.getByRole('button', { name: '提交报修', exact: true }).click()
+  const notice = page.locator('.notice--err')
+  await expect(notice).toContainText('这件器械已有未完成的维修，不能重复报修')
+  await expect(page.locator('#equipment-description')).toHaveValue('托架又松了')
+  await expect(page.getByRole('button', { name: '提交报修', exact: true })).toBeDisabled()
+})
+
+test('mock：完成维修确认后记录完成且器械恢复可用', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const finished = { ...OPEN_RECORD, resolvedAt: RESOLVED, resolvedBy: '4' }
+  let finishedCount = 0
+  // 页面先看到维修中的哑铃架；完成维修后切到可用状态与已完成记录。
+  await page.route(DETAIL_URL, async route => {
+    await route.fulfill({ json: finishedCount > 0 ? { ...DUMBBELL, status: 'available' } : DUMBBELL })
+  })
+  await page.route(MAINTENANCE_URL, async route => {
+    await route.fulfill({ json: finishedCount > 0 ? listPage([finished, DONE_RECORD]) : listPage([OPEN_RECORD, DONE_RECORD]) })
+  })
+  await page.route(FINISH_URL, async route => {
+    await route.fulfill({ json: finished })
+    finishedCount += 1
+  })
+  // 器械详情页对全部角色都在 /equipment/:id。
+  await page.goto('/equipment/6')
+  await page.getByRole('button', { name: '完成维修', exact: true }).first().click()
+  const dialog = page.getByRole('dialog', { name: '完成维修？' })
+  await expect(dialog).toContainText('将把维修记录 35 标记为已完成')
+  await dialog.getByRole('button', { name: '完成维修', exact: true }).click()
+  await expect(page.locator('.notice--ok')).toContainText('已完成维修')
+  await expect(page.locator('dl.kv .badge')).toHaveText('可用')
+})
+
+test('mock：报废确认后详情与列表显示已报废且维修记录仍可查', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const retired = { ...TREADMILL, status: 'retired', updatedAt: UPDATED }
+  let retiredCount = 0
+  await page.route(DETAIL_URL, async route => {
+    await route.fulfill({ json: retiredCount > 0 ? retired : TREADMILL })
+  })
+  await page.route(RETIRE_URL, async route => {
+    await route.fulfill({ json: retired })
+    retiredCount += 1
+  })
+  await page.route(MAINTENANCE_URL, route => route.fulfill({ json: listPage([DONE_RECORD]) }))
+  await mockEquipmentList(page, () => (retiredCount > 0 ? [{ ...retired }, DUMBBELL, BENCH] : EQUIPMENT))
+  await page.goto('/equipment/9007199254740993')
+  await page.getByRole('button', { name: '报废', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '报废这件器械？' })
+  await expect(dialog).toContainText('将报废「跑步机 01」（资产编号 TM-01）')
+  await dialog.getByRole('button', { name: '确认报废' }).click()
+  await expect(page.locator('.notice--info')).toContainText('器械已报废')
+  await expect(page.locator('dl.kv .badge')).toHaveText('已报废')
+  // 报废说明句里也含「维修记录」，这里只认标题；回列表后第一行显示已报废。
+  await expect(page.getByRole('heading', { name: '维修记录' })).toBeVisible()
+  await page.getByRole('link', { name: '返回器械管理' }).click()
+  await expect(page).toHaveURL(/\/admin\/equipment$/)
+  await expect(rows(page).nth(0).locator('.badge')).toHaveText('已报废')
+})
+
+test('mock：报废结果未知按详情核对后显示已报废', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const retired = { ...TREADMILL, status: 'retired' }
+  let detail = TREADMILL
+  await page.route(DETAIL_URL, async route => {
+    await route.fulfill({ json: detail })
+  })
+  // 报废请求答结果未知；应答之后详情切到已报废，随后的自动核对查到的就是已生效。
+  await page.route(RETIRE_URL, async route => {
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+    detail = retired
+  })
+  await page.goto('/equipment/9007199254740993')
+  await page.getByRole('button', { name: '报废', exact: true }).click()
+  await page.getByRole('dialog', { name: '报废这件器械？' }).getByRole('button', { name: '确认报废' }).click()
+  await expect(page.locator('.notice--info')).toContainText('器械已报废')
+  await expect(page.locator('dl.kv .badge')).toHaveText('已报废')
+})
+
+test('mock：表单有内容时离开先确认', async ({ page }) => {
+  await signIn(page, MEMBER)
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
+  await page.goto('/equipment/9007199254740993/fault-report')
+  await page.locator('#equipment-description').fill('跑带打滑')
+  await page.getByRole('link', { name: '返回器械详情' }).click()
+  const dialog = page.getByRole('dialog', { name: '放弃已填写的内容？' })
+  await expect(dialog).toContainText('故障描述还没有提交，返回后需要重新填写。')
+  await expect(page).toHaveURL(/\/equipment\/9007199254740993\/fault-report$/)
+  await dialog.getByRole('button', { name: '继续填写' }).click()
+  await expect(dialog).toHaveCount(0)
+  await page.locator('#equipment-description').fill('')
+  await page.getByRole('link', { name: '返回器械详情' }).click()
+  await expect(page).toHaveURL(/\/equipment\/9007199254740993$/)
+})
+
+test('mock：抽屉打开期间弹出离开确认对话框时，Esc 只关对话框、抽屉不动，再按 Esc 才关抽屉', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, ADMIN)
+  // 建档页填了资产编号后离开会弹「放弃已填写的内容？」确认对话框（原生 <dialog> 的模态模式）。
+  await page.goto('/admin/equipment/new')
+  await page.locator('#equipment-asset-code').fill('TM-02')
+
+  const menu = page.locator('#menu-button')
+  const main = page.locator('.app__main')
+  const app = page.locator('.app')
+  const isOpen = () => app.evaluate(element => element.classList.contains('is-open'))
+  const isInert = () => main.evaluate(element => element.hasAttribute('inert'))
+  const link = page.locator('#app-sidebar a[href]').nth(1)
+
+  // 抽屉打开后点一条离开建档页的侧栏链接：离开确认对话框弹出，路由没变，抽屉还开着。
+  await menu.click()
+  expect(await isInert()).toBe(true)
+  await link.click()
+  const dialog = page.getByRole('dialog', { name: '放弃已填写的内容？' })
+  await expect(dialog).toBeVisible()
+  expect(await isOpen()).toBe(true)
+
+  // 第一次 Esc 只关对话框：焦点回到点开它的那条侧栏链接，抽屉与主区 inert 都不动。
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(await isOpen(), '对话框关闭后抽屉仍打开').toBe(true)
+  expect(await isInert(), '对话框关闭后主区仍 inert').toBe(true)
+  expect(await page.evaluate(() => document.activeElement === document.body), '焦点不在 BODY').toBe(false)
+  await expect(link).toBeFocused()
+
+  // 对话框不在时原行为不变：再按一次 Esc 关抽屉，焦点还给菜单按钮。
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  expect(await isInert()).toBe(false)
+  expect(await isOpen()).toBe(false)
+})
+
+test('mock：列表三列取合同上限时 1024～1280 宽不横向滚动，表格只在面板内滚动', async ({ page }) => {
+  await signIn(page, ADMIN)
+  // 资产编号、名称与位置都取合同上限（50 / 100 / 100 字符）：表格的最小内容宽约 1114px，
+  // 比 1280 宽的内容区还宽；页面网格的列可收缩（`.page` 的 `minmax(0, 1fr)`），这份宽度只在面板里滚动。
+  const longItems = [0, 1].map(index => ({
+    id: String(31 + index), assetCode: 'A'.repeat(50), name: '名'.repeat(100), location: '位'.repeat(100),
+    status: 'available', createdAt: CREATED, updatedAt: UPDATED,
+  }))
+  await page.route(LIST_URL, route => route.fulfill({ json: listPage(longItems, 45) }))
+  await page.goto('/admin/equipment')
+  await expect(rows(page)).toHaveCount(2)
+  for (const width of [1024, 1152, 1280]) {
+    await page.setViewportSize({ width, height: 768 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    // 超宽的表只在面板内滚动：面板内容比可见区宽。
+    const sheet = page.locator('.equipment-list-sheet')
+    const [sheetScroll, sheetClient] = await sheet.evaluate(el => [el.scrollWidth, el.clientWidth])
+    expect(sheetScroll, `${width} 宽面板内容`).toBeGreaterThan(sheetClient)
+    // 记分牌、筛选条与分页条保持内容区宽度，不被超宽的表一起撑开（1024 下 712）。
+    const blockWidths = await page.evaluate(() =>
+      ['.board', '.filters', '.pager'].map(selector => Math.round(document.querySelector(selector)!.getBoundingClientRect().width)))
+    expect(new Set(blockWidths).size, `${width} 宽三块同宽`).toBe(1)
+    expect(blockWidths[0], `${width} 宽不超过视口`).toBeLessThanOrEqual(clientWidth)
+    expect(blockWidths[0], `${width} 宽内容区`).toBe(width - 312)
+  }
+  // 短值数据：三列放得下，面板不再滚动，三块仍是内容区宽度。
+  await page.route(LIST_URL, route => route.fulfill({ json: listPage(EQUIPMENT) }))
+  await page.reload()
+  await expect(rows(page)).toHaveCount(3)
+  await page.setViewportSize({ width: 1024, height: 768 })
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(scrollWidth).toBe(clientWidth)
+  const [sheetScroll, sheetClient] = await page.locator('.equipment-list-sheet').evaluate(el => [el.scrollWidth, el.clientWidth])
+  expect(sheetScroll).toBe(sheetClient)
+})
