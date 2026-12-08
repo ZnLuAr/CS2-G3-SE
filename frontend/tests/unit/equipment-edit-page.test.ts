@@ -574,6 +574,74 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
   })
 
+  it('待核实面板里「重新保存」被明确拒绝：面板与核对说明保留，拒绝原因单独显示，按钮照常可用', async () => {
+    const saved: EquipmentView = { ...TREADMILL, name: '跑步机 02' }
+    // 详情请求依次是：挂载回填、结果未知后的自动核对（尚未生效）、再次重新保存成功后失效缓存触发的重取。
+    const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValueOnce(TREADMILL).mockResolvedValue(saved)
+    const updateEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+      .mockRejectedValueOnce(failure(403, '没有权限修改器械资料'))
+      .mockResolvedValueOnce(saved)
+    const { page } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    expect(page.get('.notice--warn').text()).toContain('刚刚核对过，这次保存还没有生效。')
+
+    await page.findAll('button').find(button => button.text() === '重新保存')!.trigger('click')
+    await flushPromises()
+    expect(updateEquipment).toHaveBeenCalledTimes(2)
+    // 403 只拒绝重发的这一次：上一次保存的结果仍然未知，面板与核对说明保留，拒绝原因单独显示。
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('保存结果待核实')
+    expect(warn.text()).toContain('这次重新保存没有被接受：没有权限修改器械资料')
+    expect(warn.text()).toContain('刚刚核对过，这次保存还没有生效。')
+    // 输入仍只读，没有变成可编辑表单上的错误提示；面板里的按钮照常可用。
+    expect(page.get('#equipment-name').attributes('readonly')).toBeDefined()
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
+    expect(page.findAll('button').find(button => button.text() === '重新保存')!.attributes('disabled')).toBeUndefined()
+
+    // 再次重新保存成功：进入结果态，拒绝说明不再显示。
+    await page.findAll('button').find(button => button.text() === '重新保存')!.trigger('click')
+    await flushPromises()
+    expect(updateEquipment).toHaveBeenCalledTimes(3)
+    expect(page.find('form').exists()).toBe(false)
+    expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+  })
+
+  it('待核实面板里重新保存被拒后再次重新保存：上一次的拒绝说明不再显示', async () => {
+    const getEquipment = vi.fn().mockResolvedValue(TREADMILL)
+    const updateEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+      .mockRejectedValueOnce(failure(403, '没有权限修改器械资料'))
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const { page } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    await page.findAll('button').find(button => button.text() === '重新保存')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('这次重新保存没有被接受')
+
+    // 这一次重新保存结果未知、核对仍未生效：拒绝说明说的是上一次重发，不再显示。
+    await page.findAll('button').find(button => button.text() === '重新保存')!.trigger('click')
+    await flushPromises()
+    expect(updateEquipment).toHaveBeenCalledTimes(3)
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).not.toContain('这次重新保存没有被接受')
+    expect(warn.text()).toContain('刚刚核对过，这次保存还没有生效。')
+  })
+
+  it('首次提交被 403 拒绝：表单保持可编辑并在顶部显示后端说明，不进待核实面板', async () => {
+    const updateEquipment = vi.fn().mockRejectedValueOnce(failure(403, '没有权限修改器械资料'))
+    const { page } = await mountEdit(undefined, { updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(page.get('.notice--err').text()).toBe('没有权限修改器械资料')
+    expect(page.get('#equipment-name').attributes('readonly')).toBeUndefined()
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('跑步机 02')
+  })
+
   it('待核实面板点「刷新核对」：详情已生效时进入结果态；查询失败时说明暂时无法查询', async () => {
     // 只改了名称：核对到的详情必须是「名称已改、位置未动」的视图，两项都等于提交值才算生效。
     const renamedOnly: EquipmentView = { ...TREADMILL, name: '跑步机 02' }

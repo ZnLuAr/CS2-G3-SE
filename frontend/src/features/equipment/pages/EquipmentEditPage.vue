@@ -47,6 +47,7 @@
           <p>上次保存没有收到明确结果。核对只查询器械详情，不会重复提交。</p>
           <p v-if="note === 'notFound'">刚刚核对过，这次保存还没有生效。</p>
           <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
+          <p v-if="retryRejection">这次重新保存没有被接受：{{ retryRejection }}</p>
           <p v-if="retryBlocked">{{ RETRY_BLOCKED_HINT }}</p>
         </NoticeBar>
         <NoticeBar v-if="!panel && noChange" variant="info">{{ NO_CHANGE_HINT }}</NoticeBar>
@@ -274,6 +275,11 @@ const noChange = ref(false)
  */
 const retryBlocked = ref(false)
 /**
+ * 待核实面板里「重新保存」被明确拒绝时记下的后端原句：这次拒绝只针对重发的这一次，
+ * 上一次保存的结果仍然未知，所以面板与核对说明保留，拒绝原因单独显示。
+ */
+const retryRejection = ref<string | null>(null)
+/**
  * 提交代号：开始一次提交或核对、换器械、卸载时自增；在途请求醒来后代号不一致就丢弃结果，
  * 不写页面状态（迟到的保存成功只让器械查询缓存失效）。
  */
@@ -326,6 +332,8 @@ async function submit(): Promise<void> {
   }
   noChange.value = false
   const mine = ++attempt
+  // 面板里再次重新保存：上一次重发被拒的说明说的不是这一次，先清掉（这一次再被拒时重新显示）。
+  if (panel.value) retryRejection.value = null
   // 表单与待核实面板里的「重新保存」都走这里：载荷取表单当前值——没改的字段已跟随最新服务端值，
   // 改过且无冲突的字段是用户的值，「放弃我的修改」过的字段是服务端值。
   frozenInput.value = normalized.input
@@ -401,8 +409,17 @@ async function send(id: EntityId, input: EquipmentUpdateInput, mine: number): Pr
   confirmed(view)
 }
 
-/** 明确被拒绝（422 / 403）：表单恢复可编辑，保留已填内容。 */
+/**
+ * 明确被拒绝（422 / 403）。首次提交被拒：表单恢复可编辑，保留已填内容。
+ * 待核实面板里的「重新保存」被拒：只拒绝重发的这一次，上一次保存的结果仍然未知，
+ * 面板与原有核对说明保留，拒绝原因单独显示（见 retryRejection）。
+ */
 function rejected(error: ApiError): void {
+  if (panel.value) {
+    phase.value = 'pending'
+    retryRejection.value = error.payload.message
+    return
+  }
   phase.value = 'form'
   panel.value = false
   const fields = error.status === 422 ? invalidFields(error) : []
@@ -421,6 +438,7 @@ function enterPanel(): void {
   panel.value = true
   note.value = 'unchecked'
   retryBlocked.value = false
+  retryRejection.value = null
 }
 
 /** 待核实面板里表单值已回到服务端值：没有可重新保存的内容，关面板回表单态。 */
@@ -428,6 +446,7 @@ function closePanel(): void {
   phase.value = 'form'
   panel.value = false
   note.value = 'unchecked'
+  retryRejection.value = null
   frozenInput.value = null
   frozenBaseline.value = null
 }
@@ -516,6 +535,7 @@ function confirmed(view: EquipmentView): void {
   panel.value = false
   note.value = 'unchecked'
   retryBlocked.value = false
+  retryRejection.value = null
   noChange.value = false
 }
 
@@ -541,6 +561,7 @@ watch(equipmentId, () => {
   phase.value = 'form'
   noChange.value = false
   retryBlocked.value = false
+  retryRejection.value = null
 })
 
 onBeforeUnmount(() => { unmounted = true; attempt += 1 })
