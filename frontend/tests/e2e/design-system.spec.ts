@@ -1288,6 +1288,8 @@ test('器械详情页布局（管理员）1440 / 390 宽：资产卡与键值面
       expect(card.width).toBe(sheet.width)
       expect(sheet.y).toBeGreaterThan(card.y)
     }
+    // .detail-actions 出现时维修记录请求可能还没返回，先等两条维修行出来再量测。
+    await expect(page.locator('.related-block tbody tr')).toHaveCount(2)
     // 维修记录表：行内「完成维修」按钮与行高的触控尺寸；720 起的表格式行高统一 56，容纳时间加小字两行。
     for (const value of await heights(page, '.related-block tbody .btn')) expect(value, '维修表按钮').toBeGreaterThanOrEqual(44)
     for (const value of await heights(page, '.related-block tbody tr')) expect(value, '维修表行').toBeGreaterThanOrEqual(width >= 720 ? 56 : 48)
@@ -1335,16 +1337,18 @@ test('器械详情页（管理员）720～1152 宽：折行与值列、维修记
         const boxes = await page.locator('.detail-actions .btn').evaluateAll(elements =>
           elements.map(element => {
             const box = element.getBoundingClientRect()
-            return { top: Math.round(box.top), width: Math.round(box.width) }
+            return { top: Math.round(box.top), bottom: Math.round(box.bottom), width: Math.round(box.width) }
           }))
         expect(boxes).toHaveLength(3)
         expect(new Set(boxes.map(box => box.top)).size, `${width} 宽按钮顶缘`).toBe(1)
         expect(new Set(boxes.map(box => box.width)).size, `${width} 宽按钮等宽`).toBe(1)
-        // 说明行依次在按钮下方：每条说明的顶缘都不低于（按钮行底下的）三枚按钮顶缘的最大值。
-        const maxButtonTop = Math.max(...boxes.map(box => box.top))
+        // 说明行依次在按钮下方：先确认两条说明都在，再拿每条说明的顶缘与三枚按钮底缘的最大值比较，
+        // 说明压在按钮上或缺失都过不了。
+        await expect(page.locator('.detail-actions .action-note')).toHaveCount(2)
+        const maxButtonBottom = Math.max(...boxes.map(box => box.bottom))
         for (const noteTop of await page.locator('.detail-actions .action-note').evaluateAll(elements =>
           elements.map(element => Math.round(element.getBoundingClientRect().top)))) {
-          expect(noteTop, `${width} 宽说明顶缘`).toBeGreaterThanOrEqual(maxButtonTop)
+          expect(noteTop, `${width} 宽说明顶缘`).toBeGreaterThanOrEqual(maxButtonBottom)
         }
       }
     }
@@ -1404,6 +1408,8 @@ test('器械详情页（管理员）390 宽：三枚动作按钮等宽占满列�
   for (const value of widths) expect(value).toBe(widths[0]!)
   // 390 视口减去页面与面板的内边距后内容列约 292px，按钮占满整列。
   expect(widths[0]!).toBeGreaterThanOrEqual(280)
+  // .detail-actions 出现时维修记录请求可能还没返回，先等两条维修行出来再量测（模拟数据共两条）。
+  await expect(page.locator('.related-block tbody tr')).toHaveCount(2)
   // 未完成记录的完成时间与操作格标记 is-empty 并在卡片式下整行隐藏（offsetParent 为空即不参与布局）。
   expect(await page.locator('td.c-resolved.is-empty, td.c-action.is-empty')
     .evaluateAll(elements => elements.map(element => (element as HTMLElement).offsetParent === null)))
