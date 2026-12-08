@@ -848,3 +848,4 @@
 - 深色分隔线：两栏下说明栏 `border-right` 1px（浅色 0px）；390 单列深色下 `border-bottom` 1px、右边框归零。边框画在盒内，说明栏外框宽 550 / 391.1 不变，分栏比例断言不受影响。
 - 单列断点 1023：768 下说明栏占满 768px、表单面板 480px 居中、左右留白各 144px；960 下左右各 240px；两档标题一行（44px）、无横向滚动。390 首句一行（墨迹 304px）、面板占满 390px，与修正前一致。
 - 回归：`design-system.spec.ts` 按名称过滤运行登录页相关 4 项通过（含品牌链接焦点环断言）。
+- 再并 dev（共享页面网格合入后的 `2a5e9a8`，合并提交 `e5433f4`）后的验证：Vitest 全量 305 项通过（20 个文件）、生产构建通过；全量浏览器测试 66 项通过 / 0 失败（1.1 分钟，Edge 通道，`--workers=1`，按文件：`design-system.spec.ts` 30、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7）。Python 子树无变化，`pytest` 沿用 52 项通过。
