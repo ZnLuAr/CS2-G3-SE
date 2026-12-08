@@ -44,6 +44,9 @@ from src.services.waitlist_service import WaitlistService
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from src.models.course import CourseSession
+    from src.models.lesson_package import LessonPackage
+    from src.models.member import Member
     from src.models.operation import OperationRecord
 
 
@@ -103,10 +106,39 @@ class BookingService:
         course_session = SessionRepository(session).lock(data.session_id)
         if course_session is None:
             raise NotFoundError("课次不存在")
-        packages = LessonPackageRepository(session)
-        package = packages.lock(data.lesson_package_id)
+        package = LessonPackageRepository(session).lock(data.lesson_package_id)
         if package is None:
             raise NotFoundError("私教课包不存在")
+        # 全部业务锁取得后生成一次当前时刻：锁内检查与 booked_at 共用。
+        now = datetime.now(timezone.utc)
+        self._check_booking_eligibility(session, data, member, course_session, package, now=now)
+        waitlist = WaitlistService(self._auth, timezone_name=self._timezone_name)
+        if waitlist.has_waiting_for_member_session(session, data.member_id, data.session_id):
+            raise ConflictError("该会员在该课次有候补记录，请先退出候补")
+        # 请求编号的锁定复核放在全部业务检查之后、写入之前：合同 12.4.2 的锁序里
+        # operation_records 排在业务表之后，未命中时留下的间隙锁不能挡在并发事务
+        # 取业务锁与写入之前；等锁期间并发提交的同编号请求在这里命中并回放。
+        late = OperationRepository(session).get_by_request_for_update(canonical_request_id)
+        if late is not None:
+            return self._replay_booking(late, current, payload_hash, repo, operation="book")
+        view = self._consume_and_create(session, data, package, booked_at=now)
+        OperationRepository(session).create(
+            request_id=canonical_request_id, actor_id=current.account_id, operation="book",
+            payload_hash=payload_hash, result_id=view.id,
+        )
+        return view
+
+    def _check_booking_eligibility(
+        self, session: Session, data: BookingInput, member: Member,
+        course_session: CourseSession, package: LessonPackage, *, now: datetime,
+    ) -> None:
+        """复核预约资格与冲突：创建预约前的全部锁内判断，普通预约与递补共用。
+
+        member、course_session、package 是已取锁的会员、课次与课包实体，
+        now 是锁内生成的当前时刻。依次校验会员状态、课次状态、课包归属与状态、
+        开课边界与课包有效期，再以锁定当前读核对已有预约、容量与撞期；
+        任一不通过抛对应异常，不做任何写入。
+        """
         if member.status != "active":
             raise InvalidState("会员已归档，不能创建预约")
         if course_session.status != "scheduled":
@@ -115,13 +147,13 @@ class BookingService:
             raise NotFoundError("私教课包不存在")
         if package.status != "active":
             raise LessonPackageNotEligible("课包已作废，不能预约")
-        now = datetime.now(timezone.utc)
         if now >= course_session.starts_at:
             raise InvalidState("已到开课时间，不能预约")
         session_date = course_session.starts_at.astimezone(self._zone).date()
         if not (package.valid_from <= session_date
                 and (package.valid_until is None or session_date < package.valid_until)):
             raise LessonPackageNotEligible("课包在该课次的上课日期不适用")
+        repo = BookingRepository(session)
         if repo.find_for_member_session(data.member_id, data.session_id) is not None:
             raise ConflictError("该会员在该课次已有预约记录")
         if repo.count_occupied(data.session_id) >= course_session.capacity:
@@ -130,16 +162,18 @@ class BookingService:
             data.member_id, DateWindow(start=course_session.starts_at, end=course_session.ends_at),
         ):
             raise ScheduleConflict("该会员在该时段已有其他预约")
-        if WaitlistService(self._auth).has_waiting_for_member_session(
-            session, data.member_id, data.session_id,
-        ):
-            raise ConflictError("该会员在该课次有候补记录，请先退出候补")
-        # 请求编号的锁定复核放在全部业务检查之后、写入之前：合同 12.4.2 的锁序里
-        # operation_records 排在业务表之后，未命中时留下的间隙锁不能挡在并发事务
-        # 取业务锁与写入之前；等锁期间并发提交的同编号请求在这里命中并回放。
-        late = OperationRepository(session).get_by_request_for_update(canonical_request_id)
-        if late is not None:
-            return self._replay_booking(late, current, payload_hash, repo, operation="book")
+
+    def _consume_and_create(
+        self, session: Session, data: BookingInput, package: LessonPackage,
+        *, booked_at: datetime,
+    ) -> BookingView:
+        """占用课节并创建预约：普通预约与递补共用的写入步骤，同一事务内执行。
+
+        可用课节不足抛 InsufficientLessonCredits；占用返回的计数与预期不符时
+        视为并发改动，同样抛 InsufficientLessonCredits。成功时以 booked_at
+        创建预约并返回其视图。
+        """
+        packages = LessonPackageRepository(session)
         if package.remaining_lessons - package.reserved_lessons < 1:
             raise InsufficientLessonCredits("私教课包可用课节不足")
         updated = packages.reserve_one(package.id)
@@ -147,12 +181,7 @@ class BookingService:
             package.remaining_lessons, package.reserved_lessons + 1,
         ):
             raise InsufficientLessonCredits("私教课包可用课节不足")
-        view = repo.create(data, booked_at=now)
-        OperationRepository(session).create(
-            request_id=canonical_request_id, actor_id=current.account_id, operation="book",
-            payload_hash=payload_hash, result_id=view.id,
-        )
-        return view
+        return BookingRepository(session).create(data, booked_at=booked_at)
 
     def get_booking(self, session: Session, actor: Actor, booking_id: int) -> BookingView:
         """查询预约详情。
@@ -301,9 +330,26 @@ class BookingService:
 
         输入为会员、课次、课包及统一 UTC 时刻，复用普通预约的资格与冲突检查；
         返回 BookingView，创建预约并增加课节占用，重复处理由候补状态与关联核实。
-        失败抛预约领域异常或 StorageError，由 Logic 回滚。当前仅占位。
+        失败抛预约领域异常或 StorageError，由 Logic 回滚。不接收 actor，调用权
+        来自 Logic 编排；不做候补互斥与请求编号幂等，也不写操作记录。
         """
-        raise NotImplementedError("候补预约写入尚未实现")
+        booked_at = require_timestamp(booked_at)
+        if not isinstance(data, BookingInput):
+            raise InvalidInputError("预约资料格式不合法")
+        require_positive_id(data.member_id, "会员编号")
+        require_positive_id(data.session_id, "课次编号")
+        require_positive_id(data.lesson_package_id, "私教课包编号")
+        member = MemberRepository(session).lock(data.member_id)
+        if member is None:
+            raise NotFoundError("会员档案不存在")
+        course_session = SessionRepository(session).lock(data.session_id)
+        if course_session is None:
+            raise NotFoundError("课次不存在")
+        package = LessonPackageRepository(session).lock(data.lesson_package_id)
+        if package is None:
+            raise NotFoundError("私教课包不存在")
+        self._check_booking_eligibility(session, data, member, course_session, package, now=booked_at)
+        return self._consume_and_create(session, data, package, booked_at=booked_at)
 
     def cancel_for_session(
         self, session: Session, booking_id: int, closed_at: datetime,
