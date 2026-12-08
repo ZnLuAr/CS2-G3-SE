@@ -1,18 +1,32 @@
-"""按业务划分的 CLI 交互接口。构造函数已实现，业务操作仍为占位。"""
+"""课程目录（教练、课程模板、场地）与课次只读查询的 CLI 交互。
+
+排课、按请求编号核实与结束课次属于排课单元，仍为占位；
+取消输入（q/Q）不调用业务用例，异常交给 CLI 操作边界统一处理。
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from src.models.contracts import Actor
+from src.errors import InvalidInputError
 from src.logic.course_logic import CourseLogic
+from src.models.contracts import (
+    Actor, CoachInput, CourseInput, CourseKind, DateWindow, NamedQuery, RoomInput, SessionQuery,
+)
+from src.ui.cli import formatters, prompts
+
+# 课程类型的固定取值：当前只支持私教，处理器写死，用户不选。
+_COURSE_KIND: CourseKind = "private"
 
 
 class CourseHandler:
     """收集输入、确认操作、调用业务服务并展示结果。
 
     get_actor 每次取得当前身份；不接收数据库会话，不实现业务规则。
-    各操作返回 None 表示交互完成；当前只声明接口，调用即报未实现。
+    各操作返回 None 表示交互完成；菜单按角色只登记已交付操作。
     """
 
     def __init__(
@@ -27,89 +41,244 @@ class CourseHandler:
         self._get_actor = get_actor
         self._timezone_name = timezone_name
 
+    @property
+    def current_role(self) -> str:
+        """取得菜单展示使用的当前角色，实际权限由服务复核。"""
+        return self._get_actor().role
+
+    def _local_day_start(self, local_date: date) -> datetime:
+        """把门店日期换算成当日 00:00 的 UTC 时刻；不计算下一天。"""
+        zone = ZoneInfo(self._timezone_name)
+        local_start = datetime(local_date.year, local_date.month, local_date.day, tzinfo=zone)
+        return local_start.astimezone(timezone.utc)
+
+    def _local_date_window(self, local_date: date) -> DateWindow:
+        """把门店日期换算成当日 [00:00, 次日 00:00) 的 UTC 窗口。"""
+        try:
+            next_day = local_date + timedelta(days=1)
+        except OverflowError as exc:
+            # 9999-12-31 没有次日：按输入错误交操作边界提示重输，
+            # 不让 OverflowError 被当成未知异常退出 CLI。
+            raise InvalidInputError("日期超出可查询范围") from exc
+        return DateWindow(
+            start=self._local_day_start(local_date),
+            end=self._local_day_start(next_day),
+        )
+
+    # ===== 教练 =====
     def create_coach(self) -> None:
-        """组织 CourseService.create_coach 的交互步骤。
+        """采集姓名与电话，确认后创建教练档案并展示结果。
 
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.create_coach 尚未实现")
+        actor = self._get_actor()
+        name = prompts.prompt_text("教练姓名（q 取消）：")
+        phone = prompts.prompt_optional_text("教练电话（可留空，q 取消）：")
+        if not prompts.prompt_confirm("确认创建教练档案？"):
+            return
+        view = self._logic.create_coach(actor, CoachInput(name=name, phone=phone))
+        print(formatters.format_coach(view, timezone_name=self._timezone_name))
 
     def update_coach(self) -> None:
-        """组织 CourseService.update_coach 的交互步骤。
+        """按编号整行提交教练资料并展示修改后的结果。
 
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.update_coach 尚未实现")
+        actor = self._get_actor()
+        coach_id = prompts.prompt_int("教练编号（q 取消）：", minimum=1)
+        name = prompts.prompt_text("教练姓名（q 取消）：")
+        phone = prompts.prompt_optional_text("教练电话（可留空，q 取消）：")
+        if not prompts.prompt_confirm("确认修改教练资料？"):
+            return
+        view = self._logic.update_coach(actor, coach_id, CoachInput(name=name, phone=phone))
+        print(formatters.format_coach(view, timezone_name=self._timezone_name))
 
     def get_coach(self) -> None:
-        """组织 CourseService.get_coach 的交互步骤。
+        """按编号查看教练详情；可见范围由服务按角色限制。
 
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.get_coach 尚未实现")
+        actor = self._get_actor()
+        coach_id = prompts.prompt_int("教练编号（q 取消）：", minimum=1)
+        view = self._logic.get_coach(actor, coach_id)
+        print(formatters.format_coach(view, timezone_name=self._timezone_name))
 
     def list_coaches(self) -> None:
-        """组织 CourseService.list_coaches 的交互步骤。
+        """按名称关键词分页浏览教练；管理员可选启用状态筛选。
 
-        输入由 prompts 采集；成功结果交给 formatters 展示。
+        非管理员由服务强制只看启用的教练，界面上不问筛选。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.list_coaches 尚未实现")
+        from src.ui.cli.menus import browse_pages
 
-    def set_coach_active(self) -> None:
-        """组织 CourseService.set_coach_active 的交互步骤。
+        actor = self._get_actor()
+        keyword = prompts.prompt_optional_text("名称关键词（可留空，q 取消）：") or ""
+        is_active: bool | None = None
+        if actor.role == "admin" and prompts.prompt_confirm("筛选启用状态？"):
+            is_active = prompts.prompt_confirm("只看启用的？")
+        query = NamedQuery(keyword=keyword, is_active=is_active)
+        browse_pages(
+            lambda paging: self._logic.list_coaches(actor, replace_query(query, paging=paging)),
+            lambda page: formatters.format_coaches(page, timezone_name=self._timezone_name),
+        )
 
-        输入由 prompts 采集；成功结果交给 formatters 展示。
+    def set_coach_active(self, is_active: bool) -> None:
+        """按编号停用或恢复教练，展示操作后的当前状态。
+
+        停用被拒（仍有未结束课次）由服务抛 InvalidState，交操作边界提示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.set_coach_active 尚未实现")
+        actor = self._get_actor()
+        coach_id = prompts.prompt_int("教练编号（q 取消）：", minimum=1)
+        action_label = "恢复" if is_active else "停用"
+        if not prompts.prompt_confirm(f"确认{action_label}该教练？"):
+            return
+        view = self._logic.set_coach_active(actor, coach_id, is_active)
+        print(formatters.format_coach(view, timezone_name=self._timezone_name))
 
+    # ===== 课程模板 =====
     def create_course(self) -> None:
-        """组织 CourseService.create_course 的交互步骤。
+        """采集名称、说明与默认时长，确认后创建课程模板并展示结果。
 
-        输入由 prompts 采集；成功结果交给 formatters 展示。
+        课程类型当前只支持私教，由处理器写死，用户不选。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.create_course 尚未实现")
+        actor = self._get_actor()
+        name = prompts.prompt_text("课程名称（q 取消）：")
+        description = prompts.prompt_optional_text("课程说明（可留空，q 取消）：")
+        duration = prompts.prompt_int("默认时长（分钟，q 取消）：", minimum=1, maximum=150)
+        if not prompts.prompt_confirm("确认创建课程模板？"):
+            return
+        view = self._logic.create_course(
+            actor, CourseInput(name=name, description=description, kind=_COURSE_KIND, duration_minutes=duration)
+        )
+        print(formatters.format_course(view, timezone_name=self._timezone_name))
 
     def update_course(self) -> None:
-        """组织 CourseService.update_course 的交互步骤。
+        """按编号整行提交课程模板资料并展示修改后的结果。
 
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.update_course 尚未实现")
+        actor = self._get_actor()
+        course_id = prompts.prompt_int("课程模板编号（q 取消）：", minimum=1)
+        name = prompts.prompt_text("课程名称（q 取消）：")
+        description = prompts.prompt_optional_text("课程说明（可留空，q 取消）：")
+        duration = prompts.prompt_int("默认时长（分钟，q 取消）：", minimum=1, maximum=150)
+        if not prompts.prompt_confirm("确认修改课程模板？"):
+            return
+        view = self._logic.update_course(
+            actor, course_id,
+            CourseInput(name=name, description=description, kind=_COURSE_KIND, duration_minutes=duration),
+        )
+        print(formatters.format_course(view, timezone_name=self._timezone_name))
 
     def get_course(self) -> None:
-        """组织 CourseService.get_course 的交互步骤。
+        """按编号查看课程模板详情；可见范围由服务按角色限制。
 
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.get_course 尚未实现")
+        actor = self._get_actor()
+        course_id = prompts.prompt_int("课程模板编号（q 取消）：", minimum=1)
+        view = self._logic.get_course(actor, course_id)
+        print(formatters.format_course(view, timezone_name=self._timezone_name))
 
     def list_courses(self) -> None:
-        """组织 CourseService.list_courses 的交互步骤。
+        """按名称关键词分页浏览课程模板；管理员可选启用状态筛选。
+
+        非管理员由服务强制只看启用的模板，界面上不问筛选。
+        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
+        from src.ui.cli.menus import browse_pages
+
+        actor = self._get_actor()
+        keyword = prompts.prompt_optional_text("名称关键词（可留空，q 取消）：") or ""
+        is_active: bool | None = None
+        if actor.role == "admin" and prompts.prompt_confirm("筛选启用状态？"):
+            is_active = prompts.prompt_confirm("只看启用的？")
+        query = NamedQuery(keyword=keyword, is_active=is_active)
+        browse_pages(
+            lambda paging: self._logic.list_courses(actor, replace_query(query, paging=paging)),
+            lambda page: formatters.format_courses(page, timezone_name=self._timezone_name),
+        )
+
+    def set_course_active(self, is_active: bool) -> None:
+        """按编号归档或恢复课程模板，展示操作后的当前状态。
 
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.list_courses 尚未实现")
+        actor = self._get_actor()
+        course_id = prompts.prompt_int("课程模板编号（q 取消）：", minimum=1)
+        action_label = "恢复" if is_active else "归档"
+        if not prompts.prompt_confirm(f"确认{action_label}该课程模板？"):
+            return
+        view = self._logic.set_course_active(actor, course_id, is_active)
+        print(formatters.format_course(view, timezone_name=self._timezone_name))
 
-    def set_course_active(self) -> None:
-        """组织 CourseService.set_course_active 的交互步骤。
+    # ===== 课次 =====
+    def get_session(self) -> None:
+        """按编号查看课次详情；可见性由服务按角色限制。
 
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.set_course_active 尚未实现")
+        actor = self._get_actor()
+        session_id = prompts.prompt_int("课次编号（q 取消）：", minimum=1)
+        view = self._logic.get_session(actor, session_id)
+        print(formatters.format_session(view, timezone_name=self._timezone_name))
 
+    def list_sessions(self) -> None:
+        """按可选日期范围、教练与场地分页浏览课表。
+
+        教练与会员的范围由服务强制（本人课次、未开始的 scheduled 课次），
+        界面上不对这两类角色问筛选。
+        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
+        from src.ui.cli.menus import browse_pages
+
+        actor = self._get_actor()
+        window: DateWindow | None = None
+        if prompts.prompt_confirm("限定日期范围？"):
+            start_day = prompts.prompt_date("开始日期（含，YYYY-MM-DD，q 取消）：")
+            end_day = prompts.prompt_date("结束日期（不含，YYYY-MM-DD，q 取消）：")
+            # 范围两端都只用当天 00:00（终点不含）：不计算次日，9999-12-31 也能作终点。
+            window = DateWindow(
+                start=self._local_day_start(start_day),
+                end=self._local_day_start(end_day),
+            )
+        coach_id: int | None = None
+        room_id: int | None = None
+        if actor.role in {"receptionist", "admin"}:
+            if prompts.prompt_confirm("按教练筛选？"):
+                coach_id = prompts.prompt_int("教练编号（q 取消）：", minimum=1)
+            if prompts.prompt_confirm("按场地筛选？"):
+                room_id = prompts.prompt_int("场地编号（q 取消）：", minimum=1)
+        query = SessionQuery(coach_id=coach_id, room_id=room_id, window=window)
+        browse_pages(
+            lambda paging: self._logic.list_sessions(actor, replace_session_query(query, paging=paging)),
+            lambda page: formatters.format_sessions(page, timezone_name=self._timezone_name),
+        )
+
+    # ===== 场地 =====
     def create_room(self) -> None:
-        """组织 CourseService.create_room 的交互步骤。
+        """采集名称与位置，确认后新增场地并展示结果。
 
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.create_room 尚未实现")
+        actor = self._get_actor()
+        name = prompts.prompt_text("场地名称（q 取消）：")
+        location = prompts.prompt_optional_text("场地位置（可留空，q 取消）：")
+        if not prompts.prompt_confirm("确认新增场地？"):
+            return
+        view = self._logic.create_room(actor, RoomInput(name=name, location=location))
+        print(formatters.format_room(view, timezone_name=self._timezone_name))
 
     def update_room(self) -> None:
-        """组织 CourseService.update_room 的交互步骤。
+        """按编号整行提交场地资料并展示修改后的结果。
 
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.update_room 尚未实现")
+        actor = self._get_actor()
+        room_id = prompts.prompt_int("场地编号（q 取消）：", minimum=1)
+        name = prompts.prompt_text("场地名称（q 取消）：")
+        location = prompts.prompt_optional_text("场地位置（可留空，q 取消）：")
+        if not prompts.prompt_confirm("确认修改场地资料？"):
+            return
+        view = self._logic.update_room(actor, room_id, RoomInput(name=name, location=location))
+        print(formatters.format_room(view, timezone_name=self._timezone_name))
 
     def get_room(self) -> None:
         """展示场地基础详情，并可按门店日期分页展示已排课时段。
@@ -117,42 +286,60 @@ class CourseHandler:
         日期转换为本地当日的 UTC DateWindow，再以 room_id 调用 list_sessions；日期为空只查详情。
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.get_room 尚未实现")
+        from src.ui.cli.menus import browse_pages
+
+        actor = self._get_actor()
+        room_id = prompts.prompt_int("场地编号（q 取消）：", minimum=1)
+        view = self._logic.get_room(actor, room_id)
+        print(formatters.format_room(view, timezone_name=self._timezone_name))
+        if not prompts.prompt_confirm("查看该场地的课次？"):
+            return
+        local_date = prompts.prompt_date("日期（YYYY-MM-DD，q 取消）：")
+        window = self._local_date_window(local_date)
+        query = SessionQuery(room_id=room_id, window=window)
+        browse_pages(
+            lambda paging: self._logic.list_sessions(actor, replace_session_query(query, paging=paging)),
+            lambda page: formatters.format_sessions(page, timezone_name=self._timezone_name),
+        )
 
     def list_rooms(self) -> None:
-        """组织 CourseService.list_rooms 的交互步骤。
+        """按名称关键词分页浏览场地；管理员可选启用状态筛选。
 
-        输入由 prompts 采集；成功结果交给 formatters 展示。
+        非管理员由服务强制只看启用的场地，界面上不问筛选。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.list_rooms 尚未实现")
+        from src.ui.cli.menus import browse_pages
 
-    def set_room_active(self) -> None:
-        """组织 CourseService.set_room_active 的交互步骤。
+        actor = self._get_actor()
+        keyword = prompts.prompt_optional_text("名称关键词（可留空，q 取消）：") or ""
+        is_active: bool | None = None
+        if actor.role == "admin" and prompts.prompt_confirm("筛选启用状态？"):
+            is_active = prompts.prompt_confirm("只看启用的？")
+        query = NamedQuery(keyword=keyword, is_active=is_active)
+        browse_pages(
+            lambda paging: self._logic.list_rooms(actor, replace_query(query, paging=paging)),
+            lambda page: formatters.format_rooms(page, timezone_name=self._timezone_name),
+        )
 
-        输入由 prompts 采集；成功结果交给 formatters 展示。
+    def set_room_active(self, is_active: bool) -> None:
+        """按编号停用或恢复场地，展示操作后的当前状态。
+
+        停用被拒（仍有未结束课次）由服务抛 InvalidState，交操作边界提示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.set_room_active 尚未实现")
+        actor = self._get_actor()
+        room_id = prompts.prompt_int("场地编号（q 取消）：", minimum=1)
+        action_label = "恢复" if is_active else "停用"
+        if not prompts.prompt_confirm(f"确认{action_label}该场地？"):
+            return
+        view = self._logic.set_room_active(actor, room_id, is_active)
+        print(formatters.format_room(view, timezone_name=self._timezone_name))
 
+    # ===== 排课（后续单元交付，占位） =====
     def create_session(self) -> None:
         """组织 CourseService.create_session 的交互步骤。
 
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
         raise NotImplementedError("CourseHandler.create_session 尚未实现")
-
-    def get_session(self) -> None:
-        """组织 CourseService.get_session 的交互步骤。
-
-        输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.get_session 尚未实现")
-
-    def list_sessions(self) -> None:
-        """组织 CourseService.list_sessions 的交互步骤。
-
-        输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.list_sessions 尚未实现")
 
     def get_session_by_request(self) -> None:
         """采集原请求编号，调用服务只读核实课次并展示结果；异常交操作边界。
@@ -172,3 +359,13 @@ class CourseHandler:
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
         raise NotImplementedError("CourseHandler.cancel_session 尚未实现")
+
+
+def replace_query(query: NamedQuery, *, paging) -> NamedQuery:
+    """保持关键词与启用筛选不变，替换分页参数（翻页时沿用同一筛选）。"""
+    return replace(query, paging=paging)
+
+
+def replace_session_query(query: SessionQuery, *, paging) -> SessionQuery:
+    """保持课次筛选不变，替换分页参数（翻页时沿用同一筛选）。"""
+    return replace(query, paging=paging)
