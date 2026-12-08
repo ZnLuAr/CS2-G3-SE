@@ -1,4 +1,4 @@
-import type { FeatureRoute } from '../../shared/navigation'
+import { frontRoles, type FeatureRoute } from '../../shared/navigation'
 
 export const courseRoutes: FeatureRoute[] = [
   {
@@ -6,7 +6,8 @@ export const courseRoutes: FeatureRoute[] = [
     page: () => import('./sessions/pages/MemberSchedulePage.vue'),
   },
   {
-    path: '/sessions/:sessionId', title: '课次详情', description: '查看课次时间、教练与可用余位。', roles: ['member'], navigation: false,
+    // 员工从课程推荐页下钻课次：HTTP 侧本就允许全部角色（合同 17.4），前端路由只放开到推荐页的进入方
+    path: '/sessions/:sessionId', title: '课次详情', description: '查看课次时间、教练与可用余位。', roles: ['member', ...frontRoles], navigation: false,
     page: () => import('./sessions/pages/SessionDetailPage.vue'),
   },
   {

@@ -1,11 +1,11 @@
 <template>
   <div class="page">
     <!-- 「没有找到这个课次」时状态卡自己带返回动作，顶部链接让位，避免同一页面出现两个同名链接 -->
-    <RouterLink v-if="!notFound" class="back" to="/sessions">返回课程安排</RouterLink>
+    <RouterLink v-if="!notFound" class="back" :to="backLink.to">{{ backLink.label }}</RouterLink>
 
     <ErrorState v-if="notFound" title="没有找到这个课次" :message="notFoundMessage">
       <template #actions>
-        <RouterLink class="btn btn-secondary" to="/sessions">返回课程安排</RouterLink>
+        <RouterLink class="btn btn-secondary" :to="backLink.to">{{ backLink.label }}</RouterLink>
       </template>
     </ErrorState>
     <LoadingState v-else-if="isPending" message="正在加载课次详情…" />
@@ -86,7 +86,16 @@ import SessionStatusBadge from '../components/SessionStatusBadge.vue'
 const api = useCourseSessionApi()
 const route = useRoute()
 // 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页并清空缓存，所以账号只在 setup 读一次。
-const owner = useAppContext().auth.actor?.accountId ?? 'anonymous'
+const appContext = useAppContext()
+const owner = appContext.auth.actor?.accountId ?? 'anonymous'
+
+/** 返回链接按进入路径区分：会员从课程安排进入，前台与管理员从课程推荐进入。 */
+const backLink = computed(() => {
+  const role = appContext.auth.actor?.role
+  return role === 'receptionist' || role === 'admin'
+    ? { to: '/front/recommendations', label: '返回课程推荐' }
+    : { to: '/sessions', label: '返回课程安排' }
+})
 
 /** 要查询的课次编号：从路由参数取，不是规范编号时不发请求。 */
 const sessionId = computed<EntityId | undefined>(() => {
