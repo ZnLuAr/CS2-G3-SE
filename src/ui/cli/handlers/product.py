@@ -1,19 +1,31 @@
-"""产品、销售与入场相关的 CLI 交互接口；赠卡规则与销售入口已实现，其余业务操作仍为占位。"""
+"""产品、销售、权益与订单相关的 CLI 交互接口；门禁登记仍为占位。"""
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from src.models.contracts import (
     Actor,
+    DateWindow,
+    DurationGymCardProductTerms,
     GiftRuleRevisionInput,
+    GymCardProductTerms,
+    GymCardProductView,
+    GymCardQuery,
     GymCardSaleInput,
     LessonPackageGiftRuleInput,
     LessonPackageGiftRuleQuery,
+    LessonPackageProductTerms,
+    LessonPackageQuery,
     LessonPackageSaleInput,
+    NamedQuery,
     Role,
+    SaleOrderQuery,
+    VisitGymCardProductTerms,
 )
 from src.ui.cli import formatters, prompts
 
@@ -34,11 +46,39 @@ def _payment_method_choice() -> str:
     return ("cash", "card", "transfer")[choice - 1]
 
 
+def _optional_id(label: str) -> int | None:
+    """采集可空的整数编号；留空表示不按该字段筛选。"""
+    while True:
+        raw = prompts.prompt_optional_text(label)
+        if raw is None:
+            return None
+        if raw.isascii() and raw.isdecimal():
+            try:
+                value = int(raw)
+            except ValueError:
+                pass
+            else:
+                if 1 <= value <= 2**63 - 1:
+                    return value
+        print("请输入正整数编号，或留空表示全部。")
+
+
+def _positive_int_or_none(label: str) -> int | None:
+    """采集可空的正整数；留空表示不限，非法输入重试。"""
+    while True:
+        raw = prompts.prompt_optional_text(label)
+        if raw is None:
+            return None
+        if raw.isascii() and raw.isdecimal() and int(raw) >= 1:
+            return int(raw)
+        print("请输入正整数，或留空表示不限。")
+
+
 class ProductHandler:
     """收集输入、确认操作、调用 Logic 用例并展示结果。
 
     get_actor 每次取得当前身份；不接收数据库会话，不实现业务规则。
-    各操作返回 None 表示交互完成；赠卡规则与销售入口已实现，其余仍为占位。
+    各操作返回 None 表示交互完成；门禁登记入口仍为占位。
     """
 
     def __init__(
@@ -64,33 +104,348 @@ class ProductHandler:
         """取得当前菜单角色，业务权限由服务复核。"""
         return self._get_actor().role
 
+    # ---------------- 产品管理 ----------------
+
+    @staticmethod
+    def _product_kind_choice() -> int:
+        """选择产品种类：1 期限卡 / 2 次卡 / 3 私教课包；q 取消。"""
+        return prompts.prompt_int(
+            "产品类型（1 期限卡 / 2 次卡 / 3 私教课包，q 取消）：", minimum=1, maximum=3,
+        )
+
+    def _collect_gym_card_terms(self, kind: int) -> GymCardProductTerms:
+        """按期限卡或次卡采集完整条款；不采集赠送开关，创建默认开启。"""
+        name = prompts.prompt_text("产品名称（q 取消）：")
+        price = prompts.prompt_decimal("价格（元，q 取消）：", minimum=Decimal("0.01"))
+        if kind == 1:
+            policy_choice = prompts.prompt_int(
+                "生效策略（1 立即生效 / 2 接续现有期限卡，q 取消）：", minimum=1, maximum=2,
+            )
+            return DurationGymCardProductTerms(
+                kind="duration", name=name, price=price,
+                valid_days=prompts.prompt_int("有效天数（q 取消）：", minimum=1),
+                start_policy=("immediate", "append")[policy_choice - 1],
+            )
+        return VisitGymCardProductTerms(
+            kind="visit", name=name, price=price,
+            total_entries=prompts.prompt_int("总入场次数（q 取消）：", minimum=1),
+        )
+
+    def _collect_lesson_package_terms(self) -> LessonPackageProductTerms:
+        """采集私教课包条款；有效天数留空表示不限期。"""
+        name = prompts.prompt_text("产品名称（q 取消）：")
+        price = prompts.prompt_decimal("价格（元，q 取消）：", minimum=Decimal("0.01"))
+        lesson_credits = prompts.prompt_int("课节数（q 取消）：", minimum=1)
+        valid_days = _positive_int_or_none(
+            "有效天数（正整数，留空表示不限期，q 取消）："
+        )
+        return LessonPackageProductTerms(
+            name=name, price=price, lesson_credits=lesson_credits, valid_days=valid_days,
+        )
+
+    def _gym_card_terms_of(self, view: GymCardProductView) -> GymCardProductTerms:
+        """按现有卡产品的种类采集同种完整条款；种类本身不可修改。"""
+        if view.kind == "duration":
+            return self._collect_gym_card_terms(1)
+        return self._collect_gym_card_terms(2)
+
     def create_product(self) -> None:
-        """组织健身房卡/私教课包产品创建的交互步骤。"""
-        raise NotImplementedError("ProductHandler.create_product 尚未实现")
+        """管理员创建产品；期限卡的赠送开关默认开启，由表默认值承担。"""
+        actor = self._get_actor()
+        kind = self._product_kind_choice()
+        if kind in (1, 2):
+            terms = self._collect_gym_card_terms(kind)
+            if kind == 1:
+                print("赠送开关默认开启，可在产品启停中调整。")
+        else:
+            terms = self._collect_lesson_package_terms()
+        if not prompts.prompt_confirm("确认创建产品？"):
+            return
+        if kind in (1, 2):
+            view = self._product_logic.create_gym_card_product(actor, terms)
+        else:
+            view = self._product_logic.create_lesson_package_product(actor, terms)
+        print(formatters.format_product(view, timezone_name=self._timezone_name))
 
     def update_product(self) -> None:
-        """组织产品修改的交互步骤。"""
-        raise NotImplementedError("ProductHandler.update_product 尚未实现")
+        """管理员修改产品条款：先展示当前值，再采集同种完整条款。"""
+        actor = self._get_actor()
+        kind = self._product_kind_choice()
+        product_id = prompts.prompt_int("产品编号（q 取消）：", minimum=1)
+        if kind in (1, 2):
+            current = self._product_logic.get_gym_card_product(actor, product_id)
+        else:
+            current = self._product_logic.get_lesson_package_product(actor, product_id)
+        print(formatters.format_product(current, timezone_name=self._timezone_name))
+        if not prompts.prompt_confirm("按当前条款修改？"):
+            return
+        if kind in (1, 2):
+            terms = self._gym_card_terms_of(current)
+            view = self._product_logic.update_gym_card_product(actor, product_id, terms)
+        else:
+            terms = self._collect_lesson_package_terms()
+            view = self._product_logic.update_lesson_package_product(actor, product_id, terms)
+        print(formatters.format_product(view, timezone_name=self._timezone_name))
 
     def get_product(self) -> None:
-        """组织产品详情查询的交互步骤。"""
-        raise NotImplementedError("ProductHandler.get_product 尚未实现")
+        """前台或管理员按种类与编号查看产品详情。"""
+        actor = self._get_actor()
+        kind = prompts.prompt_int(
+            "产品类型（1 健身房卡 / 2 私教课包，q 取消）：", minimum=1, maximum=2,
+        )
+        product_id = prompts.prompt_int("产品编号（q 取消）：", minimum=1)
+        if kind == 1:
+            view = self._product_logic.get_gym_card_product(actor, product_id)
+        else:
+            view = self._product_logic.get_lesson_package_product(actor, product_id)
+        print(formatters.format_product(view, timezone_name=self._timezone_name))
 
     def list_products(self) -> None:
-        """组织产品列表的交互步骤。"""
-        raise NotImplementedError("ProductHandler.list_products 尚未实现")
+        """按种类与名称关键词分页浏览产品；前台只看在售产品（服务收口）。"""
+        from src.ui.cli.menus import browse_pages
+
+        actor = self._get_actor()
+        kind = prompts.prompt_int(
+            "产品类型（1 健身房卡 / 2 私教课包，q 取消）：", minimum=1, maximum=2,
+        )
+        keyword = prompts.prompt_optional_text("名称关键词（留空表示全部）：") or ""
+        if kind == 1:
+            browse_pages(
+                lambda paging: self._product_logic.list_gym_card_products(
+                    actor, NamedQuery(keyword=keyword, paging=paging),
+                ),
+                lambda page: formatters.format_products(
+                    page, timezone_name=self._timezone_name,
+                ),
+            )
+        else:
+            browse_pages(
+                lambda paging: self._product_logic.list_lesson_package_products(
+                    actor, NamedQuery(keyword=keyword, paging=paging),
+                ),
+                lambda page: formatters.format_products(
+                    page, timezone_name=self._timezone_name,
+                ),
+            )
 
     def set_product_active(self) -> None:
-        """组织产品启停的交互步骤。"""
-        raise NotImplementedError("ProductHandler.set_product_active 尚未实现")
+        """管理员变更产品销售状态；期限卡可另改赠送状态，课包只有销售状态。"""
+        actor = self._get_actor()
+        kind = self._product_kind_choice()
+        product_id = prompts.prompt_int("产品编号（q 取消）：", minimum=1)
+        if kind in (1, 2):
+            current = self._product_logic.get_gym_card_product(actor, product_id)
+        else:
+            current = self._product_logic.get_lesson_package_product(actor, product_id)
+        print(formatters.format_product(current, timezone_name=self._timezone_name))
+        sale_choice = prompts.prompt_int(
+            "销售状态（1 可销售 / 2 停售，q 取消）：", minimum=1, maximum=2,
+        )
+        if not prompts.prompt_confirm("确认变更销售状态？"):
+            return
+        if kind in (1, 2):
+            view = self._product_logic.set_gym_card_product_sale_enabled(
+                actor, product_id, sale_choice == 1,
+            )
+        else:
+            view = self._product_logic.set_lesson_package_product_sale_enabled(
+                actor, product_id, sale_choice == 1,
+            )
+        print(formatters.format_product(view, timezone_name=self._timezone_name))
+        if kind != 1:
+            return
+        gift_choice = prompts.prompt_int(
+            "赠送状态（1 允许赠送 / 2 停止赠送 / 0 跳过，q 取消）：",
+            minimum=0, maximum=2,
+        )
+        if gift_choice == 0:
+            return
+        if not prompts.prompt_confirm("确认变更赠送状态？"):
+            return
+        view = self._product_logic.set_gym_card_product_gift_enabled(
+            actor, product_id, gift_choice == 1,
+        )
+        print(formatters.format_product(view, timezone_name=self._timezone_name))
 
-    def get_card(self) -> None:
-        """组织会员权益（健身房卡）详情查询的交互步骤。"""
-        raise NotImplementedError("ProductHandler.get_card 尚未实现")
+    # ---------------- 权益查询与作废 ----------------
+
+    def _member_id_for_query(self) -> int:
+        """会员角色固定查本人；前台与管理员输入会员编号。"""
+        actor = self._get_actor()
+        if actor.role == "member":
+            member_id = actor.member_id
+            print(f"查询本人会员（编号 {member_id}）。")
+            return member_id
+        return prompts.prompt_member_id()
 
     def list_cards(self) -> None:
-        """组织会员权益列表的交互步骤。"""
-        raise NotImplementedError("ProductHandler.list_cards 尚未实现")
+        """按会员与筛选条件分页浏览健身房卡；筛选全部可跳过。"""
+        from src.ui.cli.menus import browse_pages
+
+        actor = self._get_actor()
+        member_id = self._member_id_for_query()
+        kind = (None, "duration", "visit")[prompts.prompt_int(
+            "卡类型（0 全部 / 1 期限卡 / 2 次卡，q 取消）：", minimum=0, maximum=2,
+        )]
+        status = (None, "active", "void")[prompts.prompt_int(
+            "卡状态（0 全部 / 1 有效 / 2 已作废，q 取消）：", minimum=0, maximum=2,
+        )]
+        origin_kind = (None, "purchase", "gift")[prompts.prompt_int(
+            "来源（0 全部 / 1 购买 / 2 赠送，q 取消）：", minimum=0, maximum=2,
+        )]
+        valid_on = (
+            prompts.prompt_date("查询该天生效的卡（YYYY-MM-DD，q 取消）：")
+            if prompts.prompt_confirm("按有效日期筛选？") else None
+        )
+        expires_before = (
+            prompts.prompt_date("到期日早于（YYYY-MM-DD，q 取消）：")
+            if prompts.prompt_confirm("只看到期日早于某天的卡？") else None
+        )
+        query = GymCardQuery(
+            member_id=member_id, kind=kind, status=status, origin_kind=origin_kind,
+            valid_on=valid_on, expires_before=expires_before,
+        )
+        browse_pages(
+            lambda paging: self._entitlement_logic.list_gym_cards(
+                actor, replace(query, paging=paging),
+            ),
+            lambda page: formatters.format_gym_cards(
+                page, timezone_name=self._timezone_name,
+            ),
+        )
+
+    def get_card(self) -> None:
+        """按编号查看健身房卡详情。"""
+        actor = self._get_actor()
+        card_id = prompts.prompt_int("卡编号（q 取消）：", minimum=1)
+        view = self._entitlement_logic.get_gym_card(actor, card_id)
+        print(formatters.format_gym_card(view, timezone_name=self._timezone_name))
+
+    def list_packages(self) -> None:
+        """按会员与筛选条件分页浏览课包余额；筛选全部可跳过。"""
+        from src.ui.cli.menus import browse_pages
+
+        actor = self._get_actor()
+        member_id = self._member_id_for_query()
+        status = (None, "active", "void")[prompts.prompt_int(
+            "课包状态（0 全部 / 1 有效 / 2 已作废，q 取消）：", minimum=0, maximum=2,
+        )]
+        valid_on = (
+            prompts.prompt_date("查询该天生效的课包（YYYY-MM-DD，q 取消）：")
+            if prompts.prompt_confirm("按有效日期筛选？") else None
+        )
+        expires_before = (
+            prompts.prompt_date("到期日早于（YYYY-MM-DD，q 取消）：")
+            if prompts.prompt_confirm("只看到期日早于某天的课包？") else None
+        )
+        available_lessons_at_most = (
+            prompts.prompt_int("可用课节不超过（q 取消）：", minimum=0)
+            if prompts.prompt_confirm("按可用课节上限筛选？") else None
+        )
+        query = LessonPackageQuery(
+            member_id=member_id, status=status, valid_on=valid_on,
+            expires_before=expires_before,
+            available_lessons_at_most=available_lessons_at_most,
+        )
+        browse_pages(
+            lambda paging: self._entitlement_logic.list_lesson_packages(
+                actor, replace(query, paging=paging),
+            ),
+            lambda page: formatters.format_lesson_packages(
+                page, timezone_name=self._timezone_name,
+            ),
+        )
+
+    def get_package(self) -> None:
+        """按编号查看课包详情，含销售来源与四值余额。"""
+        actor = self._get_actor()
+        package_id = prompts.prompt_int("课包编号（q 取消）：", minimum=1)
+        view = self._entitlement_logic.get_lesson_package(actor, package_id)
+        print(formatters.format_lesson_package(view, timezone_name=self._timezone_name))
+
+    def show_membership(self) -> None:
+        """查询会员在业务日期的入场资格；日期留空由服务取门店当天。"""
+        actor = self._get_actor()
+        member_id = self._member_id_for_query()
+        business_date = (
+            prompts.prompt_date("业务日期（YYYY-MM-DD，q 取消）：")
+            if prompts.prompt_confirm("指定业务日期？") else None
+        )
+        view = self._entitlement_logic.get_gym_membership(
+            actor, member_id, business_date,
+        )
+        print(formatters.format_gym_membership(view, timezone_name=self._timezone_name))
+
+    def void_card(self) -> None:
+        """管理员作废健身房卡：先展示当前卡，确认后永久作废并展示结果。"""
+        actor = self._get_actor()
+        card_id = prompts.prompt_int("卡编号（q 取消）：", minimum=1)
+        current = self._entitlement_logic.get_gym_card(actor, card_id)
+        print(formatters.format_gym_card(current, timezone_name=self._timezone_name))
+        if not prompts.prompt_confirm("确认永久作废？作废后不可恢复。"):
+            return
+        view = self._entitlement_logic.void_gym_card(actor, card_id)
+        print(formatters.format_gym_card(view, timezone_name=self._timezone_name))
+
+    def void_package(self) -> None:
+        """管理员作废课包：先展示占用，确认后作废；有占用或开放预约时被拒绝。"""
+        actor = self._get_actor()
+        package_id = prompts.prompt_int("课包编号（q 取消）：", minimum=1)
+        current = self._entitlement_logic.get_lesson_package(actor, package_id)
+        print(formatters.format_lesson_package(current, timezone_name=self._timezone_name))
+        if not prompts.prompt_confirm("确认永久作废？作废后不可恢复。"):
+            return
+        view = self._entitlement_logic.void_lesson_package(actor, package_id)
+        print(formatters.format_lesson_package(view, timezone_name=self._timezone_name))
+
+    # ---------------- 订单查询 ----------------
+
+    def get_sale_order(self) -> None:
+        """按编号查看订单详情；会员越权由服务按记录不存在处理。"""
+        actor = self._get_actor()
+        order_id = prompts.prompt_int("订单编号（q 取消）：", minimum=1)
+        detail = self._sales_logic.get_sale_order(actor, order_id)
+        print(formatters.format_sale_order_detail(
+            detail, timezone_name=self._timezone_name,
+        ))
+
+    def list_sale_orders(self) -> None:
+        """按会员、类型、操作员与销售时间窗分页浏览订单。"""
+        from src.ui.cli.menus import browse_pages
+
+        actor = self._get_actor()
+        if actor.role == "member":
+            member_id = actor.member_id
+            print(f"查询本人会员（编号 {member_id}）的订单。")
+        else:
+            member_id = _optional_id("会员编号（留空表示全部，q 取消）：")
+        kind = (None, "gym_card", "lesson_package")[prompts.prompt_int(
+            "订单类型（0 全部 / 1 健身房卡 / 2 私教课包，q 取消）：", minimum=0, maximum=2,
+        )]
+        operator_id = _optional_id("操作员编号（留空表示全部，q 取消）：")
+        window = None
+        if prompts.prompt_confirm("限定销售时间范围？"):
+            window = DateWindow(
+                start=prompts.prompt_datetime(
+                    "开始时刻（含，YYYY-MM-DD HH:MM，q 取消）：",
+                    timezone_name=self._timezone_name,
+                ),
+                end=prompts.prompt_datetime(
+                    "结束时刻（不含，YYYY-MM-DD HH:MM，q 取消）：",
+                    timezone_name=self._timezone_name,
+                ),
+            )
+        query = SaleOrderQuery(
+            member_id=member_id, kind=kind, operator_id=operator_id, window=window,
+        )
+        browse_pages(
+            lambda paging: self._sales_logic.list_sale_orders(
+                actor, replace(query, paging=paging),
+            ),
+            lambda page: formatters.format_sale_orders(
+                page, timezone_name=self._timezone_name,
+            ),
+        )
 
     def sell_product(self) -> None:
         """组织销售的交互步骤。
