@@ -18,8 +18,15 @@
         </template>
       </FormField>
       <FormField id="picker-keyword" label="姓名关键字" hint="可留空">
-        <template #default="{ id }">
-          <input :id="id" v-model="keywordDraft" class="input" type="search" placeholder="按姓名搜索" />
+        <template #default="{ id, describedby }">
+          <input
+            :id="id"
+            v-model="keywordDraft"
+            class="input"
+            type="search"
+            placeholder="按姓名搜索"
+            :aria-describedby="describedby"
+          />
         </template>
       </FormField>
       <div class="member-picker__btns">

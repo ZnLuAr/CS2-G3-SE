@@ -18,7 +18,8 @@ function paramsDiffer(to: RouteLocationNormalizedGeneric, from: RouteLocationNor
  * 表单页的离开确认：dirty 为真（表单有未提交内容且处于可编辑态）时，离开先弹确认对话框，
  * 由调用方用 ConfirmDialog 展示（标题「放弃已填写的内容？」，正文取 message，「放弃」为 danger）。
  * 同一条路由记录上的参数更新（如浏览器后退到同一路由的另一条记录）走同一个确认；
- * 只改 query、hash 的更新直接放行。上一次还没回答的离开请求按「继续填写」处理，只保留最新的一次；
+ * 只改 query、hash 的更新直接放行。两个路由守卫要在路由组件自己的 setup 里调用才生效，放在子组件里不生效。
+ * 上一次还没回答的离开请求按「继续填写」处理，只保留最新的一次；
  * 页面卸载时直接放行。登录失效回登录页与服务不可用页是全局跳转，不经过确认。
  */
 export function useLeaveGuard(dirty: MaybeRefOrGetter<boolean>, message: string) {

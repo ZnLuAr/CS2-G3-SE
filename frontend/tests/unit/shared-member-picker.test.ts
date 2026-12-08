@@ -111,6 +111,8 @@ describe('会员选择器（MemberPicker）', () => {
     expect(wrapper.get('form .form__legend').text()).toBe('带 * 的为必填项')
     expect((wrapper.get('#picker-member-id').element as HTMLInputElement).placeholder).toBe('')
     expect((wrapper.get('#picker-keyword').element as HTMLInputElement).placeholder).toBe('按姓名搜索')
+    expect(wrapper.get('#picker-keyword').attributes('aria-describedby')).toBe('picker-keyword-hint')
+    expect(wrapper.get('#picker-keyword-hint').text()).toBe('可留空')
   })
 
   it('有结果时候选表显示号牌编号、姓名与状态徽标，四个单元格各带列类，点「选择」发出 select', async () => {
