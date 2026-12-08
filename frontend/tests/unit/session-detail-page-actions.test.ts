@@ -7,6 +7,7 @@ import SessionDetailPage from '../../src/features/courses/sessions/pages/Session
 import { appContextKey } from '../../src/app/context'
 import { courseSessionApiKey, type CourseSessionApi, type CourseSessionView } from '../../src/features/courses/sessions/api'
 import { schedulingApiKey, type SchedulingApi } from '../../src/features/courses/scheduling/api'
+import { COMPLETE_LEAVE } from '../../src/features/courses/scheduling/sessionActions'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 
@@ -96,6 +97,9 @@ async function mountDetail(options: MountOptions = {}): Promise<Harness> {
       { path: '/sessions/:sessionId', component: SessionDetailPage },
       { path: '/coach/sessions/:sessionId/attendees', component: { template: '<div>学员名单</div>' } },
       { path: '/admin/attendance/sessions/:sessionId', component: { template: '<div>名单页</div>' } },
+      // 全局处理器在登录失效 / 服务不可用时跳去的两页，带路由名，用来核对离开守卫对它们放行。
+      { path: '/login', name: 'login', component: { template: '<div>登录页</div>' } },
+      { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务暂时不可用</div>' } },
     ],
   })
   router.push('/sessions/9001')
@@ -135,6 +139,13 @@ async function confirmComplete(page: Wrapper): Promise<void> {
   await flushPromises()
   await buttonNamed(page.get('dialog'), '确认结束').trigger('click')
   await flushPromises()
+}
+
+/** 派发一次可取消的 beforeunload 事件并返回它：断言看 defaultPrevented。 */
+function fireBeforeUnload(): Event {
+  const event = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(event)
+  return event
 }
 
 describe('课次详情页：教练本课与管理员的动作区（模拟响应）', () => {
@@ -303,5 +314,83 @@ describe('课次详情页：教练本课与管理员的动作区（模拟响应�
     await flushPromises()
     expect(h.router.currentRoute.value.path).toBe('/coach/sessions')
     expect(h.root.text()).toBe('我的课表')
+  })
+})
+
+describe('课次详情页：离开确认与整页刷新', () => {
+  /** 建一个「结束课次结果待核实」的页面：确认结束的请求以网络错误收场，自动核实也失败，面板保持待核实。 */
+  async function mountPending(): Promise<Harness> {
+    const h = await mountDetail({
+      actor: COACH,
+      completeSession: vi.fn().mockRejectedValue(failure(null, '网络连接中断')),
+      recheckGet: vi.fn().mockRejectedValue(failure(500, '服务暂时不可用。')),
+    })
+    await confirmComplete(h.page)
+    // 待核实面板在：结束入口暂停，说明守卫依赖的「待核实」状态成立。
+    expect(buttonNamed(h.page, '结束课次').attributes('disabled')).toBeDefined()
+    return h
+  }
+
+  it('结束课次待核实时点页头返回链接：先弹确认，确认后离开', async () => {
+    const h = await mountPending()
+    await h.page.get('a.back').trigger('click')
+    await flushPromises()
+    expect(h.page.get('dialog').text()).toContain('离开课次详情？')
+    expect(h.page.get('dialog').text()).toContain(COMPLETE_LEAVE)
+    await buttonNamed(h.page.get('dialog'), '离开').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(h.router.currentRoute.value.path).toBe('/coach/sessions')
+    expect(h.page.exists()).toBe(false)
+  })
+
+  it('结束课次待核实时切到另一条课次（同一路由、参数不同）：先弹确认，留在当前课次', async () => {
+    const h = await mountPending()
+    const staying = h.router.push('/sessions/9002')
+    await flushPromises()
+    expect(h.page.get('dialog').text()).toContain('离开课次详情？')
+    await buttonNamed(h.page.get('dialog'), '留在这页').trigger('click')
+    await staying
+    await flushPromises()
+    expect(h.router.currentRoute.value.params.sessionId).toBe('9001')
+    expect(h.page.find('dialog').exists()).toBe(false)
+  })
+
+  it('待核实面板的「去列表查看」不弹离开确认：直接回到课次列表', async () => {
+    const h = await mountPending()
+    await buttonNamed(actionArea(h.page).get('.notice--warn'), '去列表查看').trigger('click')
+    await flushPromises()
+    expect(h.router.currentRoute.value.path).toBe('/coach/sessions')
+    expect(h.page.find('dialog').exists()).toBe(false)
+    expect(h.page.exists()).toBe(false)
+  })
+
+  it('整页刷新：结束课次待核实时拦截；卸载后与没有待核实时不拦截', async () => {
+    const h = await mountPending()
+    expect(fireBeforeUnload().defaultPrevented).toBe(true)
+    h.root.unmount()
+    expect(fireBeforeUnload().defaultPrevented).toBe(false)
+
+    const plain = await mountDetail({ actor: COACH })
+    expect(fireBeforeUnload().defaultPrevented).toBe(false)
+  })
+
+  it('没有待核实时站内离开不弹确认', async () => {
+    const h = await mountDetail({ actor: COACH })
+    await h.router.push('/coach/sessions')
+    await flushPromises()
+    expect(h.router.currentRoute.value.path).toBe('/coach/sessions')
+    expect(h.root.find('dialog').exists()).toBe(false)
+  })
+
+  it('全局跳转不弹离开确认：结束课次待核实时 push 到 login / unavailable 直接放行', async () => {
+    for (const name of ['login', 'unavailable']) {
+      const h = await mountPending()
+      await h.router.push({ name })
+      await flushPromises()
+      expect(h.router.currentRoute.value.name, name).toBe(name)
+      expect(h.page.find('dialog').exists(), name).toBe(false)
+      expect(h.page.exists(), name).toBe(false)
+    }
   })
 })

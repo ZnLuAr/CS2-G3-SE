@@ -83,15 +83,29 @@
         <p class="footnote">时间按浏览器时区显示。</p>
       </section>
     </template>
+
+    <!-- 离开确认：结束课次的请求在途或结果待核实时，站内离开与路由参数更新先弹确认 -->
+    <ConfirmDialog
+      v-if="confirming"
+      v-model:open="confirming"
+      title="离开课次详情？"
+      :message="COMPLETE_LEAVE"
+      confirm-label="离开"
+      cancel-label="留在这页"
+      danger
+      @confirm="resolveLeave(true)"
+    />
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { useAppContext } from '../../../../app/context'
 import ErrorState from '../../../../shared/components/ErrorState.vue'
 import LoadingState from '../../../../shared/components/LoadingState.vue'
+import ConfirmDialog from '../../../../shared/components/ConfirmDialog.vue'
+import { useLeaveGuard } from '../../../../shared/leaveGuard'
 import { ApiError, loadFailureMessage } from '../../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../../shared/api/types'
 import { formatDateTime } from '../../../../shared/format'
@@ -99,7 +113,7 @@ import { invalidCourseSessionResponse, isCourseSessionView, useCourseSessionApi 
 import { sessionTimeParts } from '../sessionFormat'
 import SessionStatusBadge from '../components/SessionStatusBadge.vue'
 import SessionCompleteDialog from '../../scheduling/components/SessionCompleteDialog.vue'
-import { canCompleteSession, rosterPathFor, sessionsPathFor } from '../../scheduling/sessionActions'
+import { canCompleteSession, COMPLETE_LEAVE, rosterPathFor, sessionsPathFor } from '../../scheduling/sessionActions'
 
 const api = useCourseSessionApi()
 const route = useRoute()
@@ -163,8 +177,42 @@ const completeDialog = ref<InstanceType<typeof SessionCompleteDialog> | null>(nu
 const ending = computed(() => completeDialog.value?.submitting === true
   || (completeDialog.value?.pending ?? null) !== null)
 
+// ---------- 离开确认 ----------
+
+/** 用户已确认离开（如待核实面板的「去列表查看」）：这次导航结束之前，站内离开守卫不再拦。 */
+const departing = ref(false)
+
+/** 结束课次的请求在途或结果待核实、又不是已确认的离开时，站内离开要先确认。 */
+const needsGuard = computed(() => ending.value && !departing.value)
+
+const { confirming, resolveLeave } = useLeaveGuard(needsGuard, COMPLETE_LEAVE)
+
+/** 刷新或关闭标签页（beforeunload）要不要拦：结束课次的请求在途或结果待核实时要拦，离开会丢掉拿到结果的机会。 */
+function needsUnloadGuard(): boolean {
+  return ending.value
+}
+
+/** beforeunload 的监听：需要拦时取消事件并给 returnValue 赋值，确认框由浏览器自己显示，页面不加自定义文案。 */
+function handleBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!needsUnloadGuard()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
 /** 待核实面板的「去列表查看」：回到当前角色的课次列表，课次状态以列表为准。 */
 function goBack(): void {
+  departing.value = true
   void router.push(backTarget.value)
 }
+
+// 已确认的离开以失败收场而页面还在时复位 departing，之后的离开确认恢复原判定；导航成功则页面卸载。
+const removeAfterEach = router.afterEach(() => { departing.value = false })
+const removeOnError = router.onError(() => { departing.value = false })
+
+onMounted(() => window.addEventListener('beforeunload', handleBeforeUnload))
+onBeforeUnmount(() => {
+  removeAfterEach()
+  removeOnError()
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+})
 </script>
