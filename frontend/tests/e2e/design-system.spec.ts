@@ -1415,7 +1415,7 @@ test('器械详情页（管理员）390 宽：三枚动作按钮等宽占满列�
   }
 })
 
-test('器械详情页（管理员）待核实态：两枚禁用按钮指向同一条非空说明，页面上没有空的 .action-note', async ({ page }) => {
+test('器械详情页（管理员）待核实态：三枚禁用按钮指向同一条非空说明，页面上没有空的 .action-note', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page, EQ_ADMIN)
   await page.route(EQ_DETAIL_URL, route => route.fulfill({ json: { ...EQ_REPAIRING, status: 'available' } }))
@@ -1429,10 +1429,14 @@ test('器械详情页（管理员）待核实态：两枚禁用按钮指向同�
   await retire.click()
   await page.getByRole('button', { name: '确认报废' }).click()
   await expect(page.locator('.notice--warn')).toBeVisible()
+  // 待核实期间「修改资料」由链接换成禁用按钮：三枚禁用按钮按「修改资料」「报修」「报废」的顺序各取一枚。
+  const edit = page.getByRole('button', { name: '修改资料', exact: true })
   const report = page.getByRole('button', { name: '报修', exact: true })
+  await expect(edit).toBeDisabled()
   await expect(report).toBeDisabled()
   await expect(retire).toBeDisabled()
-  // 两枚禁用按钮都引用同一条说明，说明有实际文字。
+  // 三枚禁用按钮都引用同一条说明，说明有实际文字。
+  expect(await edit.getAttribute('aria-describedby')).toBe('equipment-actions-note')
   expect(await report.getAttribute('aria-describedby')).toBe('equipment-actions-note')
   expect(await retire.getAttribute('aria-describedby')).toBe('equipment-actions-note')
   await expect(page.locator('#equipment-actions-note')).toBeVisible()
