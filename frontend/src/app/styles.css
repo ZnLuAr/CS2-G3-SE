@@ -563,7 +563,6 @@ svg { display: block; }
 .product-actions-panel { grid-template-columns: minmax(0, 1fr); align-content: start; }
 .product-actions { display: grid; gap: var(--s-3); }
 .product-action { display: grid; gap: var(--s-1); }
-.product-action__head { display: flex; align-items: center; gap: var(--s-2); }
 .product-action__label { margin: 0; font-weight: 600; }
 @media (max-width: 1023px) { .detail-grid.product-detail-grid { grid-template-columns: minmax(0, 1fr); } }
 

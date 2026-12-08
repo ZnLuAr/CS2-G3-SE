@@ -191,9 +191,13 @@ describe('产品详情页（模拟响应）', () => {
 
     await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
     await flushPromises()
-    // 读到的是销售中（与目标「停售」不一致）：退出面板，显示现状，等待用户决定。
-    expect(page.find('.notice--warn').exists()).toBe(false)
+    // 读到的是销售中（与目标「停售」不一致）：退出面板，警示条说明上次变更没有确认生效，启停按钮恢复可点。
+    expect(page.get('.notice--warn').text()).toContain('销售状态待确认')
+    expect(page.get('.notice--warn').text()).toContain('上次变更没有确认生效')
+    expect(page.get('.notice--warn').text()).toContain('已显示当前状态，可以重新操作')
+    expect(page.text()).not.toContain('不会重复提交')
     expect(page.get('.kv').text()).toContain('销售中')
+    expect(page.findAll('.product-action button').every(button => button.attributes('disabled') === undefined)).toBe(true)
     expect(set).toHaveBeenCalledTimes(1)
     expect(getGymCardProduct).toHaveBeenCalledTimes(2)
   })

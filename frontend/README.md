@@ -63,7 +63,7 @@ API 详情使用固定对象类型，列表使用 `Page<T>` 分页结构，可�
 
 新增页面时沿用 `styles.css` 里已有的类（`.sheet`、`.data`、`.btn*`、`.input`、`.select`、`.seg`、`.state`、`.loading`、`.field`（标签 / 必填标记 / 帮助 / 错误说明 `.field__label`、`.field__hint`、`.field__error`）、`.form`、`.form__legend`、`.form__context`（修改资料表单的号牌与姓名行）、`.form__actions`、`.form-state`（修改资料表单上方的刷新失败提示，与表单同宽）、`.result-block`、`.notice`（`--ok` / `--warn` / `--err` / `--info` 四种语义色）、`.dialog`、`.form-error`）；缺样式先加令牌和类，不在组件里补颜色。表单页用 `shared/components/` 的 `FormField`（标签、帮助、错误说明与 `aria-*` 的连接）、`NoticeBar`（提示条，错误变体是 `role=alert`）和 `ConfirmDialog`（原生 `<dialog>` 的确认框）拼装。`tests/e2e/design-system.spec.ts` 在真实渲染结果上核对这些数字，改令牌后要让它继续通过。
 
-产品管理页面新增的 `product-` 前缀类：`.product-type-seg`（两级分段容器，类别与种类上下排布）、`.product-filters`（筛选条，搜索框限宽）、`.product-table`（列宽：`c-name` 名称 / `c-kind` 种类 / `c-price` 价格 / `c-terms` 条款 / `c-sale` 销售状态 / `c-actions` 操作，窄屏折卡片时带 `data-label` 前缀）、`.product-detail-grid`（详情两栏按 0.618 : 1）、`.product-identity`、`.product-identity__name`、`.product-identity__meta`、`.product-identity__id`（标识区）与 `.product-actions-panel`、`.product-actions`、`.product-action`、`.product-action__head`、`.product-action__label`、`.product-action__state`（启停操作区）。
+产品管理页面新增的 `product-` 前缀类：`.product-type-seg`（两级分段容器，类别与种类上下排布）、`.product-filters`（筛选条，搜索框限宽）、`.product-table`（列宽：`c-name` 名称 / `c-kind` 种类 / `c-price` 价格 / `c-terms` 条款 / `c-sale` 销售状态 / `c-actions` 操作，窄屏折卡片时带 `data-label` 前缀）、`.product-detail-grid`（详情两栏按 0.618 : 1）、`.product-identity`、`.product-identity__name`、`.product-identity__meta`、`.product-identity__id`（标识区）与 `.product-actions-panel`、`.product-actions`、`.product-action`、`.product-action__label`、`.product-action__state`（启停操作区）。
 
 ## 浏览器测试
 

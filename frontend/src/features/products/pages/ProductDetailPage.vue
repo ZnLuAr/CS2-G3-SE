@@ -39,7 +39,6 @@
       <NoticeBar v-if="panel" variant="warn" :title="panelLabel">
         <p>上次变更没有收到明确结果。核对只查询这个产品的详情，不会重复提交。</p>
         <p v-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
-        <p v-else-if="note === 'mismatch'">查到的当前状态与要变更的目标不一致，本次变更没有确认生效。</p>
       </NoticeBar>
 
       <section class="detail-block" aria-label="产品条款">
@@ -113,8 +112,8 @@ import { ADMIN_PRODUCTS_PATH, productEditPath } from '../listQuery'
  * 核对只读不写：开关与目标值一致按成功处理；不一致退出面板显示当前状态（再次点击启停是用户的新操作）。
  */
 type Phase = 'idle' | 'acting' | 'verifying' | 'pending'
-/** 待核实面板的说明：unchecked 还没有核对结果；failed 查询本身失败；mismatch 读到的状态与目标不一致。 */
-type Note = 'unchecked' | 'failed' | 'mismatch'
+/** 待核实面板的说明：unchecked 还没有核对结果；failed 查询本身失败。 */
+type Note = 'unchecked' | 'failed'
 
 /** 一次启停操作的上下文：发出请求时记下动作、目标值与路径编号，核对只对它进行。 */
 interface PendingToggle {
@@ -175,15 +174,15 @@ const busy = computed(() => phase.value === 'acting' || phase.value === 'verifyi
 /** 详情页正常态没有主按钮；待核实面板出现时「再查一次」成为本页主按钮。 */
 const editPath = computed(() => (productId.value ? productEditPath(productType.value, productId.value) : ADMIN_PRODUCTS_PATH))
 
-/** 启停动作后的提示条：成功句式按动作取一，409 保留原状态并显示后端原句。 */
-const statusNotice = ref<{ variant: 'ok' | 'err'; title?: string; text: string } | null>(null)
+/** 启停动作后的提示条：成功句式按动作取一，409 保留原状态并显示后端原句；核对不一致给警示条。 */
+const statusNotice = ref<{ variant: 'ok' | 'warn' | 'err'; title?: string; text: string } | null>(null)
 
 const panelLabel = computed(() => {
   if (!pendingToggle) return '变更结果待核实'
   return `${pendingToggle.action === 'sale' ? '销售状态' : '赠送状态'}待核实`
 })
 
-function toggleNotice(view: GymCardProductView | LessonPackageProductView, action: 'sale' | 'gift', name: string): { variant: 'ok' | 'err'; title?: string; text: string } {
+function toggleNotice(view: GymCardProductView | LessonPackageProductView, action: 'sale' | 'gift', name: string): { variant: 'ok' | 'warn' | 'err'; title?: string; text: string } {
   if (action === 'sale') {
     return { variant: 'ok', text: view.isSaleEnabled ? `${name}已恢复销售。` : `${name}已停售。` }
   }
@@ -264,7 +263,8 @@ function enterPanel(): void {
 /**
  * 按编号重读详情核对（503 verify 后自动触发，或用户点「再查一次」）：开关与目标值一致按成功处理
  * （写缓存与成功提示，不声称是这次提交建立的——读数只说明当前状态）；不一致退出面板回到正常态，
- * 徽标显示读到的现状，用户再点启停按钮是新的一次操作。核对失败停在面板，可稍后再查。
+ * 徽标显示读到的现状并给警示条说明上次变更没有确认生效，用户再点启停按钮是新的一次操作。
+ * 核对失败停在面板，可稍后再查。
  */
 async function verify(): Promise<void> {
   const current = pendingToggle
@@ -281,10 +281,14 @@ async function verify(): Promise<void> {
     }
     const actual = current.action === 'sale' ? view.isSaleEnabled : (view as DurationGymCardProductView).isGiftEnabled
     if (actual !== current.enabled) {
-      // 状态与目标不一致：不写缓存，退出面板显示现状，由用户决定是否再操作。
+      // 状态与目标不一致：不写缓存，退出面板显示现状，用警示条说明上一次变更没有确认生效，由用户决定是否再操作。
       phase.value = 'idle'
       panel.value = false
-      note.value = 'mismatch'
+      statusNotice.value = {
+        variant: 'warn',
+        title: current.action === 'sale' ? '销售状态待确认' : '赠送状态待确认',
+        text: '上次变更没有确认生效：查到的当前状态与要变更的目标不一致，已显示当前状态，可以重新操作。',
+      }
       return
     }
     succeeded(current, view)
