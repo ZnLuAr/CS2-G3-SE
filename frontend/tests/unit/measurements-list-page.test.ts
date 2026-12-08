@@ -128,6 +128,8 @@ describe('会员体测页（模拟响应）', () => {
     expect(wrapper.text()).toContain('完成第一次体测后')
     // 零条记录不渲染对比分节：列表空态已交代下一步，不再叠一层「记录不足」空态。
     expect(wrapper.find('.compare').exists()).toBe(false)
+    // 时区脚注只随非空列表出现，空库没有记录时间可对照。
+    expect(wrapper.text()).not.toContain('时间按浏览器时区显示。')
   })
 
   it('首次加载失败用替换式错误态并给重试；重试成功后撤掉', async () => {
@@ -138,6 +140,8 @@ describe('会员体测页（模拟响应）', () => {
     const alert = wrapper.get('[role="alert"]')
     expect(alert.text()).toContain('体测记录加载失败')
     expect(wrapper.find('.board').exists()).toBe(false)
+    // 替换式错误态没有列表，时区脚注一并撤掉。
+    expect(wrapper.find('.footnote').exists()).toBe(false)
     await wrapper.get('[role="alert"] button').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
@@ -150,6 +154,8 @@ describe('会员体测页（模拟响应）', () => {
       listMeasurements: vi.fn().mockRejectedValue(failure(403, '会员只能查询本人的体测记录', 'PermissionDenied')),
     })
     expect(wrapper.get('[role="alert"]').text()).toContain('会员只能查询本人的体测记录')
+    // 错误态没有列表，时区脚注一并撤掉。
+    expect(wrapper.find('.footnote').exists()).toBe(false)
   })
 
   it('账号未关联会员档案时不发请求，显示可读错误', async () => {
@@ -160,6 +166,8 @@ describe('会员体测页（模拟响应）', () => {
     })
     expect(listMeasurements).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('当前账号尚未关联会员档案。')
+    // 无档案态没有记录时间，时区脚注不渲染。
+    expect(wrapper.find('.footnote').exists()).toBe(false)
   })
 
   it('翻页写入地址栏，请求只带分页参数', async () => {

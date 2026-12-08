@@ -482,7 +482,8 @@ svg { display: block; }
 .compare-selects { display: flex; gap: var(--s-3); flex-wrap: wrap; }
 .compare-selects .field { flex: 1 1 240px; }
 /* 对比板沿用共享网格的斜纹装饰轨，三个差值格等宽排在后面 */
-.compare-board { grid-template-columns: 16px 1fr 1fr 1fr; }
+/* 共享的平板记分牌规则给两行排布留了 192px 最小高度；对比板只有一行，恢复桌面单行的高度。 */
+.compare-board { grid-template-columns: 16px 1fr 1fr 1fr; min-height: 96px; }
 .compare-detail { display: block; font-size: 13px; color: var(--text-rail-dim); }
 @media (max-width: 719px) {
   .compare-board { grid-template-columns: minmax(0, 1fr); }

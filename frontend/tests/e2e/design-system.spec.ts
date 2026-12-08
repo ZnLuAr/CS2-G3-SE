@@ -981,7 +981,7 @@ test('手形光标：整行可点击的会员列表行是 pointer，不带修饰
   expect(plainRowCursor, '不带修饰类的 .data 表格行').toBe('auto')
 })
 
-test('体测录入页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1 与主按钮、表单落在共享网格上、对比板保留斜纹轨且窄屏标签独占一行', async ({ page }) => {
+test('体测录入页布局 1440 / 1024 / 1023 / 390 宽：无横向滚动、一页一个 h1 与主按钮、表单落在共享网格上、对比板保留斜纹轨且窄屏标签独占一行', async ({ page }) => {
   // 教练完整页面态：表单卡（唯一主按钮）+ 记分牌 + 表格 + 对比板。
   const COACH = { accountId: '3', role: 'coach', memberId: null, coachId: '13' }
   const RECORDED = '2026-10-19T02:00:00Z'
@@ -1032,6 +1032,9 @@ test('体测录入页布局 1440 / 1024 / 390 宽：无横向滚动、一页一�
       expect(tracks[0]).toBe('16px')
       const boardHeight = await page.locator('.compare-board').evaluate(element => element.getBoundingClientRect().height)
       expect(boardHeight, `${width} 宽对比板单行`).toBeLessThan(200)
+      // 共享平板规则给记分牌留了 192px 最小高度；对比板分节覆盖回 96px，板高不被它撑高。
+      const boardMinHeight = await page.locator('.compare-board').evaluate(element => getComputedStyle(element).minHeight)
+      expect(boardMinHeight, `${width} 宽对比板最小高度`).toBe('96px')
       // 表单卡落在共享表单网格上：图例与首字段标签不重叠，字段间距是 32px 间距档
       // （间距取「下一字段标签顶 − 上一字段输入框底」，即网格行距本身；输入框顶到底的距离会含下一字段的标签与帮助行）。
       const formGeometry = await page.evaluate(() => {
@@ -1048,7 +1051,7 @@ test('体测录入页布局 1440 / 1024 / 390 宽：无横向滚动、一页一�
     }
   }
 
-  for (const width of [1440, 1024, 390]) {
+  for (const width of [1440, 1024, 1023, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(page.locator('.compare-board .board__cell')).toHaveCount(3)
     await checkLayout(width)

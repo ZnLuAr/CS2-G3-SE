@@ -57,10 +57,10 @@
           />
           <!-- 对比区只随非空列表出现：零条记录时空态已交代下一步；只有一条时对比区照常给「记录不足」提示 -->
           <MeasurementCompare :member-id="memberId!" :owner="owner" />
+          <p class="footnote">时间按浏览器时区显示。</p>
         </template>
       </template>
     </template>
-    <p class="footnote">时间按浏览器时区显示。</p>
   </div>
 </template>
 <script setup lang="ts">
