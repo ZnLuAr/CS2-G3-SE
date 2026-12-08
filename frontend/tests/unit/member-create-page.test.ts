@@ -1,5 +1,5 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -80,6 +80,9 @@ async function mountCreate(options: MountOptions = {}): Promise<Harness> {
       { path: '/front/members', component: { template: '<div>会员列表</div>' } },
       { path: '/admin/members', component: { template: '<div>会员管理</div>' } },
       { path: '/front/members/:memberId', component: { template: '<div>详情 {{ $route.params.memberId }}</div>' } },
+      // 全局处理器在登录失效 / 服务不可用时跳去的两页，带路由名，用来核对草稿守卫对它们放行。
+      { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
+      { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务暂时不可用</div>' } },
     ],
   })
   router.push('/front/members/new')
@@ -121,7 +124,17 @@ async function submit(page: VueWrapper): Promise<void> {
   await flushPromises()
 }
 
+/** 派发一次可取消的 beforeunload 事件并返回它：jsdom 没有实现这个事件的默认行为，监听器照常触发，断言看 defaultPrevented。 */
+function fireBeforeUnload(): Event {
+  const event = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(event)
+  return event
+}
+
 const noticeText = (page: VueWrapper) => page.get('.notice').text()
+
+// 每条用例挂载的组件在用例结束后卸载：窗口上的 beforeunload 监听随卸载移除，不串到后面的用例。
+enableAutoUnmount(afterEach)
 
 beforeEach(() => sessionStorage.clear())
 
@@ -470,5 +483,101 @@ describe('会员建档页（模拟响应）', () => {
     await submit(done.page)
     await done.router.push('/front/members/1062')
     expect(done.router.currentRoute.value.path).toBe('/front/members/1062')
+  })
+
+  describe('刷新与关闭标签页（beforeunload）', () => {
+    it('表单有内容时刷新或关闭标签页被拦：只填姓名与只填联系方式各验证一次', async () => {
+      const nameOnly = await mountCreate()
+      await nameOnly.page.get('#member-name').setValue('顾清言')
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+
+      const phoneOnly = await mountCreate()
+      await phoneOnly.page.get('#member-phone').setValue('13800000001')
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+    })
+
+    it('空表单不拦；已建档（结果面板）后不拦', async () => {
+      const empty = await mountCreate()
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+
+      sessionStorage.clear()
+      const done = await mountCreate()
+      await Promise.all(fill(done.page, '顾清言', '13800000001'))
+      await submit(done.page)
+      expect(done.page.get('.result-block').text()).toContain('已建档')
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+    })
+
+    it('提交在途（POST 未返回）被拦；核实中（按编号查询未返回）被拦；停在待核实面板时被拦', async () => {
+      const post = deferred<MemberView>()
+      const submitting = await mountCreate({ createMember: vi.fn().mockReturnValue(post.promise) })
+      await Promise.all(fill(submitting.page, '顾清言', '13800000001'))
+      submitting.page.get('form').trigger('submit')
+      await flushPromises()
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+      post.resolve(MEMBER)
+      await flushPromises()
+
+      sessionStorage.clear()
+      const verifying = deferred<MemberView>()
+      const pending = await mountCreate({
+        createMember: vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')),
+        getMemberByRequest: vi.fn().mockReturnValue(verifying.promise),
+      })
+      await Promise.all(fill(pending.page, '顾清言', '13800000001'))
+      await submit(pending.page)
+      // 提交结果未知后转入的自动核实（按编号查询）在途。
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+      verifying.reject(failure(404, '未找到'))
+      await flushPromises()
+      expect(pending.page.get('.notice--warn').text()).toContain('建档结果待核实')
+      // 停在待核实面板（phase 为 pending）。
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+    })
+
+    it('离开确认选「放弃」后 beforeunload 不再拦；已确认的导航失败（路由守卫中止）而页面还在时恢复拦截', async () => {
+      const { page, router } = await mountCreate()
+      await Promise.all(fill(page, '顾清言'))
+      // 导航扣在 beforeResolve（相当于目标页代码块迟迟没加载完），离开确认已答「放弃」。
+      const gate = deferred<boolean>()
+      const removeGate = router.beforeResolve(to => (to.path === '/front/members' ? gate.promise : true))
+      const leaving = router.push('/front/members')
+      await flushPromises()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      // 已确认的离开在途（导航扣在 beforeResolve，页面还没卸载）：刷新与关闭不再拦。
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+      // 导航以失败收场（守卫中止）而页面还在：标记复位，恢复拦截。
+      gate.resolve(false)
+      await leaving
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/front/members/new')
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+      removeGate()
+    })
+
+    it('页面卸载后派发 beforeunload 不再被拦（监听已移除）', async () => {
+      const { page, router } = await mountCreate()
+      await Promise.all(fill(page, '顾清言'))
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+      const leaving = router.push('/front/members')
+      await flushPromises()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await leaving
+      expect(router.currentRoute.value.path).toBe('/front/members')
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+    })
+
+    it('全局跳转不弹离开确认：表单有内容时 push 到 login / unavailable 直接放行', async () => {
+      for (const name of ['login', 'unavailable']) {
+        const { page, router } = await mountCreate()
+        await Promise.all(fill(page, '顾清言'))
+        await router.push({ name })
+        await flushPromises()
+        expect(router.currentRoute.value.name, name).toBe(name)
+        expect(page.find('dialog').exists(), name).toBe(false)
+        expect(page.exists(), name).toBe(false)
+      }
+    })
   })
 })
