@@ -730,6 +730,41 @@ class ReplaceGiftRuleTest(GiftServiceTestBase):
         self.assertEqual(deactivate, ("set_active", 11, False))
         self.assertEqual(create[2], 3)
 
+    def test_rejects_replacing_active_rule_when_trigger_unsaleable(self):
+        """原版本启用且触发课包停售：替换出启用版本视同启用，任何写入前抛 InvalidState。"""
+        self.repo.product = LessonPackageProduct(
+            id=3, name="私教 20 节", price=None, lesson_credits=20,
+            valid_days=180, is_sale_enabled=False,
+            created_at=NOW, updated_at=NOW,
+        )
+        with self.assertRaises(InvalidState):
+            self.service.replace_gift_rule(None, _actor(), 11, _revision())
+        ops = [call[0] for call in self.gift_rules.calls]
+        self.assertNotIn("set_active", ops)
+        self.assertNotIn("create_version", ops)
+
+    def test_replaces_inactive_rule_when_trigger_unsaleable(self):
+        """原版本已停用：触发课包停售不拦替换，新版本继承停用状态。"""
+        self.gift_rules.rules = [
+            _rule(is_active=False, active_trigger_product_id=None)
+        ]
+        self.repo.product = LessonPackageProduct(
+            id=3, name="私教 20 节", price=None, lesson_credits=20,
+            valid_days=180, is_sale_enabled=False,
+            created_at=NOW, updated_at=NOW,
+        )
+        view = self.service.replace_gift_rule(None, _actor(), 11, _revision())
+
+        self.assertEqual(view.version, 2)
+        self.assertFalse(view.is_active)
+
+    def test_replaces_active_rule_when_trigger_saleable(self):
+        """原版本启用且触发课包在售：替换成功，新版本继承启用状态。"""
+        view = self.service.replace_gift_rule(None, _actor(), 11, _revision())
+
+        self.assertEqual(view.version, 2)
+        self.assertTrue(view.is_active)
+
     def test_rejects_when_later_version_exists(self):
         self.gift_rules.rules = [
             _rule(),

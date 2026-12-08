@@ -259,6 +259,58 @@ def test_replace_preserves_history(product_logic, initialized_mysql_database):
     assert unrelated_before["cards"] == 0
 
 
+def test_replace_requires_saleable_trigger_when_inheriting_active(
+    product_logic, initialized_mysql_database,
+):
+    """替换启用中的版本视同启用：触发课包停售时拒绝且无数据变更，边界两条路径可继续。
+
+    覆盖：创建启用的版本 1 → 触发课包停售 → 替换抛 InvalidState、库里仍只有
+    版本 1 且启用 → 停用版本 1 → 替换成功得到停用的版本 2 → 触发课包恢复
+    在售 → 启用版本 2 成功。
+    """
+    created = product_logic.create_gift_rule(ADMIN, _rule_input())
+
+    # 触发课包停售后替换启用中的版本 1：视同启用规则，写入前被拒。
+    product_logic.set_lesson_package_product_sale_enabled(ADMIN, 3, False)
+    with pytest.raises(InvalidState, match="触发课包产品已停售"):
+        product_logic.replace_gift_rule(
+            ADMIN, created.id, GiftRuleRevisionInput(
+                reward_gym_card_product_id=8, reward_quantity=1,
+                activation_policy="immediate",
+            )
+        )
+    with initialized_mysql_database.connect() as connection:
+        rows = connection.execute(text(
+            "SELECT id, version, is_active FROM lesson_package_gift_rules "
+            "WHERE trigger_product_id = 3"
+        )).mappings().all()
+    assert [row["id"] for row in rows] == [created.id]
+    assert rows[0]["version"] == 1
+    assert bool(rows[0]["is_active"]) is True
+
+    # 原版本停用后替换不受课包停售限制：新版本继承停用状态。
+    product_logic.set_gift_rule_active(ADMIN, created.id, False)
+    replaced = product_logic.replace_gift_rule(
+        ADMIN, created.id, GiftRuleRevisionInput(
+            reward_gym_card_product_id=8, reward_quantity=1,
+            activation_policy="immediate",
+        )
+    )
+    assert replaced.version == 2
+    assert replaced.is_active is False
+
+    # 触发课包恢复在售后，启用版本 2 走正常的启用校验。
+    product_logic.set_lesson_package_product_sale_enabled(ADMIN, 3, True)
+    activated = product_logic.set_gift_rule_active(ADMIN, replaced.id, True)
+    assert activated.is_active is True
+    with initialized_mysql_database.connect() as connection:
+        active_count = connection.execute(text(
+            "SELECT COUNT(*) FROM lesson_package_gift_rules "
+            "WHERE trigger_product_id = 3 AND is_active = TRUE"
+        )).scalar_one()
+    assert active_count == 1
+
+
 def test_list_filters_and_pagination(product_logic):
     first = product_logic.create_gift_rule(ADMIN, _rule_input())
     second = product_logic.create_gift_rule(

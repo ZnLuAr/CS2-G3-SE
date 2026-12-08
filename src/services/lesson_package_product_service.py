@@ -274,7 +274,11 @@ class LessonPackageProductService:
         启用状态，取锁定当前读的行（等锁期间原版本状态可能被并发事务改变）；版本号
         比较同样用锁内行（版本列不可变，统一取值来源）。锁定读集合里找不到原规则行
         抛 StorageError。停用原版本与写入新版本在同一事务内（先 UPDATE 后 INSERT，
-        避免生成列唯一约束冲突）。对历史版本替换抛 ConflictError，越权抛
+        避免生成列唯一约束冲突）。原版本处于启用状态而触发课包已停售时，替换出
+        启用的版本视同启用规则，抛 InvalidState（可先停用原版本再替换）；原版本
+        已停用时新版本也是停用，不受此限。规则或奖励产品不存在抛 NotFoundError，
+        触发课包已停售、奖励产品不是期限卡或未启用赠送资格抛 InvalidState，对历史
+        版本替换抛 ConflictError，输入非法抛 InvalidInputError，越权抛
         PermissionDenied。写入由 Logic 统一提交。
         """
         current = self._auth.verify_actor(session, actor)
@@ -315,6 +319,11 @@ class LessonPackageProductService:
             raise StorageError("期限卡产品条款缺失")
         if not child.is_gift_enabled:
             raise InvalidState("奖励产品未启用赠送资格")
+
+        if locked_original.is_active and not trigger.is_sale_enabled:
+            raise InvalidState(
+                "触发课包产品已停售，不能替换出启用的赠卡规则，请先停用原版本再替换"
+            )
 
         rules_repo.set_active(target_id, False)
         created = rules_repo.create_version(
