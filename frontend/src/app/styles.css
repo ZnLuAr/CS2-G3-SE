@@ -499,9 +499,11 @@ svg { display: block; }
   .compare-board .board__label { display: inline; flex-basis: 100%; }
   /* 窄屏展开行只有跨列的一格，不参与卡片的列网格，整行铺开成块 */
   .data.rows-plain tr.expanded-row { display: block; }
-  /* 卡片态补列名（沿用表头文字含单位）：编号与测量时间留在第一行，按钮固定在第一行末列 */
+  /* 卡片态补列名（沿用表头文字含单位）：编号与测量时间留在第一行，按钮固定在第一行末列。
+     器械与课表的窄屏块也写了 .data td.c-action，这里用 rows-plain 限定本页表格并提高特异度，
+     避免同特异度下被后置的器械规则覆盖成整行。 */
   .data td.c-time { grid-row: 1; }
-  .data td.c-action { grid-row: 1; grid-column: -2; }
+  .data.rows-plain td.c-action { grid-row: 1; grid-column: -2; }
   .data td.c-member { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); }
   .data td.c-height, .data td.c-weight, .data td.c-fat { grid-column: 1 / -1; grid-row: auto; }
   .data td.c-member::before { content: "会员编号 "; }
