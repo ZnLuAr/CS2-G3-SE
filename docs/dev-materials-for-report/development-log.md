@@ -67,6 +67,12 @@
 - **测试**：`tests/api` 111 项（本轮不改 Python）、Vitest 253 项（26 文件）、生产构建通过；`design-system.spec.ts -g 器械` 11 项（含两条补断言后的详情与报修页用例）经本机浏览器测试脚本一次通过（16.7s）；开发记录结构检查脚本通过。全部提交后统一运行全量浏览器测试：75 项通过（基线 43 项，本单元新增 32 项），运行日志在工作树 `tmp/` 下，不入库。
 
 
+### [2026-12-07] 课程标签的 Web 路由接入（TAG-01～03）
+- **变更内容**：新增 `src/web/routers/course_tags.py`，把 `RecommendationLogic` 的三个标签入口接进 HTTP 适配层：`GET /api/courses/{course_id}/tags`（按课程分页查标签）、`POST /api/courses/{course_id}/tags`（添加，仅管理员）、`POST /api/courses/{course_id}/tags/remove`（移除，仅管理员，重复移除返回 `removed=false`）；`src/web/schemas.py` 追加 `CourseTagResponse`、`CourseTagRemovalResponse` 与两个请求模型（camelCase 别名、禁止额外字段、编号输出字符串、时间输出 UTC）；`src/web/main.py` 在会员路由之后注册。权限、标签格式与重复校验全部留在服务层，路由只做类型转换和调用。
+- **原因**：课程标签的查询、添加与移除此前只有命令行入口；按后端合同 17.4 的路由表补 Web 适配，供前端课程标签页（FE-TAG-01～03）接入真实 API。
+- **测试**：`tests/api/test_course_tags.py` 新增 29 项（成功路径与序列化、传给用例层的参数、401/403/404/409 映射、路径与查询与请求体的 422 校验），`pytest tests/api` 81 项通过；契约测试 unittest 9 项、pytest 12 项通过；全量单元 968 项通过。
+- **遗留问题**：推荐查询 `GET /recommendations` 的 Web 路由未接入，随推荐查询的接入单元交付；本单元无数据库改动。
+
 
 ### [2026-12-08] 确认对话框的实色红确认按钮在悬停与按下时保持红底浅字
 - **变更内容**：`styles.css` 里 `.btn-danger--solid` 的规则把 `:hover` 与 `:active` 两个状态一并写进选择器，悬停与按下时底色、文字色、边框色保持实色红的三个值，只整体压暗（悬停 `filter: brightness(.92)`，按下 `.84`，原来按下没有单独规则）。架构分册设计系统段与前端测试说明各补一句。
