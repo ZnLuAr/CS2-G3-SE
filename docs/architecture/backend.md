@@ -5435,7 +5435,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号维护和日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。账号维护和日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5455,7 +5455,7 @@ Python 字段与 SQL 沿用 `snake_case`，HTTP 请求、查询参数和响应�
 | tuple 字段 | JSON 数组，空元组对应空数组 |
 | CsvExport | 下载字节，`Content-Type: text/csv; charset=utf-8`，`Content-Disposition` 使用安全的 `filename` 提供下载文件名 |
 
-列表路由使用 `page`、`pageSize` 及相应 Query 的筛选字段；日期窗口使用 `start`、`end`，映射为 DateWindow。业务详情、查询和命令成功统一返回 `200`。下载在完整读取和关闭查询会话后发送内容。分页范围、文本长度、判别种类、金额和时间校验以第 4 章及对应业务章节为准。
+列表路由使用 `page`、`pageSize` 及相应 Query 的筛选字段；日期窗口使用 `start`、`end`，映射为 DateWindow，`start`、`end` 为 `YYYY-MM-DD`，按门店营业时区换成当天零点，窗口前含后不含。业务详情、查询和命令成功统一返回 `200`。下载在完整读取和关闭查询会话后发送内容。分页范围、文本长度、判别种类、金额和时间校验以第 4 章及对应业务章节为准。
 
 HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
 
@@ -5480,7 +5480,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 到课 `ATT-01`～`ATT-04` | `POST /bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show` | BookingView 或 ConsumptionView，按操作固定 |
 | 评价 `REVIEW-01`、`REVIEW-02` | `/reviews` 创建、按角色范围查询 | ReviewView、Page |
 | 体测 `MEASURE-01`～`MEASURE-03` | `/measurements` 创建、列表、详情；`GET /measurements/compare` | MeasurementView、MeasurementComparison、Page |
-| 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/{id}/retire`；维修完成动作 | EquipmentView、MaintenanceView、Page |
+| 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/{id}/retire`；`/{id}/maintenance` 列表与 `/{id}/maintenance/{maintenanceId}/finish` | EquipmentView、MaintenanceView、Page |
 | 收款 `PAY-01`、`PAY-02` | `GET /payments` 和 `/{id}` | PaymentView、Page；收款写入由销售用例完成 |
 | 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`/export` | 固定报表 View 或 CsvExport |
 | 候补 `WAI-01`～`WAI-03` | `/waitlist` 加入、列表、详情；`POST /waitlist/{id}/leave`；`GET /sessions/{id}/waitlist-summary` | WaitlistView、Page；本课教练的人数查询返回 WaitlistSummaryView |
@@ -5490,11 +5490,13 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 `/measurements/compare` 等固定动作路由优先于 `/{id}` 匹配。路径的完整请求类型、返回类型和允许角色随对应 Logic 的字段与权限合同登记在路由声明中，OpenAPI 由同一类型声明生成。公开路由只连接用户用例；递补、关闭队列、快照刷新和 Worker 调度按系统用例执行。
 
-体测路由族按上表接入。`POST /measurements` 的 `measuredAt` 缺少时区信息时由路由层直接返回 `422`（响应不含 `fields`），提示「时刻必须包含时区信息」；数值字段为两位小数字符串，`Decimal` 金额之外的体测数值沿用同一表示。`GET` 的查询与路径编号未过校验时按第 17.5 节错误结构返回 `422`。
+体测路由族按上表接入。`POST /measurements` 的 `measuredAt` 缺少时区信息时由路由层直接返回 `422`（响应不含 `fields`），提示「时刻必须包含时区信息」；数值字段为两位小数字符串，`Decimal` 金额之外的体测数值沿用同一表示。`GET` 的查询与路径编号未过校验时按第 17.5 节错误结构返回 `422`。课次查询路由 `GET /api/sessions`、`GET /api/sessions/{session_id}` 与 `GET /api/coaches/{coach_id}/sessions` 的允许角色是 member、coach、receptionist 与 admin，数据范围由 Service 判定：会员只得到尚未开始的已排课课次，教练传入的教练编号被本人编号覆盖为强制范围，前台与管理员不做范围限制；会员查询不到或越权查看的课次统一按 404 处理。列表路由的查询参数为 `page`、`pageSize`（1～100）、`kind`、`coachId`、`roomId`、`start`、`end` 与 `status`，教练课表路由不声明 `coachId` 查询参数，路径中的教练编号交给 Service 判定归属。响应类型为 `CourseSessionResponse`，内嵌教练只含编号、姓名、启用标记与创建、更新时间，不含联系方式，这是与 `SessionView` 的唯一差异。`start`、`end` 组成前含后不含的日期窗口：前端把用户选择的结束日期加一天后作为 `end` 发送，后端按门店营业时区把两个日期换成当天零点。
 
 ### 17.5 请求恢复与错误响应
 
 `requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
+
+器械域的写操作不带 `requestId`（操作结果登记表只收固定操作名），也不提供按请求编号核实的路由；提交结果未知时 `recordId` 携带对应业务编号——修改、完成维修与报废在开启事务时传入器械或维修记录编号，建档与报修的主键在服务返回后才确定、由 Logic 在提交未知时补进错误。
 
 结果核实按资源分别提供路由，各路由固定返回原用例的结果类型：
 

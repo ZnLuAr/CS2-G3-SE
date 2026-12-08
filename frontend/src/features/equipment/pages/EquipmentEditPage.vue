@@ -1,0 +1,384 @@
+<template>
+  <div class="page">
+    <RouterLink class="back" :to="backPath">返回器械详情</RouterLink>
+
+    <ErrorState v-if="notFound" title="没有找到这件器械" :message="notFoundMessage">
+      <template #actions>
+        <RouterLink class="btn btn-secondary" :to="ADMIN_EQUIPMENT_LIST_PATH">返回器械管理</RouterLink>
+      </template>
+    </ErrorState>
+    <LoadingState v-else-if="isPending" message="正在加载器械资料…" />
+    <ErrorState
+      v-else-if="isError && !data"
+      title="器械资料加载失败"
+      :message="loadFailureMessage(error)"
+      retryable
+      retry-label="重试"
+      @retry="refetch()"
+    />
+    <template v-else-if="data">
+      <!-- 已有资料后后台刷新失败：保留表单，只在上方补原因与重试入口 -->
+      <ErrorState
+        v-if="isError"
+        title="器械资料刷新失败"
+        :message="loadFailureMessage(error)"
+        retryable
+        retry-label="重试"
+        @retry="refetch()"
+      />
+
+      <!-- 保存成功后的结果态：说明已保存的名称与位置，提供返回入口 -->
+      <section v-if="saved && result" class="sheet result-block" aria-label="保存结果">
+        <NoticeBar variant="ok" title="资料已保存">名称与位置已更新。</NoticeBar>
+        <dl class="kv">
+          <dt>名称</dt>
+          <dd>{{ result.name }}</dd>
+          <dt>位置</dt>
+          <dd>{{ result.location }}</dd>
+        </dl>
+        <div class="form__actions">
+          <RouterLink class="btn btn-primary" :to="equipmentDetailPath(result.id)">查看器械详情</RouterLink>
+          <RouterLink class="btn btn-secondary" :to="ADMIN_EQUIPMENT_LIST_PATH">返回器械管理</RouterLink>
+        </div>
+      </section>
+
+      <form v-else class="sheet form" novalidate aria-label="修改器械资料" @submit.prevent="submit">
+        <NoticeBar v-if="panel" variant="warn" title="保存结果待核实">
+          <p>上次保存没有收到明确结果。核对只查询器械详情，不会重复提交。</p>
+          <p v-if="note === 'notFound'">刚刚核对过，这次保存还没有生效。</p>
+          <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
+        </NoticeBar>
+        <NoticeBar v-else-if="formError" variant="err">{{ formError }}</NoticeBar>
+
+        <p class="form__legend">带 * 的为必填项</p>
+        <div class="field">
+          <span class="field__label">资产编号</span>
+          <span class="field__hint">资产编号建档后不能修改。</span>
+          <p class="field__value num">{{ data.assetCode }}</p>
+        </div>
+        <FormField id="equipment-name" label="名称" required :hint="panel ? FROZEN_HINT : '1～100 个字符，例如「跑步机 01」。'" :error="errors.name">
+          <template #default="{ id, invalid, required, describedby }">
+            <input
+              :id="id"
+              v-model="name"
+              class="input"
+              type="text"
+              name="name"
+              autocomplete="off"
+              :readonly="frozen"
+              :aria-invalid="invalid"
+              :aria-required="required"
+              :aria-describedby="describedby"
+            />
+          </template>
+        </FormField>
+        <FormField id="equipment-location" label="位置" required :hint="panel ? FROZEN_HINT : '1～100 个字符，例如「一楼有氧区」。'" :error="errors.location">
+          <template #default="{ id, invalid, required, describedby }">
+            <input
+              :id="id"
+              v-model="location"
+              class="input"
+              type="text"
+              name="location"
+              autocomplete="off"
+              :readonly="frozen"
+              :aria-invalid="invalid"
+              :aria-required="required"
+              :aria-describedby="describedby"
+            />
+          </template>
+        </FormField>
+
+        <div class="form__actions">
+          <template v-if="panel">
+            <button type="button" class="btn btn-primary" :disabled="busy" @click="verify">
+              {{ phase === 'verifying' ? '正在核对…' : '刷新核对' }}
+            </button>
+            <button type="button" class="btn btn-secondary" :disabled="busy" @click="resubmit">
+              {{ phase === 'submitting' ? '正在保存…' : '重新保存' }}
+            </button>
+          </template>
+          <template v-else>
+            <RouterLink class="btn btn-secondary" :to="backPath">取消</RouterLink>
+            <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在保存…' : '保存' }}</button>
+          </template>
+        </div>
+        <p class="footnote">只改名称或位置其中一项也可以保存。</p>
+      </form>
+    </template>
+
+    <ConfirmDialog
+      v-if="leave.confirming.value"
+      v-model:open="leave.confirming.value"
+      title="放弃已填写的内容？"
+      :message="leave.message"
+      confirm-label="放弃"
+      cancel-label="继续填写"
+      danger
+      @confirm="leave.resolveLeave(true)"
+    />
+  </div>
+</template>
+<script setup lang="ts">
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useAppContext } from '../../../app/context'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog.vue'
+import ErrorState from '../../../shared/components/ErrorState.vue'
+import FormField from '../../../shared/components/FormField.vue'
+import LoadingState from '../../../shared/components/LoadingState.vue'
+import NoticeBar from '../../../shared/components/NoticeBar.vue'
+import { ApiError, invalidFields, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
+import { isEntityId, type EntityId } from '../../../shared/api/types'
+import { isEquipmentView, useEquipmentApi, type EquipmentUpdateInput, type EquipmentView } from '../api'
+import { ADMIN_EQUIPMENT_LIST_PATH, equipmentDetailPath } from '../listQuery'
+import { normalizeEquipmentUpdateInput, type EquipmentFormErrors } from '../validation'
+import { useLeaveGuard } from '../leaveGuard'
+
+const FROZEN_HINT = '核实期间这两项不能修改。'
+
+/**
+ * 页面阶段：form 填写；submitting 正在发 PUT；verifying 正在按详情核对；
+ * pending 核对后仍未生效；success 已保存。
+ */
+type Phase = 'form' | 'submitting' | 'verifying' | 'pending' | 'success'
+/** 待核实面板里的核对说明：unchecked 还没有核对结果，notFound 核对到尚未生效，failed 核对本身失败。 */
+type Note = 'unchecked' | 'notFound' | 'failed'
+
+const api = useEquipmentApi()
+const queryClient = useQueryClient()
+const route = useRoute()
+const { auth } = useAppContext()
+// 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页，所以账号只在 setup 读一次。
+const owner = auth.actor?.accountId ?? 'anonymous'
+
+/** 要编辑的器械编号：路由参数不合法时不发请求，页面按「没有找到这件器械」处理。 */
+const equipmentId = computed<EntityId | undefined>(() => {
+  const param = route.params.equipmentId
+  return typeof param === 'string' && isEntityId(param) ? param : undefined
+})
+
+// 详情查询键与详情页一致：从这里保存成功后写回的视图能让详情页直接复用。
+const { data, isPending, isError, error, refetch } = useQuery({
+  queryKey: ['equipment', owner, 'detail', equipmentId],
+  queryFn: ({ queryKey, signal }) => api.getEquipment(queryKey[3] as EntityId, signal),
+  enabled: computed(() => equipmentId.value !== undefined),
+})
+
+/** 详情查询的 404；保存期间器械被删除（PUT 404）也翻这个标志，两种来源共用同一展示。 */
+const saveNotFound = ref(false)
+const notFound = computed(() => equipmentId.value === undefined || saveNotFound.value
+  || (isError.value && error.value instanceof ApiError && error.value.status === 404))
+
+const notFoundMessage = computed(() => {
+  if (equipmentId.value !== undefined) return '这件器械的档案不存在，请从器械列表重新进入。'
+  return '器械编号应是不以 0 开头的正整数，请从器械列表重新进入。'
+})
+
+const backPath = computed(() => (equipmentId.value ? equipmentDetailPath(equipmentId.value) : ADMIN_EQUIPMENT_LIST_PATH))
+
+const name = ref('')
+const location = ref('')
+const errors = reactive<EquipmentFormErrors>({})
+/** 数据只在第一次拿到详情时回填；之后的后台刷新不覆盖用户正在编辑的内容。 */
+let hydrated = false
+
+watch(name, () => { delete errors.name })
+watch(location, () => { delete errors.location })
+// 回填用 watch 而不是 onMount：首次详情到达时组件已挂载，直接在回调里填入并记住。
+watch(data, (value) => {
+  if (!value || hydrated) return
+  hydrated = true
+  name.value = value.name
+  location.value = value.location
+}, { immediate: true })
+
+const formError = ref<string | null>(null)
+const phase = ref<Phase>('form')
+const panel = ref(false)
+const note = ref<Note>('unchecked')
+/** 结果未知时冻结的原输入；重新保存复用这一份。 */
+const frozenInput = ref<EquipmentUpdateInput | null>(null)
+const result = ref<EquipmentView | null>(null)
+/**
+ * 提交代号：开始一次提交或核对、换器械、卸载时自增；在途请求醒来后代号不一致就丢弃结果，
+ * 不写页面状态（迟到的保存成功只让器械查询缓存失效）。
+ */
+let attempt = 0
+/** 页面已卸载：之后请求才成功时只失效缓存。 */
+let unmounted = false
+
+const busy = computed(() => phase.value === 'submitting' || phase.value === 'verifying')
+const submitting = computed(() => phase.value === 'submitting')
+const frozen = computed(() => panel.value || submitting.value)
+const saved = computed(() => phase.value === 'success')
+/** 回填后用户有改动且处于可编辑态时，离开页面要先确认；待核实与提交中直接离开。 */
+const dirty = computed(() => !panel.value && phase.value === 'form' && hydrated
+  && data.value !== undefined
+  && (name.value !== data.value.name || location.value !== data.value.location))
+const leave = useLeaveGuard(dirty, '名称和位置还没有保存，返回后需要重新填写。')
+
+/** 让当前账号名下的器械查询缓存（列表、详情、维修记录）全部失效。 */
+function invalidateEquipment(): void {
+  void queryClient.invalidateQueries({ queryKey: ['equipment', owner] })
+}
+
+function clearErrors(): void {
+  delete errors.name
+  delete errors.location
+  formError.value = null
+}
+
+async function submit(): Promise<void> {
+  const id = equipmentId.value
+  if (!id || busy.value) return
+  clearErrors()
+  const normalized = normalizeEquipmentUpdateInput({ name: name.value, location: location.value })
+  // 前端校验不通过时不发请求。
+  if (!normalized.input) {
+    Object.assign(errors, normalized.errors)
+    return
+  }
+  const mine = ++attempt
+  frozenInput.value = normalized.input
+  phase.value = 'submitting'
+  await send(id, normalized.input, mine)
+}
+
+/** 待核实面板里的「重新保存」：复用冻结的原输入再发一次 PUT（完整提交，重发安全）。 */
+async function resubmit(): Promise<void> {
+  const id = equipmentId.value
+  const input = frozenInput.value
+  if (!id || !input || busy.value) return
+  const mine = ++attempt
+  phase.value = 'submitting'
+  await send(id, input, mine)
+}
+
+async function send(id: EntityId, input: EquipmentUpdateInput, mine: number): Promise<void> {
+  let view: EquipmentView
+  try {
+    view = await api.updateEquipment(id, input)
+  } catch (error) {
+    // 在途期间换器械或卸载：迟到的明确失败与结果未知都不再写页面状态。
+    if (mine !== attempt) return
+    if (!(error instanceof ApiError)) {
+      enterPanel()
+      return
+    }
+    if (error.status === 404) {
+      // 保存期间器械被删除：按「没有找到这件器械」处理；详情查询本身没有失败，翻本地标志。
+      phase.value = 'form'
+      panel.value = false
+      saveNotFound.value = true
+      return
+    }
+    if (isUnknownOutcome(error)) {
+      if (error.payload.action === 'exit') {
+        enterPanel()
+        return
+      }
+      // 结果未知：只按详情核对，不再自动发第二次 PUT。
+      await verify()
+      return
+    }
+    if (error.status === 401) {
+      // 401 由全局处理器回登录页。
+      return
+    }
+    rejected(error)
+    return
+  }
+  if (mine !== attempt) {
+    // 迟到的成功：结果仍算数，失效缓存；不再写页面状态。
+    invalidateEquipment()
+    return
+  }
+  if (!isEquipmentView(view)) {
+    enterPanel()
+    return
+  }
+  confirmed(view)
+}
+
+/** 明确被拒绝（422 / 403）：表单恢复可编辑，保留已填内容。 */
+function rejected(error: ApiError): void {
+  phase.value = 'form'
+  panel.value = false
+  const fields = error.status === 422 ? invalidFields(error) : []
+  const inline: Array<'name' | 'location'> = []
+  for (const field of fields) {
+    if (field === 'name' || field === 'location') {
+      errors[field] = error.payload.message
+      inline.push(field)
+    }
+  }
+  if (fields.length === 0 || inline.length !== fields.length) formError.value = error.payload.message
+}
+
+function enterPanel(): void {
+  phase.value = 'pending'
+  panel.value = true
+  note.value = 'unchecked'
+}
+
+/** 按详情核对保存是否已生效：名称与位置都等于提交值即已生效。 */
+async function verify(): Promise<void> {
+  const id = equipmentId.value
+  const input = frozenInput.value
+  if (!id || !input) return
+  const mine = ++attempt
+  panel.value = true
+  phase.value = 'verifying'
+  try {
+    const view = await api.getEquipment(id)
+    if (mine !== attempt) {
+      // 迟到的核对结果：只失效缓存，不写页面状态。
+      invalidateEquipment()
+      return
+    }
+    if (isEquipmentView(view) && view.name === input.name && view.location === input.location) {
+      confirmed(view)
+      return
+    }
+    phase.value = 'pending'
+    note.value = 'notFound'
+  } catch {
+    if (mine !== attempt) return
+    phase.value = 'pending'
+    note.value = 'failed'
+  }
+}
+
+/** 保存已确认（提交成功或核对生效）：写入详情缓存并进入结果态。 */
+function confirmed(view: EquipmentView): void {
+  queryClient.setQueryData(['equipment', owner, 'detail', view.id], view)
+  invalidateEquipment()
+  if (unmounted) return
+  clearErrors()
+  result.value = view
+  phase.value = 'success'
+  panel.value = false
+  note.value = 'unchecked'
+}
+
+// 同一路由记录内手改地址栏直跳其他器械（组件不重挂载）时整体重置：回填、待核实面板与结果态都不带进新器械。
+watch(equipmentId, () => {
+  // 代号自增：在途的提交与核对醒来后不再写状态（无在途时自增没有副作用）。
+  attempt += 1
+  hydrated = false
+  name.value = ''
+  location.value = ''
+  clearErrors()
+  // 上一件器械保存期的 404 标志不随详情查询成功清除，这里一并撤下，避免对实际存在的器械误显「没有找到」。
+  saveNotFound.value = false
+  panel.value = false
+  note.value = 'unchecked'
+  frozenInput.value = null
+  result.value = null
+  phase.value = 'form'
+})
+
+onBeforeUnmount(() => { unmounted = true; attempt += 1 })
+</script>
