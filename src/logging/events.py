@@ -50,6 +50,14 @@ class Operation(str, Enum):
     # 产品销售
     PRODUCT_SELL = "product.sell"
 
+    # 产品管理（健身房卡产品与私教课包产品的写入口；启停按方向记）
+    PRODUCT_CREATE = "product.create"
+    PRODUCT_UPDATE = "product.update"
+    PRODUCT_SALE_ACTIVATE = "product.sale_activate"
+    PRODUCT_SALE_DEACTIVATE = "product.sale_deactivate"
+    PRODUCT_GIFT_ACTIVATE = "product.gift_activate"
+    PRODUCT_GIFT_DEACTIVATE = "product.gift_deactivate"
+
     # 入场
     ENTRY_REGISTER = "entry.register"
 

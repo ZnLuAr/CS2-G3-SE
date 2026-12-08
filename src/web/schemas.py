@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
@@ -11,6 +11,9 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, St
 from src.errors.base import ErrorAction
 from src.models.contracts import (
     Actor,
+    CoachView,
+    CourseKind,
+    CourseView,
     EquipmentStatus,
     EquipmentView,
     MaintenanceView,
@@ -18,6 +21,9 @@ from src.models.contracts import (
     MemberView,
     Page,
     Role,
+    RoomView,
+    SessionStatus,
+    SessionView,
 )
 
 
@@ -266,3 +272,138 @@ class MaintenanceResponse(ApiModel):
 
 
 MaintenancePageResponse = PageResponse[MaintenanceResponse]
+
+
+def _parse_course_session_date(value: str) -> date:
+    """把 YYYY-MM-DD 解析成公历日期；正则先挡住 date.fromisoformat 还接受的其他写法。"""
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("日期格式不正确") from exc
+
+
+CourseSessionDate = Annotated[
+    str,
+    StringConstraints(strict=True, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    AfterValidator(_parse_course_session_date),
+]
+
+
+class CourseSessionCoachResponse(ApiModel):
+    """课次里内嵌的教练。课次列表与详情都不展示联系方式，所以不带 phone。"""
+
+    id: BusinessId
+    name: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: CoachView) -> "CourseSessionCoachResponse":
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+class CourseSessionCourseResponse(ApiModel):
+    """课次里内嵌的课程模板；description 可为空。"""
+
+    id: BusinessId
+    name: str
+    description: str | None
+    kind: CourseKind
+    duration_minutes: int
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: CourseView) -> "CourseSessionCourseResponse":
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            description=view.description,
+            kind=view.kind,
+            duration_minutes=view.duration_minutes,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+class CourseSessionRoomResponse(ApiModel):
+    """课次里内嵌的场地；location 可为空。"""
+
+    id: BusinessId
+    name: str
+    location: str | None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: RoomView) -> "CourseSessionRoomResponse":
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            location=view.location,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+class CourseSessionResponse(ApiModel):
+    """SessionView 的 HTTP 表示：编号转字符串，时间转 UTC，内嵌对象不带联系方式。"""
+
+    id: BusinessId
+    course: CourseSessionCourseResponse
+    coach: CourseSessionCoachResponse
+    room: CourseSessionRoomResponse
+    course_name: str
+    kind: CourseKind
+    duration_minutes: int
+    starts_at: datetime
+    ends_at: datetime
+    capacity: int
+    occupied_count: int
+    available_count: int
+    status: SessionStatus
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: SessionView) -> "CourseSessionResponse":
+        return cls(
+            id=str(view.id),
+            course=CourseSessionCourseResponse.from_view(view.course),
+            coach=CourseSessionCoachResponse.from_view(view.coach),
+            room=CourseSessionRoomResponse.from_view(view.room),
+            course_name=view.course_name,
+            kind=view.kind,
+            duration_minutes=view.duration_minutes,
+            starts_at=to_utc(view.starts_at),
+            ends_at=to_utc(view.ends_at),
+            capacity=view.capacity,
+            occupied_count=view.occupied_count,
+            available_count=view.available_count,
+            status=view.status,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[SessionView]) -> "CourseSessionPageResponse":
+        return CourseSessionPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+CourseSessionPageResponse = PageResponse[CourseSessionResponse]
