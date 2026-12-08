@@ -189,7 +189,10 @@ def booking_menu(handler: BookingHandler) -> list[MenuItem]:
 
     创建与取消预约面向会员、前台和管理员（教练不可代约代取消）；预约详情、
     按请求编号核实与预约列表对全部角色开放（范围由服务按身份收口）；
-    取消课次仅管理员可见。只返回界面菜单项；业务列表仍使用 Page。"""
+    取消课次仅管理员可见。候补的退出、详情、按请求编号核实与列表面向
+    会员、前台和管理员；候补人数面向教练与管理员，教练只能查本人课次。
+    加入候补不单设菜单项，入口在创建预约的满员分支里。菜单项按选择键
+    从小到大排列。只返回界面菜单项；业务列表仍使用 Page。"""
     items = [
         MenuItem(
             key="1", label="创建预约", operation=Operation.BOOKING_CREATE.value,
@@ -212,13 +215,38 @@ def booking_menu(handler: BookingHandler) -> list[MenuItem]:
             action=handler.list_bookings,
         ),
     ]
+    summary = MenuItem(
+        key="11", label="候补人数", operation=Operation.WAITLIST_QUERY.value,
+        action=handler.get_waitlist_summary,
+    )
     if handler.current_role not in {"member", "receptionist", "admin"}:
-        return items[2:]
+        # 教练只有查询入口：键 3～5，另加本人课次的候补人数。
+        return items[2:] + [summary]
     if handler.current_role == "admin":
         items.append(MenuItem(
             key="6", label="取消课次", operation=Operation.SESSION_CANCEL.value,
             action=handler.cancel_session,
         ))
+    items.extend([
+        MenuItem(
+            key="7", label="退出候补", operation=Operation.WAITLIST_LEAVE.value,
+            action=handler.leave_waitlist,
+        ),
+        MenuItem(
+            key="8", label="候补详情", operation=Operation.WAITLIST_QUERY.value,
+            action=handler.get_waitlist,
+        ),
+        MenuItem(
+            key="9", label="按请求编号核实候补", operation=Operation.WAITLIST_QUERY.value,
+            action=handler.get_waitlist_by_request,
+        ),
+        MenuItem(
+            key="10", label="候补列表", operation=Operation.WAITLIST_QUERY.value,
+            action=handler.list_waitlist,
+        ),
+    ])
+    if handler.current_role == "admin":
+        items.append(summary)
     return items
 
 

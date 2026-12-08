@@ -251,14 +251,15 @@ class ReservationLogic:
     # ------------------------------------------------------------------
 
     def cancel_session(self, actor: Actor, session_id: int, request_id: str) -> SessionView:
-        """取消课次并同事务取消其全部开放预约、按量释放课包占用。
+        """取消课次并同事务取消其全部开放预约、释放课包占用、关闭候补并写关闭通知。
 
         请求编号的格式校验在开启会话前完成。编排：短只读事务核对请求记录并读
         候选快照；写事务按锁序锁候选会员与课次后，用普通一致性读重取候选集合，
         与快照不一致说明等锁期间有预约或候补变化，整体回滚后从只读步骤重开，
-        最多三次；集合稳定后锁课包与预约，生成同一当前时刻，复核开课边界与
-        候补边界，逐预约释放占用并关闭，最后由课程服务写课次状态与操作记录。
-        并发同编号的胜者已提交时（1062）不盲跑，直接按编号回放当前课次结果。
+        最多三次；集合稳定后依次锁课包、预约与候补记录，全部锁取得后生成同一
+        当前时刻，复核开课边界，逐预约释放占用并关闭，逐条关闭仍为等待中的候补，
+        再由课程服务写课次状态与操作记录，最后逐条写候补的关闭通知。并发同编号
+        的胜者已提交时（1062）不盲跑，直接按编号回放当前课次结果。
         """
         canonical_request_id = normalize_request_id(request_id)
         require_positive_id(session_id, "课次编号")
@@ -322,7 +323,10 @@ class ReservationLogic:
 
         候选保存预约主键、候选会员与候补主键（合同 13.2.5 步骤 1）：写事务在
         重取集合（它的第一次普通一致性读）之前只能加锁读，候选会员的编号必须
-        来自本快照。预约按锁定次序、候补按队列次序保存主键元组，供写事务比对。
+        来自本快照。候选会员是预约会员与候补会员的并集，去重后按 member_id
+        升序：关闭候补要写通知，通知内部在课次锁之后还会锁会员行，这些会员的
+        行锁必须在课次锁之前取得，所以候补会员也在这里一并进入候选。预约按
+        锁定次序、候补按队列次序保存主键元组，供写事务比对。
         """
         with self._session_factory() as session:
             with transaction(session):
@@ -334,7 +338,10 @@ class ReservationLogic:
                 return (
                     False,
                     tuple(booking.id for booking in bookings),
-                    tuple(sorted({booking.member_id for booking in bookings})),
+                    tuple(sorted(
+                        {booking.member_id for booking in bookings}
+                        | {item.member_id for item in waitlist}
+                    )),
                     tuple(item.id for item in waitlist),
                 )
 
@@ -371,14 +378,19 @@ class ReservationLogic:
         self, session: Session, actor: Actor, session_id: int, request_id: str,
         booking_ids: tuple[int, ...], member_ids: tuple[int, ...], waitlist_ids: tuple[int, ...],
     ) -> SessionView:
-        """取消课次的写事务主体：锁候选、复核集合稳定、整体取消预约与课次。
+        """取消课次的写事务主体：锁候选、复核集合稳定、整体取消预约、关闭候补与课次。
 
         重取候选之前只能加锁读（FOR UPDATE）：写事务的第一次普通一致性读就是
-        集合重取，提前的普通读会把快照停在取锁之前，漏掉等锁期间刚提交的预约。
+        集合重取，提前的普通读会把快照停在取锁之前，漏掉等锁期间刚提交的预约
+        或候补。集合稳定后依次锁课包、预约与候补记录；当前时刻在全部锁取得后
+        只生成一次，预约关闭、候补关闭与关闭通知共用这一时刻。写入顺序是逐预约
+        释放占用并关闭、逐条关闭候补、由课程服务写课次状态与操作记录，最后逐条
+        写关闭通知；任何一步失败都随事务整体回滚。通知最后写入，且本事务已持有
+        候补会员与课次的行锁，通知内部的加锁不会等待。
         """
         for member_id in member_ids:  # 快照内已去重并按 member_id 升序
             if MemberRepository(session).lock(member_id) is None:
-                raise NotFoundError("课次的预约会员不存在")
+                raise NotFoundError("课次的预约或候补会员不存在")
         course_session = SessionRepository(session).lock(session_id)
         if course_session is None:
             raise NotFoundError("课次不存在")
@@ -395,15 +407,22 @@ class ReservationLogic:
         for booking in ordered:  # 按 booking_id 升序
             if BookingRepository(session).lock(booking.id) is None:
                 raise NotFoundError("预约不存在")
+        ordered_waitlist = sorted(current_waitlist, key=lambda item: item.id)
+        for item in ordered_waitlist:  # 候补记录锁排在预约行锁之后，按候补编号升序
+            self._waitlist_service.lock_waitlist_entry(session, item.id)
         now = datetime.now(timezone.utc)
         if now >= course_session.starts_at:
             raise InvalidState("已到开课时间，不能取消课次")
-        if current_waitlist:
-            # 候补关闭与 waitlist_closed 通知的接入点在候补单元；读到 waiting 即拒绝。
-            raise InvalidState("该课次仍有候补记录，暂不能取消课次")
         for booking in ordered:
             self._booking_service.cancel_for_session(session, booking.id, closed_at=now)
-        return self._course_service.cancel_session(session, actor, session_id, request_id)
+        for item in ordered_waitlist:
+            self._waitlist_service.close_waitlist(session, item.id, closed_at=now)
+        result = self._course_service.cancel_session(session, actor, session_id, request_id)
+        for item in ordered_waitlist:
+            self._notification_service.create_waitlist_notification(
+                session, item.member_id, item.session_id, "waitlist_closed", created_at=now,
+            )
+        return result
 
     # ------------------------------------------------------------------
     # 候补：加入与退出

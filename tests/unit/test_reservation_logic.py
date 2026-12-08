@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import unittest
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -28,7 +28,7 @@ from src.errors import (
 )
 from src.logging import Operation
 from src.models.contracts import Actor, BookingInput, BookingQuery
-from src.logic.reservation_logic import ReservationLogic
+from src.logic.reservation_logic import ReservationLogic, _CandidatesChanged
 
 RID = str(uuid.uuid4())
 SESSION_ID = 5
@@ -51,6 +51,24 @@ class _FixedClock:
         return self.now_value
 
 
+class _TickingClock:
+    """替换 reservation_logic.datetime 的走动时钟：每次取时先记事件，再前进一秒。
+
+    事件用来断言取时相对加锁与写入的先后。值会走动，所以几处写入如果各自取时，
+    时刻就会不同，可以据此断言「当前时刻只生成一次并被共用」。
+    """
+
+    def __init__(self, start: datetime, events: list) -> None:
+        self.now_value = start
+        self._events = events
+
+    def now(self, tz=None) -> datetime:
+        self._events.append("now")
+        value = self.now_value
+        self.now_value += timedelta(seconds=1)
+        return value
+
+
 def _session_view(session_id=7, course_session_id=SESSION_ID) -> SimpleNamespace:
     """预约替身返回的视图：id 是预约编号，session.id 是预约所在的课次。"""
     return SimpleNamespace(id=session_id, session=SimpleNamespace(id=course_session_id))
@@ -58,10 +76,6 @@ def _session_view(session_id=7, course_session_id=SESSION_ID) -> SimpleNamespace
 
 def _booking_row(booking_id, member_id=1, package_id=16) -> SimpleNamespace:
     return SimpleNamespace(id=booking_id, member_id=member_id, lesson_package_id=package_id)
-
-
-def _waitlist_row(entry_id) -> SimpleNamespace:
-    return SimpleNamespace(id=entry_id)
 
 
 def _waitlist_entry(
@@ -916,15 +930,149 @@ class CancelSessionOrchestrationTest(ReservationLogicTestBase):
             self.logic.cancel_session(ADMIN, SESSION_ID, RID)
         self.assertEqual(str(ctx.exception), "取消课次失败")
 
-    def test_cancel_session_rejects_when_waitlist_waiting(self):
-        _, course, _ = self._wire(waitlist_outcomes=[(_waitlist_row(1),)])
-        self._wire_repos()
+    def test_cancel_session_locks_waitlist_members_and_rows_in_order(self):
+        """候选会员并入候补会员后升序锁定；候补记录锁排在预约行锁之后，候补的课包不锁。"""
+        entries = (
+            _waitlist_entry(21, member_id=3, package_id=30),
+            _waitlist_entry(22, member_id=7, package_id=31),
+        )
+        _, _, waitlist = self._wire(
+            cancel_outcomes=[_session_view(SESSION_ID)], waitlist_outcomes=[entries],
+        )
+        self._trace(waitlist, "lock_waitlist_entry", lambda s, wid: f"waitlist lock {wid}")
+        listing = (
+            _booking_row(3, member_id=6, package_id=16),
+            _booking_row(4, member_id=6, package_id=20),
+        )
+        self._wire_repos(booking=_FakeBookingRepo(list_outcomes=[listing, listing]))
 
-        with self.assertRaises(InvalidState, msg="该课次仍有候补记录，暂不能取消课次"):
+        self.logic.cancel_session(ADMIN, SESSION_ID, RID)
+
+        # 预约会员 6 与候补会员 3、7 合并、去重后按 member_id 升序；候补不占课节，
+        # 课包只锁预约用到的两个，候补记录按编号升序排在预约行锁之后。
+        locks = [event for event in self.events if " lock " in event]
+        self.assertEqual(locks, [
+            "member lock 3", "member lock 6", "member lock 7", "session lock 5",
+            "package lock 16", "package lock 20", "booking lock 3", "booking lock 4",
+            "waitlist lock 21", "waitlist lock 22",
+        ])
+
+    def test_cancel_session_closes_waitlist_and_notifies(self):
+        """当前时刻在全部锁之后只生成一次；预约关闭、候补关闭、课次取消与通知依次写入。"""
+        entries = (
+            _waitlist_entry(21, member_id=2, package_id=30),
+            _waitlist_entry(22, member_id=3, package_id=31),
+        )
+        booking, course, waitlist = self._wire(
+            cancel_outcomes=[_session_view(SESSION_ID)], waitlist_outcomes=[entries],
+        )
+        notifications = self.logic._notification_service
+        self._trace(waitlist, "lock_waitlist_entry", lambda s, wid: f"waitlist lock {wid}")
+        self._trace(waitlist, "close_waitlist", lambda s, wid: f"waitlist close {wid}")
+        self._trace(booking, "cancel_for_session", lambda s, bid: f"booking close {bid}")
+        self._trace(course, "cancel_session", "session cancel")
+        self._trace(
+            notifications, "create_waitlist_notification",
+            lambda s, member_id, session_id, kind: f"notify {member_id} {kind}",
+        )
+        listing = (_booking_row(3),)
+        self._wire_repos(booking=_FakeBookingRepo(list_outcomes=[listing, listing]))
+        with patch.object(reservation_logic_module, "datetime", _TickingClock(NOW, self.events)):
+            result = self.logic.cancel_session(ADMIN, SESSION_ID, RID)
+
+        self.assertEqual(result.id, SESSION_ID)
+        # 写事务内的完整次序：取时在候补行锁之后，通知在课次取消之后、提交之前。
+        self.assertEqual(self.events[self.events.index("session open", 1):], [
+            "session open", "transaction begin",
+            "member lock 1", "member lock 2", "member lock 3", "session lock 5",
+            "package lock 16", "booking lock 3", "waitlist lock 21", "waitlist lock 22",
+            "now",
+            "booking close 3", "waitlist close 21", "waitlist close 22", "session cancel",
+            "notify 2 waitlist_closed", "notify 3 waitlist_closed",
+            "transaction commit", "session close", "log",
+        ])
+        # 预约关闭、候补关闭与两封通知共用同一次生成的时刻。
+        self.assertEqual(booking.calls, [("cancel_for_session", 3, NOW)])
+        self.assertEqual(
+            [call for call in waitlist.calls if call[0] == "close_waitlist"],
+            [("close_waitlist", 21, NOW), ("close_waitlist", 22, NOW)],
+        )
+        self.assertEqual(notifications.calls, [
+            (2, SESSION_ID, "waitlist_closed", NOW), (3, SESSION_ID, "waitlist_closed", NOW),
+        ])
+
+    def test_cancel_session_waitlist_change_reopens_without_writing(self):
+        """等锁期间候补集合变化：写事务在取候补行锁之前整体回滚，重开后每条候补只关闭一次。"""
+        first = (_waitlist_entry(21, member_id=2),)
+        both = first + (_waitlist_entry(22, member_id=3),)
+        booking, course, waitlist = self._wire(
+            cancel_outcomes=[_session_view(SESSION_ID)],
+            waitlist_outcomes=[first, both, both, both],
+        )
+        listing = (_booking_row(3),)
+        self._wire_repos(booking=_FakeBookingRepo(list_outcomes=[listing] * 4))
+
+        result = self.logic.cancel_session(ADMIN, SESSION_ID, RID)
+
+        self.assertEqual(result.id, SESSION_ID)
+        # 只读快照与写事务各两次；漂移的那次写事务整体回滚。
+        self.assertEqual(len(self.opened), 4)
+        self.assertEqual(
+            [tx.exited_with for tx in self.transactions],
+            [None, _CandidatesChanged, None, None],
+        )
+        # 漂移的写事务没有取候补行锁，也没有关闭、课次取消或通知。
+        self.assertEqual(
+            [call for call in waitlist.calls if call[0] != "list_waiting_for_session"],
+            [
+                ("lock_waitlist_entry", 21), ("lock_waitlist_entry", 22),
+                ("close_waitlist", 21, NOW), ("close_waitlist", 22, NOW),
+            ],
+        )
+        self.assertEqual(booking.calls, [("cancel_for_session", 3, NOW)])
+        self.assertEqual(course.cancel_calls, [(SESSION_ID, RID)])
+        self.assertEqual(self.logic._notification_service.calls, [
+            (2, SESSION_ID, "waitlist_closed", NOW), (3, SESSION_ID, "waitlist_closed", NOW),
+        ])
+        self.assertEqual(len(self.logged), 1)
+
+    def test_cancel_session_missing_waitlist_row_propagates_not_found(self):
+        """候补记录的锁定读发现行已不存在：NotFoundError 原样上抛，不重开也不写入。"""
+        waitlist = _FakeWaitlistService(
+            listing=[(_waitlist_entry(21, member_id=2),)],
+            locking=[NotFoundError("候补记录不存在")],
+        )
+        booking, course, waitlist = self._wire(
+            cancel_outcomes=[_session_view(SESSION_ID)], waitlist=waitlist,
+        )
+        listing = (_booking_row(3),)
+        self._wire_repos(booking=_FakeBookingRepo(list_outcomes=[listing, listing]))
+
+        with self.assertRaises(NotFoundError) as ctx:
             self.logic.cancel_session(ADMIN, SESSION_ID, RID)
-        # 课次状态与操作记录都没有写入。
+
+        self.assertEqual(str(ctx.exception), "候补记录不存在")
+        # 只读事务一次、写事务一次且已回滚；没有预约关闭、课次取消、通知与日志。
+        self.assertEqual(len(self.opened), 2)
+        self.assertIs(self.transactions[1].exited_with, NotFoundError)
+        self.assertEqual(
+            [call for call in waitlist.calls if call[0] != "list_waiting_for_session"],
+            [("lock_waitlist_entry", 21)],
+        )
+        self.assertEqual(booking.calls, [])
         self.assertEqual(course.cancel_calls, [])
+        self.assertEqual(self.logic._notification_service.calls, [])
         self.assertEqual(self.logged, [])
+
+    def test_cancel_session_missing_waitlist_member_maps_to_not_found(self):
+        """候补会员并入候选后同样先锁：只有候补会员缺失时也抛课次的会员不存在。"""
+        self._wire(waitlist_outcomes=[(_waitlist_entry(21, member_id=9),)])
+        member_repo = _FakeLockRepo(outcomes=[None])
+        self._wire_repos(member=member_repo)
+
+        with self.assertRaises(NotFoundError, msg="课次的预约或候补会员不存在"):
+            self.logic.cancel_session(ADMIN, SESSION_ID, RID)
+        self.assertEqual(member_repo.lock_calls, [9])
 
     def test_cancel_session_after_start_rejected(self):
         _, course, _ = self._wire()
@@ -942,7 +1090,7 @@ class CancelSessionOrchestrationTest(ReservationLogicTestBase):
         member_repo = _FakeLockRepo(outcomes=[None])
         self._wire_repos(booking=booking_repo, member=member_repo)
 
-        with self.assertRaises(NotFoundError, msg="课次的预约会员不存在"):
+        with self.assertRaises(NotFoundError, msg="课次的预约或候补会员不存在"):
             self.logic.cancel_session(ADMIN, SESSION_ID, RID)
 
     def test_cancel_session_missing_session_maps_to_not_found(self):
