@@ -95,6 +95,8 @@ async function mountFront(options: {
       { path: '/front/bookings', component: FrontBookingsPage },
       { path: '/front/members', component: { template: '<div>会员列表</div>' } },
       { path: '/sessions/:sessionId', component: { template: '<div>课次详情</div>' } },
+      { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
+      { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务暂时不可用</div>' } },
     ],
   })
   router.push('/front/bookings')
@@ -305,5 +307,18 @@ describe('前台预约办理页（模拟响应）', () => {
     const clean = await mountFront()
     await clean.router.push('/front/members')
     expect(clean.router.currentRoute.value.path).toBe('/front/members')
+  })
+
+  it('全局跳转不弹离开确认：已选会员时 push 到 login / unavailable 直接放行', async () => {
+    for (const name of ['login', 'unavailable']) {
+      const harness = await mountFront()
+      await selectMember(harness)
+      await harness.router.push({ name })
+      await flushPromises()
+      expect(harness.router.currentRoute.value.name, name).toBe(name)
+      // 确认框的 <dialog> 常驻 DOM，判断有没有弹出的看 open 属性。
+      expect(harness.page.find('dialog[open]').exists(), name).toBe(false)
+      expect(harness.page.exists(), name).toBe(false)
+    }
   })
 })
