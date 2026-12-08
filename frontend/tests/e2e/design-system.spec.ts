@@ -1497,3 +1497,111 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
     expect(await contrast(page, foreground, background), `详情页深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
   }
 })
+
+// ── 产品管理（健身卡产品与私教课包产品）：页面渲染在真实样式上的核对。数据仍是拦截返回的固定形状。──
+const PRODUCT_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const PRODUCT_STAMP = '2026-12-01T02:00:00Z'
+const PRODUCT_DURATION = {
+  kind: 'duration', id: '12', name: '30 天期限卡', price: '399.00', validDays: 30,
+  startPolicy: 'immediate', isSaleEnabled: true, isGiftEnabled: true, createdAt: PRODUCT_STAMP, updatedAt: PRODUCT_STAMP,
+}
+const PRODUCT_GYM_LIST_URL = /\/api\/gym-card-products(\?|$)/
+const PRODUCT_GYM_DETAIL_URL = /\/api\/gym-card-products\/\d+$/
+
+test('产品列表页：一个 h1 与一个主按钮，筛选控件、分段与分页按钮 44px，表头与正文对比度浅深两主题达标', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, PRODUCT_ADMIN)
+  // 25 条两页，让分页条出现。
+  const items = Array.from({ length: 20 }, (_, index) => ({ ...PRODUCT_DURATION, id: String(20 + index), name: `期限卡 ${index}` }))
+  await page.route(PRODUCT_GYM_LIST_URL, route => route.fulfill({ json: { items, total: 25, page: 1, pageSize: 20 } }))
+  await page.goto('/admin/products')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  const controls = [
+    ...await heights(page, '.product-filters .input'),
+    ...await heights(page, '.product-filters .select'),
+    ...await heights(page, '.product-filters .btn'),
+    ...await heights(page, '.product-type-seg .seg button'),
+    ...await heights(page, '.pager button'),
+    ...await heights(page, '.pager .select'),
+  ]
+  for (const [index, height] of controls.entries()) {
+    expect(height, `控件 ${index} 高度 ${height}`).toBeGreaterThanOrEqual(44)
+  }
+
+  const listPairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['thead th', '.sheet'],
+    ['tbody td', '.sheet'],
+    ['tbody .badge-ok', '.sheet'],
+    ['tbody .badge-off', '.sheet'],
+    ['.product-filters .btn-quiet', 'body'],
+  ]
+  for (const [foreground, background] of listPairs) {
+    expect(await contrast(page, foreground, background), `产品列表浅色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  for (const [foreground, background] of listPairs) {
+    expect(await contrast(page, foreground, background), `产品列表深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('产品详情页：停售与停用赠送是红字次按钮，价格用数字窄体，状态徽标与标签对比度浅深两主题达标', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, PRODUCT_ADMIN)
+  await page.route(PRODUCT_GYM_DETAIL_URL, route => route.fulfill({ json: PRODUCT_DURATION }))
+  await page.goto('/admin/products/gym-card/12')
+  await expect(page.locator('.product-identity__name')).toHaveText('30 天期限卡')
+
+  // 销售中且可赠送：两个动作按钮都是红字次按钮（.btn-danger 层级同 .btn-secondary，实色红只在确认对话框）。
+  const actionClasses = await page.locator('.product-action button').evaluateAll(elements => elements.map(element => element.className))
+  expect(actionClasses).toHaveLength(2)
+  for (const className of actionClasses) expect(className).toContain('btn-danger')
+
+  // 价格与编号用随包分发的窄体数字字体。
+  const priceFont = await page.locator('dl.kv dd.num').first().evaluate(element => getComputedStyle(element).fontFamily)
+  expect(priceFont).toContain('Barlow Condensed')
+
+  const detailPairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['.product-identity__name', '.sheet'],
+    ['.product-identity__meta .badge-muted', '.sheet'],
+    ['.product-identity__id', '.sheet'],
+    ['dl.kv dt', '.sheet'],
+    ['dl.kv dd', '.sheet'],
+    ['dl.kv .badge-ok', '.sheet'],
+    ['.product-action__label', '.sheet'],
+    ['.product-action .badge-ok', '.sheet'],
+    ['.footnote', 'body'],
+  ]
+  for (const [foreground, background] of detailPairs) {
+    expect(await contrast(page, foreground, background), `产品详情浅色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  for (const [foreground, background] of detailPairs) {
+    expect(await contrast(page, foreground, background), `产品详情深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('产品建档页：主按钮唯一，必填标记与行内错误可读，两级分段按钮 44px', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, PRODUCT_ADMIN)
+  // 建档页自己不发列表请求；POST 走空表单提交时不会发生，仍拦住避免意外出网。
+  await page.route(PRODUCT_GYM_LIST_URL, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }))
+  await page.goto('/admin/products/new')
+  await expect(page.getByRole('heading', { level: 1, name: '新建产品' })).toBeVisible()
+
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  const segments = await heights(page, '.product-type-seg .seg button')
+  for (const [index, height] of segments.entries()) {
+    expect(height, `分段按钮 ${index} 高度 ${height}`).toBeGreaterThanOrEqual(44)
+  }
+
+  // 空表单提交出行内错误：错误行与必填标记对表单纸面可读。
+  await page.getByRole('button', { name: '创建产品' }).click()
+  await expect(page.locator('#product-name-error')).toBeVisible()
+  expect(await contrast(page, '#product-name-error', '.sheet')).toBeGreaterThanOrEqual(4.5)
+  expect(await contrast(page, '.form__legend', '.sheet')).toBeGreaterThanOrEqual(4.5)
+  expect(await contrast(page, '#product-price-hint', '.sheet')).toBeGreaterThanOrEqual(4.5)
+})
