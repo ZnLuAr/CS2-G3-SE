@@ -856,10 +856,12 @@ class GetTodayEntryTests(AccessServiceTestBase):
 
         self.assertEqual(view.id, 300)
 
-    def test_member_query_with_invalid_id_reports_not_found(self):
-        """权限判断在编号格式校验之前（合同 13.5.2 的校验顺序）。"""
-        with self.assertRaises(NotFoundError):
+    def test_member_query_with_invalid_id_rejected_before_scope_check(self):
+        """会员编号的格式校验先于查询范围判断，非法编号不读任何仓储。"""
+        with self.assertRaises(InvalidInputError):
             self._service().get_today_entry(None, _actor(role="member", member_id=7), 0)
+
+        self.assertEqual(_FakeEntryRepo.calls, [])
 
     def test_receptionist_invalid_member_id_rejected(self):
         with self.assertRaises(InvalidInputError):

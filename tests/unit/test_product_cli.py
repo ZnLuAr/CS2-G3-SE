@@ -992,6 +992,7 @@ class EntryCliTest(ProductCliTestBase):
         output = self._run(self.handler.register_entry)
 
         self.access_logic.register_entry.assert_not_called()
+        self.assertNotIn("本次登记的请求编号：", output)
         self.assertIn("已取消。", output)
 
     def test_cancel_at_source_choice_returns_to_menu(self):

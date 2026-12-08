@@ -567,9 +567,9 @@ class ProductHandler:
     def register_entry(self) -> None:
         """确认会员与卡后生成请求编号，调用门禁登记入场并展示当日首次入场结果。
 
-        请求编号在确认前生成并打印：提交结果未知（OutcomeUnknownError）时
-        操作者凭它到「按请求编号核实在场记录」入口核实；同日重复登记时
-        服务返回首次记录，展示内容与首次一致。
+        请求编号在确认后生成并打印，提交之前用户已经看到它：提交结果未知
+        （OutcomeUnknownError）时操作者凭它到「按请求编号核实在场记录」
+        入口核实；同日重复登记时服务返回首次记录，展示内容与首次一致。
         """
         actor = self._get_actor()
         member_id = prompts.prompt_int("会员编号（q 取消）：", minimum=1)
@@ -591,11 +591,11 @@ class ProductHandler:
                 kind="booking",
                 booking_id=prompts.prompt_int("预约编号（q 取消）：", minimum=1),
             )
-        request_id = str(uuid.uuid4())
-        print(f"本次登记的请求编号：{request_id}（提交结果未知时可用它核实）")
         if not prompts.prompt_confirm("确认登记入场？"):
             print("已取消。")
             return
+        request_id = str(uuid.uuid4())
+        print(f"本次登记的请求编号：{request_id}（提交结果未知时可用它核实）")
         view = self._access_logic.register_entry(
             actor, EntryInput(member_id=member_id, source=source), request_id,
         )

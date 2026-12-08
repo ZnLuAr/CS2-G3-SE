@@ -125,6 +125,7 @@ class AccessService:
         """输入会员编号，按服务生成的门店日期返回 EntryView。
 
         业务日期由服务按门店时区生成，不接受界面传入（合同 13.5.2）。
+        会员编号的格式校验先于查询范围判断，与会员资格查询入口一致。
         教练拒绝查询；会员仅查本人，显式查询他人按会员档案不存在返回，
         不泄露他人记录；前台与管理员可查任意会员。查询保持业务数据，不写任何行。
 
@@ -134,9 +135,9 @@ class AccessService:
         current = self._auth.verify_actor(session, actor)
         if current.role == "coach":
             raise PermissionDenied("教练不能查询门禁记录")
+        require_positive_id(member_id, "会员编号")
         if current.role == "member" and member_id != current.member_id:
             raise NotFoundError("会员档案不存在")
-        require_positive_id(member_id, "会员编号")
         business_date = datetime.now(timezone.utc).astimezone(self._timezone).date()
         entry = GymEntryRepository(session).get_for_day(member_id, business_date)
         if entry is None:
