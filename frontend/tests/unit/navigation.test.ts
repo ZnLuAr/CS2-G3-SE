@@ -27,9 +27,9 @@ describe('侧栏导航分组', () => {
     expect(admin.filter(entry => entry.implemented).map(entry => entry.path).sort())
       .toEqual(['/admin/members', '/front/members'])
     expect(admin.find(entry => entry.path === '/admin/accounts')).toMatchObject({ implemented: false })
-    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；课程安排随后挂上页面。
+    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；健身卡与课包列表已挂上页面。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
-    expect(member.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/profile', '/sessions'])
+    expect(member.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/profile', '/entitlements/cards', '/entitlements/packages', '/sessions'])
     expect(member.find(entry => entry.path === '/orders')).toMatchObject({ implemented: false })
   })
 

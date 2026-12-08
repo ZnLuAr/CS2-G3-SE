@@ -549,3 +549,28 @@ svg { display: block; }
   /* 卡片式下编号、姓名、状态在第一行，「选择」独占第二行并靠右 */
   .data td.member-picker__action { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
 }
+
+/* ---------- 权益与入场 ---------- */
+/* 权益列表页：左窄列筛选面板与右宽列列表取黄金比例（0.618 : 1）；窄屏折成单列 */
+.entitlements-layout { display: grid; grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); gap: var(--s-3); align-items: start; }
+.entitlements-side { position: sticky; top: var(--s-3); }
+.entitlements-main { min-width: 0; display: grid; gap: var(--s-3); align-content: start; }
+/* 筛选面板做成工作面：分段条件与日期字段纵向排布 */
+.entitlement-filters { position: static; display: grid; gap: var(--s-2); padding: var(--s-3); background: var(--bg-surface); border: 1px solid var(--line); border-radius: var(--r-m); }
+.entitlement-filters__seg { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.entitlement-filters .btns { margin-left: 0; }
+.entitlements-picker { display: grid; gap: var(--s-2); padding: var(--s-3); }
+.entitlements-picker__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entitlements-picker__hint { margin: 0; font-size: 14px; color: var(--text-2); }
+/* 员工视角的会员上下文条：定位对象在左，更换入口在右 */
+.entitlements-context { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s-2); min-height: 44px; padding: var(--s-1) var(--s-3); }
+/* 课包余额三分类各占一段，数字与说明同行 */
+.entitlement-balance { display: inline-flex; align-items: baseline; gap: 4px; margin-right: var(--s-2); white-space: nowrap; }
+.sheet.detail--entitlement { display: block; }
+@media (max-width: 1023px) {
+  .entitlements-layout { grid-template-columns: minmax(0, 1fr); }
+  .entitlements-side { position: static; }
+}
+@media (max-width: 719px) {
+  .entitlement-balance { display: flex; }
+}
