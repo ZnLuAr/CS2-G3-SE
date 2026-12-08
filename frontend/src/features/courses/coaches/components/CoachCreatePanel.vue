@@ -2,20 +2,14 @@
   <form ref="root" class="sheet form coach-create" novalidate aria-labelledby="coach-create-title" @submit.prevent="submit">
     <h2 id="coach-create-title" ref="heading" class="sr-only" tabindex="-1">新建教练</h2>
     <NoticeBar v-if="phase === 'unknown'" variant="warn" title="建档结果待核实">
-      <!-- 错误体带档案编号：按编号查详情比对，提示按核实结果给；没有编号才按姓名筛选人工核对 -->
-      <template v-if="pendingRecordId !== null">
-        <p v-if="verifyNote === 'checking'">正在按教练编号核对档案…</p>
-        <p v-else-if="verifyNote === 'mismatch'">刚刚查询过，这个编号的档案与提交的内容不一致。点「到列表核对」会收起表单，列表按这位教练的姓名筛选；在列表里核对，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
-        <p v-else-if="verifyNote === 'notFound'">这个编号还没有教练档案，建档可能没有完成。稍后再点「重新确认」；或点「取消」收起表单，列表按姓名筛选，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
-        <p v-else>暂时无法查询，请稍后再点「重新确认」；或点「取消」收起表单，列表按姓名筛选，确认没有建档再重新填写提交；重复提交会建出两份档案。</p>
-      </template>
-      <p v-else-if="!verifyAsked">上次提交没有收到明确结果，档案可能已经建立。请先点「重新确认」，确认没有建档再重新提交；重复提交会建出两份档案。</p>
-      <p v-else>下方列表已按姓名「{{ submitted?.name }}」筛选。列表里有这位教练就点开查看；确认没有，再用「重新提交」按原内容再提交一次。</p>
-      <!-- 按钮的 DOM 顺序固定，主次只换类名；不适用的结论下「重新提交」禁用而不是移除，结论切换时键盘焦点不会因重建掉回页面 -->
+      <!-- 提示按核实结论给：查到这次提交建的档案按成功处理（不在这里显示），查不到与查询失败停在各自的说明 -->
+      <p v-if="verifyNote === 'checking'">正在按请求编号核对这次提交…</p>
+      <p v-else-if="verifyNote === 'notFound'">这次提交没有建立教练档案。点「重新提交」按原内容再提交一次：沿用同一请求编号，服务端已记录过这次提交就返回首次创建的档案，不会建出第二份。</p>
+      <p v-else>暂时无法查询，请稍后再点「重新确认」；或点「取消」收起表单，稍后回来继续处理。</p>
+      <!-- 按钮的 DOM 顺序固定，主次只换类名：「查不到」把主按钮换成「重新提交」，其余结论主按钮都是「重新确认」 -->
       <template #actions>
         <button ref="verifyButton" type="button" class="btn" :class="verifyPrimary ? 'btn-primary' : 'btn-secondary'" @click="verify">重新确认</button>
-        <button type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="resubmitting || resubmitBlocked" :title="resubmitBlocked ? '档案不一致，多半已建出另一份，不再提供重新提交' : undefined" @click="resubmit">{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
-        <button v-if="verifyNote === 'mismatch'" type="button" class="btn btn-primary" @click="requestClose">到列表核对</button>
+        <button type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="resubmitting" @click="resubmit">{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
       </template>
     </NoticeBar>
     <!-- 顶部错误提示条可以承接焦点：只在表单顶部有说明（422 字段对不上输入框等）时出现 -->
@@ -56,21 +50,21 @@ import { useAppContext } from '../../../../app/context'
 import ConfirmDialog from '../../../../shared/components/ConfirmDialog.vue'
 import NoticeBar from '../../../../shared/components/NoticeBar.vue'
 import { ApiError, invalidFields, isUnknownOutcome } from '../../../../shared/api/errors'
-import type { EntityId } from '../../../../shared/api/types'
+import { newRequestId } from '../../../../shared/requests'
 import { isCoachView, useCoachApi, type CoachInput, type CoachView } from '../api'
 import CoachInputFields from './CoachInputFields.vue'
 import { normalizeCoachInput, type CoachFormErrors } from '../validation'
 
 /**
  * 页内新建面板，三个阶段：form 填写、submitting 提交中、unknown 结果待核实。
- * 提交阶段结果未知时后端会带新建档案的编号（错误体 recordId）：按编号查详情与提交内容比对，一致按成功处理；
- * 没有编号（服务返回前失败、网络错误、超时）停在待核实，由管理员按姓名在列表里核对。
+ * 建档请求带请求编号（与会员建档同一个生成器）：结果未知时按请求编号核实，查到就是这次提交建的档案；
+ * 「重新提交」沿用同一请求编号与同一份请求体，服务端已记录过就返回首次创建的档案，不会建出第二份。
  */
 type Phase = 'form' | 'submitting' | 'unknown'
-/** 按编号核实的查询结果：一致按成功处理（不在这里显示），其余三种停在各自的说明。 */
-type VerifyNote = 'checking' | 'mismatch' | 'notFound' | 'failed'
+/** 按请求编号核实的查询结果：查到按成功处理（不在这里显示），查不到与查询失败停在各自的说明。 */
+type VerifyNote = 'checking' | 'notFound' | 'failed'
 
-const emit = defineEmits<{ close: []; created: [view: CoachView]; verify: [name: string] }>()
+const emit = defineEmits<{ close: []; created: [view: CoachView] }>()
 
 const api = useCoachApi()
 const queryClient = useQueryClient()
@@ -88,13 +82,13 @@ const formError = ref<string | null>(null)
 const phase = ref<Phase>('form')
 /** 结果未知后保留提交时的输入，「重新提交」按同一份内容再发一次。 */
 const submitted = ref<CoachInput | null>(null)
-/** 结果未知时错误体带的档案编号：有编号按编号核实，没有编号按姓名筛选人工核对。 */
-const pendingRecordId = ref<EntityId | null>(null)
+/** 待核实这次提交的请求编号：「重新提交」沿用它；下一次全新提交换成新生成的编号。 */
+const pendingRequestId = ref<string | null>(null)
 const verifyNote = ref<VerifyNote>('checking')
 const verifyChecking = ref(false)
 /** 核实流程的代次：每次启动核实或「重新提交」都加一，迟到的上一轮按代次失效，不再动在途标志。 */
 let verifyGeneration = 0
-/** 是否核对过（点过「重新确认」或按编号核实已得出结果）：核对过之后关闭面板不再弹确认。 */
+/** 是否核对过（核实得出「这次提交没有建出档案」的结论或点过「重新确认」）：核对过之后关闭面板不再弹确认。 */
 const verifyAsked = ref(false)
 
 const submitting = computed(() => phase.value === 'submitting')
@@ -102,15 +96,9 @@ const resubmitting = ref(false)
 /** 待核实期间两个输入保持显示提交的值但只读；提交期间同样只读。 */
 const busy = computed(() => submitting.value || phase.value === 'unknown' || resubmitting.value)
 
-/** 待核实按钮的主次跟着结论走：有编号时「查不到」把主按钮换成「重新提交」、「不一致」换成「到列表核对」；
-    没有编号的路径没有结论可言，核对过（列表已按姓名筛好）后主按钮也换成「重新提交」；
-    其余（没有结论、查询中、查询失败）主按钮都是「重新确认」，它始终保留。 */
-const resubmitPrimary = computed(() => pendingRecordId.value !== null
-  ? verifyNote.value === 'notFound'
-  : verifyAsked.value)
-const verifyPrimary = computed(() => !resubmitPrimary.value && verifyNote.value !== 'mismatch')
-/** 「不一致」的结论下「重新提交」禁用：档案不一致多半已经建出另一份，再发一次只会多建一份；按钮保留，悬浮说明写明原因。 */
-const resubmitBlocked = computed(() => pendingRecordId.value !== null && verifyNote.value === 'mismatch')
+/** 待核实按钮的主次跟着结论走：「查不到」把主按钮换成「重新提交」，其余（查询中、查询失败）主按钮都是「重新确认」。 */
+const resubmitPrimary = computed(() => verifyNote.value === 'notFound')
+const verifyPrimary = computed(() => !resubmitPrimary.value)
 
 // 用户改动了某个字段，这个字段上的错误说明就不再对应输入内容，先清掉；表单顶部的说明留到下次提交时更新。
 watch(() => draft.name, () => { delete errors.name })
@@ -132,19 +120,21 @@ async function submit(): Promise<void> {
     return
   }
   phase.value = 'submitting'
-  await send(normalized.input)
+  // 每次全新提交生成新的请求编号：同一个待核实提交的重试沿用同一个编号。
+  await send(normalized.input, newRequestId())
 }
 
-/** 「重新提交」用同一份输入再发一次 POST，之后按提交的三种结果处理。
-    重新提交先作废旧编号的核实：加一代代次让在途的旧核实返回后按代次失效（不动在途标志、不改提示），
-    新一轮结果未知带编号时由 enterUnknown 换上新编号并启动核实，不会被旧标志挡在「正在核对」。 */
+/** 「重新提交」用同一份输入、同一个请求编号再发一次 POST（服务端幂等：已记录就返回首次创建的档案），之后按提交的三种结果处理。
+    重新提交先作废旧核实的在途查询：加一代代次让在途的旧核实返回后按代次失效（不动在途标志、不改提示），
+    新一轮结果未知时由 enterUnknown 启动核实，不会被旧标志挡在「正在核对」。 */
 async function resubmit(): Promise<void> {
   const input = submitted.value
-  if (!input || resubmitting.value) return
+  const requestId = pendingRequestId.value
+  if (!input || !requestId || resubmitting.value) return
   const generation = ++verifyGeneration
   resubmitting.value = true
   try {
-    await send(input)
+    await send(input, requestId)
   } finally {
     // 只在代次没换时清在途标志：send 期间新一轮核实可能已经加了代次，标志归它。
     if (verifyGeneration === generation) verifyChecking.value = false
@@ -152,13 +142,14 @@ async function resubmit(): Promise<void> {
   }
 }
 
-async function send(input: CoachInput): Promise<void> {
+async function send(input: CoachInput, requestId: string): Promise<void> {
   submitted.value = input
+  pendingRequestId.value = requestId
   try {
-    const view = await api.createCoach(input)
-    // 2xx 但响应体不是教练档案：结果按未知处理，不能带着它进成功态（这种应答没有编号可核实）。
+    const view = await api.createCoach(input, requestId)
+    // 2xx 但响应体不是教练档案：结果按未知处理，不能带着它进成功态。
     if (!isCoachView(view)) {
-      enterUnknown(null)
+      enterUnknown()
       return
     }
     // 成功：详情缓存先写入返回的档案，列表缓存失效重取；面板由页面关闭并打开这位教练的详情。
@@ -166,23 +157,22 @@ async function send(input: CoachInput): Promise<void> {
     void queryClient.invalidateQueries({ queryKey: ['coaches', owner] })
     phase.value = 'form'
     verifyAsked.value = false
-    pendingRecordId.value = null
+    pendingRequestId.value = null
     emit('created', view)
   } catch (error) {
-    // 不是 ApiError 的异常（网络错误、超时已由适配层包装，这里是意料之外）：结果按未知处理，没有编号。
+    // 不是 ApiError 的异常（网络错误、超时已由适配层包装，这里是意料之外）：结果按未知处理。
     if (!(error instanceof ApiError)) {
-      enterUnknown(null)
+      enterUnknown()
       return
     }
     if (isUnknownOutcome(error)) {
-      // 提交阶段结果未知：后端把新建档案的编号回填进错误体，有编号就按编号核实。
-      enterUnknown(error.payload.recordId)
+      enterUnknown()
       return
     }
-    // 401 由全局处理器回登录页，这里只把提交状态复位；编号一并清掉，面板回到普通表单态。
+    // 401 由全局处理器回登录页，这里只把提交状态复位；请求编号一并清掉，面板回到普通表单态。
     if (error.status === 401) {
       phase.value = 'form'
-      pendingRecordId.value = null
+      pendingRequestId.value = null
       return
     }
     rejected(error)
@@ -193,7 +183,7 @@ async function send(input: CoachInput): Promise<void> {
     失败后把焦点移到出错的输入（行内错误时）或表单顶部的提示条，不让焦点停在页面顶部。 */
 function rejected(error: ApiError): void {
   phase.value = 'form'
-  pendingRecordId.value = null
+  pendingRequestId.value = null
   const fieldNames = error.status === 422 ? invalidFields(error) : []
   const inline: Array<'name' | 'phone'> = []
   for (const field of fieldNames) {
@@ -212,60 +202,52 @@ function rejected(error: ApiError): void {
   })
 }
 
-function enterUnknown(recordId: EntityId | null): void {
+function enterUnknown(): void {
   phase.value = 'unknown'
   verifyAsked.value = false
-  pendingRecordId.value = recordId
   // 提交按钮随 unknown 态一起消失、焦点已掉到页面；提示条出现后把焦点放到「重新确认」，
-  // 有编号的核实在这之后启动：先把焦点放稳，再开始查询。
+  // 自动核实在这之后启动：先把焦点放稳，再开始查询。
   void nextTick(() => {
     // 管理员已把焦点移到面板外（例如侧栏）就不拉回。
     if (canTakeFocus()) verifyButton.value?.focus()
-    if (recordId !== null) void verifyById()
+    void verifyByRequest()
   })
 }
 
-/** 按编号核实：绕过 30 秒新鲜期直接查详情，与提交的输入逐字段比对；一致按成功处理，
-    404 或不一致停在待核实由管理员决定。核实查询用独立键（末段多一个 'verify'）：404 只记在
-    核实自己的键上，不把详情键的查询状态记成错误；核实成功后再把档案写进详情缓存。 */
-async function verifyById(): Promise<void> {
+/** 按请求编号核实：查到的就是这次提交建的档案，直接按成功处理；404 是「这次提交没有建出档案」，
+    其余失败是「查询失败」。核实查询用独立键（含 'by-request' 段）：404 只记在核实自己的键上，
+    不把详情键的查询状态记成错误；核实成功后再把档案写进详情缓存。 */
+async function verifyByRequest(): Promise<void> {
   const pending = submitted.value
-  const recordId = pendingRecordId.value
-  if (!pending || recordId === null || verifyChecking.value) return
+  const requestId = pendingRequestId.value
+  if (!pending || !requestId || verifyChecking.value) return
   const generation = ++verifyGeneration
   verifyChecking.value = true
   verifyNote.value = 'checking'
   try {
     // 核实是一次性的主动查询，离线时不挂起等联网，直接落到暂时无法查询（networkMode: 'always'）。
     const view = await queryClient.fetchQuery({
-      queryKey: ['coach', owner, recordId, 'verify'],
-      queryFn: ({ signal }) => api.getCoach(recordId, signal),
+      queryKey: ['coach', owner, 'by-request', requestId],
+      queryFn: () => api.getCoachByRequest(requestId),
       staleTime: 0,
       retry: false,
       networkMode: 'always',
     })
     // await 期间管理员用「重新提交」换了输入：迟到的结果属于上一次，直接丢弃。
-    if (submitted.value !== pending || pendingRecordId.value !== recordId) return
+    if (submitted.value !== pending || pendingRequestId.value !== requestId) return
     if (!isCoachView(view)) {
       verifyNote.value = 'failed'
       return
     }
+    // 与正常成功同一去向：回表单态、列表缓存失效重取，页面打开这位教练的详情并提示已建档。
     queryClient.setQueryData(['coach', owner, view.id], view)
-    // 联系方式按详情返回的值比对（可空两侧都归一成 null 再比）。
-    const matches = view.name === pending.name && (view.phone ?? null) === (pending.phone ?? null)
-    if (matches) {
-      // 与正常成功同一去向：回表单态、列表缓存失效重取，页面打开这位教练的详情并提示已建档。
-      phase.value = 'form'
-      verifyAsked.value = false
-      pendingRecordId.value = null
-      void queryClient.invalidateQueries({ queryKey: ['coaches', owner] })
-      emit('created', view)
-      return
-    }
-    verifyNote.value = 'mismatch'
-    verifyAsked.value = true
+    phase.value = 'form'
+    verifyAsked.value = false
+    pendingRequestId.value = null
+    void queryClient.invalidateQueries({ queryKey: ['coaches', owner] })
+    emit('created', view)
   } catch (queryError) {
-    if (submitted.value !== pending || pendingRecordId.value !== recordId) return
+    if (submitted.value !== pending || pendingRequestId.value !== requestId) return
     if (queryError instanceof ApiError && queryError.status === 404) {
       verifyNote.value = 'notFound'
       verifyAsked.value = true
@@ -278,11 +260,13 @@ async function verifyById(): Promise<void> {
   }
 }
 
-/** 重新确认：有编号继续按编号查；没有编号由页面执行，把地址栏关键词换成提交的姓名并回到第 1 页。 */
+/** 重新确认：再按请求编号查一次。自动核实还在途时也要能发起：作废那一轮（加一代代次、
+    收走在途标志），按新一轮启动；挂起的旧查询返回后不改动这次的提示。 */
 function verify(): void {
   verifyAsked.value = true
-  if (pendingRecordId.value !== null) void verifyById()
-  else emit('verify', submitted.value?.name ?? '')
+  verifyGeneration += 1
+  verifyChecking.value = false
+  void verifyByRequest()
 }
 
 /** 是否需要先确认才能关闭：结果待核实且管理员还没有核对过。 */
@@ -290,10 +274,8 @@ function needsConfirm(): boolean {
   return phase.value === 'unknown' && !verifyAsked.value
 }
 
-/** 收起待核实的面板：先让页面把列表按提交的姓名筛选（带编号的三种核实结果与没有编号的同样处理），再收起。
-    关键词写在地址栏，不随面板卸载丢失，管理员收起后就能直接在列表里核对。 */
+/** 收起待核实的面板：待核实状态只保留在面板内，收起即结束这次提交的核实。 */
 function closeAfterVerify(): void {
-  if (phase.value === 'unknown' && submitted.value) emit('verify', submitted.value.name)
   emit('close')
 }
 
@@ -320,10 +302,10 @@ async function confirmLeave(): Promise<boolean> {
 const confirming = ref<'close' | 'leave' | null>(null)
 let resolver: ((ok: boolean) => void) | null = null
 
-/** 收起后列表会按姓名筛好（管理员回来就能核对）；离开本页则要管理员自己回来按姓名搜索。两条路径的首句相同。 */
+/** 两条路径的说明都指出待核实状态随面板结束：离开本页面板随路由卸载，收起则是管理员主动结束。首句相同。 */
 const confirmMessage = computed(() => confirming.value === 'leave'
-  ? '上次提交的结果还没有确认，教练可能已经建档。离开后请先在列表里按姓名核对，再决定是否重新提交。'
-  : '上次提交的结果还没有确认，教练可能已经建档。离开后列表会按这位教练的姓名筛选，请先核对，再决定是否重新填写提交。')
+  ? '上次提交的结果还没有确认，教练可能已经建档。离开后这次待核实状态不会保留，请先在列表里确认没有重复建档，再决定是否重新提交。'
+  : '上次提交的结果还没有确认，教练可能已经建档。收起后这次待核实状态不会保留，请先在列表里确认没有重复建档，再决定是否重新提交。')
 
 // 对话框的 open 双向绑定：confirming 记录的是来源，关掉（Esc、点遮罩、取消按钮）都按「不离开」收场。
 const confirmOpen = computed({

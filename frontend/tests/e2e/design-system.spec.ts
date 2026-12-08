@@ -1001,6 +1001,8 @@ const COACH_ROWS = [
 const COACH_PAGE = { items: COACH_ROWS, total: 41, page: 1, pageSize: 20 }
 const COACH_LIST_URL = /\/api\/coaches(\?|$)/
 const COACH_DETAIL_URL = /\/api\/coaches\//
+// 建档结果未知时自动按请求编号核实的地址；挂在第一个路由（LIST）上处理 503。
+const COACH_BY_REQUEST_URL = /\/api\/coaches\/by-request\//
 // 启停 POST 的地址；它的处理器要注册在通用的列表与详情拦截之后（后注册的先匹配）。
 const COACH_ACTIVE_URL = /\/api\/coaches\/\d+\/active$/
 
@@ -1054,6 +1056,8 @@ test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
     if (route.request().method() !== 'POST') return route.fulfill({ json: COACH_PAGE })
     return route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
   })
+  // 核实一直挂着不返回：提示条停在「正在核对」态，主按钮仍是「重新确认」。
+  await page.route(COACH_BY_REQUEST_URL, route => new Promise<void>(() => {}))
   await page.goto('/admin/coaches')
   await expect(page.locator('tbody tr')).toHaveCount(20)
   await page.getByRole('button', { name: '新建教练', exact: true }).click()

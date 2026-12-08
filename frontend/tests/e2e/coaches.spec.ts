@@ -29,6 +29,8 @@ const LIST_URL = /\/api\/coaches(\?|$)/
 const DETAIL_URL = /\/api\/coaches\//
 // 启停 POST 的地址；处理器要注册在通用的列表与详情拦截之后（后注册的先匹配）。
 const ACTIVE_URL = /\/api\/coaches\/\d+\/active$/
+// 按请求编号核实的地址（uuid 形如 8-4-4-4-12 位小写十六进制）。
+const BY_REQUEST_URL = /\/api\/coaches\/by-request\/[0-9a-f-]+$/
 
 function errorPayload(message: string, action: string, errorType: string, fields?: string[], recordId: string | null = null) {
   return { message, action, errorType, requestId: null, recordId, ...(fields ? { fields } : {}) }
@@ -144,12 +146,14 @@ test('mock：新建的前端校验与提交成功进入详情', async ({ page })
   await expect(page.locator('form.coach-create .field__error').first()).toContainText('请填写姓名。')
   expect(posts).toEqual([])
 
-  // 填写后提交：请求体是 {name, phone}，成功直接落到这位教练的详情；号码从固定数据取，不手抄。
+  // 填写后提交：请求体是 {name, phone, requestId}（编号是规范 UUID），成功直接落到这位教练的详情；号码从固定数据取，不手抄。
   const phone = COACHES[0].phone ?? ''
   await page.locator('form.coach-create input[name="name"]').fill('陈一')
   await page.locator('form.coach-create input[name="phone"]').fill(phone)
   await page.getByRole('button', { name: '创建教练', exact: true }).click()
-  expect(posts).toEqual([{ name: '陈一', phone }])
+  expect(posts).toHaveLength(1)
+  expect(posts[0]).toMatchObject({ name: '陈一', phone })
+  expect((posts[0] as { requestId?: string }).requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
   await expect(page.locator('.coach-panel')).toBeVisible()
   await expect(page.locator('.notice--ok')).toContainText('教练已建档')
   await expect(page.locator('.coach-panel')).toContainText('陈一的档案已建立，教练编号 5')
@@ -157,43 +161,107 @@ test('mock：新建的前端校验与提交成功进入详情', async ({ page })
   await expect(page).toHaveURL(/\/admin\/coaches$/)
 })
 
-test('mock：新建结果未知停在待核实，重新确认后从列表进入详情', async ({ page }) => {
+test('mock：新建结果未知自动按请求编号核实，查到这次提交建的档案按成功处理', async ({ page }) => {
   await signIn(page, ADMIN)
   let posts = 0
+  let postBody: { name?: string; phone?: string | null; requestId?: string } | undefined
+  const byRequestUrls: string[] = []
   await page.route(LIST_URL, async route => {
     if (route.request().method() === 'POST') {
       posts += 1
+      postBody = route.request().postDataJSON()
       await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
       return
     }
-    const keyword = new URL(route.request().url()).searchParams.get('keyword') ?? ''
-    const items = keyword === '陈一' ? [COACHES[0]] : FIRST_PAGE
-    await route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20 } })
+    await route.fulfill(LIST_RESPONSE)
   })
-  await page.route(DETAIL_URL, route => route.fulfill({ json: COACHES[0] }))
+  // 第一次核实（自动）查询失败，之后的核实返回这次提交建的档案。
+  let verifies = 0
+  await page.route(BY_REQUEST_URL, async route => {
+    verifies += 1
+    byRequestUrls.push(new URL(route.request().url()).pathname)
+    if (verifies === 1) await route.fulfill({ status: 500, json: errorPayload('暂时无法查询', 'continue', 'HttpError') })
+    else await route.fulfill({ json: COACHES[0] })
+  })
   await page.goto('/admin/coaches')
   await expect(page.locator('tbody tr')).toHaveCount(20)
   await page.getByRole('button', { name: '新建教练', exact: true }).click()
   await page.locator('form.coach-create input[name="name"]').fill('陈一')
+  await page.locator('form.coach-create input[name="phone"]').fill(COACHES[0].phone ?? '')
   await page.getByRole('button', { name: '创建教练', exact: true }).click()
-  // 结果未知：停在待核实，不自动重发第二个 POST。
+  // 结果未知：停在待核实，不自动重发第二个 POST，自动按请求编号核实一次。
   await expect(page.locator('form.coach-create .notice--warn')).toContainText('建档结果待核实')
-  expect(posts).toBe(1)
-  // 提交按钮随待核实态一起消失、焦点已掉到页面：面板把焦点放到「重新确认」。
-  await expect(page.getByRole('button', { name: '重新确认', exact: true })).toBeFocused()
-  // 没有结论时主按钮是「重新确认」。
+  // 第一次核实返回 500：查询失败，主按钮是「重新确认」，焦点也在它上面。
+  await expect(page.locator('form.coach-create .notice--warn')).toContainText('暂时无法查询')
   await expect(page.locator('form.coach-create .notice__actions .btn-primary')).toHaveText('重新确认')
+  await expect(page.getByRole('button', { name: '重新确认', exact: true })).toBeFocused()
+  expect(posts).toBe(1)
+  expect(verifies).toBe(1)
+  // 核实查的是提交带出去的请求编号，路径做编码原样拼接。
+  expect(postBody?.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+  expect(byRequestUrls[0]).toBe(`/api/coaches/by-request/${postBody!.requestId}`)
 
-  // 点「重新确认」：地址栏换成按姓名筛选，列表按新条件返回这位教练。
+  // 点「重新确认」再查一次：这次查到这次提交建的档案，按成功处理落到详情并提示已建档。
   await page.getByRole('button', { name: '重新确认', exact: true }).click()
-  await expect(page).toHaveURL(/\/admin\/coaches\?keyword=%E9%99%88%E4%B8%80$/)
-  await expect(page.locator('tbody tr')).toHaveCount(1)
-  // 核对过（列表已按姓名筛好）：主按钮换成「重新提交」。
-  await expect(page.locator('form.coach-create .notice__actions .btn-primary')).toHaveText('重新提交')
-
-  // 点行打开详情面板。
-  await page.locator('tbody tr').first().click()
   await expect(page.locator('.coach-panel')).toBeVisible()
+  await expect(page.locator('.notice--ok')).toContainText('教练已建档')
+  await expect(page.locator('.coach-panel')).toContainText('陈一的档案已建立，教练编号 5')
+  await expect(page.locator('form.coach-create')).toHaveCount(0)
+  expect(posts).toBe(1)
+  expect(verifies).toBe(2)
+  // 核实走请求编号：地址栏没有被换成按姓名筛选。
+  await expect(page).toHaveURL(/\/admin\/coaches$/)
+})
+
+test('mock：核实查不到这次提交时主按钮是重新提交，沿用同一请求编号与请求体', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const postBodies: Array<{ name: string; phone: string | null; requestId: string }> = []
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() === 'POST') {
+      postBodies.push(route.request().postDataJSON())
+      // 两次提交都结果未知：错误体不带档案编号（建档核实不依赖它）。
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+      return
+    }
+    await route.fulfill(LIST_RESPONSE)
+  })
+  await page.route(BY_REQUEST_URL, route => route.fulfill({ status: 404, json: errorPayload('没有这次提交的记录', 'continue', 'NotFoundError') }))
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await page.locator('form.coach-create input[name="name"]').fill('陈一')
+  await page.locator('form.coach-create input[name="phone"]').fill(COACHES[0].phone ?? '')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  // 自动核实查不到（404）：结论是这次提交没有建档，主按钮换成「重新提交」。
+  await expect(page.locator('form.coach-create .notice--warn')).toContainText('这次提交没有建立教练档案')
+  const actions = page.locator('form.coach-create .notice__actions')
+  await expect(actions.locator('.btn-primary')).toHaveText('重新提交')
+  await expect(actions.getByRole('button', { name: '重新确认', exact: true })).toHaveClass(/btn-secondary/)
+  // 面板上没有「到列表核对」的按钮。
+  await expect(page.getByRole('button', { name: '到列表核对' })).toHaveCount(0)
+  // 核实期间输入只读，仍显示提交的值。
+  await expect(page.locator('form.coach-create input[name="name"]')).toHaveValue('陈一')
+  await expect(page.locator('form.coach-create input[name="name"]')).toHaveAttribute('readonly')
+
+  // 点「重新提交」：同一份请求体带上同一个请求编号再发一次（幂等，不会建出第二份）。
+  await actions.locator('.btn-primary').click()
+  await expect(page.locator('form.coach-create .notice--warn')).toContainText('这次提交没有建立教练档案')
+  expect(postBodies).toHaveLength(2)
+  expect(postBodies[1]).toEqual(postBodies[0])
+
+  // 查不到的结论核对过：点「取消」不弹确认直接收起；390 宽下「新建教练」回到顶栏下方。
+  const createButton = page.locator('.filters').getByRole('button', { name: '新建教练', exact: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.locator('form.coach-create')).toHaveCount(0)
+  await expect(page.locator('dialog')).toHaveCount(0)
+  await expect(createButton).toBeFocused()
+  const belowBarNarrow = await page.evaluate(() => {
+    const button = [...document.querySelectorAll('.filters button')].find(item => item.textContent.trim() === '新建教练')!
+    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+    return button.getBoundingClientRect().top >= bar.bottom - 0.5
+  })
+  expect(belowBarNarrow).toBe(true)
 })
 
 test('mock：点行打开详情并滚入视口，收起后焦点回到那一行', async ({ page }) => {
@@ -366,21 +434,20 @@ test('mock：非管理员直接访问显示无权访问，不请求教练接口'
   expect(coachCalls).toEqual([])
 })
 
-test('mock：新建结果未知带档案编号时按编号核实，一致按成功进入详情', async ({ page }) => {
+test('mock：自动核实第一次就查到这次提交建的档案，直接按成功进入详情', async ({ page }) => {
   await signIn(page, ADMIN)
   let posts = 0
-  const detailCalls: string[] = []
+  const byRequestUrls: string[] = []
   await page.route(LIST_URL, async route => {
     if (route.request().method() === 'POST') {
       posts += 1
-      // 提交阶段结果未知：错误体带新建档案的编号。
-      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError', undefined, COACHES[0].id) })
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
       return
     }
     await route.fulfill(LIST_RESPONSE)
   })
-  await page.route(DETAIL_URL, async route => {
-    detailCalls.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`)
+  await page.route(BY_REQUEST_URL, async route => {
+    byRequestUrls.push(new URL(route.request().url()).pathname)
     await route.fulfill({ json: COACHES[0] })
   })
   await page.goto('/admin/coaches')
@@ -389,98 +456,61 @@ test('mock：新建结果未知带档案编号时按编号核实，一致按成�
   await page.locator('form.coach-create input[name="name"]').fill('陈一')
   await page.locator('form.coach-create input[name="phone"]').fill(COACHES[0].phone ?? '')
   await page.getByRole('button', { name: '创建教练', exact: true }).click()
-  // 自动按错误体里的编号查详情，返回的档案与提交一致：按成功处理，落到详情并提示已建档。
+  // 自动核实按提交带出去的请求编号查，查到就是这次提交建的档案：按成功处理，落到详情并提示已建档。
   await expect(page.locator('.coach-panel')).toBeVisible()
   await expect(page.locator('.notice--ok')).toContainText('教练已建档')
   await expect(page.locator('form.coach-create')).toHaveCount(0)
   expect(posts).toBe(1)
-  expect(detailCalls.at(-1)).toBe(`GET /api/coaches/${COACHES[0].id}`)
-  // 核实走编号，列表条件不变，地址栏没有被换成按姓名筛选。
+  expect(byRequestUrls).toHaveLength(1)
+  expect(byRequestUrls[0]).toMatch(/^\/api\/coaches\/by-request\/[0-9a-f-]+$/)
+  // 核实走请求编号，列表条件不变，地址栏没有被换成按姓名筛选。
   await expect(page).toHaveURL(/\/admin\/coaches$/)
 })
 
-test('mock：新建带编号核实不一致时到列表核对收起面板，列表按提交的姓名筛选', async ({ page }) => {
+test('mock：核实查询失败（500）时主按钮是重新确认，再查一次查到后按成功处理', async ({ page }) => {
   await signIn(page, ADMIN)
-  const searches: string[] = []
+  const postBodies: Array<{ requestId: string }> = []
   await page.route(LIST_URL, async route => {
     if (route.request().method() === 'POST') {
-      // 提交阶段结果未知：错误体带新建档案的编号。
-      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError', undefined, COACHES[0].id) })
+      postBodies.push(route.request().postDataJSON())
+      await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
       return
     }
-    const keyword = new URL(route.request().url()).searchParams.get('keyword') ?? ''
-    searches.push(keyword)
-    const items = keyword === '陈一' ? [COACHES[0]] : FIRST_PAGE
-    await route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20 } })
+    await route.fulfill(LIST_RESPONSE)
   })
-  // 第一次核实返回别人的档案（不一致），之后的核实一律 404（查不到）。
-  let detailCalls = 0
-  await page.route(DETAIL_URL, async route => {
-    detailCalls += 1
-    if (detailCalls === 1) await route.fulfill({ json: { ...COACHES[0], name: '别人' } })
-    else await route.fulfill({ status: 404, json: errorPayload('教练不存在', 'continue', 'NotFoundError') })
+  // 第一次核实（自动）500，之后的核实返回这次提交建的档案。
+  let verifies = 0
+  await page.route(BY_REQUEST_URL, async route => {
+    verifies += 1
+    if (verifies === 1) await route.fulfill({ status: 500, json: errorPayload('暂时无法查询', 'continue', 'HttpError') })
+    else await route.fulfill({ json: COACHES[0] })
   })
   await page.goto('/admin/coaches')
   await expect(page.locator('tbody tr')).toHaveCount(20)
   await page.getByRole('button', { name: '新建教练', exact: true }).click()
   await page.locator('form.coach-create input[name="name"]').fill('陈一')
   await page.getByRole('button', { name: '创建教练', exact: true }).click()
-  // 自动按错误体里的编号查详情，返回的档案与提交的姓名不一致：停在待核实并说明。
-  await expect(page.locator('form.coach-create .notice--warn')).toContainText('与提交的内容不一致')
-  // 不一致的结论：主按钮是「到列表核对」，「重新确认」降为次按钮，「重新提交」禁用并写明原因。
+  // 查询失败的结论：主按钮是「重新确认」，「重新提交」降为次按钮但同样可用。
+  await expect(page.locator('form.coach-create .notice--warn')).toContainText('暂时无法查询')
   const actions = page.locator('form.coach-create .notice__actions')
-  await expect(actions.locator('.btn-primary')).toHaveText('到列表核对')
-  const mismatchedResubmit = actions.getByRole('button', { name: '重新提交', exact: true })
-  await expect(mismatchedResubmit).toBeDisabled()
-  await expect(mismatchedResubmit).toHaveAttribute('title', '档案不一致，多半已建出另一份，不再提供重新提交')
-  // 不一致态已经核对过：点「到列表核对」不弹确认，收起前面板先让列表按提交的姓名筛选。
-  await actions.locator('.btn-primary').click()
-  await expect(page.locator('form.coach-create')).toHaveCount(0)
-  // 面板随收起卸载带走焦点：页面把焦点交还给筛选条的「新建教练」，按钮滚到吸顶顶栏下方（焦点环不被盖住）。
-  const createButton = page.locator('.filters').getByRole('button', { name: '新建教练', exact: true })
-  await expect(createButton).toBeFocused()
-  const belowBar = await page.evaluate(() => {
-    const button = [...document.querySelectorAll('.filters button')].find(item => item.textContent.trim() === '新建教练')!
-    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
-    return button.getBoundingClientRect().top >= bar.bottom - 0.5
-  })
-  expect(belowBar).toBe(true)
-  // 关键词框与地址栏都是提交的姓名，列表按该姓名重新请求。
-  await expect(page.getByLabel('姓名', { exact: true })).toHaveValue('陈一')
-  await expect(page).toHaveURL(/keyword=%E9%99%88%E4%B8%80$/)
-  await expect(page.locator('tbody tr')).toHaveCount(1)
-  expect(searches.at(-1)).toBe('陈一')
+  await expect(actions.locator('.btn-primary')).toHaveText('重新确认')
+  await expect(actions.getByRole('button', { name: '重新提交', exact: true })).toHaveClass(/btn-secondary/)
+  await expect(actions.getByRole('button', { name: '重新提交', exact: true })).toBeEnabled()
 
-  // 再提交一次，这次核实查不到（404）：主按钮换成「重新提交」。
-  await createButton.click()
-  await page.locator('form.coach-create input[name="name"]').fill('陈一')
-  await page.getByRole('button', { name: '创建教练', exact: true }).click()
-  await expect(page.locator('form.coach-create .notice--warn')).toContainText('这个编号还没有教练档案')
-  const notFoundActions = page.locator('form.coach-create .notice__actions')
-  await expect(notFoundActions.locator('.btn-primary')).toHaveText('重新提交')
-  await expect(notFoundActions.getByRole('button', { name: '重新确认', exact: true })).toBeVisible()
-  // 查不到态核对过：点「取消」不弹确认，390 宽下收起后「新建教练」同样回到顶栏下方。
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('button', { name: '取消', exact: true }).click()
-  await expect(page.locator('form.coach-create')).toHaveCount(0)
-  await expect(createButton).toBeFocused()
-  const belowBarNarrow = await page.evaluate(() => {
-    const button = [...document.querySelectorAll('.filters button')].find(item => item.textContent.trim() === '新建教练')!
-    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
-    return button.getBoundingClientRect().top >= bar.bottom - 0.5
-  })
-  expect(belowBarNarrow).toBe(true)
+  // 点「重新确认」再查：查到这次提交建的档案，按成功处理落到详情。
+  await actions.locator('.btn-primary').click()
+  await expect(page.locator('.coach-panel')).toBeVisible()
+  await expect(page.locator('.notice--ok')).toContainText('教练已建档')
+  expect(postBodies).toHaveLength(1)
 })
 
 test('mock：待核实的面板点侧栏离开本页，确认后正常到达目标页', async ({ page }) => {
   await signIn(page, ADMIN)
-  const searches: string[] = []
   await page.route(LIST_URL, async route => {
     if (route.request().method() === 'POST') {
       await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
       return
     }
-    searches.push(new URL(route.request().url()).searchParams.get('keyword') ?? '')
     await route.fulfill(LIST_RESPONSE)
   })
   await page.goto('/admin/coaches')
@@ -490,14 +520,12 @@ test('mock：待核实的面板点侧栏离开本页，确认后正常到达目�
   await page.getByRole('button', { name: '创建教练', exact: true }).click()
   await expect(page.locator('form.coach-create .notice--warn')).toContainText('建档结果待核实')
 
-  // 离开本页走侧栏：确认只决定是否离开，说明里让管理员自己回来按姓名核对。
+  // 离开本页走侧栏：确认只决定是否离开，说明里让管理员自己回来核实。
   await page.locator('#app-sidebar').getByRole('link', { name: '课程管理' }).click()
   const dialog = page.locator('dialog[open]')
-  await expect(dialog).toContainText('离开后请先在列表里按姓名核对')
+  await expect(dialog).toContainText('离开后这次待核实状态不会保留')
   await dialog.getByRole('button', { name: '仍然离开' }).click()
   await expect(page).toHaveURL(/\/admin\/courses$/)
-  // 离开的确认不改地址栏筛选：教练列表没有按提交的姓名重新请求。
-  expect(searches.every(keyword => keyword === '')).toBe(true)
 })
 
 test('mock：新建被 422 拒绝显示行内错误，焦点移到出错的输入', async ({ page }) => {

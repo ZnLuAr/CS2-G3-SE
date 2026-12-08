@@ -27,6 +27,8 @@ afterEach(() => {
 const CREATED = '2026-11-30T12:00:00Z'
 const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const LIN1: CoachView = { id: '13', name: '林一', phone: '13800000000', isActive: true, createdAt: CREATED, updatedAt: CREATED }
+/** 请求编号是标准 UUID：面板每次全新提交生成一个，「重新提交」沿用同一个。 */
+const REQUEST_ID = '3f2a1c9e-8b47-4d20-9c6f-52a1b3d4e5f6'
 
 function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[], recordId: string | null = null) {
   return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId, fields }, status)
@@ -38,17 +40,18 @@ interface Harness {
   panel: VueWrapper
   queryClient: QueryClient
   createCoach: ReturnType<typeof vi.fn>
-  getCoach: ReturnType<typeof vi.fn>
+  getCoachByRequest: ReturnType<typeof vi.fn>
 }
 
-/** 按编号核实的用例要替换详情接口的应答；焦点断言的用例要把面板附到 document。 */
+/** 按请求编号核实的用例要替换核实接口的应答；焦点断言的用例要把面板附到 document。
+    核实接口默认挂起：只测提交路径的用例不受自动核实干扰（说明停在「正在核对」）。 */
 async function mountPanel(options: {
   createCoach?: ReturnType<typeof vi.fn>
-  getCoach?: ReturnType<typeof vi.fn>
+  getCoachByRequest?: ReturnType<typeof vi.fn>
   attach?: boolean
 } = {}): Promise<Harness> {
   const createCoach = options.createCoach ?? vi.fn().mockResolvedValue(LIN1)
-  const getCoach = options.getCoach ?? vi.fn()
+  const getCoachByRequest = options.getCoachByRequest ?? vi.fn().mockReturnValue(new Promise<CoachView>(() => {}))
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -65,13 +68,13 @@ async function mountPanel(options: {
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
-        [coachApiKey as symbol]: { listCoaches: vi.fn(), getCoach, createCoach, updateCoach: vi.fn(), setCoachActive: vi.fn() } as unknown as CoachApi,
+        [coachApiKey as symbol]: { listCoaches: vi.fn(), getCoach: vi.fn(), getCoachByRequest, createCoach, updateCoach: vi.fn(), setCoachActive: vi.fn() } as unknown as CoachApi,
         [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
       },
     },
   })
   await flushPromises()
-  return { root: wrapper, panel: wrapper.findComponent(CoachCreatePanel), queryClient, createCoach, getCoach }
+  return { root: wrapper, panel: wrapper.findComponent(CoachCreatePanel), queryClient, createCoach, getCoachByRequest }
 }
 
 async function fill(panel: VueWrapper, name: string, phone = ''): Promise<void> {
@@ -83,6 +86,9 @@ async function submit(panel: VueWrapper): Promise<void> {
   await panel.get('form').trigger('submit')
   await flushPromises()
 }
+
+/** 生成一个「每次调用都返回新编号」的建档替身序列不太必要：用例里直接把请求体与编号成对断言。 */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 describe('教练新建面板（模拟响应）', () => {
   it('前端校验不通过：不发请求，错误在字段下，输入保留', async () => {
@@ -109,7 +115,8 @@ describe('教练新建面板（模拟响应）', () => {
     await fill(panel, ' 林一 ', '13800000000')
     await panel.get('form').trigger('submit')
     await flushPromises()
-    expect(createCoach).toHaveBeenCalledWith({ name: '林一', phone: '13800000000' })
+    expect(createCoach).toHaveBeenCalledWith({ name: '林一', phone: '13800000000' }, expect.any(String))
+    expect(createCoach.mock.calls[0]![1]).toMatch(UUID_PATTERN)
     expect(panel.get('button[type="submit"]').attributes('disabled')).toBeDefined()
     expect(panel.findAll('input').map(input => input.attributes('readonly'))).toEqual([expect.any(String), expect.any(String)])
 
@@ -139,18 +146,23 @@ describe('教练新建面板（模拟响应）', () => {
     expect((panel.findAll('input')[0]!.element as HTMLInputElement).value).toBe('林一')
   })
 
-  it('结果未知（503 verify、网络错误、2xx 但形状不对）进入待核实，不自动重发', async () => {
+  it('结果未知（503 verify、网络错误、2xx 但形状不对）进入待核实，自动按请求编号核实一次，不自动重发', async () => {
     const createCoach = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
       .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
       .mockResolvedValueOnce({ id: '13' } as unknown as CoachView)
-    const { panel } = await mountPanel({ createCoach: createCoach })
+    const { panel, getCoachByRequest } = await mountPanel({ createCoach: createCoach })
     await fill(panel, '林一')
     await submit(panel)
     expect(panel.get('.notice--warn').text()).toContain('建档结果待核实')
-    // 这几种结果未知都不带档案编号（无编号的 503、网络错误、形状不对的 2xx）：不能按编号核实，
-    // 也不能自动重发——重复提交会建出两份档案，必须由管理员按姓名核对。
+    // 自动核实按请求编号查：不自动重发 POST——重发由管理员点「重新提交」决定。
+    expect(getCoachByRequest).toHaveBeenCalledTimes(1)
+    expect(getCoachByRequest).toHaveBeenCalledWith(expect.stringMatching(UUID_PATTERN))
     expect(createCoach).toHaveBeenCalledTimes(1)
+    // 待核实期间输入保留但只读。
+    expect((panel.findAll('input')[0]!.element as HTMLInputElement).value).toBe('林一')
+    expect(panel.findAll('input')[0]!.attributes('readonly')).toBeDefined()
+    expect(panel.findAll('button').find(button => button.text() === '创建教练')).toBeUndefined()
 
     // 「重新提交」依次遇到网络错误与「2xx 但响应体不是教练档案」：两种都按结果未知停在待核实。
     await panel.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
@@ -160,201 +172,190 @@ describe('教练新建面板（模拟响应）', () => {
     await flushPromises()
     expect(panel.get('.notice--warn').text()).toContain('建档结果待核实')
     expect(panel.emitted('created')).toBeUndefined()
-    // 待核实期间输入保留但只读。
-    expect((panel.findAll('input')[0]!.element as HTMLInputElement).value).toBe('林一')
-    expect(panel.findAll('input')[0]!.attributes('readonly')).toBeDefined()
-    expect(panel.findAll('button').find(button => button.text() === '创建教练')).toBeUndefined()
   })
 
-  it('「重新确认」发出 verify(提交的姓名)；「重新提交」用同一份输入再发一次', async () => {
+  it('「重新提交」沿用同一请求编号与同一份请求体；下一次全新提交换成新的请求编号', async () => {
     const createCoach = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
       .mockResolvedValueOnce(LIN1)
-    const { panel } = await mountPanel({ createCoach: createCoach })
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const { panel } = await mountPanel({ createCoach })
     await fill(panel, ' 林一 ', '')
     await submit(panel)
-    await panel.findAll('button').find(button => button.text() === '重新确认')!.trigger('click')
-    await flushPromises()
-    expect(panel.emitted('verify')).toEqual([['林一']])
+    const firstId = createCoach.mock.calls[0]![1] as string
 
+    // 查不到这次提交（404）后点「重新提交」：同一请求编号、同一份请求体（服务端幂等，不会建出第二份）。
     await panel.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
     await flushPromises()
-    expect(createCoach).toHaveBeenCalledTimes(2)
-    expect(createCoach.mock.calls[1]![0]).toEqual({ name: '林一', phone: null })
-    const created = panel.emitted('created')
-    expect(created).toEqual([[LIN1]])
+    expect(createCoach.mock.calls[1]).toEqual([{ name: '林一', phone: null }, firstId])
+
+    // 重新提交成功（核实查到或 POST 返回档案都算）：这次提交结束，面板回到表单态。
+    await panel.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(panel.emitted('created')).toEqual([[LIN1]])
+
+    // 全新提交生成新的请求编号：与上一次提交的编号不同。
+    await fill(panel, '林二', '')
+    await submit(panel)
+    expect(createCoach).toHaveBeenCalledTimes(4)
+    const fourthId = createCoach.mock.calls[3]![1] as string
+    expect(fourthId).toMatch(UUID_PATTERN)
+    expect(fourthId).not.toBe(firstId)
   })
 
-  it('结果未知带档案编号：按编号查详情，与提交内容一致按成功处理（与正常成功同一去向）', async () => {
-    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
-    const getCoach = vi.fn().mockResolvedValue(LIN1)
-    const { panel, queryClient, getCoach: fetched } = await mountPanel({ createCoach, getCoach })
+  it('自动核实查到教练档案：按成功处理（与正常成功同一去向）', async () => {
+    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const { panel, queryClient, getCoachByRequest } = await mountPanel({ createCoach, getCoachByRequest: vi.fn().mockResolvedValue(LIN1) })
     const setSpy = vi.spyOn(queryClient, 'setQueryData')
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     await fill(panel, ' 林一 ', '13800000000')
     await submit(panel)
-    // 自动核实按错误体里的编号查详情；查到的档案与提交的输入一致，按成功处理。
-    expect(fetched).toHaveBeenCalledWith(LIN1.id, expect.any(AbortSignal))
+    // 查到的就是这次提交建的档案，不再与输入逐字段比对。
+    expect(getCoachByRequest).toHaveBeenCalledWith(createCoach.mock.calls[0]![1])
     expect(setSpy).toHaveBeenCalledWith(['coach', '4', LIN1.id], LIN1)
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['coaches', '4'] })
     expect(panel.emitted('created')).toEqual([[LIN1]])
     expect(panel.find('.notice--warn').exists()).toBe(false)
   })
 
-  it('结果未知带档案编号但核实不一致：停在待核实并说明，再查一次仍不一致，不自动重发', async () => {
-    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
-    const getCoach = vi.fn().mockResolvedValue({ ...LIN1, name: '林二' })
-    // 附到 document 才能断言焦点去向。
-    const { panel } = await mountPanel({ createCoach, getCoach, attach: true })
-    await fill(panel, '林一', '13800000000')
-    await submit(panel)
-    const warn = panel.get('.notice--warn')
-    expect(warn.text()).toContain('与提交的内容不一致')
-    expect(panel.emitted('created')).toBeUndefined()
-    expect(createCoach).toHaveBeenCalledTimes(1)
-    // 不一致的结论：主按钮是「到列表核对」，「重新确认」降为次按钮，「重新提交」禁用并在悬浮说明里写明原因（保留而非移除）。
-    const actions = panel.get('.notice__actions')
-    expect(actions.get('.btn-primary').text()).toBe('到列表核对')
-    expect(actions.findAll('button').find(button => button.text() === '重新确认')!.classes()).toContain('btn-secondary')
-    const resubmitButton = actions.findAll('button').find(button => button.text() === '重新提交')!
-    expect(resubmitButton.attributes('disabled')).toBeDefined()
-    expect(resubmitButton.attributes('title')).toBe('档案不一致，多半已建出另一份，不再提供重新提交')
-    // 结论落在按钮上时焦点仍在「重新确认」上（按钮没有因结论变化重建）。
-    expect(document.activeElement).toBe(actions.findAll('button').find(button => button.text() === '重新确认')!.element)
-    // 点「到列表核对」走收起路径：已经核对过不弹确认，先让列表按提交的姓名筛选再收起。
-    await actions.get('.btn-primary').trigger('click')
-    await flushPromises()
-    const events = panel.emitted()
-    expect(events.verify).toEqual([['林一']])
-    expect(events.close).toBeTruthy()
-    expect(panel.find('dialog').exists()).toBe(false)
-
-    // 「重新确认」继续按编号查，结果仍不一致。
-    const again = await mountPanel({ createCoach: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id)), getCoach })
-    await fill(again.panel, '林一', '13800000000')
-    await submit(again.panel)
-    await again.panel.findAll('button').find(button => button.text() === '重新确认')!.trigger('click')
-    await flushPromises()
-    expect(getCoach).toHaveBeenCalledTimes(3)
-    expect(again.panel.get('.notice--warn').text()).toContain('与提交的内容不一致')
-    expect(again.panel.emitted('verify')).toBeUndefined()
-  })
-
-  it('结果未知带档案编号核实一致后，面板复用时再一次带编号的结果未知仍能核实', async () => {
-    const createCoach = vi.fn()
-      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
-      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
-    const getCoach = vi.fn().mockResolvedValue(LIN1)
-    const { panel } = await mountPanel({ createCoach, getCoach })
-    await fill(panel, '林一', LIN1.phone ?? '')
-    await submit(panel)
-    expect(panel.emitted('created')).toEqual([[LIN1]])
-
-    // 不卸载面板再提交一次（单元环境直接复用组件实例）：又一次带编号的结果未知，
-    // 核实不能被上一次「一致」分支留下的在途标志挡在「正在按教练编号核对档案…」。
-    await submit(panel)
-    expect(getCoach).toHaveBeenCalledTimes(2)
-    expect(panel.emitted('created')).toEqual([[LIN1], [LIN1]])
-    expect(panel.find('.notice--warn').exists()).toBe(false)
-  })
-
-  it('结果未知带档案编号但查不到（404）：停在待核实说明编号还没有档案', async () => {
-    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
-    const getCoach = vi.fn().mockRejectedValueOnce(failure(404, '教练不存在'))
-    const { panel, queryClient } = await mountPanel({ createCoach, getCoach })
+  it('核实查不到（404）：停在待核实说明这次提交没有建档，主按钮是「重新提交」', async () => {
+    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const { panel, queryClient } = await mountPanel({ createCoach, getCoachByRequest: vi.fn().mockRejectedValue(failure(404, '没有这次提交的记录')) })
     const setSpy = vi.spyOn(queryClient, 'setQueryData')
     await fill(panel, '林一', '13800000000')
     await submit(panel)
-    expect(panel.get('.notice--warn').text()).toContain('这个编号还没有教练档案')
+    expect(panel.get('.notice--warn').text()).toContain('这次提交没有建立教练档案')
     expect(panel.emitted('created')).toBeUndefined()
-    // 查不到的结论：主按钮换成「重新提交」，「重新确认」降为次按钮。
+    // 查不到的结论：主按钮换成「重新提交」，「重新确认」降为次按钮；面板上没有「到列表核对」。
     const actions = panel.get('.notice__actions')
     expect(actions.get('.btn-primary').text()).toBe('重新提交')
     expect(actions.findAll('button').find(button => button.text() === '重新确认')!.classes()).toContain('btn-secondary')
-    // 404 不写进详情缓存：详情键上没有这条记录，错误只记在核实自己的键上。
+    expect(actions.findAll('button')).toHaveLength(2)
+    // 404 不写进详情缓存：错误只记在核实自己的键上。
     expect(setSpy).not.toHaveBeenCalled()
-    expect(queryClient.getQueryState(['coach', '4', LIN1.id])).toBeUndefined()
-    expect(queryClient.getQueryState(['coach', '4', LIN1.id, 'verify'])?.status).toBe('error')
+    expect(queryClient.getQueryState(['coach', '4', 'by-request', createCoach.mock.calls[0]![1]])?.status).toBe('error')
   })
 
-  it('待核实按钮的主次跟着结论走：没有结论主按钮是重新确认，核对过（无编号）换重新提交', async () => {
-    // 没有编号的结果未知停在「没有结论」：主按钮是「重新确认」。
+  it('核实查询失败（网络错误、5xx、畸形响应）：停在待核实说明暂时无法查询，主按钮是「重新确认」', async () => {
     const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
-    const { panel } = await mountPanel({ createCoach, getCoach: vi.fn() })
+    const { panel } = await mountPanel({ createCoach, getCoachByRequest: vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')) })
     await fill(panel, '林一', '13800000000')
     await submit(panel)
+    expect(panel.get('.notice--warn').text()).toContain('暂时无法查询')
     const actions = panel.get('.notice__actions')
     expect(actions.get('.btn-primary').text()).toBe('重新确认')
     expect(actions.findAll('button').find(button => button.text() === '重新提交')!.classes()).toContain('btn-secondary')
-
-    // 点「重新确认」后列表按姓名筛好（verifyAsked）：主按钮换成「重新提交」。
-    await actions.get('.btn-primary').trigger('click')
-    await flushPromises()
-    expect(panel.emitted('verify')).toEqual([['林一']])
-    expect(actions.get('.btn-primary').text()).toBe('重新提交')
-    expect(actions.findAll('button').find(button => button.text() === '重新确认')!.classes()).toContain('btn-secondary')
+    expect(panel.emitted('created')).toBeUndefined()
   })
 
-  it('离线时按编号核实不挂起：落到暂时无法查询，详情接口只调一次', async () => {
-    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
-    const getCoach = vi.fn().mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
-    const { panel, getCoach: fetched } = await mountPanel({ createCoach, getCoach })
+  it('「重新确认」再按请求编号查一次：第一次失败后第二次的结论落在按钮上，焦点仍在「重新确认」', async () => {
+    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const getCoachByRequest = vi.fn()
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockRejectedValueOnce(failure(404, '没有这次提交的记录'))
+    const { panel } = await mountPanel({ createCoach, getCoachByRequest, attach: true })
+    await fill(panel, '林一', '13800000000')
+    await submit(panel)
+    const actions = panel.get('.notice__actions')
+    // 查询失败：主按钮是「重新确认」，焦点也在它上面。
+    expect(actions.get('.btn-primary').text()).toBe('重新确认')
+    expect(document.activeElement).toBe(actions.get('.btn-primary').element)
+
+    const verifyAgain = actions.get('.btn-primary')
+    await verifyAgain.trigger('click')
+    await flushPromises()
+    expect(getCoachByRequest).toHaveBeenCalledTimes(2)
+    // 第二次查到「没有这次提交」：主按钮换成「重新提交」。焦点不因结论变化移动：
+    // 仍停在管理员点过的那个按钮上（「重新确认」，此刻降为次按钮）。
+    expect(panel.get('.notice__actions').get('.btn-primary').text()).toBe('重新提交')
+    expect(document.activeElement).toBe(verifyAgain.element)
+  })
+
+  it('自动核实还在途时点「重新确认」：同键在途的查询复用，不发第二个请求，落地后按成功处理', async () => {
+    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    let resolveFirst!: (value: CoachView) => void
+    const getCoachByRequest = vi.fn().mockReturnValueOnce(new Promise<CoachView>(done => { resolveFirst = done }))
+    const { panel } = await mountPanel({ createCoach, getCoachByRequest })
+    await fill(panel, '林一', '13800000000')
+    await submit(panel)
+    // 自动核实挂起中（提示停在「正在核对」）：点「重新确认」复用同键在途的查询。
+    await panel.findAll('button').find(button => button.text() === '重新确认')!.trigger('click')
+    await flushPromises()
+    expect(getCoachByRequest).toHaveBeenCalledTimes(1)
+    resolveFirst(LIN1)
+    await flushPromises()
+    expect(panel.emitted('created')).toEqual([[LIN1]])
+  })
+
+  it('离线时按请求编号核实不挂起：落到暂时无法查询，核实接口只调一次', async () => {
+    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const { panel, getCoachByRequest } = await mountPanel({ createCoach, getCoachByRequest: vi.fn().mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。')) })
     // 离线是一次性核实查询的必经场景：不写 networkMode: 'always' 的话 fetchQuery 会挂起等联网，
-    // 界面停在「正在按教练编号核对档案…」。这里把离线还原放 finally，后面的用例共用这个单例。
+    // 界面停在「正在按请求编号核对这次提交…」。这里把离线还原放 finally，后面的用例共用这个单例。
     onlineManager.setOnline(false)
     try {
       await fill(panel, '林一', '13800000000')
       await submit(panel)
       expect(panel.get('.notice--warn').text()).toContain('暂时无法查询')
-      expect(fetched).toHaveBeenCalledTimes(1)
+      expect(getCoachByRequest).toHaveBeenCalledTimes(1)
     } finally {
       onlineManager.setOnline(true)
     }
   })
 
-  it('带编号核实停在待核实后点「取消」：先发 verify(提交的姓名) 再发 close；普通表单态只发 close', async () => {
-    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
-    const getCoach = vi.fn().mockResolvedValue({ ...LIN1, name: '林二' })
-    const { panel } = await mountPanel({ createCoach, getCoach })
+  it('核实查不到后点「取消」：已经核对过不弹确认，直接收起（不再按姓名筛选列表）', async () => {
+    const createCoach = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const { panel } = await mountPanel({ createCoach, getCoachByRequest: vi.fn().mockRejectedValue(failure(404, '没有这次提交的记录')) })
     await fill(panel, '林一', '13800000000')
     await submit(panel)
-    // 核实已得出不一致（核对过），点「取消」不再弹确认：先让列表按姓名筛选，再收起面板。
-    expect(panel.get('.notice--warn').text()).toContain('与提交的内容不一致')
+    expect(panel.get('.notice--warn').text()).toContain('这次提交没有建立教练档案')
     await panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
     await flushPromises()
     expect(panel.find('dialog').exists()).toBe(false)
-    expect(panel.emitted('verify')).toEqual([['林一']])
     expect(panel.emitted('close')).toHaveLength(1)
-    // emitted 的键按首次触发插入（还混有 input、submit 等原生事件）：verify 的首次触发在 close 之前。
-    const order = Object.keys(panel.emitted())
-    expect(order.indexOf('verify')).toBeLessThan(order.indexOf('close'))
+    expect(panel.emitted('verify')).toBeUndefined()
 
-    // 没有进入待核实的普通表单态点「取消」只收起，不触发列表筛选。
+    // 没有进入待核实的普通表单态点「取消」只收起。
     const plain = await mountPanel()
     await plain.panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
     await flushPromises()
     expect(plain.panel.emitted('close')).toHaveLength(1)
-    expect(plain.panel.emitted('verify')).toBeUndefined()
   })
 
-  it('查不到的点「重新提交」：POST 在途期间提示不落到「下方列表已按姓名筛选」', async () => {
+  it('查不到的点「重新提交」：POST 在途期间提示保持上一结论，按钮显示正在建档并被禁用', async () => {
     const createCoach = vi.fn()
-      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify', undefined, LIN1.id))
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
       .mockReturnValueOnce(new Promise<CoachView>(() => {}))
-    const getCoach = vi.fn().mockRejectedValue(failure(404, '教练不存在'))
-    const { panel } = await mountPanel({ createCoach, getCoach })
+    const { panel } = await mountPanel({ createCoach, getCoachByRequest: vi.fn().mockRejectedValue(failure(404, '没有这次提交的记录')) })
     await fill(panel, '林一', '13800000000')
     await submit(panel)
-    expect(panel.get('.notice--warn').text()).toContain('这个编号还没有教练档案')
-    // 「重新提交」不再先把编号置回 null：带编号的提示条在 POST 应答前保持原样，
-    // 「下方列表已按姓名筛选」是没有编号且已核对过的分支，不应在这时出现。
+    expect(panel.get('.notice--warn').text()).toContain('这次提交没有建立教练档案')
     await panel.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
     await flushPromises()
-    const warn = panel.get('.notice--warn')
-    expect(warn.text()).not.toContain('下方列表已按姓名筛选')
-    expect(warn.text()).toContain('还没有教练档案')
-    // 「重新提交」进入在途：按钮显示正在建档并被禁用。
+    // 「重新提交」在途：提示条保持查不到的结论，按钮文字换「正在建档…」并禁用。
+    expect(panel.get('.notice--warn').text()).toContain('这次提交没有建立教练档案')
     expect(panel.findAll('button').find(button => button.text() === '正在建档…')!.attributes('disabled')).toBeDefined()
+  })
+
+  it('重新提交成功后，迟到的上一轮核实不产生第二个 created', async () => {
+    const createCoach = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+      .mockResolvedValueOnce(LIN1)
+    let resolveStale!: (value: CoachView) => void
+    const getCoachByRequest = vi.fn().mockReturnValueOnce(new Promise<CoachView>(done => { resolveStale = done }))
+    const { panel } = await mountPanel({ createCoach, getCoachByRequest })
+    await fill(panel, '林一', '13800000000')
+    await submit(panel)
+    // 自动核实挂起期间点「重新提交」：POST 成功建出档案，成功路径清掉待核实的请求编号。
+    await panel.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(panel.emitted('created')).toEqual([[LIN1]])
+    // 挂起的旧核实随后才落地：请求编号已被清掉，守卫拦住它，不再发第二个 created。
+    resolveStale(LIN1)
+    await flushPromises()
+    expect(panel.emitted('created')).toEqual([[LIN1]])
+    expect(panel.find('.notice--warn').exists()).toBe(false)
   })
 
   it('提交被拒与结果未知后的焦点去向：行内错误到出错的输入，顶部提示到提示条，待核实到「重新确认」', async () => {

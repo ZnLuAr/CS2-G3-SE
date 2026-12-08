@@ -50,16 +50,29 @@ describe('教练 API 适配', () => {
     expect(request.mock.calls[1]![0]).toEqual({ method: 'GET', url: '/coaches/9007199254740993', signal: controller.signal })
   })
 
-  it('建档与修改都完整提交姓名与联系方式（留空为 null），不带请求编号', async () => {
+  it('建档把请求编号并入请求体；修改不带请求编号，完整提交姓名与联系方式（留空为 null）', async () => {
     const request = vi.fn().mockResolvedValue({ id: '13' })
     const api = createCoachApi({ request } as unknown as ApiClient)
-    await api.createCoach({ name: '林一', phone: '13800000000' })
-    expect(request).toHaveBeenCalledWith({ method: 'POST', url: '/coaches', data: { name: '林一', phone: '13800000000' } })
-    await api.createCoach({ name: '沈一心', phone: null })
+    await api.createCoach({ name: '林一', phone: '13800000000' }, '3f2a1c9e-8b47-4d20-9c6f-52a1b3d4e5f6')
+    expect(request).toHaveBeenCalledWith({
+      method: 'POST', url: '/coaches',
+      data: { name: '林一', phone: '13800000000', requestId: '3f2a1c9e-8b47-4d20-9c6f-52a1b3d4e5f6' },
+    })
+    await api.createCoach({ name: '沈一心', phone: null }, '0eddd7bf-9714-42ff-b849-70f1a92ec7e5')
     // 合同要求 phone 键必须带：留空时显式发 null，而不是省略。
-    expect(request.mock.calls[1]![0].data).toEqual({ name: '沈一心', phone: null })
+    expect(request.mock.calls[1]![0].data).toEqual({ name: '沈一心', phone: null, requestId: '0eddd7bf-9714-42ff-b849-70f1a92ec7e5' })
     await api.updateCoach('13', { name: '林一', phone: null })
     expect(request).toHaveBeenCalledWith({ method: 'PUT', url: '/coaches/13', data: { name: '林一', phone: null } })
+  })
+
+  it('按请求编号核实建档结果：编号做 URL 编码后拼进路径', async () => {
+    const request = vi.fn().mockResolvedValue({ id: '13' })
+    const api = createCoachApi({ request } as unknown as ApiClient)
+    await api.getCoachByRequest('3f2a1c9e-8b47-4d20-9c6f-52a1b3d4e5f6')
+    expect(request).toHaveBeenCalledWith({ method: 'GET', url: '/coaches/by-request/3f2a1c9e-8b47-4d20-9c6f-52a1b3d4e5f6' })
+    // 标准编号不含需要转义的字符；万一混入特殊字符也不能让它进路径结构。
+    await api.getCoachByRequest('a b/c')
+    expect(request.mock.calls[1]![0].url).toBe('/coaches/by-request/a%20b%2Fc')
   })
 
   it('停用与恢复共用 POST /coaches/{id}/active，请求体是目标状态', async () => {

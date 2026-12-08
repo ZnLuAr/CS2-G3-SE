@@ -48,9 +48,12 @@ export function createCoachApi(client: ApiClient) {
       client.request<Page<CoachView>>({ method: 'GET', url: '/coaches', params, signal }),
     getCoach: (coachId: EntityId, signal?: AbortSignal) =>
       client.request<CoachView>({ method: 'GET', url: `/coaches/${coachId}`, signal }),
-    /** 教练的写操作不带请求编号：结果未知时，修改与启停按教练编号核实；建档错误体带记录编号的按编号查详情比对，没有编号的按姓名查列表核对。命令不接取消信号。 */
-    createCoach: (input: CoachInput) =>
-      client.request<CoachView>({ method: 'POST', url: '/coaches', data: input }),
+    /** 建档命令：请求体带 requestId，同一编号重复提交返回首次创建的档案；结果未知按请求编号核实。命令不接取消信号。 */
+    createCoach: (input: CoachInput, requestId: string) =>
+      client.request<CoachView>({ method: 'POST', url: '/coaches', data: { ...input, requestId } }),
+    /** 按请求编号核实建档结果（合同 17.5）：查到返回 CoachView，查不到 404。请求路径里的编号做编码。 */
+    getCoachByRequest: (requestId: string) =>
+      client.request<CoachView>({ method: 'GET', url: `/coaches/by-request/${encodeURIComponent(requestId)}` }),
     updateCoach: (coachId: EntityId, input: CoachInput) =>
       client.request<CoachView>({ method: 'PUT', url: `/coaches/${coachId}`, data: input }),
     /** 停用与恢复共用一条路由：目标状态与当前状态相同时后端返回当前档案，重复提交是安全的。 */

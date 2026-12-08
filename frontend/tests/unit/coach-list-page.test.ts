@@ -61,7 +61,7 @@ async function mountList(url = '/admin/coaches', listCoaches = vi.fn().mockResol
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
-        [coachApiKey as symbol]: { listCoaches, getCoach, createCoach: vi.fn(), updateCoach, setCoachActive: vi.fn() } as unknown as CoachApi,
+        [coachApiKey as symbol]: { listCoaches, getCoach, getCoachByRequest: vi.fn().mockReturnValue(new Promise<CoachView>(() => {})), createCoach: vi.fn(), updateCoach, setCoachActive: vi.fn() } as unknown as CoachApi,
         // 列表页从应用上下文取当前账号放进查询键；上下文用 reactive 对齐真实 store 的 ref 解包。
         [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
       },
@@ -223,8 +223,8 @@ describe('教练列表页（模拟响应）', () => {
     expect(page.find('.notice--ok').exists()).toBe(false)
   })
 
-  it('待核实的面板在离开本页时：确认只决定是否离开，不筛选列表也不收起面板', async () => {
-    // createCoach 未配置应答（返回 undefined）：2xx 形状不对按结果未知处理，停在无编号的待核实。
+  it('待核实的面板在离开本页时：确认只决定是否离开，不改地址栏条件也不收起面板', async () => {
+    // createCoach 未配置应答（返回 undefined）：2xx 形状不对按结果未知处理，停在待核实（核实查询挂起）。
     const { page, router } = await mountList('/admin/coaches', vi.fn().mockResolvedValue(reply([LIN1])))
     await createButton(page).trigger('click')
     await flushPromises()
@@ -234,19 +234,18 @@ describe('教练列表页（模拟响应）', () => {
     await flushPromises()
     expect(page.get('.notice--warn').text()).toContain('建档结果待核实')
 
-    // 离开守卫等确认期间改地址栏会另起导航、取消正在进行的跳转：离开路径的确认不能发 verify。
+    // 离开守卫等确认期间改地址栏会另起导航、取消正在进行的跳转：离开路径的确认只决定是否离开。
     // 组件引用在离开前取好：确认离开后列表页随路由卸载，findComponent 不再找得到它。
     const panel = page.getComponent(CoachCreatePanel)
     void router.push('/elsewhere')
     await flushPromises()
     const dialog = page.get('dialog')
-    expect(dialog.text()).toContain('离开后请先在列表里按姓名核对')
+    expect(dialog.text()).toContain('离开后这次待核实状态不会保留')
     expect(dialog.text()).toContain('留在此页')
     await dialog.get('.btn-danger').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/elsewhere')
     expect(router.currentRoute.value.query).toEqual({})
-    expect(panel.emitted('verify')).toBeUndefined()
     expect(panel.emitted('close')).toBeUndefined()
 
     // 「留在此页」：跳转被取消，面板与待核实提示都还在。
@@ -264,15 +263,5 @@ describe('教练列表页（模拟响应）', () => {
     expect(staying.router.currentRoute.value.path).toBe('/admin/coaches')
     expect(staying.page.findComponent(CoachCreatePanel).exists()).toBe(true)
     expect(staying.page.get('.notice--warn').text()).toContain('建档结果待核实')
-  })
-
-  it('新建面板发出 verify(姓名) 时地址栏变成按姓名筛选、回第 1 页并清掉状态', async () => {
-    const { page, router } = await mountList('/admin/coaches?keyword=zzz&page=3&isActive=true')
-    await createButton(page).trigger('click')
-    await flushPromises()
-    await page.getComponent(CoachCreatePanel).vm.$emit('verify', '林一')
-    await flushPromises()
-    expect(router.currentRoute.value.query).toEqual({ keyword: '林一' })
-    expect(page.findAll('.seg button').map(button => button.attributes('aria-pressed'))).toEqual(['true', 'false', 'false'])
   })
 })

@@ -29,7 +29,6 @@
       ref="createPanel"
       @close="closeCreate"
       @created="openCreated"
-      @verify="searchForVerify"
     />
     <CoachDetailPanel
       v-else-if="openCoachId"
@@ -254,11 +253,6 @@ function openCreated(view: CoachView): void {
     message: `${view.name}的档案已建立，教练编号 ${view.id}。教练账号需要在账号管理里关联这份档案。`,
   }
   openCoachId.value = view.id
-}
-
-/** 建档待核实的「重新确认」：地址栏换成提交的姓名、清状态、回第 1 页，列表按新键重新请求。 */
-function searchForVerify(name: string): void {
-  writeQuery({ keyword: name, isActive: undefined, page: 1 })
 }
 
 function closeDetail(): void {
