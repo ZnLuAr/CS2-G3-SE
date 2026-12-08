@@ -17,6 +17,10 @@
 
 ## 日志
 
+### [2026-12-09] 架构总入口的请求编号操作清单补上教练建档
+- **变更内容**：`docs/architecture.md`「事务与请求编号」一节的操作清单在「创建会员」之后补上「教练建档」。
+- **原因**：创建教练带请求编号幂等时漏了同步这一句，清单与实现不一致；本次只改这一处文字，不改代码。
+
 ### [2026-12-08] 创建教练带请求编号幂等（COACH-01）
 - **变更内容**：`coach_service.create_coach` 幂等化（验证身份与输入后按请求编号预查、锁定复核 `get_by_request_for_update`，未命中时插入教练行与 `operation_records` 同一事务，命中时 `_replay_create` 按 operation、actor_id、payload_hash 三项核对回放或抛 `ConflictError`），新增 `get_coach_by_request`（原操作者与管理员可核实，返回当前 `CoachView`）与模块级 `_payload_hash`（姓名与电话按规范顺序的 SHA-256）；`course_logic.create_coach` 承接事务边界（会话外规范化编号、外层唯一键冲突换新事务重试一次、`_create_coach_once` 内 1213 死锁原编号重试一次、提交未知带 `request_id` 与新教练编号上报），新增只读短事务 `get_coach_by_request`，日志助手 `_log_session_operation` 更名 `_log_request_operation`；`OperationName` Literal 与建表 CHECK 增加 `create_coach`；CLI 在确认之后、提交之前生成并打印请求编号附核实提示（评审后由确认前提问之前移到确认之后，与销售、预约取消、门禁入场一致，决定见设计决策同日条目），课程菜单新增「按请求编号核实教练」入口（原 2～23 顺移为 3～24）；合同 backend.md 六处同步（Logic 入口表、操作名 Literal、建表语句、幂等操作名表、coach_service 签名与实现状态、请求恢复清单与核实路由表）；功能清单 COACH-01 开发备注追加。
 - **原因**：教练建档与会员建档、排课同为写操作，提交结果未知或网络中断时操作者需凭编号核实；与合同 12.7 的请求编号幂等口径对齐（同号同操作者同内容重试回放原结果，不同内容或不同操作者拒绝）。
