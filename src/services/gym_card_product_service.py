@@ -64,6 +64,8 @@ class GymCardProductService:
 
         名称、金额、天数或次数非法抛 InvalidInputError，越权抛 PermissionDenied。
         返回：GymCardProductView。数据变更由调用方 Logic 在本次事务中提交。
+        身份复核锁定当前账号行并持有到事务结束；身份失效抛 AuthenticationError，
+        数据库错误抛 StorageError，事务由 Logic 回滚。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "创建健身房卡产品")
@@ -93,6 +95,8 @@ class GymCardProductService:
 
         新条款用于后续销售或赠送，不回溯历史卡；种类或字段非法抛 InvalidInputError，
         不存在抛 NotFoundError。
+        先锁定目标产品行再写入，返回的根记录与条款取自写入后的锁定读。事务与锁由
+        调用方 ProductLogic 持有，提交或回滚由它决定；重复提交相同条款按普通更新处理。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "修改健身房卡产品")
@@ -125,7 +129,10 @@ class GymCardProductService:
     ) -> GymCardProductView:
         """输入产品编号，返回 GymCardProductView。
 
-        前台查询可销售产品，管理员查询全部；不存在或不可见抛 NotFoundError。
+        前台查询可销售产品，管理员查询全部；不存在或不可见抛 NotFoundError，
+        无查询权限抛 PermissionDenied，编号非法抛 InvalidInputError。
+        子表缺少匹配条款或两种条款并存抛 StorageError（12.5.4）。只读，不加产品行锁；
+        身份复核持有的账号行锁到调用方事务结束才释放。
         """
         current = self._auth.verify_actor(session, actor)
         if current.role not in _PRODUCT_READ_ROLES:
@@ -145,7 +152,9 @@ class GymCardProductService:
     ) -> Page[GymCardProductView]:
         """输入名称、启用与分页条件，按 name ASC, id ASC 返回 Page[GymCardProductView]。
 
-        前台范围限可销售产品，管理员可查全部；条件非法抛 InvalidInputError。
+        前台范围限可销售产品，管理员可查全部；条件非法抛 InvalidInputError，
+        无查询权限抛 PermissionDenied。当页某产品缺少匹配子表或两种条款并存时
+        整个列表抛 StorageError（12.5.4）。只读，不加产品行锁。
         """
         current = self._auth.verify_actor(session, actor)
         if current.role not in _PRODUCT_READ_ROLES:
@@ -179,7 +188,8 @@ class GymCardProductService:
             else:
                 child = visit_terms.get(root.id)
                 opposite = duration_terms.get(root.id)
-            if child is None:  # pragma: no cover - 外键保证子表存在
+            # 外键只保证子表行必有根记录，不保证根记录有子表行；缺行按 12.5.4 报完整性错误。
+            if child is None:
                 raise StorageError("健身房卡产品条款缺失")
             if opposite is not None:
                 raise StorageError("健身房卡产品同时存在两种条款")
@@ -198,6 +208,8 @@ class GymCardProductService:
         """管理员输入产品编号与布尔销售状态，锁内更新并返回 GymCardProductView。
 
         历史卡按发放快照处理；输入非法抛 InvalidInputError，不存在抛 NotFoundError。
+        先锁定产品行再更新，返回的根记录与条款取自写入后的锁定读；事务由调用方
+        ProductLogic 提交或回滚。重复设置同一状态不报错，返回当前视图。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "变更健身房卡产品销售状态")
@@ -216,9 +228,12 @@ class GymCardProductService:
     def set_gym_card_product_gift_enabled(
         self, session: Session, actor: Actor, product_id: int, enabled: bool
     ) -> GymCardProductView:
-        """管理员输入期限卡产品编号与布尔赠送状态，返回 GymCardProductView。
+        """管理员输入期限卡产品编号与布尔赠送状态，锁内更新并返回 GymCardProductView。
 
-        只有期限卡有赠送开关；参数非法或目标不存在抛项目异常。
+        只有期限卡有赠送开关，其他种类抛 InvalidInputError；编号或布尔值非法抛
+        InvalidInputError，不存在抛 NotFoundError，越权抛 PermissionDenied。
+        先锁定产品行再更新子表开关，返回的条款取自写入后的锁定读；事务由调用方
+        ProductLogic 提交或回滚。重复设置同一状态不报错，返回当前视图。
         停用时"仍被启用赠卡规则引用"需要赠卡规则仓储（GIFT-01），当前该仓储仍为占位，
         因此本方法暂不校验引用，待 GIFT-01 落地后补 InvalidState 分支。
         """
@@ -269,7 +284,7 @@ def _read_terms(
         child = (
             products.lock_visit(root.id) if locked else products.get_visit(root.id)
         )
-    if child is None:  # pragma: no cover - 外键保证子表存在
+    if child is None:  # pragma: no cover - 缺子表行的详情路径由专用环境的 MySQL 用例覆盖
         raise StorageError("健身房卡产品条款缺失")
     return child
 
