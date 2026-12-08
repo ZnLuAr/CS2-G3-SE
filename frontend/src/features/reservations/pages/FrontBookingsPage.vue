@@ -262,7 +262,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
@@ -280,7 +280,7 @@ import Scoreboard from '../../../shared/components/Scoreboard.vue'
 import { useLeaveGuard } from '../../../shared/leaveGuard'
 import { isMemberView, useMemberApi } from '../../members/api'
 import { newRequestId } from '../../../shared/requests'
-import { BOOKING_STATUS_LABELS } from '../components/BookingStatusBadge'
+import { BOOKING_STATUS_LABELS } from '../components/BookingStatusBadge.vue'
 import BookingCancelDialog from '../components/BookingCancelDialog.vue'
 import BookingTable from '../components/BookingTable.vue'
 import BookDialog from '../components/BookDialog.vue'
@@ -591,7 +591,8 @@ const pendingEntries = ref<PendingEntry[]>([])
 
 /** 登记一笔结果未知的提交并立即核实一次。 */
 function startPendingEntry(operation: PendingEntry['operation'], requestId: string, subject: string): void {
-  const entry: PendingEntry = { requestId, operation, subject, note: 'unchecked', checking: false }
+  // 条目必须是响应式代理：核实流程直接改 checking 与 note，改在原始对象上不会触发面板重渲染。
+  const entry = reactive<PendingEntry>({ requestId, operation, subject, note: 'unchecked', checking: false })
   pendingEntries.value.push(entry)
   void verifyEntry(entry)
 }

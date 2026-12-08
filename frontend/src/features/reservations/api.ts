@@ -1,8 +1,8 @@
 import { inject, type InjectionKey } from 'vue'
-import type { ApiClient } from '../../../shared/api/client'
-import { ApiError, loadFailureMessage } from '../../../shared/api/errors'
-import { isEntityId, type EntityId, type Page } from '../../../shared/api/types'
-import { isCourseSessionView, type CourseSessionView } from '../../courses/sessions/api'
+import type { ApiClient } from '../../shared/api/client'
+import { ApiError, loadFailureMessage } from '../../shared/api/errors'
+import { isEntityId, type EntityId, type Page } from '../../shared/api/types'
+import { isCourseSessionView, type CourseSessionView } from '../courses/sessions/api'
 
 export type BookingStatus = 'reserved' | 'checked_in' | 'completed' | 'cancelled' | 'no_show'
 

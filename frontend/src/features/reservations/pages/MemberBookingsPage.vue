@@ -148,7 +148,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
@@ -162,7 +162,7 @@ import Scoreboard from '../../../shared/components/Scoreboard.vue'
 import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
 import type { PendingCommand } from '../../../shared/pendingCommands'
 import { newRequestId } from '../../../shared/requests'
-import { BOOKING_STATUS_LABELS } from '../components/BookingStatusBadge'
+import { BOOKING_STATUS_LABELS } from '../components/BookingStatusBadge.vue'
 import BookingCancelDialog from '../components/BookingCancelDialog.vue'
 import BookingTable from '../components/BookingTable.vue'
 import { bookingErrorText, invalidBookingResponse, isBookingPage, isBookingView, useReservationsApi, type BookingView } from '../api'
@@ -319,7 +319,8 @@ function specOf(operation: PendingCommand['operation']) {
 /** 进入页面时恢复本账号的预约与取消待核实记录（横幅「去处理」或刷新后进来），逐条自动查询一次。 */
 for (const command of pendingCommands.listFor(owner)) {
   if (command.operation !== 'book' && command.operation !== 'cancel_booking') continue
-  const entry: PendingEntry = { record: command, note: 'unchecked', checking: false }
+  // 条目必须是响应式代理：核实流程直接改 checking 与 note，改在原始对象上不会触发面板重渲染。
+  const entry = reactive<PendingEntry>({ record: command, note: 'unchecked', checking: false })
   pendingEntries.value.push(entry)
   void verifyEntry(entry)
 }
@@ -441,7 +442,7 @@ function startUnknownCancel(bookingId: string, requestId: string): void {
     savedAt: new Date().toISOString(),
   }
   if (!savePendingRecord(command)) return
-  const entry: PendingEntry = { record: command, note: 'unchecked', checking: false }
+  const entry = reactive<PendingEntry>({ record: command, note: 'unchecked', checking: false })
   pendingEntries.value.push(entry)
   void verifyEntry(entry)
 }

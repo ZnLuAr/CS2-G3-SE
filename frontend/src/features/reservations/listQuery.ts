@@ -1,5 +1,5 @@
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
-import { isEntityId } from '../../../shared/api/types'
+import { isEntityId } from '../../shared/api/types'
 import type { BookingListParams, BookingStatus } from './api'
 
 export const PAGE_SIZES: readonly number[] = [20, 50, 100]

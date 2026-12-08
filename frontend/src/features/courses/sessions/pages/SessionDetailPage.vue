@@ -77,7 +77,9 @@
         <p class="footnote">时间按浏览器时区显示。</p>
       </section>
 
+      <!-- 对话框随动作区一起挂载：非会员或课次不可约时不渲染，页面上不出现隐藏的主按钮 -->
       <BookDialog
+        v-if="canBook || bookingNotice"
         :open="bookDialogOpen"
         role="member"
         :session="data"
