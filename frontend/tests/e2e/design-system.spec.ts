@@ -1315,7 +1315,7 @@ for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]]
   })
 }
 
-test('课次详情页布局 1440 / 1024 / 900 / 390 宽：无横向滚动、一页一个 h1、没有主按钮、两栏 0.618 : 1 且窄屏单列标识区在上', async ({ page }) => {
+test('课次详情页布局 1440 / 1024 / 900 / 390 宽：无横向滚动、一页一个 h1、会员预约主按钮唯一、两栏 0.618 : 1 且窄屏单列标识区在上', async ({ page }) => {
   await openSessionDetail(page)
   for (const width of [1440, 1024, 900, 390]) {
     await page.setViewportSize({ width, height: 900 })
@@ -1334,7 +1334,9 @@ test('课次详情页布局 1440 / 1024 / 900 / 390 宽：无横向滚动、一�
       expect(identityBox.bottom, `${width} 宽标识区在字段表上方`).toBeLessThanOrEqual(kvBox.top)
     }
     await expect(page.locator('h1')).toHaveCount(1)
-    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+    // 会员对未开始的已排课课次有唯一的预约主按钮（预约单元接入的动作区）。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    for (const value of await heights(page, '.booking-panel .btn-primary')) expect(value, `${width} 宽预约主按钮`).toBeGreaterThanOrEqual(44)
     // 窄屏返回链接补足到 44px 触控尺寸。
     if (width < 720) expect((await heights(page, '.back'))[0]).toBeGreaterThanOrEqual(44)
     // <1024 宽键值面板只有一列：dd 的上边沿互不并排（存在多行）。
@@ -1496,4 +1498,231 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
   for (const [foreground, background] of detailPairs) {
     expect(await contrast(page, foreground, background), `详情页深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
   }
+})
+
+// ============================================================================
+// 我的预约页、前台预约办理页与预约面板的核对项（预约单元新增）。
+// ============================================================================
+const BOOKINGS_LIST_URL = /\/api\/bookings(\?|$)/
+const BOOKING_MEMBER_URL = /\/api\/members\/\d+$/
+
+/** 一条预约记录，形状按合同 BookingView；字段可覆盖。 */
+function bookingRecord(overrides: Record<string, unknown> = {}) {
+  return {
+    id: '501', memberId: '12', memberName: '顾清言', lessonPackageId: '77',
+    session: sessionRecord(),
+    status: 'reserved', bookedAt: SESSION_STAMP, checkedInAt: null, closedAt: null,
+    ...overrides,
+  }
+}
+
+// 会员视图是五列（无会员列），前台视图是六列；两种布局循环里各按自己的列名核对。
+const BOOKING_MEMBER_COLUMNS = ['时间', '课程', '教练', '状态', '操作']
+const BOOKING_FRONT_COLUMNS = ['时间', '会员', '课程', '教练', '状态', '操作']
+
+/** 打开我的预约页并等表格出现。 */
+async function openBookings(page: Page, items: unknown[]): Promise<void> {
+  await signIn(page, MEMBER)
+  await page.route(BOOKINGS_LIST_URL, route => route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20 } }))
+  await page.goto('/bookings')
+  await expect(page.locator('tbody tr')).toHaveCount(items.length)
+}
+
+/** 打开前台预约办理页并等表格出现。 */
+async function openFrontBookings(page: Page, items: unknown[]): Promise<void> {
+  await signIn(page, { accountId: '3', role: 'receptionist', memberId: null, coachId: null })
+  await page.route(BOOKINGS_LIST_URL, route => route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20 } }))
+  await page.goto('/front/bookings')
+  await expect(page.locator('tbody tr')).toHaveCount(items.length)
+}
+
+for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
+  test(`我的预约页布局 ${width} 宽：无横向滚动、一页一个 h1、没有主按钮、行高与触控尺寸`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openBookings(page, [bookingRecord()])
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth).toBe(clientWidth)
+    const [sheetScroll, sheetClient] = await overflowPair(page, '.sheet')
+    expect(sheetScroll).toBe(sheetClient)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 行内动作都是次按钮：有数据时页面没有主按钮（空库态在下面的主按钮用例核对）。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+    const rows = await heights(page, 'tbody tr')
+    if (width >= 720) {
+      // 宽屏列宽足够，单元格不折行，行高恰好 48px。
+      expect(rows).toEqual(rows.map(() => 48))
+      expect(await heights(page, 'thead th')).toEqual(BOOKING_MEMBER_COLUMNS.map(() => 40))
+    } else {
+      // 窄屏卡片式排布下单元格会换行，行高只保 48px 的触控下限。
+      for (const row of rows) expect(row).toBeGreaterThanOrEqual(48)
+      await expect(page.locator('thead')).toBeHidden()
+      // 表头只是视觉隐藏：读屏软件仍能按五个列名读值。
+      for (const name of BOOKING_MEMBER_COLUMNS) {
+        await expect(page.getByRole('columnheader', { name })).toHaveCount(1)
+      }
+    }
+    // 关闭状态的取消预约对话框仍挂在页面里，里面的按钮高度为 0：触控尺寸只量画出来的按钮。
+    for (const selector of ['.btn:visible', '.input', '.select', '.pages button', '#app-sidebar nav a']) {
+      for (const value of await heights(page, selector)) expect(value, selector).toBeGreaterThanOrEqual(44)
+    }
+    if (width >= 1024) {
+      await expect(page.locator('#menu-button')).toBeHidden()
+    } else {
+      await expect(page.locator('#menu-button')).toBeVisible()
+      await expect(page.locator('#app-sidebar')).toBeHidden()
+    }
+  })
+
+  test(`前台预约办理页布局 ${width} 宽：无横向滚动、一页一个 h1、一个主按钮、390 表头可寻`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await signIn(page, { accountId: '3', role: 'receptionist', memberId: null, coachId: null })
+    await page.route(BOOKINGS_LIST_URL, route => route.fulfill({ json: { items: [bookingRecord()], total: 1, page: 1, pageSize: 20 } }))
+    await page.route(BOOKING_MEMBER_URL, route => route.fulfill({ json: { id: '12', name: '顾清言', phone: '13800000000', status: 'active', archivedAt: null, createdAt: SESSION_STAMP, updatedAt: SESSION_STAMP } }))
+    await page.goto('/front/bookings')
+    await expect(page.locator('tbody tr')).toHaveCount(1)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth).toBe(clientWidth)
+    const [sheetScroll, sheetClient] = await overflowPair(page, '.sheet')
+    expect(sheetScroll).toBe(sheetClient)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 未选会员时左栏选人面板的「查询预约」是页面唯一主按钮（编号留空时按钮禁用但可见）。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    await expect(page.locator('.member-picker .btn-primary')).toHaveText('查询预约')
+    const rows = await heights(page, 'tbody tr')
+    if (width >= 720) {
+      // 宽屏列宽足够，单元格不折行，行高恰好 48px。
+      expect(rows).toEqual(rows.map(() => 48))
+      expect(await heights(page, 'thead th')).toEqual(BOOKING_FRONT_COLUMNS.map(() => 40))
+    } else {
+      // 窄屏卡片式排布下单元格会换行，行高只保 48px 的触控下限。
+      for (const row of rows) expect(row).toBeGreaterThanOrEqual(48)
+      await expect(page.locator('thead')).toBeHidden()
+      // 前台视图多一列会员：六个列名都能按名读值。
+      for (const name of BOOKING_FRONT_COLUMNS) {
+        await expect(page.getByRole('columnheader', { name })).toHaveCount(1)
+      }
+    }
+    // 关闭状态的取消预约对话框仍挂在页面里，里面的按钮高度为 0：触控尺寸只量画出来的按钮。
+    for (const selector of ['.btn:visible', '.input', '.select', '.pages button', '#app-sidebar nav a']) {
+      for (const value of await heights(page, selector)) expect(value, selector).toBeGreaterThanOrEqual(44)
+    }
+  })
+}
+
+test('我的预约页主按钮：空库时在空状态卡里，筛选无结果时是次按钮', async ({ page }) => {
+  await signIn(page, MEMBER)
+  // 同一 URL 只注册一次拦截：标志翻转让 reload 后的请求回空页。
+  let empty = false
+  await page.route(BOOKINGS_LIST_URL, async route => {
+    await route.fulfill({ json: empty ? { items: [], total: 0, page: 1, pageSize: 20 } : { items: [bookingRecord()], total: 1, page: 1, pageSize: 20 } })
+  })
+  await page.goto('/bookings')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+
+  empty = true
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 2, name: '还没有预约记录' })).toBeVisible()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.state--empty .btn-primary')).toHaveText('去课程安排')
+
+  // 带条件的空结果是「筛选无结果」：提供的是次按钮「清除筛选」，不放主按钮。
+  // empty 保持 true：这次访问的模拟响应也是空页，空状态标题随筛选条件切换。
+  await page.goto('/bookings?status=cancelled')
+  await expect(page.getByRole('heading', { level: 2, name: '这个筛选条件下没有预约记录' })).toBeVisible()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+  await expect(page.locator('.state--empty .btn-secondary')).toHaveText('清除筛选')
+})
+
+test('预约页对比度：浅色与深色主题下正文、三种状态徽标、待核实面板与按钮配对达到 4.5:1', async ({ page }) => {
+  // 按钮有 .12s 的颜色过渡：减少动效下过渡关闭，量到的才是稳定色。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const pairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['tbody tr td.c-time', '.sheet'],
+    ['tbody tr td.c-name', '.sheet'],
+    ['tbody tr .badge-ok', '.sheet'],
+    ['tbody tr .badge-muted', '.sheet'],
+    ['tbody tr .badge-off', '.sheet'],
+    ['.btn-secondary', '.btn-secondary'],
+    ['.footnote', 'body'],
+  ]
+  const pendingPairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['.notice--warn', '.notice--warn'],
+    ['.notice--warn .notice__title', '.notice--warn'],
+    ['.notice--warn p', '.notice--warn'],
+  ]
+  // 前台办理页的两组配对：选人面板的标签只在未选会员时存在，选中后收起。
+  const pickerPairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['.member-picker .field__label', '.member-picker form.sheet'],
+  ]
+  const contextPairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['.booking-context .num', '.booking-form'],
+  ]
+  const requestId = '3f9d1c2e-8a4b-4c7d-9e2f-1a5b7c9d3e4f'
+  await page.addInitScript(([id]) => {
+    sessionStorage.setItem(`gym.pending.7.book.${id}`, JSON.stringify({
+      requestId: id, operation: 'book',
+      input: { memberId: '12', sessionId: '9001', lessonPackageId: '77' },
+      savedAt: '2026-12-09T00:00:00Z',
+    }))
+  }, [requestId])
+
+  // 我的预约页：三条记录覆盖三种徽标色调；预置的待核实记录让处理面板出现。
+  await signIn(page, MEMBER)
+  await page.route(BY_REQUEST_URL, route => route.fulfill({ status: 404, json: { message: '没有找到对应的请求记录', action: 'continue', errorType: 'NotFound', requestId: null, recordId: null } }))
+  await openBookings(page, [
+    bookingRecord(),
+    bookingRecord({ id: '502', status: 'completed', closedAt: SESSION_STAMP }),
+    bookingRecord({ id: '503', status: 'cancelled', closedAt: SESSION_STAMP }),
+  ])
+  await expect(page.locator('.notice--warn')).toBeVisible()
+  for (const [foreground, background] of [...pairs, ...pendingPairs]) {
+    expect(await contrast(page, foreground, background), `我的预约浅色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  for (const [foreground, background] of [...pairs, ...pendingPairs]) {
+    expect(await contrast(page, foreground, background), `我的预约深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+
+  // 前台预约办理页：未选会员时量选人面板的标签，选人后量上下文行；选人面板选中即收起，
+  // 深色主题下先点「更换会员」回到未选状态量标签，再选人量上下文行。
+  // openFrontBookings 只拦列表接口：按编号查会员资料的请求要在这里补拦，上下文行才会出现。
+  await page.route(BOOKING_MEMBER_URL, route => route.fulfill({ json: { id: '12', name: '顾清言', phone: '13800000000', status: 'active', archivedAt: null, createdAt: SESSION_STAMP, updatedAt: SESSION_STAMP } }))
+  await openFrontBookings(page, [bookingRecord()])
+  for (const [foreground, background] of pickerPairs) {
+    expect(await contrast(page, foreground, background), `前台选人浅色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.locator('#picker-member-id').fill('12')
+  await page.getByRole('button', { name: '查询预约' }).click()
+  await expect(page.locator('.booking-context')).toBeVisible()
+  for (const [foreground, background] of contextPairs) {
+    expect(await contrast(page, foreground, background), `前台办理浅色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  await page.locator('.booking-context').getByRole('button', { name: '更换会员' }).click()
+  await expect(page.locator('.member-picker')).toBeVisible()
+  for (const [foreground, background] of pickerPairs) {
+    expect(await contrast(page, foreground, background), `前台选人深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.locator('#picker-member-id').fill('12')
+  await page.getByRole('button', { name: '查询预约' }).click()
+  await expect(page.locator('.booking-context')).toBeVisible()
+  for (const [foreground, background] of contextPairs) {
+    expect(await contrast(page, foreground, background), `前台办理深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('课次详情页会员预约面板：面板在字段区之后、预约主按钮唯一且文字为「预约」', async ({ page }) => {
+  await openSessionDetail(page)
+  const panel = page.locator('.booking-panel')
+  await expect(panel).toBeVisible()
+  // 面板出现在详情卡之后、页脚说明之前：键值面板的下沿不高于面板的上沿。
+  const [kvBox, panelBox] = await page.locator('dl.kv, .booking-panel').evaluateAll(elements =>
+    elements.map(element => (element as HTMLElement).getBoundingClientRect()))
+  expect(kvBox.bottom).toBeLessThanOrEqual(panelBox.top)
+  await expect(panel.getByRole('button', { name: '预约' })).toHaveText('预约')
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(panel.locator('.btn-secondary')).toHaveCount(0)
 })
