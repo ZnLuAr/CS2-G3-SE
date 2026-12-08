@@ -672,6 +672,139 @@ test('登录页：左栏炭黑底上的品牌链接焦点环用青柠，「跳�
   expect(await page.locator('#main-content').count()).toBe(1)
 })
 
+/** 登录页元素的外框位置与尺寸（CSS 像素），用来核对分栏宽度与上下顺序。 */
+async function loginBox(page: Page, selector: string): Promise<{ left: number; top: number; bottom: number; width: number; height: number }> {
+  return page.locator(selector).evaluate(element => {
+    const rect = element.getBoundingClientRect()
+    return { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }
+  })
+}
+
+/** 元素高度与计算行高（CSS 像素），用来核对一段文字是否不超过给定行数。 */
+async function boxWithLineHeight(page: Page, selector: string): Promise<{ height: number; lineHeight: number }> {
+  return page.locator(selector).evaluate(element => ({
+    height: element.getBoundingClientRect().height,
+    lineHeight: parseFloat(getComputedStyle(element).lineHeight),
+  }))
+}
+
+/** 说明段每一行的宽度（CSS 像素）：用 Range 逐字取矩形，按行顶坐标聚成行，用来核对均衡断行。 */
+async function introLineWidths(page: Page): Promise<number[]> {
+  return page.locator('.login-intro p').evaluate(element => {
+    const chars: { top: number; left: number; right: number }[] = []
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent ?? ''
+      for (let index = 0; index < text.length; index += 1) {
+        const range = document.createRange()
+        range.setStart(node, index)
+        range.setEnd(node, index + 1)
+        const rect = range.getBoundingClientRect()
+        chars.push({ top: rect.top, left: rect.left, right: rect.right })
+      }
+    }
+    chars.sort((a, b) => a.top - b.top || a.left - b.left)
+    const rows: { top: number; left: number; right: number }[] = []
+    for (const char of chars) {
+      const current = rows[rows.length - 1]
+      if (current && Math.abs(current.top - char.top) < 2) {
+        current.left = Math.min(current.left, char.left)
+        current.right = Math.max(current.right, char.right)
+      } else {
+        rows.push({ ...char })
+      }
+    }
+    return rows.map(row => row.right - row.left)
+  })
+}
+
+// 登录页说明栏与表单栏按 0.618 : 1 分栏，说明是一到两句平实介绍；标题一行放下。
+test('登录页布局 1440 / 1024 宽：说明栏与表单栏 0.618 : 1，一个 h1 且一行放下，无横向滚动', async ({ page }) => {
+  for (const width of [1440, 1024] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/login')
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽无横向滚动`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+
+    const intro = await loginBox(page, '.login-intro')
+    // 0.618fr : 1fr 的两列在渲染后仍按 0.618 : 1 分配视口，允许 1% 的舍入偏差。
+    expect(Math.abs(intro.width / (clientWidth - intro.width) - 0.618), `${width} 宽分栏比例`).toBeLessThan(0.00618)
+    // 浅色下说明栏靠明度差与工作区分开，不加边框。
+    expect(await page.locator('.login-intro').evaluate(element => getComputedStyle(element).borderRightWidth), `${width} 宽浅色说明栏无右边框`).toBe('0px')
+
+    const heading = await boxWithLineHeight(page, '.login-intro h1')
+    expect(heading.height, `${width} 宽标题高度不超过一行行高`).toBeLessThanOrEqual(heading.lineHeight + 1)
+
+    // 均衡断行：末行宽度不小于最宽一行的 60%，不留只着一两个字的孤字行。
+    if (width === 1440) {
+      const lineWidths = await introLineWidths(page)
+      expect(lineWidths.length, '1440 宽说明段行数').toBeGreaterThanOrEqual(2)
+      const last = lineWidths[lineWidths.length - 1]
+      const widest = Math.max(...lineWidths)
+      expect(last / widest, '1440 宽说明段末行宽度占比').toBeGreaterThanOrEqual(0.6)
+    }
+  }
+
+  // 深色主题只换令牌与分隔线，分栏与标题行为不随主题变化：1024 档再核对一遍。
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(scrollWidth).toBe(clientWidth)
+  const intro = await loginBox(page, '.login-intro')
+  expect(Math.abs(intro.width / (clientWidth - intro.width) - 0.618)).toBeLessThan(0.00618)
+  // 深色下炭黑说明栏对深色画布明度接近，与外壳侧栏同法补 1px 分隔线。
+  expect(await page.locator('.login-intro').evaluate(element => getComputedStyle(element).borderRightWidth)).toBe('1px')
+  const heading = await boxWithLineHeight(page, '.login-intro h1')
+  expect(heading.height).toBeLessThanOrEqual(heading.lineHeight + 1)
+})
+
+test('登录页 768 宽：折成单列且标题一行，表单面板限宽居中不贴视口边', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 900 })
+  await page.goto('/login')
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(scrollWidth, '768 宽无横向滚动').toBe(clientWidth)
+
+  // 1023 及以下与外壳窄屏同断点：说明栏占满单列，表单面板限宽居中、左右留白各 ≥ 24px。
+  const intro = await loginBox(page, '.login-intro')
+  expect(Math.abs(intro.width - clientWidth), '768 宽说明栏占满单列').toBeLessThanOrEqual(1)
+  const panel = await loginBox(page, '.login-form-panel')
+  expect(panel.left, '768 宽表单面板左留白').toBeGreaterThanOrEqual(24)
+  expect(clientWidth - (panel.left + panel.width), '768 宽表单面板右留白').toBeGreaterThanOrEqual(24)
+
+  const heading = await boxWithLineHeight(page, '.login-intro h1')
+  expect(heading.height, '768 宽标题高度不超过一行行高').toBeLessThanOrEqual(heading.lineHeight + 1)
+})
+
+test('登录页 390 宽：单列说明在表单上方且不超过两行，标题一行；深色主题同样无横向滚动', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/login')
+  for (const theme of ['light', 'dark'] as const) {
+    if (theme === 'dark') await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${theme} 主题无横向滚动`).toBe(clientWidth)
+
+    const intro = await loginBox(page, '.login-intro')
+    const panel = await loginBox(page, '.login-form-panel')
+    // 单列：说明栏与表单面板都占满视口内容宽，说明栏的下沿不高于表单面板的上沿。
+    expect(Math.abs(intro.width - clientWidth), `${theme} 主题说明栏占满单列`).toBeLessThanOrEqual(1)
+    expect(Math.abs(panel.width - clientWidth), `${theme} 主题表单面板占满单列`).toBeLessThanOrEqual(1)
+    expect(intro.bottom, `${theme} 主题说明栏在表单面板上方`).toBeLessThanOrEqual(panel.top + 1)
+
+    const paragraph = await boxWithLineHeight(page, '.login-intro p')
+    expect(paragraph.height, `${theme} 主题说明不超过两行`).toBeLessThanOrEqual(paragraph.lineHeight * 2 + 1)
+    const heading = await boxWithLineHeight(page, '.login-intro h1')
+    expect(heading.height, `${theme} 主题标题一行放下`).toBeLessThanOrEqual(heading.lineHeight + 1)
+    // 单列时深色分隔线从说明栏右缘移到下沿。
+    const borderSide = await page.locator('.login-intro').evaluate(element =>
+      [getComputedStyle(element).borderRightWidth, getComputedStyle(element).borderBottomWidth])
+    expect(borderSide, `${theme} 主题单列分隔线`).toEqual(theme === 'dark' ? ['0px', '1px'] : ['0px', '0px'])
+  }
+})
+
 test('对比度：浅色主题的正文与徽章配对都达到 4.5:1', async ({ page }) => {
   await openList(page)
   await expect(page.locator('body')).toHaveCSS('background-color', BONE)
