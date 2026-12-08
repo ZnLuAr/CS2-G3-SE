@@ -17,6 +17,7 @@ from src.models.contracts import (
     MemberStatus,
     MemberView,
     Page,
+    RecommendedCourseView,
     Role,
     RoomView,
     SessionStatus,
@@ -311,3 +312,35 @@ class CourseSessionResponse(ApiModel):
 
 
 CourseSessionPageResponse = PageResponse[CourseSessionResponse]
+
+
+class RecommendedCourseResponse(ApiModel):
+    """`RecommendedCourseView` 的 HTTP 表示；内嵌课次复用课次响应类型。"""
+
+    course_id: BusinessId
+    course_name: str
+    score: float
+    reason: str
+    upcoming_sessions: list[CourseSessionResponse]
+
+    @classmethod
+    def from_view(cls, view: RecommendedCourseView) -> "RecommendedCourseResponse":
+        return cls(
+            course_id=str(view.course_id),
+            course_name=view.course_name,
+            score=view.score,
+            reason=view.reason,
+            upcoming_sessions=[CourseSessionResponse.from_view(s) for s in view.upcoming_sessions],
+        )
+
+    @classmethod
+    def from_page(cls, page: Page["RecommendedCourseView"]) -> "RecommendedCoursePageResponse":
+        return RecommendedCoursePageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+RecommendedCoursePageResponse = PageResponse[RecommendedCourseResponse]
