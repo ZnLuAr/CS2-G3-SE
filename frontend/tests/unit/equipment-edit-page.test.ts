@@ -181,6 +181,59 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(page.get('#equipment-name').attributes('readonly')).toBeUndefined()
   })
 
+  it('只改名称时后台刷新改了位置：未改动的位置跟随新值，提交体的位置取新值', async () => {
+    const updateEquipment = vi.fn().mockResolvedValue(RENAMED)
+    const { page, queryClient } = await mountEdit(undefined, { updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    // 后台刷新把详情缓存换成新位置：位置没有被用户改过，表单跟随。
+    queryClient.setQueryData(['equipment', '4', 'detail', '9007199254740993'], { ...TREADMILL, location: '二楼力量区' })
+    await flushPromises()
+    expect((page.get('#equipment-location').element as HTMLInputElement).value).toBe('二楼力量区')
+    await save(page)
+    expect(updateEquipment).toHaveBeenCalledWith('9007199254740993', { name: '跑步机 02', location: '二楼力量区' } satisfies EquipmentUpdateInput)
+  })
+
+  it('两边都改了同一字段：提示冲突且不发请求，「以我的修改保存」清标志后按表单值提交', async () => {
+    const updateEquipment = vi.fn().mockResolvedValue(RENAMED)
+    const { page, queryClient, updateEquipment: called } = await mountEdit(undefined, { updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    queryClient.setQueryData(['equipment', '4', 'detail', '9007199254740993'], { ...TREADMILL, name: '别人的跑步机' })
+    await flushPromises()
+    const notice = page.get('.notice--err')
+    expect(notice.get('.notice__title').text()).toBe('保存前请先处理冲突')
+    expect(notice.text()).toContain('名称已被他人改为「别人的跑步机」，您改成了「跑步机 02」。')
+    // 有未处理的冲突字段时提交被拦下：不发请求，主按钮让位给冲突提示条里的「以我的修改保存」。
+    await save(page)
+    expect(called).not.toHaveBeenCalled()
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['以我的修改保存'])
+
+    await notice.findAll('button').find(button => button.text() === '以我的修改保存')!.trigger('click')
+    await flushPromises()
+    expect(called).toHaveBeenCalledWith('9007199254740993', { name: '跑步机 02', location: '一楼有氧区' } satisfies EquipmentUpdateInput)
+    expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+  })
+
+  it('「放弃我的修改」：冲突字段恢复服务端值并解除冲突，随后保存提交服务端值', async () => {
+    const updateEquipment = vi.fn().mockResolvedValue({ ...TREADMILL, name: '别人的跑步机' })
+    const { page, queryClient } = await mountEdit(undefined, { updateEquipment })
+    await page.get('#equipment-name').setValue('跑步机 02')
+    queryClient.setQueryData(['equipment', '4', 'detail', '9007199254740993'], { ...TREADMILL, name: '别人的跑步机' })
+    await flushPromises()
+    await page.get('.notice--err').findAll('button').find(button => button.text() === '放弃我的修改')!.trigger('click')
+    await flushPromises()
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('别人的跑步机')
+    await save(page)
+    expect(updateEquipment).toHaveBeenCalledWith('9007199254740993', { name: '别人的跑步机', location: '一楼有氧区' } satisfies EquipmentUpdateInput)
+  })
+
+  it('未改动任何字段时保存：按最新观察到的服务端值提交', async () => {
+    const updateEquipment = vi.fn().mockResolvedValue(RENAMED)
+    const { page, updateEquipment: called } = await mountEdit(undefined, { updateEquipment })
+    await save(page)
+    expect(called).toHaveBeenCalledWith('9007199254740993', { name: '跑步机 01', location: '一楼有氧区' } satisfies EquipmentUpdateInput)
+  })
+
   it('保存结果未知：自动按详情比对，名称与位置都已生效时进入结果态，不再发第二次 PUT', async () => {
     const getEquipment = vi.fn()
       .mockResolvedValueOnce(TREADMILL)

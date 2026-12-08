@@ -48,7 +48,17 @@
           <p v-if="note === 'notFound'">刚刚核对过，这次保存还没有生效。</p>
           <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
         </NoticeBar>
-        <NoticeBar v-else-if="formError" variant="err">{{ formError }}</NoticeBar>
+        <template v-else>
+          <NoticeBar v-if="hasConflict" variant="err" title="保存前请先处理冲突">
+            <p v-if="conflict.name !== null">名称已被他人改为「{{ conflict.name }}」，您改成了「{{ name }}」。</p>
+            <p v-if="conflict.location !== null">位置已被他人改为「{{ conflict.location }}」，您改成了「{{ location }}」。</p>
+            <template #actions>
+              <button type="button" class="btn btn-secondary" @click="discardMine">放弃我的修改</button>
+              <button type="button" class="btn btn-primary" @click="saveMine">以我的修改保存</button>
+            </template>
+          </NoticeBar>
+          <NoticeBar v-if="formError" variant="err">{{ formError }}</NoticeBar>
+        </template>
 
         <p class="form__legend">带 * 的为必填项</p>
         <div class="field">
@@ -100,7 +110,9 @@
           </template>
           <template v-else>
             <RouterLink class="btn btn-secondary" :to="backPath">取消</RouterLink>
-            <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在保存…' : '保存' }}</button>
+            <!-- 有未处理的冲突字段时保存被拦下，主按钮让位给冲突提示条里的「以我的修改保存」。 -->
+            <button v-if="hasConflict" type="submit" class="btn btn-secondary" disabled>保存</button>
+            <button v-else type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在保存…' : '保存' }}</button>
           </template>
         </div>
         <p class="footnote">只改名称或位置其中一项也可以保存。</p>
@@ -181,17 +193,39 @@ const backPath = computed(() => (equipmentId.value ? equipmentDetailPath(equipme
 const name = ref('')
 const location = ref('')
 const errors = reactive<EquipmentFormErrors>({})
-/** 数据只在第一次拿到详情时回填；之后的后台刷新不覆盖用户正在编辑的内容。 */
+/** 最近一次拿到的服务端值：与表单值比较得出哪些字段是用户改过的，也是提交时未改字段的取值来源。 */
+const baseline = reactive({ name: '', location: '' })
+/**
+ * 用户改过的字段又被后台刷新改了：值为服务端推来的新值，保留到用户选择以哪边为准
+ * （「以我的修改保存」或「放弃我的修改」），期间提交被拦下。
+ */
+const conflict = reactive<{ name: string | null; location: string | null }>({ name: null, location: null })
+/** 数据只在第一次拿到详情时回填；之后的后台刷新不再整体覆盖，按字段跟随或记冲突。 */
 let hydrated = false
 
 watch(name, () => { delete errors.name })
 watch(location, () => { delete errors.location })
 // 回填用 watch 而不是 onMount：首次详情到达时组件已挂载，直接在回调里填入并记住。
 watch(data, (value) => {
-  if (!value || hydrated) return
-  hydrated = true
-  name.value = value.name
-  location.value = value.location
+  if (!value) return
+  if (!hydrated) {
+    hydrated = true
+    name.value = value.name
+    location.value = value.location
+  } else {
+    // 后台刷新拿到新值：这个字段上用户没改过（表单值仍等于原服务端值）就让表单跟随，
+    // 改过则记下冲突，由用户选择以哪边为准。
+    if (value.name !== baseline.name) {
+      if (name.value === baseline.name) name.value = value.name
+      else conflict.name = value.name
+    }
+    if (value.location !== baseline.location) {
+      if (location.value === baseline.location) location.value = value.location
+      else conflict.location = value.location
+    }
+  }
+  baseline.name = value.name
+  baseline.location = value.location
 }, { immediate: true })
 
 const formError = ref<string | null>(null)
@@ -213,10 +247,13 @@ const busy = computed(() => phase.value === 'submitting' || phase.value === 'ver
 const submitting = computed(() => phase.value === 'submitting')
 const frozen = computed(() => panel.value || submitting.value)
 const saved = computed(() => phase.value === 'success')
+/** 按字段判断用户是否改过：表单值不等于最近一次服务端值的字段算改过（改回原值不算）。 */
+const edited = computed(() => ({ name: name.value !== baseline.name, location: location.value !== baseline.location }))
+const hasConflict = computed(() => conflict.name !== null || conflict.location !== null)
 /** 回填后用户有改动且处于可编辑态时，离开页面要先确认；待核实与提交中直接离开。 */
 const dirty = computed(() => !panel.value && phase.value === 'form' && hydrated
   && data.value !== undefined
-  && (name.value !== data.value.name || location.value !== data.value.location))
+  && (edited.value.name || edited.value.location))
 const leave = useLeaveGuard(dirty, '名称和位置还没有保存，返回后需要重新填写。')
 
 /** 让当前账号名下的器械查询缓存（列表、详情、维修记录）全部失效。 */
@@ -233,6 +270,8 @@ function clearErrors(): void {
 async function submit(): Promise<void> {
   const id = equipmentId.value
   if (!id || busy.value) return
+  // 有未处理的冲突字段时不发请求：先让用户在冲突提示条里选择以哪边保存。
+  if (hasConflict.value) return
   clearErrors()
   const normalized = normalizeEquipmentUpdateInput({ name: name.value, location: location.value })
   // 前端校验不通过时不发请求。
@@ -244,6 +283,21 @@ async function submit(): Promise<void> {
   frozenInput.value = normalized.input
   phase.value = 'submitting'
   await send(id, normalized.input, mine)
+}
+
+/** 冲突提示条里的「以我的修改保存」：清掉冲突标志后按表单值提交。 */
+async function saveMine(): Promise<void> {
+  conflict.name = null
+  conflict.location = null
+  await submit()
+}
+
+/** 冲突提示条里的「放弃我的修改」：冲突字段的表单值恢复为服务端值。 */
+function discardMine(): void {
+  if (conflict.name !== null) name.value = baseline.name
+  if (conflict.location !== null) location.value = baseline.location
+  conflict.name = null
+  conflict.location = null
 }
 
 /** 待核实面板里的「重新保存」：复用冻结的原输入再发一次 PUT（完整提交，重发安全）。 */
@@ -357,19 +411,25 @@ function confirmed(view: EquipmentView): void {
   invalidateEquipment()
   if (unmounted) return
   clearErrors()
+  conflict.name = null
+  conflict.location = null
   result.value = view
   phase.value = 'success'
   panel.value = false
   note.value = 'unchecked'
 }
 
-// 同一路由记录内手改地址栏直跳其他器械（组件不重挂载）时整体重置：回填、待核实面板与结果态都不带进新器械。
+// 同一路由记录内换到另一件器械（组件不重挂载）时整体重置：回填、待核实面板与结果态都不带进新器械。
 watch(equipmentId, () => {
   // 代号自增：在途的提交与核对醒来后不再写状态（无在途时自增没有副作用）。
   attempt += 1
   hydrated = false
   name.value = ''
   location.value = ''
+  baseline.name = ''
+  baseline.location = ''
+  conflict.name = null
+  conflict.location = null
   clearErrors()
   // 上一件器械保存期的 404 标志不随详情查询成功清除，这里一并撤下，避免对实际存在的器械误显「没有找到」。
   saveNotFound.value = false
