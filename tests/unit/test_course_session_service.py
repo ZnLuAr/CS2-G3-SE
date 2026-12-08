@@ -646,11 +646,12 @@ class CompleteSessionTest(CompleteSessionTestBase):
             status="completed", updated_at=NOW + timedelta(hours=1))
         _FakeSessionRepo.get_result = _session_view(
             status="scheduled", occupied_count=1, updated_at=NOW)
-        _FakeBookingRepo.open_count_result = 0
+        _FakeBookingRepo.open_count_result = 2
         result = self.service.complete_session(Mock(), ADMIN, 100)
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.updated_at, NOW + timedelta(hours=1))
-        self.assertEqual(result.occupied_count, 0)
+        # 占用数断言用非零值：若替身与断言都用 0，区分不了「取计数方法的返回值」与「写死常量 0」。
+        self.assertEqual(result.occupied_count, 2)
         self.assertEqual(result.available_count, 0)
         self.assertEqual(_FakeSessionRepo.instances[0].status_updates, [])
         self.assertEqual(_FakeBookingRepo.instances[0].counted, [100])
