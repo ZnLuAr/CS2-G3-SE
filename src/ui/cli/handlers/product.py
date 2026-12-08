@@ -14,6 +14,11 @@ from src.models.contracts import (
 )
 from src.ui.cli import formatters, prompts
 
+# 赠卡规则输入的上限与服务层校验相同：奖励数量列是有符号 INT，编号列是有符号 BIGINT。
+# 在提示处就拦下越界值，不会等到确认之后才被服务层拒绝、整张表单重填。
+_GIFT_QUANTITY_MAX = 2**31 - 1
+_GIFT_ID_MAX = 2**63 - 1
+
 if TYPE_CHECKING:
     from src.logic.access_logic import AccessLogic
     from src.logic.entitlement_logic import EntitlementLogic
@@ -108,7 +113,9 @@ class ProductHandler:
         from src.ui.cli.menus import browse_pages
 
         actor = self._get_actor()
-        trigger_id = prompts.prompt_int("触发课包产品编号（0 表示全部，q 取消）：", minimum=0)
+        trigger_id = prompts.prompt_int(
+            "触发课包产品编号（0 表示全部，q 取消）：", minimum=0, maximum=_GIFT_ID_MAX
+        )
         browse_pages(
             lambda paging: self._product_logic.list_gift_rules(
                 actor,
@@ -124,8 +131,12 @@ class ProductHandler:
     def create_gift_rule(self) -> None:
         """收集触发课包、奖励期限卡、数量与激活策略，确认后创建版本 1。"""
         actor = self._get_actor()
-        trigger_id = prompts.prompt_int("触发课包产品编号（q 取消）：", minimum=1)
-        reward_id = prompts.prompt_int("奖励期限卡产品编号（q 取消）：", minimum=1)
+        trigger_id = prompts.prompt_int(
+            "触发课包产品编号（q 取消）：", minimum=1, maximum=_GIFT_ID_MAX
+        )
+        reward_id = prompts.prompt_int(
+            "奖励期限卡产品编号（q 取消）：", minimum=1, maximum=_GIFT_ID_MAX
+        )
         policy_choice = prompts.prompt_int(
             "激活策略（1 立即生效赠一张 / 2 顺序接续可多张，q 取消）：", minimum=1, maximum=2
         )
@@ -135,7 +146,9 @@ class ProductHandler:
             policy_label = "立即生效"
         else:
             activation_policy = "append"
-            quantity = prompts.prompt_int("奖励数量（q 取消）：", minimum=1)
+            quantity = prompts.prompt_int(
+                "奖励数量（q 取消）：", minimum=1, maximum=_GIFT_QUANTITY_MAX
+            )
             policy_label = "顺序接续"
         print(
             f"将创建赠卡规则：\n"
@@ -158,10 +171,14 @@ class ProductHandler:
     def replace_gift_rule(self) -> None:
         """输入原规则编号，展示当前版本，收集新奖励条款后确认替换。"""
         actor = self._get_actor()
-        rule_id = prompts.prompt_int("原规则编号（q 取消）：", minimum=1)
+        rule_id = prompts.prompt_int(
+            "原规则编号（q 取消）：", minimum=1, maximum=_GIFT_ID_MAX
+        )
         current = self._product_logic.get_gift_rule(actor, rule_id)
         print(formatters.format_gift_rule(current, timezone_name=self._timezone_name))
-        reward_id = prompts.prompt_int("新版本的奖励期限卡产品编号（q 取消）：", minimum=1)
+        reward_id = prompts.prompt_int(
+            "新版本的奖励期限卡产品编号（q 取消）：", minimum=1, maximum=_GIFT_ID_MAX
+        )
         policy_choice = prompts.prompt_int(
             "激活策略（1 立即生效赠一张 / 2 顺序接续可多张，q 取消）：", minimum=1, maximum=2
         )
@@ -170,7 +187,9 @@ class ProductHandler:
             quantity = 1
         else:
             activation_policy = "append"
-            quantity = prompts.prompt_int("奖励数量（q 取消）：", minimum=1)
+            quantity = prompts.prompt_int(
+                "奖励数量（q 取消）：", minimum=1, maximum=_GIFT_QUANTITY_MAX
+            )
         if not prompts.prompt_confirm(
             f"原版本 {current.version} 将停用，新版本 {current.version + 1} "
             f"将按原启用状态创建；确认替换？"
@@ -190,7 +209,9 @@ class ProductHandler:
     def set_gift_rule_active(self) -> None:
         """展示目标规则，选择启用或停用并确认后提交。"""
         actor = self._get_actor()
-        rule_id = prompts.prompt_int("规则编号（q 取消）：", minimum=1)
+        rule_id = prompts.prompt_int(
+            "规则编号（q 取消）：", minimum=1, maximum=_GIFT_ID_MAX
+        )
         current = self._product_logic.get_gift_rule(actor, rule_id)
         print(formatters.format_gift_rule(current, timezone_name=self._timezone_name))
         choice = prompts.prompt_int("操作（1 启用 / 2 停用，q 取消）：", minimum=1, maximum=2)
@@ -199,7 +220,7 @@ class ProductHandler:
                 return
         else:
             if not prompts.prompt_confirm(
-                "停用后销售不再按该规则赠卡，历史赠送保持不变；确认停用？"
+                "停用只改规则状态，已有的赠送不变；确认停用？"
             ):
                 return
         view = self._product_logic.set_gift_rule_active(actor, rule_id, choice == 1)
