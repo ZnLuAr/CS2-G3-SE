@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 场地页不可用按钮改 aria 标注后的单元用例与全量数字回填
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-venues`，代码版本 `8925519`、文档版本 `70b62e8`）；浏览器用例经本机浏览器测试脚本（Edge 通道，`--workers=1`，自起开发服务器）运行，单测 `npx vitest run`。
+- **用例**：单元补两条——详情面板查询中的「重新确认」带 `aria-disabled="true"` 与 `aria-busy="true"`、不带 `disabled`，查询在途再点不发第二次核实请求；新建面板不一致结论下点「重新提交」不发第二次建档请求（按钮带 `aria-disabled="true"`，点击被入口守卫挡住）。既有层级断言同步：新建面板不一致与详情面板查不到两处由断言原生 `disabled` 存在改为断言 `aria-disabled` 存在、`disabled` 不存在并核对 `title` 说明。实现侧两处入口守卫补上与按钮标注同一条件的判断：aria 标注不再挡点击，入口守卫接手原生 `disabled` 原先挡住的并发与不安全重发。
+- **命令与结果**：`npx vitest run` 361 项（26 个文件）全过；`npm run build` 通过（版本 `8925519`）；全量浏览器测试 93 项通过 0 失败（`design-system.spec.ts` 36、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7、`venues.spec.ts` 21），Edge 通道、`--workers=1`，约 1.6 分钟（版本 `70b62e8`）；`pytest tests/api` 107 项（本轮不改 Python）。聚焦视觉复核的结论：应修 2 条、建议 7 条——应修 1（详情面板查询中键盘焦点掉回 body）与建议 1（两处「重新提交」原生 disabled）已落在 `8925519`；应修 2（390 面板与表格落点离顶栏底 7px）来自待核实分节 ≤719 的留白覆盖行，外壳顶栏窄屏高度修正合入 dev 后由本分支最终并线时删除；建议 2～7 留作跨页面统一处理。
+
 ### [2026-12-08] 场地页对齐共享网格规则后的类名断言与收起面板量测
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-venues`）；浏览器用例经本机浏览器测试脚本（Edge 通道，`--workers=1`，自起开发服务器）运行，单测 `npx vitest run`。
@@ -237,7 +243,7 @@
 
 ### [2026-12-07] 场地管理页验证（FE-COURSE-07/08/09/11 Web 部分）
 
-- **环境**：Windows 11，独立工作树 `cs2-group3-se-fe-venues`（分支 `feat/web-venues`，基线 `3402b40`）；后端用主检出虚拟环境，前端依赖经 `npm ci` 安装（220 包）。
+- **环境**：Windows 11，独立工作树（分支 `feat/web-venues`，基线 `3402b40`）；后端用主检出虚拟环境，前端依赖经 `npm ci` 安装（220 包）。
 - **后端替身路由测试**：新建 `tests/api/test_rooms.py`，`FakeCourseLogic` 记录入参并按预设返回或抛异常，`FakeRuntime` 包成 `SimpleNamespace(courses=…)`，client 夹具把路由换成 `rooms_router`。`pytest tests/api` 106 项通过（基线 52 + 新增 54，参数化展开），覆盖查询参数映射与 camelCase、默认分页、四角色读、401 / 403 / 404 / 409 映射、六种非法路径编号 × 三条路由（`fields == ["room_id"]` 且替身未触达）、请求体形状（`fields` 只列字段名、响应体不回显输入值）、`2**53+1` 大整数往返、`set_active` 旗标透传、503 `verify` 的 `recordId`（建档 null、修改与启停为编号）、`StorageError` 503 `exit`、服务层 422 无 `fields`、naive 时间按 UTC 序列化。
 - **前端单元**：`npx vitest run` 208 项通过（基线 168 + 场地 40，6 个新文件）。新增用例覆盖场地 API 五方法（路径、方法、`location` 留空显式发 `null`、`isActive` 只在筛选时出现在查询串）、`isRoomView` 形状判定、地址栏解析回落与默认值省略、码点计长校验（含代理对字符）、列表页地址栏同步 / 越界守卫 / 空库与筛选无结果两态 / 面板互斥与焦点归还 / 新建面板打开后焦点在标题、建档面板校验与三种结果未知不自动重发、详情面板六字段渲染 / 换编号重查（查询键 `computed`）/ 换目标时旧编号缓存失效 / 停用恢复确认 / 409 不发第二次请求 / 结果未知按编号核实并比对目标。
 - **类型检查与构建**：`npm run build` 通过。首跑发现 `RoomListPage` 调用了 `RoomCreatePanel` 未 `defineExpose` 的 `hasVerified()`（TS2339），在面板 expose 里补上后通过——教训：跨组件调用的 expose 方法要和引用方一起过类型检查，页面与面板拆开写完不自查就会漏。
