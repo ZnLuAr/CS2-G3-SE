@@ -204,7 +204,7 @@ describe('器械建档页（模拟响应）', () => {
     expect(notice.find('a').exists()).toBe(false)
   })
 
-  it('POST 结果未知（503 verify）：自动按资产编号核对，查到后进入器械详情，不再发第二次 POST', async () => {
+  it('POST 结果未知（503 verify）：自动核对查到同值记录时显示找到面板，点「查看该器械」才进入详情，不再发第二次 POST', async () => {
     const createEquipment = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify'))
     const listEquipment = vi.fn().mockResolvedValue({ items: [EXISTING], total: 1, page: 1, pageSize: 100 })
     const { page, router } = await mountCreate({ createEquipment, listEquipment })
@@ -212,8 +212,51 @@ describe('器械建档页（模拟响应）', () => {
     await submit(page)
     expect(createEquipment).toHaveBeenCalledTimes(1)
     expect(listEquipment).toHaveBeenCalledWith({ page: 1, pageSize: 100, keyword: 'TM-01' })
+    // 只凭编号命中不能确认是这次提交建立的：停在找到面板，不自动跳转。
+    expect(router.currentRoute.value.path).toBe('/admin/equipment/new')
+    const notice = page.get('.notice--warn')
+    expect(notice.get('.notice__title').text()).toBe('找到一件编号、名称与位置都一致的器械')
+    expect(notice.text()).toContain('无法区分它是这次提交建立的，还是此前就有的同值记录')
+    expect(page.get('#equipment-asset-code').attributes('readonly')).toBeDefined()
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查看该器械'])
+    await page.findAll('button').find(button => button.text() === '查看该器械')!.trigger('click')
+    await flushPromises()
     expect(router.currentRoute.value.path).toBe('/equipment/6')
     expect(storedKeys()).toEqual([])
+  })
+
+  it('核对查到同编号但名称不同的记录：显示冲突面板，「换一个资产编号」解冻并保留三项输入', async () => {
+    const createEquipment = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify'))
+    const listEquipment = vi.fn().mockResolvedValue({ items: [{ ...EXISTING, name: '旧跑步机' }], total: 1, page: 1, pageSize: 100 })
+    const { page, router, root } = await mountCreate({ createEquipment, listEquipment })
+    // jsdom 只对连进 document 的元素更新 activeElement：挂进 body 才能断言焦点。
+    document.body.appendChild(root.element)
+    try {
+      await Promise.all(fill(page, 'TM-01', '跑步机 01', '一楼有氧区'))
+      await submit(page)
+    const notice = page.get('.notice--err')
+    expect(notice.get('.notice__title').text()).toBe('这个资产编号已有器械')
+    expect(notice.text()).toContain('已有同编号的器械（名称「旧跑步机」、位置「一楼有氧区」），与这次提交的内容不一致，这次提交没有建立新器械。')
+    // 「查看已有器械」在按钮区（主链接），指向查到的那件器械的详情。
+    const link = page.get('a.btn-primary')
+    expect(link.text()).toBe('查看已有器械')
+    expect(link.attributes('href')).toBe('/equipment/6')
+    expect(router.currentRoute.value.path).toBe('/admin/equipment/new')
+    expect(page.get('#equipment-asset-code').attributes('readonly')).toBeDefined()
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查看已有器械'])
+
+    await page.findAll('button').find(button => button.text() === '换一个资产编号')!.trigger('click')
+    await flushPromises()
+    expect(page.find('.notice').exists()).toBe(false)
+    expect(page.get('#equipment-asset-code').attributes('readonly')).toBeUndefined()
+    expect((page.get('#equipment-asset-code').element as HTMLInputElement).value).toBe('TM-01')
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('跑步机 01')
+    expect((page.get('#equipment-location').element as HTMLInputElement).value).toBe('一楼有氧区')
+      expect(document.activeElement?.id).toBe('equipment-asset-code')
+      expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['录入器械'])
+    } finally {
+      root.element.remove()
+    }
   })
 
   it('结果未知核对未查到：停在待核实面板，输入冻结只读并说明；「重新提交」用同一份输入再发一次', async () => {
@@ -243,7 +286,61 @@ describe('器械建档页（模拟响应）', () => {
     expect((page.vm as unknown as { $: { isUnmounted: boolean } }).$.isUnmounted).toBe(true)
   })
 
-  it('核对请求失败：说明暂时无法查询，停面板；点「刷新核对」查到后进入详情', async () => {
+  it('「重新提交」遇 409 先核对：查到同值记录进找到面板，不走首次 409 的可编辑冲突流程', async () => {
+    const createEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockRejectedValueOnce(failure(409, '资产编号已存在'))
+    const listEquipment = vi.fn()
+      .mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 100 })
+      .mockResolvedValueOnce({ items: [TREADMILL], total: 1, page: 1, pageSize: 100 })
+    const { page } = await mountCreate({ createEquipment, listEquipment })
+    await Promise.all(fill(page, 'TM-01', '跑步机 01', '一楼有氧区'))
+    await submit(page)
+    expect(page.get('.notice--warn').text()).toContain('还没有查到这个资产编号的器械')
+
+    await page.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(createEquipment).toHaveBeenCalledTimes(2)
+    expect(listEquipment).toHaveBeenNthCalledWith(2, { page: 1, pageSize: 100, keyword: 'TM-01' })
+    // 重发的 409 不关核对：占用的编号可能正是首次（结果未知的）提交建立的，核对查到同值记录后停在找到面板。
+    expect(page.get('.notice--warn .notice__title').text()).toBe('找到一件编号、名称与位置都一致的器械')
+    expect(page.text()).not.toContain('请换一个资产编号后再提交。')
+    expect(page.get('#equipment-asset-code').attributes('readonly')).toBeDefined()
+  })
+
+  it('「重新提交」遇 409 先核对：查到异值记录进冲突面板', async () => {
+    const createEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockRejectedValueOnce(failure(409, '资产编号已存在'))
+    const listEquipment = vi.fn()
+      .mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 100 })
+      .mockResolvedValueOnce({ items: [{ ...TREADMILL, name: '旧跑步机' }], total: 1, page: 1, pageSize: 100 })
+    const { page } = await mountCreate({ createEquipment, listEquipment })
+    await Promise.all(fill(page, 'TM-01', '跑步机 01', '一楼有氧区'))
+    await submit(page)
+    await page.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--err').text()).toContain('已有同编号的器械（名称「旧跑步机」')
+    expect(page.get('#equipment-asset-code').attributes('readonly')).toBeDefined()
+    expect(page.text()).not.toContain('请换一个资产编号后再提交。')
+  })
+
+  it('「重新提交」遇 409 先核对：查不到停在待核实面板', async () => {
+    const createEquipment = vi.fn()
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockRejectedValueOnce(failure(409, '资产编号已存在'))
+    const listEquipment = vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 })
+    const { page } = await mountCreate({ createEquipment, listEquipment })
+    await Promise.all(fill(page, 'TM-01', '跑步机 01', '一楼有氧区'))
+    await submit(page)
+    await page.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--warn .notice__title').text()).toBe('录入结果待核实')
+    expect(page.get('.notice--warn').text()).toContain('还没有查到这个资产编号的器械')
+    expect(page.get('#equipment-asset-code').attributes('readonly')).toBeDefined()
+  })
+
+  it('核对请求失败：说明暂时无法查询，停面板；点「刷新核对」查到同值记录进找到面板', async () => {
     const createEquipment = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify'))
     const listEquipment = vi.fn()
       .mockRejectedValueOnce(new TypeError('adapter crashed'))
@@ -255,6 +352,9 @@ describe('器械建档页（模拟响应）', () => {
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['刷新核对'])
 
     await page.findAll('button').find(button => button.text() === '刷新核对')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--warn .notice__title').text()).toBe('找到一件编号、名称与位置都一致的器械')
+    await page.findAll('button').find(button => button.text() === '查看该器械')!.trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/equipment/9007199254740993')
   })
@@ -280,6 +380,11 @@ describe('器械建档页（模拟响应）', () => {
     await submit(page)
     expect(listEquipment).toHaveBeenNthCalledWith(1, { page: 1, pageSize: 100, keyword: 'TM-01' })
     expect(listEquipment).toHaveBeenNthCalledWith(2, { page: 2, pageSize: 100, keyword: 'TM-01' })
+    // 翻页查到的是与提交同值的记录：进找到面板，不自动跳转。
+    expect(router.currentRoute.value.path).toBe('/admin/equipment/new')
+    expect(page.get('.notice--warn .notice__title').text()).toBe('找到一件编号、名称与位置都一致的器械')
+    await page.findAll('button').find(button => button.text() === '查看该器械')!.trigger('click')
+    await flushPromises()
     expect(router.currentRoute.value.path).toBe('/equipment/9007199254740993')
   })
 

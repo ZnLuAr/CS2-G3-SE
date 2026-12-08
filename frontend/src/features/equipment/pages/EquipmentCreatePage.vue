@@ -3,7 +3,13 @@
     <RouterLink class="back" :to="ADMIN_EQUIPMENT_LIST_PATH">返回器械管理</RouterLink>
 
     <form class="sheet form" novalidate aria-label="器械建档" @submit.prevent="submit">
-      <NoticeBar v-if="panel" variant="warn" title="录入结果待核实">
+      <NoticeBar v-if="panel && note === 'found'" variant="warn" title="找到一件编号、名称与位置都一致的器械">
+        <p>无法区分它是这次提交建立的，还是此前就有的同值记录；资产编号唯一，同一编号不能再建。</p>
+      </NoticeBar>
+      <NoticeBar v-else-if="panel && note === 'conflict'" variant="err" title="这个资产编号已有器械">
+        <p v-if="foundView">已有同编号的器械（名称「{{ foundView.name }}」、位置「{{ foundView.location }}」），与这次提交的内容不一致，这次提交没有建立新器械。</p>
+      </NoticeBar>
+      <NoticeBar v-else-if="panel" variant="warn" title="录入结果待核实">
         <p>上次提交没有收到明确结果，器械可能已经建档。核对只按资产编号查询列表，不会重复提交。</p>
         <p v-if="note === 'notFound'">刚刚查询过，还没有查到这个资产编号的器械。可以稍后再核对，或按原内容重新提交。</p>
         <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
@@ -21,6 +27,7 @@
         <template #default="{ id, invalid, required, describedby }">
           <input
             :id="id"
+            ref="assetCodeInput"
             v-model="assetCode"
             class="input"
             type="text"
@@ -67,7 +74,15 @@
       </FormField>
 
       <div class="form__actions">
-        <template v-if="panel">
+        <template v-if="panel && note === 'found'">
+          <button type="button" class="btn btn-primary" @click="viewFound">查看该器械</button>
+          <RouterLink class="btn btn-secondary" :to="ADMIN_EQUIPMENT_LIST_PATH">返回器械列表</RouterLink>
+        </template>
+        <template v-else-if="panel && note === 'conflict'">
+          <RouterLink class="btn btn-primary" :to="foundDetailPath">查看已有器械</RouterLink>
+          <button type="button" class="btn btn-secondary" @click="unfreezeForNewCode">换一个资产编号</button>
+        </template>
+        <template v-else-if="panel">
           <button type="button" class="btn btn-primary" :disabled="busy" @click="verify">
             {{ phase === 'verifying' ? '正在核对…' : '刷新核对' }}
           </button>
@@ -118,8 +133,12 @@ const CONFLICT_RETRY_HINT = '请换一个资产编号后再提交。'
  * pending 核对后仍无结果，等用户核对或重新提交。
  */
 type Phase = 'form' | 'submitting' | 'verifying' | 'pending'
-/** 待核实面板里的核对说明：unchecked 还没有核对结果，notFound 核对到尚未建档，failed 核对本身失败。 */
-type Note = 'unchecked' | 'notFound' | 'failed'
+/**
+ * 待核实面板里的核对说明：unchecked 还没有核对结果，notFound 核对到尚未建档，failed 核对本身失败，
+ * found 查到编号、名称与位置都一致的记录（无法区分是不是这次提交建立的），
+ * conflict 查到同编号但名称或位置不同的记录。
+ */
+type Note = 'unchecked' | 'notFound' | 'failed' | 'found' | 'conflict'
 
 const api = useEquipmentApi()
 const queryClient = useQueryClient()
@@ -132,6 +151,8 @@ const assetCode = ref('')
 const name = ref('')
 const location = ref('')
 const errors = reactive<EquipmentFormErrors>({})
+/** 资产编号输入框：conflict 面板解冻后把焦点移过去，让换编号的下一步直接可以输入。 */
+const assetCodeInput = ref<HTMLInputElement | null>(null)
 
 // 用户改动了某个字段，这个字段上的错误说明就不再对应输入内容，先清掉；表单顶部的说明留到下次提交时更新。
 watch(assetCode, () => {
@@ -155,6 +176,8 @@ const panel = ref(false)
 const note = ref<Note>('unchecked')
 /** 结果未知时冻结的原输入；重新提交复用这一份。 */
 const frozenInput = ref<EquipmentInput | null>(null)
+/** 核对查到的同编号器械：found 面板与 conflict 面板的「查看」动作都指向它。 */
+const foundView = ref<EquipmentView | null>(null)
 /** 409「资产编号已存在」时按资产编号查到的已有器械，用于提供「查看已有器械」链接。 */
 const conflict = ref<{ assetCode: string; equipmentId: EntityId } | null>(null)
 /**
@@ -175,6 +198,8 @@ const leave = useLeaveGuard(dirty, '资产编号、名称和位置还没有录�
 
 /** 409 时在表单顶部追加的操作提示；其余明确拒绝只显示后端说明。 */
 const conflictHint = computed(() => (lastRejected409.value ? CONFLICT_RETRY_HINT : ''))
+/** conflict 面板里「查看已有器械」链接的目标；查到的记录不在时不渲染链接。 */
+const foundDetailPath = computed(() => (foundView.value ? equipmentDetailPath(foundView.value.id) : ADMIN_EQUIPMENT_LIST_PATH))
 
 /** 让当前账号名下的器械查询缓存（列表、详情、维修记录）全部失效。 */
 function invalidateEquipment(): void {
@@ -193,6 +218,8 @@ async function submit(): Promise<void> {
   clearErrors()
   conflict.value = null
   lastRejected409.value = false
+  foundView.value = null
+  note.value = 'unchecked'
   const normalized = normalizeEquipmentInput({ assetCode: assetCode.value, name: name.value, location: location.value })
   // 前端校验不通过时不发请求。
   if (!normalized.input) {
@@ -202,7 +229,7 @@ async function submit(): Promise<void> {
   const mine = ++attempt
   frozenInput.value = normalized.input
   phase.value = 'submitting'
-  await send(normalized.input, mine)
+  await send(normalized.input, mine, false)
 }
 
 /** 待核实面板里的「重新提交」：复用冻结的原输入。 */
@@ -211,10 +238,10 @@ async function resubmit(): Promise<void> {
   if (!input || busy.value) return
   const mine = ++attempt
   phase.value = 'submitting'
-  await send(input, mine)
+  await send(input, mine, true)
 }
 
-async function send(input: EquipmentInput, mine: number): Promise<void> {
+async function send(input: EquipmentInput, mine: number, isResubmit: boolean): Promise<void> {
   let view: EquipmentView
   try {
     view = await api.createEquipment(input)
@@ -237,6 +264,12 @@ async function send(input: EquipmentInput, mine: number): Promise<void> {
     }
     if (error.status === 401) {
       // 401 由全局处理器回登录页。
+      return
+    }
+    if (isResubmit && error.status === 409) {
+      // 重发被拒说明编号已被占用，但占用的可能正是首次（结果未知的）提交建立的那件器械：
+      // 保持冻结先核对一次，由名称与位置的比对结果决定面板；首次提交的 409 才走可编辑冲突流程。
+      await verify()
       return
     }
     rejected(error, mine)
@@ -289,6 +322,7 @@ function enterPanel(): void {
   phase.value = 'pending'
   panel.value = true
   note.value = 'unchecked'
+  foundView.value = null
 }
 
 /** 按资产编号核对建档结果：在列表结果里找 assetCode 精确相等（关键词是子串匹配）的器械。 */
@@ -314,6 +348,7 @@ async function verify(): Promise<void> {
   const mine = ++attempt
   panel.value = true
   phase.value = 'verifying'
+  foundView.value = null
   try {
     const found = await findByAssetCode(input.assetCode)
     if (mine !== attempt) {
@@ -321,12 +356,15 @@ async function verify(): Promise<void> {
       invalidateEquipment()
       return
     }
-    if (found) {
-      confirmed(found)
+    phase.value = 'pending'
+    if (!found) {
+      foundView.value = null
+      note.value = 'notFound'
       return
     }
-    phase.value = 'pending'
-    note.value = 'notFound'
+    // 只凭资产编号命中不能确认是这次提交建立的：再比对冻结输入里的名称与位置。
+    foundView.value = found
+    note.value = found.name === input.name && found.location === input.location ? 'found' : 'conflict'
   } catch {
     if (mine !== attempt) return
     phase.value = 'pending'
@@ -334,7 +372,25 @@ async function verify(): Promise<void> {
   }
 }
 
-/** 建档已确认（提交成功或核对查到）：写入详情缓存并进入器械详情页。 */
+/** found 面板里点「查看该器械」：进查到的那件器械的详情页。 */
+function viewFound(): void {
+  const found = foundView.value
+  if (found) void router.push(equipmentDetailPath(found.id))
+}
+
+/** conflict 面板里点「换一个资产编号」：解冻表单，三项输入保留，焦点移到资产编号。 */
+function unfreezeForNewCode(): void {
+  panel.value = false
+  phase.value = 'form'
+  note.value = 'unchecked'
+  foundView.value = null
+  frozenInput.value = null
+  lastRejected409.value = false
+  formError.value = null
+  assetCodeInput.value?.focus()
+}
+
+/** 建档已确认（POST 成功返回器械对象）：写入详情缓存并进入器械详情页。 */
 function confirmed(view: EquipmentView): void {
   queryClient.setQueryData(['equipment', owner, 'detail', view.id], view)
   invalidateEquipment()
