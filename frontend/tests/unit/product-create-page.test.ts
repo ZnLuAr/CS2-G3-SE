@@ -1,0 +1,366 @@
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import ProductCreatePage from '../../src/features/products/pages/ProductCreatePage.vue'
+import { appContextKey } from '../../src/app/context'
+import {
+  productsApiKey,
+  type DurationGymCardProductView, type GymCardProductView, type LessonPackageProductView,
+} from '../../src/features/products/api'
+import { ApiError } from '../../src/shared/api/errors'
+import type { Actor, Page } from '../../src/shared/api/types'
+
+// jsdom 没有实现 <dialog>：打桩让 showModal 加 open 属性、close 去掉并派发 close 事件，和浏览器一致。
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
+})
+
+const TS = '2026-12-01T02:00:00Z'
+const ADMIN: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const DURATION: DurationGymCardProductView = {
+  kind: 'duration', id: '12', name: '30 天期限卡', price: '399.00', validDays: 30,
+  startPolicy: 'immediate', isSaleEnabled: true, isGiftEnabled: true, createdAt: TS, updatedAt: TS,
+}
+const PACKAGE: LessonPackageProductView = {
+  id: '21', name: '10 节私教课包', price: '2999.00', lessonCredits: 10, validDays: null,
+  isSaleEnabled: true, createdAt: TS, updatedAt: TS,
+}
+
+function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[], recordId: string | null = null) {
+  return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId, fields }, status)
+}
+
+function gymPage(items: GymCardProductView[], total = items.length): Page<GymCardProductView> {
+  return { items, total, page: 1, pageSize: 100 }
+}
+
+interface Harness {
+  page: VueWrapper
+  router: ReturnType<typeof createRouter>
+  queryClient: QueryClient
+  createGymCardProduct: ReturnType<typeof vi.fn>
+  createLessonPackageProduct: ReturnType<typeof vi.fn>
+  getGymCardProduct: ReturnType<typeof vi.fn>
+  getLessonPackageProduct: ReturnType<typeof vi.fn>
+  listGymCardProducts: ReturnType<typeof vi.fn>
+  listLessonPackageProducts: ReturnType<typeof vi.fn>
+}
+
+async function mountCreate(options: {
+  url?: string
+  createGymCardProduct?: ReturnType<typeof vi.fn>
+  createLessonPackageProduct?: ReturnType<typeof vi.fn>
+  getGymCardProduct?: ReturnType<typeof vi.fn>
+  getLessonPackageProduct?: ReturnType<typeof vi.fn>
+  listGymCardProducts?: ReturnType<typeof vi.fn>
+  listLessonPackageProducts?: ReturnType<typeof vi.fn>
+} = {}): Promise<Harness> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/admin/products/new', component: ProductCreatePage },
+      { path: '/admin/products', component: { template: '<div>产品列表</div>' } },
+      { path: '/admin/products/gym-card/:productId', component: { template: '<div>卡详情 {{ $route.params.productId }}</div>' } },
+      { path: '/admin/products/lesson-package/:productId', component: { template: '<div>课包详情 {{ $route.params.productId }}</div>' } },
+    ],
+  })
+  router.push(options.url ?? '/admin/products/new')
+  await router.isReady()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const createGymCardProduct = options.createGymCardProduct ?? vi.fn().mockResolvedValue(DURATION)
+  const createLessonPackageProduct = options.createLessonPackageProduct ?? vi.fn().mockResolvedValue(PACKAGE)
+  const getGymCardProduct = options.getGymCardProduct ?? vi.fn().mockResolvedValue(DURATION)
+  const getLessonPackageProduct = options.getLessonPackageProduct ?? vi.fn().mockResolvedValue(PACKAGE)
+  const listGymCardProducts = options.listGymCardProducts ?? vi.fn().mockResolvedValue(gymPage([DURATION]))
+  const listLessonPackageProducts = options.listLessonPackageProducts ?? vi.fn()
+  const wrapper = mount({ template: '<RouterView />' }, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [productsApiKey as symbol]: {
+          createGymCardProduct, createLessonPackageProduct, getGymCardProduct, getLessonPackageProduct,
+          listGymCardProducts, listLessonPackageProducts,
+        } as unknown as never,
+        [appContextKey as symbol]: { auth: { actor: ADMIN }, fatalMessage: { value: null } },
+      },
+    },
+  })
+  await flushPromises()
+  return {
+    page: wrapper.findComponent(ProductCreatePage), router, queryClient,
+    createGymCardProduct, createLessonPackageProduct, getGymCardProduct, getLessonPackageProduct,
+    listGymCardProducts, listLessonPackageProducts,
+  }
+}
+
+/** 填期限卡字段并提交（价格发送前补足两位小数）。 */
+async function fillDuration(page: VueWrapper, name: string, price: string, validDays: string): Promise<void> {
+  await page.get('#product-name').setValue(name)
+  await page.get('#product-price').setValue(price)
+  await page.get('#product-valid-days').setValue(validDays)
+  await page.get('form').trigger('submit')
+  await flushPromises()
+}
+
+describe('产品建档页（模拟响应）', () => {
+  it('空表单：两级种类分段默认期限卡，主按钮「创建产品」，价格帮助文字写明格式', async () => {
+    const { page } = await mountCreate()
+    expect(page.get('form').attributes('aria-label')).toBe('新建产品')
+    expect(page.findAll('.product-type-seg .seg button').map(button => [button.text(), button.attributes('aria-pressed')]))
+      .toEqual([['健身房卡', 'true'], ['私教课包', 'false'], ['期限卡', 'true'], ['次卡', 'false']])
+    expect(page.find('#product-valid-days').exists()).toBe(true)
+    expect(page.find('#product-start-policy').exists()).toBe(true)
+    expect(page.get('.btn-primary').text()).toBe('创建产品')
+    expect(page.get('#product-price-hint').text()).toContain('0.01～99999999.99')
+  })
+
+  it('前端校验不通过：字段下提示、不发请求；改动字段后错误说明消失', async () => {
+    const { page, createGymCardProduct } = await mountCreate()
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(page.get('#product-name-error').text()).toBe('产品名称不能为空，且不超过 100 个字符。')
+    expect(page.find('#product-price-error').exists()).toBe(true)
+    expect(createGymCardProduct).not.toHaveBeenCalled()
+
+    await page.get('#product-name').setValue('30 天期限卡')
+    expect(page.find('#product-name-error').exists()).toBe(false)
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    expect(createGymCardProduct).toHaveBeenCalledTimes(1)
+  })
+
+  it('切换种类：名称与价格保留，种类专属字段清空并提示重填；次卡提交请求体带 kind: visit', async () => {
+    const { page, createGymCardProduct } = await mountCreate()
+    await page.get('#product-name').setValue('30 次入场卡')
+    await page.get('#product-price').setValue('599')
+    await page.get('#product-valid-days').setValue('30')
+    await page.findAll('.product-type-seg .seg button').find(button => button.text() === '次卡')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.footnote').text()).toContain('切换种类后，种类专属字段需要重新填写')
+    expect((page.get('#product-name').element as HTMLInputElement).value).toBe('30 次入场卡')
+    expect((page.get('#product-price').element as HTMLInputElement).value).toBe('599')
+    expect(page.find('#product-total-entries').exists()).toBe(true)
+    expect(page.find('#product-valid-days').exists()).toBe(false)
+
+    await page.get('#product-total-entries').setValue('30')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(createGymCardProduct.mock.calls[0]![0]).toEqual({ kind: 'visit', name: '30 次入场卡', price: '599.00', totalEntries: 30 })
+  })
+
+  it('创建成功：写详情缓存、失效产品查询、替换地址栏进详情页', async () => {
+    const { page, router, createGymCardProduct, queryClient } = await mountCreate()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await fillDuration(page, ' 30 天期限卡 ', '399', '30')
+    expect(createGymCardProduct.mock.calls[0]![0]).toEqual({ kind: 'duration', name: '30 天期限卡', price: '399.00', validDays: 30, startPolicy: 'immediate' })
+    expect(router.currentRoute.value.path).toBe('/admin/products/gym-card/12')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['products', '4'] })
+  })
+
+  it('422 字段错误：按 fields 显示在对应输入框下并保留输入；非字段 422 走表单级提示', async () => {
+    const createGymCardProduct = vi.fn()
+      .mockRejectedValueOnce(failure(422, '请求字段格式不正确', 'continue', ['name']))
+      .mockRejectedValueOnce(failure(422, '名称包含不允许的字符'))
+    const { page } = await mountCreate({ createGymCardProduct })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    expect(page.get('#product-name-error').text()).toBe('请求字段格式不正确')
+    expect((page.get('#product-name').element as HTMLInputElement).value).toBe('30 天期限卡')
+    expect(page.find('.notice').exists()).toBe(false)
+
+    await page.get('#product-name').setValue('另一个名字')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(createGymCardProduct.mock.calls.length).toBe(2)
+    expect(page.get('.notice--err').text()).toBe('名称包含不允许的字符')
+  })
+
+  it('创建结果未知（网络中断）：停面板冻结输入，再查一次按名称查到同值记录进 found 面板，全程只有一次 POST', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。'))
+    const { page, router, createGymCardProduct: create, listGymCardProducts: list } = await mountCreate({ createGymCardProduct })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+
+    // 没有服务端回填的编号：停在未核对面板，等用户点「再查一次」。
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(page.get('.notice--warn').text()).toContain('创建结果待核实')
+    expect(page.get('.notice--warn').text()).toContain('核对只按名称查询列表，不会重复提交')
+    expect(page.get('#product-name').attributes('readonly')).toBeDefined()
+    expect(page.get('#product-name-hint').text()).toBe('核实期间这些字段不能修改。')
+    expect(list).not.toHaveBeenCalled()
+
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(list.mock.calls[0]![0]).toEqual({ page: 1, pageSize: 100, keyword: '30 天期限卡' })
+
+    // 名称全等且条款一致：found 面板，说明无法区分是不是这次提交建立的。
+    expect(page.get('.notice--warn').text()).toContain('查到一条名称与条款都一致的产品')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查看该产品'])
+    expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['返回产品列表'])
+
+    await page.findAll('button').find(button => button.text() === '查看该产品')!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products/gym-card/12')
+    // 核对是查询不是重发：从头到尾只有一次 POST。
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  it('创建结果未知且按名称没有查到：notFound 面板；返回修改后内容保留，再提交是新的一次 POST', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '网络中断'))
+    const listGymCardProducts = vi.fn().mockResolvedValue(gymPage([], 0))
+    const { page } = await mountCreate({ createGymCardProduct, listGymCardProducts })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    expect(page.get('.notice--warn').text()).toContain('创建结果待核实')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['再查一次'])
+
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('刚刚查询过，还没有查到这个名称的产品')
+
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(listGymCardProducts).toHaveBeenCalledTimes(2)
+
+    await page.findAll('button').find(button => button.text() === '返回修改')!.trigger('click')
+    await flushPromises()
+    expect(page.find('.notice').exists()).toBe(false)
+    expect((page.get('#product-name').element as HTMLInputElement).value).toBe('30 天期限卡')
+    expect((page.get('#product-valid-days').element as HTMLInputElement).value).toBe('30')
+    expect(page.get('#product-name').attributes('readonly')).toBeUndefined()
+
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(createGymCardProduct).toHaveBeenCalledTimes(2)
+  })
+
+  it('按名称查到同名但条款不同：conflict 面板，主按钮「查看该产品」、次按钮「返回修改」', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '网络中断'))
+    const OTHER: DurationGymCardProductView = { ...DURATION, validDays: 90 }
+    const listGymCardProducts = vi.fn().mockResolvedValue(gymPage([OTHER]))
+    const { page } = await mountCreate({ createGymCardProduct, listGymCardProducts })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--err').text()).toContain('查到同名但条款不同的产品')
+    expect(page.get('.notice--err').text()).toContain('有效 90 天')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查看该产品'])
+    expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['返回修改'])
+  })
+
+  it('核实查询失败：面板说明暂时无法查询，可再查一次', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '网络中断'))
+    const listGymCardProducts = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用'))
+    const { page } = await mountCreate({ createGymCardProduct, listGymCardProducts })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再试。')
+
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(listGymCardProducts).toHaveBeenCalledTimes(2)
+    expect(page.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再试。')
+  })
+
+  it('2xx 但响应体不是产品对象：停在未核对面板，再查一次按名称查到同值记录', async () => {
+    const createGymCardProduct = vi.fn().mockResolvedValue(null)
+    const { page } = await mountCreate({ createGymCardProduct })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    expect(page.get('.notice--warn').text()).toContain('创建结果待核实')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['再查一次'])
+    expect(createGymCardProduct).toHaveBeenCalledTimes(1)
+
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('查到一条名称与条款都一致的产品')
+  })
+
+  it('503 verify 带新产品编号：自动按编号核对，读数与提交一致进确认面板「产品已创建」，只有一次 POST', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请核实。', 'verify', undefined, '34'))
+    const getGymCardProduct = vi.fn().mockResolvedValue({ ...DURATION, id: '34' })
+    const { page, router, createGymCardProduct: create, getGymCardProduct: get, listGymCardProducts: list } = await mountCreate({ createGymCardProduct, getGymCardProduct })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(get.mock.calls[0]).toEqual(['34'])
+    // 有服务端回填的编号：核对按编号进行，不再按名称查列表。
+    expect(list).not.toHaveBeenCalled()
+    expect(page.get('.notice--ok').text()).toContain('产品已创建')
+    expect(page.get('.notice--ok').text()).toContain('34')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查看该产品'])
+    expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['返回产品列表'])
+
+    await page.findAll('button').find(button => button.text() === '查看该产品')!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products/gym-card/34')
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  it('503 verify 带编号但编号对应的产品不存在：recordMissing 面板说明上次提交没有建立产品，返回修改后表单解冻', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请核实。', 'verify', undefined, '34'))
+    const getGymCardProduct = vi.fn().mockRejectedValue(failure(404, '未找到'))
+    const { page, createGymCardProduct: create, getGymCardProduct: get } = await mountCreate({ createGymCardProduct, getGymCardProduct })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(page.get('.notice--warn').text()).toContain('没有查到上次提交对应编号的产品')
+    expect(page.get('.notice--warn').text()).toContain('上次提交没有建立产品')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['返回修改'])
+    expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['再查一次'])
+
+    await page.findAll('button').find(button => button.text() === '返回修改')!.trigger('click')
+    await flushPromises()
+    expect(page.find('.notice').exists()).toBe(false)
+    expect(page.get('#product-name').attributes('readonly')).toBeUndefined()
+    expect((page.get('#product-name').element as HTMLInputElement).value).toBe('30 天期限卡')
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  it('503 verify 带编号但读到的条款与提交不一致：recordConflict 面板，主按钮「查看该产品」、次按钮「返回修改」', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请核实。', 'verify', undefined, '34'))
+    const getGymCardProduct = vi.fn().mockResolvedValue({ ...DURATION, id: '34', validDays: 90 })
+    const { page } = await mountCreate({ createGymCardProduct, getGymCardProduct })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+
+    expect(page.get('.notice--err').text()).toContain('编号对应的产品条款与这次提交不一致')
+    expect(page.get('.notice--err').text()).toContain('有效 90 天')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查看该产品'])
+    expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['返回修改'])
+  })
+
+  it('私教课包建档：初始分段来自地址参数，请求体带 null 天数，成功后进课包详情', async () => {
+    const { page, router, createLessonPackageProduct } = await mountCreate({ url: '/admin/products/new?type=lesson-package' })
+    await page.get('#product-name').setValue('10 节私教课包')
+    await page.get('#product-price').setValue('2999')
+    await page.get('#product-lesson-credits').setValue('10')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(createLessonPackageProduct.mock.calls[0]![0]).toEqual({ name: '10 节私教课包', price: '2999.00', lessonCredits: 10, validDays: null })
+    expect(router.currentRoute.value.path).toBe('/admin/products/lesson-package/21')
+  })
+
+  it('离开确认：填写过内容时弹对话框，继续填写留在页面，放弃后离开', async () => {
+    const { page, router } = await mountCreate()
+    await page.get('#product-name').setValue('30 天期限卡')
+    const staying = router.push('/admin/products')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products/new')
+    const dialog = page.get('dialog')
+    expect(dialog.attributes('open')).toBeDefined()
+    expect(dialog.get('.dialog__title').text()).toBe('放弃已填写的内容？')
+    expect(dialog.get('.dialog__message').text()).toBe('产品名称和条款还没有提交，离开后需要重新填写。')
+    await dialog.findAll('button').find(button => button.text() === '继续填写')!.trigger('click')
+    await staying
+    expect(router.currentRoute.value.path).toBe('/admin/products/new')
+    expect(page.find('dialog').exists()).toBe(false)
+
+    const leaving = router.push('/admin/products')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+  })
+})
