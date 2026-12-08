@@ -548,3 +548,47 @@ svg { display: block; }
 @media (max-width: 719px) {
   .member-picker__btns .btn { flex: 1 1 auto; }
 }
+
+/* ---------- 排课管理 ---------- */
+/* 页面主体分两栏：左边课次列表、右边排课操作区，宽度比例取黄金分割（1 : 0.618）；两栏各自纵向排列，顶对齐 */
+.scheduling-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.618fr); gap: var(--s-3); align-items: start; }
+.scheduling-main, .scheduling-side { display: grid; gap: var(--s-3); align-content: start; min-width: 0; }
+.scheduling-side__selected { display: grid; gap: var(--s-3); }
+/* 筛选条在较窄的列表栏里：四个带标签的字段平分一行、封顶 260px，状态分段与按钮折行 */
+.scheduling-filters { align-items: end; }
+.scheduling-filters .field { flex: 1 1 168px; max-width: 260px; }
+.scheduling-filters .seg button { min-width: 72px; }
+.scheduling-filters__select { width: 100%; min-width: 0; }
+/* 候选列表读取失败时，字段下方的说明里带一个重试按钮：与说明文字同一行，高度收到 32px */
+.scheduling-retry { min-height: var(--ctl-h-sm); padding: 0 var(--s-1); }
+/* 创建课次表单铺满操作区栏宽，内边距与间距收到 24px；表单与键值卡的标题同为 16px */
+.scheduling-form, .scheduling-card { max-width: none; padding: var(--s-3); gap: var(--s-3); }
+.scheduling-form__title, .scheduling-card__title { margin: 0; font-size: 16px; font-weight: 700; }
+.scheduling-form .form__legend { margin-bottom: calc(var(--s-1) * -1); }
+.scheduling-form__select { width: 100%; min-width: 0; }
+/* 表单按钮下方的提交结果区：创建成功的提示与新课次卡、结果待核实的面板 */
+.scheduling-status { display: grid; gap: var(--s-3); }
+/* 键值卡第一行：课程名与状态徽标同行，放不下时折行 */
+.scheduling-card__name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.scheduling-hint { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 课程名是整行可点之外给键盘用的入口：文字按钮补足 44px 触控目标，点击不再冒泡到行 */
+.scheduling-row-button { display: inline-flex; align-items: center; padding: 2px 4px; margin: 0 -4px; min-height: var(--ctl-h); font: inherit; font-weight: 500; color: var(--text); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; text-align: left; }
+.scheduling-row-button:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.scheduling-row-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.scheduling-table .c-name { min-width: 160px; }
+/* 选中的行：底色与悬停一致（深色主题沿用深色的悬停底色），最左一格内侧一条竖线标出 */
+.scheduling-table tbody tr.is-selected { background: var(--bg); }
+.scheduling-table tbody tr.is-selected td:first-child { box-shadow: inset 3px 0 0 var(--text); }
+[data-theme="dark"] .scheduling-table tbody tr.is-selected { background: var(--bg-rail-hover); }
+/* 1023 以下折成单列：所选课次的卡片排在操作区最前，紧接列表；之后才是创建表单 */
+@media (max-width: 1023px) {
+  .scheduling-layout { grid-template-columns: minmax(0, 1fr); }
+  .scheduling-side__selected { order: -1; }
+}
+@media (max-width: 719px) {
+  .scheduling-filters { align-items: stretch; }
+  .scheduling-filters .field { flex: 1 1 auto; max-width: none; width: 100%; }
+  /* 卡片式布局下行是网格容器：竖线改画在行上 */
+  .scheduling-table tbody tr.is-selected td:first-child { box-shadow: none; }
+  .scheduling-table tbody tr.is-selected { box-shadow: inset 3px 0 0 var(--text); }
+}

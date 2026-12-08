@@ -2,6 +2,9 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { OperationSpecs } from '../shared/pendingCommands'
 import { CREATE_MEMBER_PATH } from '../features/members/listQuery'
 import { isMemberInput } from '../features/members/validation'
+import { ADMIN_SESSIONS_PATH } from '../features/courses/scheduling/listQuery'
+import { isSessionCancelInput, isSessionCreateInput } from '../features/courses/scheduling/api'
+import { formatShortDateTime } from '../shared/format'
 
 /**
  * 可核实操作在前端的登记：读回记录时校验输入形状，横幅据此说明是哪笔业务并给出处理页。
@@ -13,6 +16,18 @@ export const pendingSpecs: OperationSpecs = {
     label: '建档结果待核实',
     describe: input => (isMemberInput(input) ? input.name : ''),
     path: CREATE_MEMBER_PATH,
+  },
+  create_session: {
+    validate: isSessionCreateInput,
+    label: '排课结果待核实',
+    describe: input => (isSessionCreateInput(input) ? `${formatShortDateTime(input.startsAt)} 开始的课次` : ''),
+    path: ADMIN_SESSIONS_PATH,
+  },
+  cancel_session: {
+    validate: isSessionCancelInput,
+    label: '取消课次结果待核实',
+    describe: input => (isSessionCancelInput(input) ? `课次 ${input.sessionId}` : ''),
+    path: ADMIN_SESSIONS_PATH,
   },
 }
 
