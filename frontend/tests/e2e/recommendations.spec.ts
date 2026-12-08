@@ -113,7 +113,7 @@ test('mock：推荐为空显示空状态与定期刷新说明', async ({ page })
   await expect(page.locator('.rec-card')).toHaveCount(0)
 })
 
-test('mock：课程推荐加载失败显示替换式错误并可重试，已有结果后的失败保留卡片', async ({ page }) => {
+test('mock：课程推荐加载失败显示替换式错误并可重试，换显示数量后的失败也是替换式（卡片消失）', async ({ page }) => {
   await signIn(page, MEMBER)
   // 同一 URL 只注册一次拦截，按请求次序分支：首载（第 1 次）与切换显示数量（第 3 次）失败，重试（第 2 次）成功。
   let attempts = 0
@@ -134,11 +134,13 @@ test('mock：课程推荐加载失败显示替换式错误并可重试，已有�
   await alert.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('.rec-card')).toHaveCount(1)
 
-  // 已有结果后切换显示数量、这次请求失败：卡片保留，上方出现刷新失败提示。
+  // 换显示数量是新查询键：新键失败时占位数据不适用，回到替换式错误态（与课表页翻页失败同一口径），卡片消失。
   await page.getByRole('button', { name: '5', exact: true }).click()
-  const refreshAlert = page.getByRole('alert')
-  await expect(refreshAlert.getByRole('heading', { name: '课程推荐刷新失败' })).toBeVisible()
-  await expect(refreshAlert).toContainText('数据库暂时不可用。')
+  await expect(alert.getByRole('heading', { name: '课程推荐加载失败' })).toBeVisible()
+  await expect(alert).toContainText('数据库暂时不可用。')
+  await expect(page.locator('.rec-card')).toHaveCount(0)
+  // 重试拿到新键的数据。
+  await alert.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('.rec-card')).toHaveCount(1)
 })
 

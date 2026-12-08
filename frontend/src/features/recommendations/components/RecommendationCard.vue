@@ -16,10 +16,10 @@
         </tr>
       </thead>
       <tbody>
-        <tr v-for="session in course.upcomingSessions" :key="session.id">
+        <tr v-for="{ session, parts } in rows" :key="session.id">
           <td class="rec-card__time" data-label="时间">
-            <span class="num">{{ sessionTimeParts(session.startsAt, session.endsAt).date }}</span>
-            <small>{{ sessionTimeParts(session.startsAt, session.endsAt).time }}</small>
+            <span class="num">{{ parts.date }}</span>
+            <small>{{ parts.time }}</small>
           </td>
           <td data-label="教练">{{ session.coach.name }}</td>
           <td data-label="场地">{{ session.room.name }}</td>
@@ -38,6 +38,7 @@
   </article>
 </template>
 <script setup lang="ts">
+import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { RecommendedCourseView } from '../api'
 import { availabilityText, sessionTimeParts } from '../../courses/sessions/sessionFormat'
@@ -46,5 +47,9 @@ import { availabilityText, sessionTimeParts } from '../../courses/sessions/sessi
  * 单张推荐卡：课程名与推荐分数、推荐理由，以及即将开始的课次小表。
  * 分数只显示两位小数（与命令行口径一致），不画进度条、不换算百分比、不分档。
  */
-defineProps<{ course: RecommendedCourseView }>()
+const props = defineProps<{ course: RecommendedCourseView }>()
+
+// 每行的课次时间只格式化一次：日期与时分从同一个结果里取，不在模板里重复计算。
+const rows = computed(() =>
+  props.course.upcomingSessions.map(session => ({ session, parts: sessionTimeParts(session.startsAt, session.endsAt) })))
 </script>
