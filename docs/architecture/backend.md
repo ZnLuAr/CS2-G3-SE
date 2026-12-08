@@ -2942,9 +2942,11 @@ class SaleItemRepository(Protocol):
     ) -> SaleItem: ...
 
     def list_for_order(self, order_id: int) -> list[SaleItem]: ...
+
+    def list_by_ids(self, sale_item_ids: Sequence[int]) -> list[SaleItem]: ...
 ```
 
-`get_detail` 使用固定 JOIN 和有界批量查询装载，不在循环中逐项查询。
+`get_detail` 使用固定 JOIN 和有界批量查询装载，不在循环中逐项查询。`list_by_ids` 按编号集合一次批量读取销售项目主行（`IN` 展开），按 id 升序返回，空输入返回空列表；供权益查询按课包的销售项目编号反查订单编号。
 
 实现状态：两个仓储已按本节实现（`src/db/sale_order_repo.py`、`src/db/sale_item_repo.py`）。`get_detail` 按固定顺序装载：项目按订单编号一次读取，付款经 `PaymentRepository.get_by_order` 单行读取，赠送记录按项目编号集合一次读取，赠卡与课包再按各自编号集合一次读取；每个集合各一条查询，不在循环中逐项查询。付款记录缺失抛 `StorageError`。
 

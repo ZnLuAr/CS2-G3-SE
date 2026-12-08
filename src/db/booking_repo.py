@@ -206,3 +206,16 @@ class BookingRepository:
             if values[field] is not None:
                 values[field] = from_db_utc(values[field])
         return Booking(**values)
+
+    def has_open_for_package(self, lesson_package_id: int, member_id: int) -> bool:
+        """课包已加锁后，以锁定当前读检查该会员在该课包上的 reserved/checked_in 预约。
+
+        member_id 与 lesson_package_id 一起给出是为了使用会员预约索引；不得沿用等锁前的一致性读快照。
+        返回固定 bool，不提交事务。"""
+        row = self._session.execute(text("""
+            SELECT 1 FROM bookings
+            WHERE member_id = :member_id AND lesson_package_id = :lesson_package_id
+              AND status IN ('reserved', 'checked_in')
+            LIMIT 1 FOR UPDATE
+        """), {"member_id": member_id, "lesson_package_id": lesson_package_id}).first()
+        return row is not None
