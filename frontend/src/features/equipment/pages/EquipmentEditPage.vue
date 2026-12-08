@@ -29,7 +29,7 @@
 
       <!-- 保存成功后的结果态：说明已保存的名称与位置，提供返回入口 -->
       <section v-if="saved && result" class="sheet result-block" aria-label="保存结果">
-        <NoticeBar variant="ok" title="资料已保存">名称与位置已更新。</NoticeBar>
+        <NoticeBar variant="ok" title="资料已保存">名称与位置已保存，当前值如下。</NoticeBar>
         <dl class="kv">
           <dt>名称</dt>
           <dd>{{ result.name }}</dd>
@@ -48,17 +48,16 @@
           <p v-if="note === 'notFound'">刚刚核对过，这次保存还没有生效。</p>
           <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
         </NoticeBar>
-        <template v-else>
-          <NoticeBar v-if="hasConflict" variant="err" title="保存前请先处理冲突">
-            <p v-if="conflict.name !== null">名称已被他人改为「{{ conflict.name }}」，您改成了「{{ name }}」。</p>
-            <p v-if="conflict.location !== null">位置已被他人改为「{{ conflict.location }}」，您改成了「{{ location }}」。</p>
-            <template #actions>
-              <button type="button" class="btn btn-secondary" @click="discardMine">放弃我的修改</button>
-              <button type="button" class="btn btn-primary" @click="saveMine">以我的修改保存</button>
-            </template>
-          </NoticeBar>
-          <NoticeBar v-if="formError" variant="err">{{ formError }}</NoticeBar>
-        </template>
+        <!-- 冲突提示条在待核实面板里也显示：面板开着时主按钮是「刷新核对」，这里的「以我的修改保存」降为次按钮。 -->
+        <NoticeBar v-if="hasConflict" variant="err" title="保存前请先处理冲突">
+          <p v-if="conflict.name !== null">名称已被他人改为「{{ conflict.name }}」，您改成了「{{ name }}」。</p>
+          <p v-if="conflict.location !== null">位置已被他人改为「{{ conflict.location }}」，您改成了「{{ location }}」。</p>
+          <template #actions>
+            <button type="button" class="btn btn-secondary" @click="discardMine">放弃我的修改</button>
+            <button type="button" :class="panel ? 'btn btn-secondary' : 'btn btn-primary'" @click="saveMine">以我的修改保存</button>
+          </template>
+        </NoticeBar>
+        <NoticeBar v-if="!panel && formError" variant="err">{{ formError }}</NoticeBar>
 
         <p class="form__legend">带 * 的为必填项</p>
         <div class="field">
@@ -104,7 +103,8 @@
             <button type="button" class="btn btn-primary" :disabled="busy" @click="verify">
               {{ phase === 'verifying' ? '正在核对…' : '刷新核对' }}
             </button>
-            <button type="button" class="btn btn-secondary" :disabled="busy" @click="resubmit">
+            <!-- 有未处理的冲突字段时不能重新保存：没选定的竞争值不能被整体覆盖，先在冲突提示条里做选择。 -->
+            <button type="button" class="btn btn-secondary" :disabled="busy || hasConflict" @click="submit">
               {{ phase === 'submitting' ? '正在保存…' : '重新保存' }}
             </button>
           </template>
@@ -203,8 +203,15 @@ const conflict = reactive<{ name: string | null; location: string | null }>({ na
 /** 数据只在第一次拿到详情时回填；之后的后台刷新不再整体覆盖，按字段跟随或记冲突。 */
 let hydrated = false
 
-watch(name, () => { delete errors.name })
-watch(location, () => { delete errors.location })
+watch(name, current => {
+  delete errors.name
+  // 草稿改回了与服务端相同的值：没有竞争值了，撤掉这个字段上的冲突。
+  if (current === baseline.name) conflict.name = null
+})
+watch(location, current => {
+  delete errors.location
+  if (current === baseline.location) conflict.location = null
+})
 // 回填用 watch 而不是 onMount：首次详情到达时组件已挂载，直接在回调里填入并记住。
 watch(data, (value) => {
   if (!value) return
@@ -213,27 +220,38 @@ watch(data, (value) => {
     name.value = value.name
     location.value = value.location
   } else {
-    // 后台刷新拿到新值：这个字段上用户没改过（表单值仍等于原服务端值）就让表单跟随，
-    // 改过则记下冲突，由用户选择以哪边为准。
-    if (value.name !== baseline.name) {
-      if (name.value === baseline.name) name.value = value.name
-      else conflict.name = value.name
-    }
-    if (value.location !== baseline.location) {
-      if (location.value === baseline.location) location.value = value.location
-      else conflict.location = value.location
-    }
+    trackServerValue(value)
   }
   baseline.name = value.name
   baseline.location = value.location
 }, { immediate: true })
 
+/**
+ * 让一份服务端视图按字段进入表单跟踪：与最近一次服务端值不同的字段上，用户没改过就让表单跟随；
+ * 用户改过且草稿与新值不同的记冲突（值为服务端推来的新值，由用户选择以哪边为准）；
+ * 草稿已经等于新值的不算竞争，连已有的冲突一并撤掉。后台刷新与核实取回的视图都走这里。
+ */
+function trackServerValue(view: EquipmentView): void {
+  if (view.name !== baseline.name) {
+    if (name.value === baseline.name) name.value = view.name
+    else if (name.value === view.name) conflict.name = null
+    else conflict.name = view.name
+  }
+  if (view.location !== baseline.location) {
+    if (location.value === baseline.location) location.value = view.location
+    else if (location.value === view.location) conflict.location = null
+    else conflict.location = view.location
+  }
+}
+
 const formError = ref<string | null>(null)
 const phase = ref<Phase>('form')
 const panel = ref(false)
 const note = ref<Note>('unchecked')
-/** 结果未知时冻结的原输入；重新保存复用这一份。 */
+/** 结果未知时冻结的提交值：待核实面板核对「这次要改的字段是否已是这个值」时用它比对。 */
 const frozenInput = ref<EquipmentUpdateInput | null>(null)
+/** 发出那次提交时的服务端值快照：与 frozenInput 逐字段比较得出用户要改的字段。 */
+const frozenBaseline = ref<{ name: string; location: string } | null>(null)
 const result = ref<EquipmentView | null>(null)
 /**
  * 提交代号：开始一次提交或核对、换器械、卸载时自增；在途请求醒来后代号不一致就丢弃结果，
@@ -280,7 +298,10 @@ async function submit(): Promise<void> {
     return
   }
   const mine = ++attempt
+  // 表单与待核实面板里的「重新保存」都走这里：载荷取表单当前值——没改的字段已跟随最新服务端值，
+  // 改过且无冲突的字段是用户的值，「放弃我的修改」过的字段是服务端值。
   frozenInput.value = normalized.input
+  frozenBaseline.value = { name: baseline.name, location: baseline.location }
   phase.value = 'submitting'
   await send(id, normalized.input, mine)
 }
@@ -298,16 +319,6 @@ function discardMine(): void {
   if (conflict.location !== null) location.value = baseline.location
   conflict.name = null
   conflict.location = null
-}
-
-/** 待核实面板里的「重新保存」：复用冻结的原输入再发一次 PUT（完整提交，重发安全）。 */
-async function resubmit(): Promise<void> {
-  const id = equipmentId.value
-  const input = frozenInput.value
-  if (!id || !input || busy.value) return
-  const mine = ++attempt
-  phase.value = 'submitting'
-  await send(id, input, mine)
 }
 
 async function send(id: EntityId, input: EquipmentUpdateInput, mine: number): Promise<void> {
@@ -377,11 +388,16 @@ function enterPanel(): void {
   note.value = 'unchecked'
 }
 
-/** 按详情核对保存是否已生效：名称与位置都等于提交值即已生效。 */
+/**
+ * 按详情核对保存是否已生效。取回的视图先写进详情缓存并按字段进入跟踪（可能记下冲突、没改的
+ * 字段跟随新值），再下结论：只有用户要改的字段（提交值不等于发出时的服务端值）都已是提交值
+ * 才算已保存；否则停在待核实面板（冲突提示条会同时显示）。
+ */
 async function verify(): Promise<void> {
   const id = equipmentId.value
   const input = frozenInput.value
-  if (!id || !input) return
+  const baselineAtSend = frozenBaseline.value
+  if (!id || !input || !baselineAtSend) return
   const mine = ++attempt
   panel.value = true
   phase.value = 'verifying'
@@ -392,7 +408,17 @@ async function verify(): Promise<void> {
       invalidateEquipment()
       return
     }
-    if (isEquipmentView(view) && view.name === input.name && view.location === input.location) {
+    if (!isEquipmentView(view)) {
+      phase.value = 'pending'
+      note.value = 'failed'
+      return
+    }
+    queryClient.setQueryData(['equipment', owner, 'detail', id], view)
+    trackServerValue(view)
+    const applied = (['name', 'location'] as const)
+      .filter(field => input[field] !== baselineAtSend[field])
+      .every(field => view[field] === input[field])
+    if (applied) {
       confirmed(view)
       return
     }
@@ -436,6 +462,7 @@ watch(equipmentId, () => {
   panel.value = false
   note.value = 'unchecked'
   frozenInput.value = null
+  frozenBaseline.value = null
   result.value = null
   phase.value = 'form'
 })

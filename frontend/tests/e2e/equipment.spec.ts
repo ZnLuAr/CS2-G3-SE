@@ -472,6 +472,89 @@ test('mock：修改页未改动的字段跟随后台刷新的新值，保存时�
   expect(puts).toEqual([{ name: '跑步机 01（东）', location: '二楼力量区' }])
 })
 
+test('mock：修改页结果未知后位置被他人改过，重新保存不带旧位置', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const puts: object[] = []
+  // 用户只改名称：结果未知期间他人改了位置。核对取回的视图里这次保存还没有生效（名称仍是旧值），
+  // 位置的新值跟随进表单，重新保存带新位置而不是发出提交时的旧位置。
+  const othersEdited = { ...TREADMILL, location: '二楼力量区' }
+  const saved = { ...othersEdited, name: '跑步机 01（东）' }
+  let detailServed = false
+  await page.route(DETAIL_URL, async route => {
+    const method = route.request().method()
+    if (method === 'GET') {
+      await route.fulfill({ json: detailServed ? othersEdited : TREADMILL })
+      detailServed = true
+      return
+    }
+    if (method === 'PUT') {
+      puts.push(route.request().postDataJSON())
+      if (puts.length === 1) {
+        await route.fulfill({ status: 503, json: errorPayload('保存结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+        return
+      }
+      await route.fulfill({ json: saved })
+      return
+    }
+    return route.fulfill({ status: 405, json: errorPayload('方法不允许', 'continue', 'HttpError') })
+  })
+  await page.goto('/admin/equipment/9007199254740993/edit')
+  await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01')
+  await page.locator('#equipment-name').fill('跑步机 01（东）')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  // 结果未知自动核对：名称还是旧值（这次保存还没有生效）、位置被他人改过，停在待核实面板；位置跟随新值。
+  await expect(page.locator('.notice--warn')).toContainText('保存结果待核实')
+  await expect(page.locator('#equipment-location')).toHaveValue('二楼力量区')
+  await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01（东）')
+  await page.getByRole('button', { name: '重新保存', exact: true }).click()
+  await expect(page.getByRole('region', { name: '保存结果' }).locator('.notice__title')).toHaveText('资料已保存')
+  expect(puts).toEqual([
+    { name: '跑步机 01（东）', location: '一楼有氧区' },
+    { name: '跑步机 01（东）', location: '二楼力量区' },
+  ])
+})
+
+test('mock：修改页草稿与他人改后的值相同时不提示冲突', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const puts: object[] = []
+  const saved = { ...TREADMILL, name: '跑步机 01（东）', location: '一楼有氧区' }
+  let detailServed = false
+  await page.route(DETAIL_URL, async route => {
+    const method = route.request().method()
+    if (method === 'GET') {
+      // 核对取回的名称恰好等于草稿：他人改后的值与草稿相同，不算竞争值。
+      await route.fulfill({ json: detailServed ? saved : TREADMILL })
+      detailServed = true
+      return
+    }
+    if (method === 'PUT') {
+      puts.push(route.request().postDataJSON())
+      if (puts.length === 1) {
+        await route.fulfill({ status: 503, json: errorPayload('保存结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+        return
+      }
+      await route.fulfill({ json: saved })
+      return
+    }
+    return route.fulfill({ status: 405, json: errorPayload('方法不允许', 'continue', 'HttpError') })
+  })
+  await page.goto('/admin/equipment/9007199254740993/edit')
+  await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01')
+  await page.locator('#equipment-name').fill('跑步机 01（东）')
+  await page.locator('#equipment-location').fill('二楼力量区')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  // 名称与他人改后的值相同（不记冲突），位置还没有生效：停在待核实面板，没有冲突提示条，
+  // 「重新保存」可用。
+  await expect(page.locator('.notice--warn')).toContainText('保存结果待核实')
+  await expect(page.locator('.notice--err')).toHaveCount(0)
+  await page.getByRole('button', { name: '重新保存', exact: true }).click()
+  await expect(page.getByRole('region', { name: '保存结果' }).locator('.notice__title')).toHaveText('资料已保存')
+  expect(puts).toEqual([
+    { name: '跑步机 01（东）', location: '二楼力量区' },
+    { name: '跑步机 01（东）', location: '二楼力量区' },
+  ])
+})
+
 test('mock：会员提交报修后显示维修记录与状态', async ({ page }) => {
   await signIn(page, MEMBER)
   const record = { ...OPEN_RECORD, id: '36', equipmentId: '9007199254740993', description: '跑带打滑，速度调不上去。' }
