@@ -15,7 +15,6 @@ from src.errors import (
     InvalidState,
     StorageError,
 )
-from src.logging.events import Operation
 from src.logic.product_logic import ProductLogic
 from src.models.contracts import (
     Actor,
