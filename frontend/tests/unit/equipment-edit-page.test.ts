@@ -167,6 +167,123 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(queryClient.getQueryData(['equipment', '4', 'detail', '9007199254740993'])).toEqual(RENAMED)
   })
 
+  it('PUT 在途时详情缓存被后台刷新写过：成功后不写入响应里的资料，重新读取当前资料并以它进入结果态', async () => {
+    const pending = deferred<EquipmentView>()
+    const reread = deferred<EquipmentView>()
+    // 响应是保存当时的资料：名称已改，位置还是提交时的旧位置。
+    const response: EquipmentView = { ...TREADMILL, name: '跑步机 02' }
+    // 另一位管理员在 PUT 在途期间改了位置：重新读取与之后的重取都带回这份当前资料。
+    const current: EquipmentView = { ...TREADMILL, name: '跑步机 02', location: '二楼力量区' }
+    // 详情请求依次是：挂载回填、保存成功后的重新读取、确认后失效缓存触发的重取。
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockReturnValueOnce(reread.promise)
+      .mockResolvedValue(current)
+    const updateEquipment = vi.fn().mockReturnValue(pending.promise)
+    const { page, queryClient } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    const detailKey = ['equipment', '4', 'detail', '9007199254740993'] as const
+    const setQueryData = vi.spyOn(queryClient, 'setQueryData')
+    await page.get('#equipment-name').setValue('跑步机 02')
+    page.get('form').trigger('submit')
+    await flushPromises()
+    expect(updateEquipment).toHaveBeenCalledTimes(1)
+
+    // PUT 在途：窗口重新聚焦触发的后台刷新把另一位管理员改过的新位置写进了详情缓存。
+    queryClient.setQueryData(detailKey, { ...TREADMILL, location: '二楼力量区' })
+    await flushPromises()
+    setQueryData.mockClear()
+    pending.resolve(response)
+    await flushPromises()
+    // 响应里的资料没有写进缓存；重新读取期间页面保持只读。
+    expect(setQueryData).not.toHaveBeenCalledWith(detailKey, response)
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+    expect(page.get('button[type="submit"]').text()).toBe('正在保存…')
+    expect(page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    expect(page.get('#equipment-name').attributes('readonly')).toBeDefined()
+
+    // 重新读取带回当前资料：结果面板显示的是它，不是响应里的旧位置。
+    reread.resolve(current)
+    await flushPromises()
+    expect(page.find('form').exists()).toBe(false)
+    const result = page.get('.result-block')
+    expect(result.text()).toContain('名称与位置已保存，当前值如下。')
+    expect(result.text()).not.toContain('最新资料暂时读取失败')
+    expect(result.findAll('dl.kv dd').map(dd => dd.text())).toEqual(['跑步机 02', '二楼力量区'])
+    expect(queryClient.getQueryData(detailKey)).toEqual(current)
+  })
+
+  it('PUT 在途时缓存被写过且重新读取失败：仍进入成功态，显示响应里的资料并说明最新资料读取失败', async () => {
+    const pending = deferred<EquipmentView>()
+    // 响应是保存当时的资料：位置还是提交时的旧位置。
+    const response: EquipmentView = { ...TREADMILL, name: '跑步机 02' }
+    // PUT 在途期间后台刷新带进缓存的资料：位置已是另一位管理员改过的新值。
+    const concurrent: EquipmentView = { ...TREADMILL, location: '二楼力量区' }
+    // 详情请求依次是：挂载回填，之后（保存成功后的重新读取、确认后失效缓存触发的重取）都失败。
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockRejectedValue(new TypeError('adapter crashed'))
+    const updateEquipment = vi.fn().mockReturnValue(pending.promise)
+    const { page, queryClient } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    const detailKey = ['equipment', '4', 'detail', '9007199254740993'] as const
+    const setQueryData = vi.spyOn(queryClient, 'setQueryData')
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await page.get('#equipment-name').setValue('跑步机 02')
+    page.get('form').trigger('submit')
+    await flushPromises()
+    queryClient.setQueryData(detailKey, concurrent)
+    await flushPromises()
+    setQueryData.mockClear()
+
+    pending.resolve(response)
+    await flushPromises()
+    expect(page.find('form').exists()).toBe(false)
+    const result = page.get('.result-block')
+    expect(result.get('.notice--ok .notice__title').text()).toBe('资料已保存')
+    expect(result.text()).toContain('保存已生效，最新资料暂时读取失败，下面显示的是保存当时的资料。')
+    expect(result.text()).not.toContain('当前值如下')
+    expect(result.findAll('dl.kv dd').map(dd => dd.text())).toEqual(['跑步机 02', '一楼有氧区'])
+    // 响应里的资料没有盖掉缓存里更新的那份；保存已生效，器械查询照样失效（重取同样失败，上方给出刷新失败的提示）。
+    expect(setQueryData).not.toHaveBeenCalledWith(detailKey, response)
+    expect(queryClient.getQueryData(detailKey)).toEqual(concurrent)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+    expect(getEquipment).toHaveBeenCalledTimes(3)
+    expect(page.text()).toContain('器械资料刷新失败')
+  })
+
+  it('保存成功后的重新读取期间离开页面：不写页面状态，保存照样让器械缓存失效', async () => {
+    const pending = deferred<EquipmentView>()
+    const reread = deferred<EquipmentView>()
+    const response: EquipmentView = { ...TREADMILL, name: '跑步机 02' }
+    // 详情请求依次是：挂载回填、保存成功后的重新读取（在途时页面离开）。
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockReturnValueOnce(reread.promise)
+    const updateEquipment = vi.fn().mockReturnValue(pending.promise)
+    const { root, page, router, queryClient } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    const detailKey = ['equipment', '4', 'detail', '9007199254740993'] as const
+    const setQueryData = vi.spyOn(queryClient, 'setQueryData')
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await page.get('#equipment-name').setValue('跑步机 02')
+    page.get('form').trigger('submit')
+    await flushPromises()
+    queryClient.setQueryData(detailKey, { ...TREADMILL, location: '二楼力量区' })
+    await flushPromises()
+    setQueryData.mockClear()
+
+    pending.resolve(response)
+    await flushPromises()
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+    // 重新读取在途时离开页面（提交中不弹离开确认），页面卸载。
+    await router.push('/admin/equipment')
+    expect((page.vm as unknown as { $: { isUnmounted: boolean } }).$.isUnmounted).toBe(true)
+
+    reread.resolve({ ...TREADMILL, name: '跑步机 02', location: '二楼力量区' })
+    await flushPromises()
+    expect(setQueryData).not.toHaveBeenCalled()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+    expect(root.findComponent(EquipmentEditPage).exists()).toBe(false)
+  })
+
   it('422 字段错误按 fields 显示在对应字段下并保留输入；对不上时表单级提示', async () => {
     const updateEquipment = vi.fn()
       .mockRejectedValueOnce(failure(422, '请求字段格式不正确', 'continue', ['location']))
@@ -531,6 +648,154 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(updateEquipment).toHaveBeenCalledTimes(2)
     expect(updateEquipment.mock.calls[1]![1]).toEqual({ name: '跑步机 02', location: '二楼力量区' } satisfies EquipmentUpdateInput)
     expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+  })
+
+  it('核实在途时另有一个详情读取没返回：写入核实视图前取消它，迟到的旧值不会盖回缓存与表单', async () => {
+    const staleRead = deferred<EquipmentView>()
+    const verification = deferred<EquipmentView>()
+    // 核实取回的视图：名称已被另一位管理员改过，用户要改的位置还没有生效。
+    const verified: EquipmentView = { ...TREADMILL, name: '别人的跑步机' }
+    // 详情请求依次是：挂载回填、后台读取（取的是别人改名称之前的资料，迟迟不返回）、核对。
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockReturnValueOnce(staleRead.promise)
+      .mockReturnValueOnce(verification.promise)
+    const updateEquipment = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify'))
+    const { page, queryClient } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    const detailKey = ['equipment', '4', 'detail', '9007199254740993'] as const
+    const setQueryData = vi.spyOn(queryClient, 'setQueryData')
+    // 窗口重新聚焦触发的后台读取在途，取的是别人改名称之前的资料。
+    void queryClient.refetchQueries({ queryKey: detailKey, exact: true })
+    await flushPromises()
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+    await page.get('#equipment-location').setValue('二楼力量区')
+    page.get('form').trigger('submit')
+    await flushPromises()
+    expect(getEquipment).toHaveBeenCalledTimes(3)
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['正在核对…'])
+
+    // 核对先返回：写入核实视图之前取消那次在途读取。
+    verification.resolve(verified)
+    await flushPromises()
+    expect((getEquipment.mock.calls[1]![1] as AbortSignal).aborted).toBe(true)
+    expect(queryClient.getQueryState(detailKey)?.fetchStatus).toBe('idle')
+    expect(setQueryData).toHaveBeenCalledWith(detailKey, verified)
+    expect(queryClient.getQueryData(detailKey)).toEqual(verified)
+    // 位置没有生效：停在待核实面板；名称用户没改过，表单跟随成核实取回的新名称，没有冲突提示。
+    expect(page.get('.notice--warn').text()).toContain('刚刚核对过，这次保存还没有生效。')
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('别人的跑步机')
+    expect((page.get('#equipment-location').element as HTMLInputElement).value).toBe('二楼力量区')
+
+    // 在途读取这时才带着旧资料返回：缓存仍是核实写入后的那一份数据，表单也保持核实取回的值。
+    const cachedAfterVerify = queryClient.getQueryData(detailKey)
+    staleRead.resolve(TREADMILL)
+    await flushPromises()
+    expect(queryClient.getQueryData(detailKey)).toBe(cachedAfterVerify)
+    expect(queryClient.getQueryData(detailKey)).toEqual(verified)
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('别人的跑步机')
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect(getEquipment).toHaveBeenCalledTimes(3)
+  })
+
+  it('等待取消在途读取期间换了器械：核实视图不写缓存、不写页面状态，只让器械查询失效', async () => {
+    const verification = deferred<EquipmentView>()
+    const verified: EquipmentView = { ...TREADMILL, name: '跑步机 02', location: '二楼力量区' }
+    const dumbbell: EquipmentView = { id: '6', assetCode: 'DB-02', name: '哑铃架 02', location: '二楼力量区', status: 'available', createdAt: CREATED, updatedAt: UPDATED }
+    // 详情请求依次是：挂载回填、核对、换器械后新器械的详情。
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockReturnValueOnce(verification.promise)
+      .mockResolvedValue(dumbbell)
+    const updateEquipment = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const { page, router, queryClient } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    const detailKey = ['equipment', '4', 'detail', '9007199254740993'] as const
+    const setQueryData = vi.spyOn(queryClient, 'setQueryData')
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+    // 核对带着已生效的视图返回后，页面等待取消在途读取；这期间换到另一件器械（核对中直接离开，不弹确认）。
+    const cancelQueries = queryClient.cancelQueries.bind(queryClient)
+    vi.spyOn(queryClient, 'cancelQueries').mockImplementationOnce(async (filters, options) => {
+      await router.push('/admin/equipment/6/edit')
+      await flushPromises()
+      return cancelQueries(filters, options)
+    })
+    verification.resolve(verified)
+    // 等两次：先让核对结果走到等待取消，再等换器械之后取消结束。
+    await flushPromises()
+    await flushPromises()
+    // 原器械的缓存没有被写入；新器械的表单照常回填，没有待核实面板与结果态。
+    expect(setQueryData).not.toHaveBeenCalled()
+    expect(queryClient.getQueryData(detailKey)).toBe(TREADMILL)
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(page.find('.result-block').exists()).toBe(false)
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('哑铃架 02')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+  })
+
+  it('等待取消在途读取期间离开页面：核实视图不写缓存、不写页面状态，只让器械查询失效', async () => {
+    const verification = deferred<EquipmentView>()
+    const verified: EquipmentView = { ...TREADMILL, name: '跑步机 02' }
+    // 详情请求依次是：挂载回填、核对。
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockReturnValueOnce(verification.promise)
+    const updateEquipment = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const { root, page, router, queryClient } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    const detailKey = ['equipment', '4', 'detail', '9007199254740993'] as const
+    const setQueryData = vi.spyOn(queryClient, 'setQueryData')
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+    const cancelQueries = queryClient.cancelQueries.bind(queryClient)
+    vi.spyOn(queryClient, 'cancelQueries').mockImplementationOnce(async (filters, options) => {
+      await router.push('/admin/equipment')
+      await flushPromises()
+      return cancelQueries(filters, options)
+    })
+    verification.resolve(verified)
+    // 等两次：先让核对结果走到等待取消，再等页面卸载之后取消结束。
+    await flushPromises()
+    await flushPromises()
+    expect(root.findComponent(EquipmentEditPage).exists()).toBe(false)
+    expect(setQueryData).not.toHaveBeenCalled()
+    expect(queryClient.getQueryData(detailKey)).toBe(TREADMILL)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
+  })
+
+  it('等待取消期间缓存又被别的查询写过：不写入核实视图，改为重新读取后按最新值下结论', async () => {
+    const verification = deferred<EquipmentView>()
+    const concurrent: EquipmentView = { ...TREADMILL, location: '二楼力量区' }
+    const fresh: EquipmentView = { ...TREADMILL, name: '跑步机 02', location: '二楼力量区' }
+    // 详情请求依次是：挂载回填、核对（带回缓存被改写之前的旧视图）、重新读取、确认生效后失效缓存触发的重取。
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockReturnValueOnce(verification.promise)
+      .mockResolvedValue(fresh)
+    const updateEquipment = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const { page, queryClient } = await mountEdit(undefined, { getEquipment, updateEquipment })
+    const detailKey = ['equipment', '4', 'detail', '9007199254740993'] as const
+    const setQueryData = vi.spyOn(queryClient, 'setQueryData')
+    await page.get('#equipment-name').setValue('跑步机 02')
+    await save(page)
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+    // 等待取消在途读取期间，后台刷新把另一位管理员改过的新位置写进了详情缓存。
+    const cancelQueries = queryClient.cancelQueries.bind(queryClient)
+    vi.spyOn(queryClient, 'cancelQueries').mockImplementationOnce(async (filters, options) => {
+      queryClient.setQueryData(detailKey, concurrent)
+      return cancelQueries(filters, options)
+    })
+    verification.resolve(TREADMILL)
+    await flushPromises()
+    // 核对取回的旧视图没有写入；改为重新读取（第三次详情请求），按读回的最新值下结论。
+    expect(setQueryData).not.toHaveBeenCalledWith(detailKey, TREADMILL)
+    expect(getEquipment).toHaveBeenCalledTimes(4)
+    expect(queryClient.getQueryData(detailKey)).toEqual(fresh)
+    expect(page.find('form').exists()).toBe(false)
+    expect(page.findAll('dl.kv dd').map(dd => dd.text())).toEqual(['跑步机 02', '二楼力量区'])
   })
 
   it('保存结果未知：自动按详情比对，名称与位置都已生效时进入结果态，不再发第二次 PUT', async () => {

@@ -29,7 +29,10 @@
 
       <!-- 保存成功后的结果态：说明已保存的名称与位置，提供返回入口 -->
       <section v-if="saved && result" class="sheet result-block" aria-label="保存结果">
-        <NoticeBar variant="ok" title="资料已保存">名称与位置已保存，当前值如下。</NoticeBar>
+        <NoticeBar variant="ok" title="资料已保存">
+          <p v-if="resultStale">保存已生效，最新资料暂时读取失败，下面显示的是保存当时的资料。</p>
+          <p v-else>名称与位置已保存，当前值如下。</p>
+        </NoticeBar>
         <dl class="kv">
           <dt>名称</dt>
           <dd>{{ result.name }}</dd>
@@ -280,6 +283,11 @@ const retryBlocked = ref(false)
  */
 const retryRejection = ref<string | null>(null)
 /**
+ * 保存成功后重新读取最新资料失败：结果面板显示的是保存响应里的资料（保存当时的值，可能已不是当前值），
+ * 面板里的说明换成这一情况；进入结果态时复位。
+ */
+const resultStale = ref(false)
+/**
  * 提交代号：开始一次提交或核对、换器械、卸载时自增；在途请求醒来后代号不一致就丢弃结果，
  * 不写页面状态（迟到的保存成功只让器械查询缓存失效）。
  */
@@ -358,6 +366,9 @@ function discardMine(): void {
 }
 
 async function send(id: EntityId, input: EquipmentUpdateInput, mine: number): Promise<void> {
+  // 发出 PUT 之前的详情缓存引用：请求在途期间缓存被别的查询写过时，成功后不直接写入响应里的资料。
+  const detailKey = ['equipment', owner, 'detail', id] as const
+  const cachedBefore = queryClient.getQueryData(detailKey)
   let view: EquipmentView
   try {
     view = await api.updateEquipment(id, input)
@@ -404,6 +415,25 @@ async function send(id: EntityId, input: EquipmentUpdateInput, mine: number): Pr
   }
   if (!isEquipmentView(view)) {
     enterPanel()
+    return
+  }
+  if (queryClient.getQueryData(detailKey) !== cachedBefore) {
+    // PUT 在途期间详情缓存被别的查询写过（如窗口重新聚焦触发的后台刷新已读到另一位管理员改过的位置）：
+    // 响应里的资料是保存当时的值，可能比缓存里的旧，不写入；重新读取当前资料，按读回的值进入结果态，
+    // 读取期间页面保持只读。
+    const reread = await refetch()
+    if (mine !== attempt) {
+      invalidateEquipment()
+      return
+    }
+    if (!reread.isError && isEquipmentView(reread.data)) {
+      confirmed(reread.data)
+      return
+    }
+    // 读取失败：保存已经生效，仍按成功处理。缓存里是期间别的查询写入的资料，不拿响应覆盖，只让查询失效后重取；
+    // 结果面板显示响应里的资料并换一句说明。
+    showResult(view)
+    resultStale.value = true
     return
   }
   confirmed(view)
@@ -457,7 +487,9 @@ function closePanel(): void {
  * 才算已保存；否则停在待核实面板（冲突提示条会同时显示）。
  * 发请求前记下详情缓存的引用（查询库对内容相同的结果保留原引用）：核对期间缓存被别的查询写过时
  * （如窗口重新聚焦触发的后台刷新取回了更新的资料），核对取回的视图可能比它旧，不写入、不按它跟踪
- * 与下结论，改为让详情查询重新读取，重新读取期间保持核对中；重新读取失败时「重新保存」保持不可用。
+ * 与下结论，改为重新读取（见 rereadDetail）。
+ * 核对期间另有一个详情读取在途时，这个读取取数可能早于这次核对：写入核实视图之前先取消它，等取消结束后
+ * 再查一次代号归属与缓存引用。
  */
 async function verify(): Promise<void> {
   const id = equipmentId.value
@@ -480,18 +512,20 @@ async function verify(): Promise<void> {
       return
     }
     if (queryClient.getQueryData(detailKey) !== cachedBefore) {
-      retryBlocked.value = true
-      const reread = await refetch()
-      if (mine !== attempt) return
-      if (reread.isError || !isEquipmentView(reread.data)) {
-        phase.value = 'pending'
-        note.value = 'failed'
-        return
-      }
-      // 重新读取的结果已由查询写回缓存（表单随 watch 跟随）；这里再按它跟踪一次并下结论。
-      trackServerValue(reread.data)
-      retryBlocked.value = false
-      conclude(reread.data)
+      await rereadDetail(mine)
+      return
+    }
+    // 写入之前先取消在途的详情读取（如窗口重新聚焦触发的后台刷新）：它取数可能早于这次核对，迟到后会把
+    // 刚写入的核实视图盖回旧值，表单跟着回到旧值且不出现冲突提示，之后的「重新保存」会把别人的修改盖掉。
+    await queryClient.cancelQueries({ queryKey: detailKey, exact: true })
+    // 等待取消期间页面可能已换器械或卸载：核实结果只让器械查询失效，不再写缓存与页面状态。
+    if (mine !== attempt) {
+      invalidateEquipment()
+      return
+    }
+    // 等待期间缓存也可能又被别的查询写过：同样不写入，改为重新读取。
+    if (queryClient.getQueryData(detailKey) !== cachedBefore) {
+      await rereadDetail(mine)
       return
     }
     queryClient.setQueryData(detailKey, view)
@@ -504,6 +538,26 @@ async function verify(): Promise<void> {
     // 核对请求被取消（会话清除时客户端中止旧请求）：不算核对失败，待核实面板保留、核对说明不变。
     if (!axios.isCancel(error)) note.value = 'failed'
   }
+}
+
+/**
+ * 核对期间详情缓存被别的查询写过：核对取回的视图可能比缓存里的旧，不写入、不按它下结论，改为让详情
+ * 查询重新读取，重新读取期间保持核对中；重新读取失败时停在待核实面板说明暂时无法查询，
+ * 「重新保存」保持不可用。
+ */
+async function rereadDetail(mine: number): Promise<void> {
+  retryBlocked.value = true
+  const reread = await refetch()
+  if (mine !== attempt) return
+  if (reread.isError || !isEquipmentView(reread.data)) {
+    phase.value = 'pending'
+    note.value = 'failed'
+    return
+  }
+  // 重新读取的结果已由查询写回缓存（表单随 watch 跟随）；这里再按它跟踪一次并下结论。
+  trackServerValue(reread.data)
+  retryBlocked.value = false
+  conclude(reread.data)
 }
 
 /** 按一份已进入表单跟踪的服务端视图下结论：用户要改的字段都已是提交值才算已保存，否则停在待核实面板。 */
@@ -522,15 +576,24 @@ function conclude(view: EquipmentView): void {
   note.value = 'notFound'
 }
 
-/** 保存已确认（提交成功或核对生效）：写入详情缓存并进入结果态。 */
+/** 保存已确认（提交成功或核对生效）：把这份资料写进详情缓存，再让器械查询失效并进入结果态。 */
 function confirmed(view: EquipmentView): void {
   queryClient.setQueryData(['equipment', owner, 'detail', view.id], view)
+  showResult(view)
+}
+
+/**
+ * 保存已确认：让器械查询缓存失效；页面仍挂载时清掉错误与冲突、进入结果态并显示这份资料。
+ * 响应里的资料可能已不是当前值时不写详情缓存，只走这里。
+ */
+function showResult(view: EquipmentView): void {
   invalidateEquipment()
   if (unmounted) return
   clearErrors()
   conflict.name = null
   conflict.location = null
   result.value = view
+  resultStale.value = false
   phase.value = 'success'
   panel.value = false
   note.value = 'unchecked'
