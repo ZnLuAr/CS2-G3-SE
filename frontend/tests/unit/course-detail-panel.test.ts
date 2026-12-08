@@ -372,10 +372,13 @@ describe('课程模板详情面板（模拟响应）', () => {
     await flushPromises()
     expect(restore.wrapper.get('.notice--warn').text()).toContain('恢复结果待核实')
     expect(restore.wrapper.get('.notice--warn').text()).toContain('没有查到这个课程模板，这次写入没有落地。点「返回列表核对」收起面板，在列表里核对。')
-    // 查不到说明写入没有落地：主按钮「返回列表核对」、「重新确认」降为次、「重新提交」禁用（这个结论下不提供，按钮保留在原位）。
+    // 查不到说明写入没有落地：主按钮「返回列表核对」、「重新确认」降为次、「重新提交」不提供（按钮保留在原位，置禁用外观并附 title 说明原因）。
     expect(restore.wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['返回列表核对'])
     expect(restore.wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新确认', '重新提交'])
-    expect(restore.wrapper.findAll('button').find(button => button.text() === '重新提交')!.attributes('disabled')).toBeDefined()
+    const blocked = restore.wrapper.findAll('button').find(button => button.text() === '重新提交')!
+    expect(blocked.attributes('aria-disabled')).toBe('true')
+    expect(blocked.attributes('title')).toBe('没有查到这个课程的档案，重新提交没有意义，请先返回列表核对。')
+    expect(blocked.attributes('disabled')).toBeUndefined()
   })
 
   it('归档结果未知且查询失败：停在待核实；「重新确认」再核实一次，一致转成功', async () => {
@@ -411,7 +414,7 @@ describe('课程模板详情面板（模拟响应）', () => {
     expect(wrapper.find('.notice--ok').exists()).toBe(false)
   })
 
-  it('核实查询在途时收起与重新提交都被禁用，查询完成（不一致）后恢复可点', async () => {
+  it('核实查询在途时提示条里的按钮置 aria-disabled 与 aria-busy、不带 disabled，焦点保持在按钮上', async () => {
     let resolveVerify!: (value: CourseView) => void
     const pending = new Promise<CourseView>(done => { resolveVerify = done })
     const updateCourse = vi.fn().mockRejectedValue(failure(503, '结果待核实', 'OutcomeUnknownError', 'verify'))
@@ -423,18 +426,34 @@ describe('课程模板详情面板（模拟响应）', () => {
     await wrapper.get('input[name="durationMinutes"]').setValue('90')
     await wrapper.get('form.course-edit').trigger('submit')
     await flushPromises()
-    // 自动核实进行中：提示条显示查询中，收起与重新提交禁用。
+    // 自动核实进行中：提示条显示查询中，在场的三个按钮都置 aria-disabled 与 aria-busy、不带 disabled（真禁用会把键盘用户的焦点交回 body）。
     expect(wrapper.get('.notice--warn').text()).toContain('正在查询课程模板…')
-    const collapse = wrapper.findAll('button').find(button => button.text() === '收起')!
-    const resubmit = wrapper.findAll('button').find(button => button.text() === '重新提交')!
-    expect(collapse.attributes('disabled')).toBeDefined()
-    expect(resubmit.attributes('disabled')).toBeDefined()
+    const inFlight = ['重新确认', '重新提交', '收起'].map(label => {
+      // 查询中「重新确认」的文字已切到「正在查询…」，按别名认。
+      const button = wrapper.findAll('button').find(candidate => candidate.text() === label || (label === '重新确认' && candidate.text() === '正在查询…'))!
+      expect(button.attributes('aria-disabled')).toBe('true')
+      expect(button.attributes('aria-busy')).toBe('true')
+      expect(button.attributes('disabled')).toBeUndefined()
+      return button
+    })
+
+    // aria-disabled 不拦点击也不掉焦点：聚焦「重新确认」后触发，在途点击被守卫拦住不重发，焦点仍在按钮上。
+    const recheck = inFlight[0]
+    recheck.element.focus()
+    expect(document.activeElement, '聚焦后焦点立即落在按钮上').toBe(recheck.element)
+    await recheck.trigger('click')
+    await flushPromises()
+    expect(getCourse).toHaveBeenCalledTimes(2)
+    expect(document.activeElement, '查询期间焦点保持在按钮上').toBe(recheck.element)
 
     resolveVerify(COURSE)
     await flushPromises()
     expect(wrapper.get('.notice--warn').text()).toContain('刚刚查询过，资料还是修改前的内容')
-    expect(collapse.attributes('disabled')).toBeUndefined()
-    expect(resubmit.attributes('disabled')).toBeUndefined()
+    for (const button of inFlight) {
+      expect(button.attributes('aria-disabled')).toBeUndefined()
+      expect(button.attributes('aria-busy')).toBeUndefined()
+    }
+    wrapper.unmount()
   })
 
   it('标签待核实时「恢复模板」让出主按钮；进编辑态再退出后「恢复模板」仍是主按钮', async () => {

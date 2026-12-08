@@ -63,11 +63,12 @@
       <div class="course-panel__actions">
         <!-- 模板写操作待核实时分区不显示；分区自己待核实时主按钮让给分区提示条里的「重新确认」。 -->
         <template v-if="pendingKind">
-          <!-- 按结论切换主次，只换类名、按钮元素不重建（重建会让键盘焦点掉回页面）：没有结论与查询失败时主查「重新确认」；不一致说明上次写入没有生效，「重新提交」升为主；查不到说明这次写入没有落地，不提供「重新提交」（禁用），主按钮换成收起面板回列表核对。 -->
-          <button type="button" class="btn" :class="verifyNote === 'mismatch' || verifyNote === 'not-found' ? 'btn-secondary' : 'btn-primary'" :disabled="busy" @click="refreshVerify">{{ verifying ? '正在查询…' : '重新确认' }}</button>
-          <button type="button" class="btn" :class="verifyNote === 'mismatch' ? 'btn-primary' : 'btn-secondary'" :disabled="busy || verifyNote === 'not-found'" @click="resubmit">重新提交</button>
-          <button v-if="verifyNote === 'not-found'" type="button" class="btn btn-primary" :disabled="busy" @click="close">返回列表核对</button>
-          <button type="button" class="btn btn-quiet" :disabled="busy" @click="close">收起</button>
+          <!-- 按结论切换主次，只换类名、按钮元素不重建（重建会让键盘焦点掉回页面）：没有结论与查询失败时主查「重新确认」；不一致说明上次写入没有生效，「重新提交」升为主；查不到说明这次写入没有落地，不提供「重新提交」（按钮保留、置禁用外观并说明原因），主按钮换成收起面板回列表核对。 -->
+          <!-- 在途的按钮不用 disabled：真禁用会把键盘用户的焦点交回 body，查询或提交结束也不回来，点击由 refreshVerify、resubmit、close 开头的守卫拦住；「重新提交」查不到时同样置禁用外观并附 title 说明原因。 -->
+          <button type="button" class="btn" :class="verifyNote === 'mismatch' || verifyNote === 'not-found' ? 'btn-secondary' : 'btn-primary'" :aria-disabled="busy ? 'true' : undefined" :aria-busy="busy ? 'true' : undefined" @click="refreshVerify">{{ verifying ? '正在查询…' : '重新确认' }}</button>
+          <button type="button" class="btn" :class="verifyNote === 'mismatch' ? 'btn-primary' : 'btn-secondary'" :aria-disabled="(busy || verifyNote === 'not-found') ? 'true' : undefined" :aria-busy="busy ? 'true' : undefined" :title="verifyNote === 'not-found' ? '没有查到这个课程的档案，重新提交没有意义，请先返回列表核对。' : undefined" @click="resubmit">重新提交</button>
+          <button v-if="verifyNote === 'not-found'" type="button" class="btn btn-primary" :aria-disabled="busy ? 'true' : undefined" :aria-busy="busy ? 'true' : undefined" @click="close">返回列表核对</button>
+          <button type="button" class="btn btn-quiet" :aria-disabled="busy ? 'true' : undefined" :aria-busy="busy ? 'true' : undefined" @click="close">收起</button>
         </template>
         <template v-else>
           <!-- 已归档模板的恢复是唯一的正向动作，用主按钮；归档用红字次按钮，实色红只出现在确认对话框里 -->
@@ -562,6 +563,8 @@ function backToList(): void {
 }
 
 function close(): void {
+  // aria-disabled 不拦点击：查询或提交在途时收起会把还在等结果的提示条连同面板一起卸掉，这里守住。
+  if (busy.value) return
   // 待核实时收起不弹确认（重新提交是幂等的），但要让两条缓存失效，再打开时看到的是最新资料。
   if (pendingKind.value) {
     void queryClient.invalidateQueries({ queryKey: ['course', owner, props.courseId] })
