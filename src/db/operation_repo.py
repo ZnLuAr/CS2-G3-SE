@@ -44,6 +44,23 @@ class OperationRepository:
             return None
         return _to_record(dict(row))
 
+    def get_by_request_for_update(self, request_id: str) -> OperationRecord | None:
+        """取得全部业务行锁后，以锁定当前读复核操作记录，不沿用等锁前的一致性读快照。
+
+        SQL 列与 get_by_request 相同，额外加 FOR UPDATE；命中说明等锁期间有并发
+        胜者提交。返回固定类型，不提交事务。
+        """
+        from sqlalchemy import text
+
+        row = self._session.execute(
+            text(f"SELECT {_OPERATION_COLUMNS} FROM operation_records "
+                 "WHERE request_id = :request_id FOR UPDATE"),
+            {"request_id": request_id},
+        ).mappings().first()
+        if row is None:
+            return None
+        return _to_record(dict(row))
+
     def create(
         self,
         *,

@@ -392,7 +392,8 @@ Service 保留角色、数据归属、状态和领域校验。账号管理中需
 | `get_equipment(actor: Actor, equipment_id: int) -> EquipmentView` | `EquipmentService.get_equipment` | 读 |
 | `list_equipment(actor: Actor, query: EquipmentQuery) -> Page[EquipmentView]` | `EquipmentService.list_equipment` | 读 |
 | `update_equipment(actor: Actor, equipment_id: int, data: EquipmentUpdateInput) -> EquipmentView` | `EquipmentService.update_equipment` | 写 |
-| `report_fault(actor: Actor, equipment_id: int, description: str) -> MaintenanceView` | `EquipmentService.report_fault` | 写 |
+| `report_fault(actor: Actor, equipment_id: int, description: str, request_id: str) -> MaintenanceView` | `EquipmentService.report_fault` | 写 |
+| `get_fault_report_by_request(actor: Actor, request_id: str) -> MaintenanceView` | `EquipmentService.get_fault_report_by_request` | 读 |
 | `finish_maintenance(actor: Actor, maintenance_id: int) -> MaintenanceView` | `EquipmentService.finish_maintenance` | 写 |
 | `retire_equipment(actor: Actor, equipment_id: int) -> EquipmentView` | `EquipmentService.retire_equipment` | 写 |
 | `list_maintenance(actor: Actor, equipment_id: int, paging: PageRequest) -> Page[MaintenanceView]` | `EquipmentService.list_maintenance` | 读 |
@@ -894,6 +895,7 @@ OperationName = Literal[
     "cancel_booking",
     "register_entry",
     "join_waitlist",
+    "report_fault",
 ]
 
 @dataclass(frozen=True, kw_only=True)
@@ -3802,7 +3804,8 @@ CREATE TABLE operation_records (
                 'book',
                 'cancel_booking',
                 'register_entry',
-                'join_waitlist'
+                'join_waitlist',
+                'report_fault'
             )
         ),
     CONSTRAINT ck_operation_records_payload_hash
@@ -3834,6 +3837,7 @@ CREATE TABLE operation_records (
 | `cancel_booking` | `booking_id` | `ReservationLogic.get_booking_by_request` | `BookingView` |
 | `register_entry` | `member_id, source`；来源对象为 `kind, gym_card_id` 或 `kind, booking_id` | `AccessLogic.get_entry_by_request` | `EntryView` |
 | `join_waitlist` | `member_id, session_id, lesson_package_id` | `ReservationLogic.get_waitlist_by_request` | `WaitlistView` |
+| `report_fault` | `equipment_id, description` | `EquipmentLogic.get_fault_report_by_request` | `MaintenanceView` |
 
 `get_session_by_request` 接受创建和取消课次两类操作，`get_booking_by_request` 接受创建和取消预约两类操作；其他核实入口只接受表内对应操作。核实先复核当前身份、原操作者和结果可见范围，操作类型不匹配抛 `ConflictError`，结果不存在或不可见抛 `NotFoundError`。已提交结果按当前记录重建固定返回类型。签到、已读和标签等接口按其目标记录查询结果，重复提交遵循各自的自然幂等或冲突规则。
 
@@ -4762,7 +4766,10 @@ class EquipmentService:
         self, session: Session, actor: Actor, equipment_id: int, data: EquipmentUpdateInput,
     ) -> EquipmentView: ...
     def report_fault(
-        self, session: Session, actor: Actor, equipment_id: int, description: str,
+        self, session: Session, actor: Actor, equipment_id: int, description: str, request_id: str,
+    ) -> MaintenanceView: ...
+    def get_fault_report_by_request(
+        self, session: Session, actor: Actor, request_id: str,
     ) -> MaintenanceView: ...
     def finish_maintenance(
         self, session: Session, actor: Actor, maintenance_id: int,
@@ -4779,7 +4786,9 @@ class EquipmentService:
 
 报修锁定器械，要求状态为 `available` 且不存在未完成维修，然后在同一事务创建维修记录并改为 `maintenance`。未完成维修检查用锁定当前读：器械行锁之前的普通读（身份复核读关联）已建立事务快照，持锁后的普通一致性读看不到锁前提交的未解决记录，因此不能改用普通读。该锁定读在未命中时于 `maintenance_records` 留间隙锁，空表或共享间隙上不同器械的并发报修可能互等成环、被 MySQL 以 1213 回滚其一；报修用例对 1213 用新会话重试一次（与评价创建同款）。完成维修先解析器械编号，再按器械、维修记录顺序锁定，同一事务填写完成字段并改为 `available`。报废要求没有未完成维修，将状态永久改为 `retired`。详情不存在抛 `NotFoundError`，重复资产编号或重复未完成维修抛 `ConflictError`，状态不允许时抛 `InvalidState`。
 
-实现状态：`EquipmentService` 8 个方法、`EquipmentRepository` 与 `MaintenanceRepository`（含报修与报废共用的未完成维修检查 `has_open`）、`EquipmentLogic` 同名入口与 CLI 器械菜单已按本节合同实现。报修锁定器械行并以锁定当前读复核无未完成维修，1213 死锁按上一段重试；完成维修的锁内复核顺序为报废优先、记录已完成幂等返回次之、状态与记录一致性最后，因此正常重复完成返回当前记录不重复写入，报废器械上的完成请求仍抛 `InvalidState`。器械与维修表未列入 12.4.2 的全局锁序，本域内部定序为器械行锁在前、维修记录锁在后。器械资料更新后的回读用同事务按主键的锁定读，回读结果就是行锁内的当前资料。MySQL 集成用例 18 条（`tests/integration/test_equipment.py`，含解决字段成对 CHECK 的负向用例与不同器械并发报修的双提交用例）已在 labs 通过；与 Web 路由的联调待验证。
+报修带请求编号（12.7.1 的 `report_fault`）。身份复核与输入校验后先以普通读预查操作记录，命中即回放原维修记录的当前视图；未命中再锁器械行，取得锁后以锁定当前读复核，命中即回放（操作者、操作名或内容摘要不一致抛 `ConflictError`），不按已被胜者改变的器械状态重新判定，回放读维修记录用锁定当前读；未命中才做状态检查并写入维修记录、操作记录；同编号并发插入由唯一约束拒绝，用例层换新事务重试一次；1213 仍用新会话重试一次。核实入口 `get_fault_report_by_request` 只允许原操作者或管理员查询，返回维修记录的当前视图，没有记录或对当前身份不可见抛 `NotFoundError`，编号对应其他操作抛 `ConflictError`。
+
+实现状态：`EquipmentService` 9 个方法、`EquipmentRepository` 与 `MaintenanceRepository`（含报修与报废共用的未完成维修检查 `has_open`）、`EquipmentLogic` 同名入口与 CLI 器械菜单已按本节合同实现。报修的请求编号幂等与按请求编号核实已实现，命令行报修在确认之后、提交之前生成并打印请求编号，器械菜单提供「按请求编号核实报修」。报修锁定器械行并以锁定当前读复核无未完成维修，1213 死锁按上一段重试；完成维修的锁内复核顺序为报废优先、记录已完成幂等返回次之、状态与记录一致性最后，因此正常重复完成返回当前记录不重复写入，报废器械上的完成请求仍抛 `InvalidState`。器械与维修表未列入 12.4.2 的全局锁序，本域内部定序为器械行锁在前、维修记录锁在后。器械资料更新后的回读用同事务按主键的锁定读，回读结果就是行锁内的当前资料。MySQL 集成用例 18 条（`tests/integration/test_equipment.py`，含解决字段成对 CHECK 的负向用例与不同器械并发报修的双提交用例）已在 labs 通过；报修请求编号的 MySQL 集成用例（`tests/integration/test_equipment_request.py`）待运行；与 Web 路由的联调待验证。
 
 ## 15. 结构版本与验证合同
 
@@ -5494,7 +5503,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 ### 17.5 请求恢复与错误响应
 
-`requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
+`requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场、报修和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
 
 结果核实按资源分别提供路由，各路由固定返回原用例的结果类型：
 
@@ -5507,6 +5516,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | `/bookings/by-request/{requestId}` | BookingView |
 | `/entries/by-request/{requestId}` | EntryView |
 | `/waitlist/by-request/{requestId}` | WaitlistView |
+| `/equipment/faults/by-request/{requestId}` | MaintenanceView |
 
 核实复用第 12.7.1 节的 Logic 结果查询方法；创建和取消分别核实对应操作记录，类型不匹配返回 `409`。查询不到记录返回 `404`，权限沿用各用例的原操作者或管理员规则。首次核实为未找到时页面允许再次查询；确认重试时继续使用原请求编号及原载荷。
 

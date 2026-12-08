@@ -224,21 +224,22 @@ def review_menu(handler: ReviewHandler) -> list[MenuItem]:
 
 
 def equipment_menu(handler: EquipmentHandler) -> list[MenuItem]:
-    """所有角色可查询器械与提交报修；管理员额外看到维修明细与台账维护入口。
+    """所有角色可查询器械、提交报修并按请求编号核实报修；管理员额外看到维修明细与台账维护入口。
 
     菜单只控制可见性，业务权限仍由服务按复核后的身份兜底拒绝。"""
     items = [
         MenuItem(key="1", label="器械列表", operation=Operation.EQUIPMENT_QUERY.value, action=handler.list_equipment),
         MenuItem(key="2", label="器械详情", operation=Operation.EQUIPMENT_QUERY.value, action=handler.get_equipment),
         MenuItem(key="3", label="提交报修", operation=Operation.EQUIPMENT_REPORT_FAULT.value, action=handler.report_fault),
+        MenuItem(key="4", label="按请求编号核实报修", operation=Operation.EQUIPMENT_QUERY.value, action=handler.get_fault_report_by_request),
     ]
     if handler.current_role == "admin":
         items.extend([
-            MenuItem(key="4", label="维修历史", operation=Operation.EQUIPMENT_QUERY.value, action=handler.list_maintenance),
-            MenuItem(key="5", label="新增器械", operation=Operation.EQUIPMENT_CREATE.value, action=handler.create_equipment),
-            MenuItem(key="6", label="修改器械资料", operation=Operation.EQUIPMENT_UPDATE.value, action=handler.update_equipment),
-            MenuItem(key="7", label="完成维修", operation=Operation.EQUIPMENT_FINISH_MAINTENANCE.value, action=handler.finish_maintenance),
-            MenuItem(key="8", label="报废器械", operation=Operation.EQUIPMENT_RETIRE.value, action=handler.retire_equipment),
+            MenuItem(key="5", label="维修历史", operation=Operation.EQUIPMENT_QUERY.value, action=handler.list_maintenance),
+            MenuItem(key="6", label="新增器械", operation=Operation.EQUIPMENT_CREATE.value, action=handler.create_equipment),
+            MenuItem(key="7", label="修改器械资料", operation=Operation.EQUIPMENT_UPDATE.value, action=handler.update_equipment),
+            MenuItem(key="8", label="完成维修", operation=Operation.EQUIPMENT_FINISH_MAINTENANCE.value, action=handler.finish_maintenance),
+            MenuItem(key="9", label="报废器械", operation=Operation.EQUIPMENT_RETIRE.value, action=handler.retire_equipment),
         ])
     return items
 
