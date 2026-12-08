@@ -480,3 +480,59 @@ svg { display: block; }
   .login-intro { padding: 2rem 1.5rem 2rem 2.5rem; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
+
+/* ---------- 课表：带可见标签的日期筛选、课次表格的列、教练筛选入口与已取消徽标 ---------- */
+/* 筛选条里带标签的日期字段与按钮底对齐；日期输入限宽 320px */
+.session-filters { align-items: end; }
+.session-filters .field { flex: 0 1 320px; }
+/* 教练课表的可见范围说明：独立成段，放在记分牌与筛选条之间 */
+.session-scope { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 教练筛选生效后的可移除标签：与筛选条里的 44px 控件同高并底对齐，触控目标不小于 44px */
+.session-coach-tag { display: inline-flex; align-items: center; gap: var(--s-1); align-self: end; min-height: var(--ctl-h); padding: 0 var(--s-1) 0 var(--s-2); font-size: 14px; color: var(--text-2); background: var(--bg-surface); border: 1px solid var(--line-control); border-radius: var(--r-m); }
+.session-coach-tag__remove { display: inline-flex; align-items: center; justify-content: center; width: var(--ctl-h); height: var(--ctl-h); font-size: 16px; line-height: 1; color: var(--text-2); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; }
+.session-coach-tag__remove:hover { color: var(--text); background: var(--bg); }
+.session-coach-tag__remove:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* 会员课表教练列里的文字按钮：文字高只有一行，用 min-height 补足 44px 触控目标（行高 48px 放得下）；
+   负外边距抵掉水平内边距，按钮的可见文字位置与改造前一致；有可见焦点环，点击不触发行点击 */
+.session-coach-button { display: inline-flex; align-items: center; padding: 2px 4px; margin: 0 -4px; min-height: var(--ctl-h); font: inherit; font-weight: 500; color: var(--text); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; }
+.session-coach-button:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.session-coach-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* 课次表格：横向内边距收到 8px，各列在 1024 宽下仍给课程名留出空间 */
+.data.session-table th, .data.session-table td { padding: 0 var(--s-1); }
+.session-table .c-time { width: 128px; }
+.session-table .c-coach { width: 104px; }
+.session-table .c-room { width: 120px; }
+.session-table .c-seats { width: 88px; }
+.data.session-table .c-status { width: 96px; }
+/* 时间单元格两行；课程、教练、场地允许在单元格内折行 */
+.session-table td.c-time { line-height: 1.25; }
+.session-table td.c-time small { display: block; font-size: 13px; color: var(--text-2); }
+.session-table td.c-name, .session-table td.c-coach, .session-table td.c-room { white-space: normal; overflow-wrap: anywhere; }
+/* 已取消：红字描边、没有圆点 */
+.badge-off { color: var(--err); border: 1px solid currentColor; padding: 0 7px; }
+/* 课次详情页：左标识区（课程名、日期时段与状态、编号）窄、右字段表宽，比例取黄金分割 */
+.sheet.detail--session { grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); column-gap: var(--s-6); }
+.session-identity { display: grid; gap: var(--s-2); align-content: start; min-width: 0; }
+.session-identity__name { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+.session-identity__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; font-size: 16px; }
+.session-identity__id { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 「余位」行的数字与「已满」徽标留出间距 */
+.kv dd .num + .badge { margin-left: var(--s-1); }
+@media (max-width: 1023px) { .sheet.detail--session { grid-template-columns: minmax(0, 1fr); } }
+
+@media (max-width: 719px) {
+  .session-filters { align-items: stretch; }
+  .session-filters .field { flex: 1 1 auto; width: 100%; }
+  .session-filters .seg { flex: 1 1 auto; width: 100%; }
+  /* 教练标签通栏占满一行；移除按钮贴到标签右端，叉号仍是 16px 图形（高度与触控尺寸沿用基础规则） */
+  .session-filters .session-coach-tag { flex: 1 1 auto; width: 100%; align-self: stretch; }
+  .session-coach-tag__remove { margin-left: auto; }
+  /* 动作区的按钮等分一行且不低于 44px：「清除筛选」在窄屏不再是 32px 高 */
+  .session-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 卡片第一行：时间 + 课程 + 状态；教练、场地、余位（名额）通栏作第二行起的灰色小字，前面带列名 */
+  .session-table td.c-time { grid-row: 1; width: auto; white-space: normal; overflow-wrap: anywhere; }
+  .session-table td.c-coach, .session-table td.c-room, .session-table td.c-seats { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .session-table td.c-coach::before, .session-table td.c-room::before, .session-table td.c-seats::before { content: attr(data-label) " "; color: var(--text-3); }
+  .session-table .c-time, .session-table .c-coach, .session-table .c-room, .session-table .c-seats, .data.session-table .c-status { width: auto; }
+  .session-table td.c-status .badge { flex-shrink: 0; }
+}

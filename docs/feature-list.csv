@@ -152,7 +152,7 @@ FE-PAY-01,Web 收款,收款流水查询,授权员工按时间会员或收款方�
 FE-PAY-02,Web 收款,收款明细,展示收款金额方式时间与关联销售订单,P0,Lvzhen ZHOU,待开发,展示付款信息与关联销售订单,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,PAY-02,FE-SYS-01;FE-SYS-02;API-03;PAY-02
 FE-CARD-11,Web 门禁入场,三路入场登记,前台或管理员选择期限卡、次卡或当日预约登记入场,P0,Lvzhen ZHOU,待开发,明确选择期限卡、次卡或当日预约，显示扣次结果，同日重复展示首次记录,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,CARD-11,FE-SYS-01;FE-SYS-02;API-03;CARD-11
 FE-COACH-01,Web 教练,教练建档,管理员创建独立教练档案并通过账号管理关联匹配账号,P0,Lvzhen ZHOU,待开发,校验姓名与可空电话；创建档案后可按账号关联合同绑定，重复关联有提示,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,COACH-01,FE-SYS-01;FE-SYS-02;API-03;COACH-01
-FE-COACH-02,Web 教练,教练课表,按日期显示本人或授权教练的课次与状态,P0,Lvzhen ZHOU,待开发,按日期浏览本人或授权教练的课次，时间与状态正确,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,COACH-02,FE-SYS-01;FE-SYS-02;API-03;COACH-02
+FE-COACH-02,Web 教练,教练课表,按日期显示本人或授权教练的课次与状态,P0,Lvzhen ZHOU,开发中,按日期浏览本人或授权教练的课次，时间与状态正确,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果；教练课表已实现（教练首页 /coach/sessions，按日期与状态浏览本人课次；指定教练的课表由 GET /api/coaches/{id}/sessions 提供，员工查看入口随后续页面接入），已用替身测试与模拟响应验证，待真实联调,前端,COACH-02,FE-SYS-01;FE-SYS-02;API-03;COACH-02
 FE-COACH-03,Web 教练,教练列表与详情,按姓名或编号浏览教练资料与状态,P1,Lvzhen ZHOU,待开发,按姓名或编号查询，展示姓名、可空电话与启用状态,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,COACH-03,FE-SYS-01;FE-SYS-02;API-03;COACH-03
 FE-COACH-04,Web 教练,修改教练资料,管理员回填并编辑教练基础资料,P1,Lvzhen ZHOU,待开发,校验与保存基础资料，成功刷新详情,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,COACH-04,FE-SYS-01;FE-SYS-02;API-03;COACH-04
 FE-COACH-05,Web 教练,教练停用与恢复,管理员核对未结束课次后停用或恢复教练,P1,Lvzhen ZHOU,待开发,有未结束课次时显示处理要求，成功刷新状态,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,COACH-05,FE-SYS-01;FE-SYS-02;API-03;COACH-05
@@ -165,7 +165,7 @@ FE-COURSE-06,Web 课程,模板归档与恢复,管理员确认归档或恢复课�
 FE-COURSE-07,Web 课程,新增场地,管理员填写场地名称与可空位置,P0,Lvzhen ZHOU,待开发,按 RoomInput 校验名称与位置，成功后可在排课选择,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,COURSE-07,FE-SYS-01;FE-SYS-02;API-03;COURSE-07
 FE-COURSE-08,Web 课程,场地列表与详情,展示场地名称位置状态及对应排课时段,P0,Lvzhen ZHOU,待开发,资料与 RoomView 一致；组合 SessionQuery 展示日期范围内课次,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,COURSE-08,FE-SYS-01;FE-SYS-02;API-03;COURSE-08
 FE-COURSE-09,Web 课程,修改场地,管理员编辑场地名称位置并查看保存结果,P1,Lvzhen ZHOU,待开发,校验资料与可空位置，失败保留输入并展示原因,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,COURSE-09,FE-SYS-01;FE-SYS-02;API-03;COURSE-09
-FE-COURSE-10,Web 课程,课次浏览与详情,按日期或教练浏览课次余位状态和授权详情,P0,Lvzhen ZHOU,待开发,日期和教练筛选，余位与状态清楚；会员课次详情按 SessionView 展示；学员名单由本课教练及授权员工通过对应名单入口查询；教练课表与管理课次页承接结束课次动作并刷新状态,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,COURSE-10,FE-SYS-01;FE-SYS-02;API-03;COURSE-10
+FE-COURSE-10,Web 课程,课次浏览与详情,按日期或教练浏览课次余位状态和授权详情,P0,Lvzhen ZHOU,开发中,日期和教练筛选，余位与状态清楚；会员课次详情按 SessionView 展示；学员名单由本课教练及授权员工通过对应名单入口查询；教练课表与管理课次页承接结束课次动作并刷新状态,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果；课次浏览与详情已实现（会员课表、教练课表与课次详情三个页面，课次查询路由 GET /api/sessions、GET /api/sessions/{id}、GET /api/coaches/{id}/sessions），已用替身测试与模拟响应验证，待真实联调；学员名单入口与结束课次动作随排课功能接入,前端,COURSE-10,FE-SYS-01;FE-SYS-02;API-03;COURSE-10
 FE-COURSE-11,Web 课程,场地启停,管理员处理未结束课次后确认场地启停,P1,Lvzhen ZHOU,待开发,确认变更，有未结束课次时展示拒绝原因,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,COURSE-11,FE-SYS-01;FE-SYS-02;API-03;COURSE-11
 FE-BOOK-01,Web 预约,创建预约与代预约,会员或授权员工选择会员课次与课包创建预约,P0,Lvzhen ZHOU,待开发,按角色选会员和课包，确认时段，满员后提供候补入口,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果；满员分流候补入口随 WAI-01 合同确认后验收,前端,BOOK-01;PKG-05,FE-SYS-01;FE-SYS-02;API-03;BOOK-01;PKG-05
 FE-BOOK-02,Web 预约,取消预约,核对预约可取消状态后确认取消并刷新权益,P0,Lvzhen ZHOU,待开发,显示可取消状态并确认，成功后刷新预约、课包和课次,Web 前端；Lvzhen ZHOU 负责；按关联业务逐项记录真实 API 接入与验收结果,前端,BOOK-02,FE-SYS-01;FE-SYS-02;API-03;BOOK-02
