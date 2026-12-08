@@ -728,6 +728,13 @@ class TestGetBookingByRequest:
             with Session(booking_env.engine) as session:
                 booking_env.service.get_booking_by_request(session, MEMBER, RID_OTHER)
 
+    def test_verify_hides_other_operation_from_non_owner(self, booking_env):
+        _add_operation(booking_env, RID_OTHER, actor_id=16, operation="sell", result_id=7)
+        for actor in (MEMBER, MEMBER2, DESK):
+            with pytest.raises(NotFoundError, match="没有对应的预约结果"):
+                with Session(booking_env.engine) as session:
+                    booking_env.service.get_booking_by_request(session, actor, RID_OTHER)
+
     def test_verify_returns_current_view_to_owner(self, booking_env):
         self._seed(booking_env)
         with Session(booking_env.engine) as session:

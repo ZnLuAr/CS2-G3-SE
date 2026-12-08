@@ -17,6 +17,11 @@
 
 ## 日志
 
+### [2026-12-09] 预约核实入口先判原操作者再判操作类型
+- **变更内容**：`BookingService.get_booking_by_request`（`src/services/booking_service.py`）的核实次序由「先判操作类型、后判原操作者与可见范围」调整为先判原操作者、再判操作类型：记录不存在，或操作者不是原操作者且操作不属于预约与取消预约两类时，抛 `NotFoundError("该请求编号没有对应的预约结果")`；原操作者拿别的操作的编号仍抛 `ConflictError("该请求编号对应其他操作")`；预约两类操作下原操作者直接得到当前视图、其他身份按详情同一范围判断、原预约不存在抛 `NotFoundError`，这三条结果不变。方法 docstring 同步说明次序。
+- **原因**：合同 12.7.1 要求核实先复核当前身份、原操作者和结果可见范围，操作类型不匹配才抛 `ConflictError`；原次序下非原操作者拿别人的请求编号核实，会按这个编号属于哪种操作得到「冲突」或「不存在」两种响应，能借此探知该编号是否存在于其他操作。
+- **测试**：`tests/unit/test_booking_service.py` 新增 1 条用例（非原操作者拿别的操作的编号核实，会员本人、另一名会员与前台都抛 `NotFoundError`），定向 86 条全部通过；契约入口 `unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项 OK，`pytest tests/contracts tests/api -q` 105 项通过；否定自查临时删去新判断后新增用例失败于抛出 `ConflictError`，按字节还原并核对 sha256 后定向重跑通过；全量单元 `src.cmd.test unit` 1815 passed / 249 deselected。
+
 ### [2026-12-08] 预约的课包不适用业务错误在 Web 入口映射为 409
 - **变更内容**：`src/web/errors.py` 的 `gym_error_handler` 把 `LessonPackageNotEligible`（已确认归属的课包状态或课次日期不满足预约）加进 409 分支，与冲突类业务异常同档返回 `409` 与 `action = continue`；导入按字母序插入。新增接口用例 `test_lesson_package_not_eligible_maps_to_409`。
 - **原因**：预约服务在课包已作废、课包在上课日期不适用时抛 `LessonPackageNotEligible`，此前这个类不在 409 分支里，落到兜底分支按 `500 + exit` 返回；合同 §17.5 的映射表把它归入「状态不允许」一档，应为 409。

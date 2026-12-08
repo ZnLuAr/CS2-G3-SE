@@ -170,20 +170,27 @@ class BookingService:
     def get_booking_by_request(self, session: Session, actor: Actor, request_id: str) -> BookingView:
         """按本人原预约或取消请求核实结果，返回当前 BookingView。
 
-        不写数据；无记录或不可见抛 NotFoundError，操作类型不匹配抛 ConflictError。
-        查不到不能证明原提交失败；原操作者直接可见，其他身份按详情的同一范围判断。
+        不写数据。核实先判原操作者与结果可见范围，再判操作类型：无记录或
+        不可见抛 NotFoundError，操作类型不匹配抛 ConflictError。非原操作者
+        拿别的操作的编号核实，得到与无记录相同的 NotFoundError，不泄露这个
+        编号是否存在于其他操作。查不到不能证明原提交失败；原操作者直接可见，
+        其他身份按详情的同一范围判断。
         """
         current = self._auth.verify_actor(session, actor)
         canonical_request_id = normalize_request_id(request_id)
         record = OperationRepository(session).get_by_request(canonical_request_id)
         if record is None:
             raise NotFoundError("该请求编号没有对应的预约结果")
-        if record.operation not in ("book", "cancel_booking"):
+        is_owner = record.actor_id == current.account_id
+        is_booking_operation = record.operation in ("book", "cancel_booking")
+        if not is_owner and not is_booking_operation:
+            raise NotFoundError("该请求编号没有对应的预约结果")
+        if not is_booking_operation:
             raise ConflictError("该请求编号对应其他操作")
         view = BookingRepository(session).get(record.result_id)
         if view is None:
             raise NotFoundError("原请求的预约不存在")
-        if record.actor_id != current.account_id and not self._visible(current, view):
+        if not is_owner and not self._visible(current, view):
             raise NotFoundError("该请求编号没有对应的预约结果")
         return view
 
