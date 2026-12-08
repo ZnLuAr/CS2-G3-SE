@@ -36,6 +36,7 @@ OperationResultKind = Literal[
 ]
 OperationName = Literal[
     "create_member",
+    "create_coach",
     "sell_gym_card",
     "sell_lesson_package",
     "create_session",

@@ -10,10 +10,10 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 import src.logic.course_logic as course_logic_module
-from src.errors import OutcomeUnknownError, StorageError
+from src.errors import ConflictError, InvalidInputError, OutcomeUnknownError, StorageError
 from src.logging import Operation
 from src.models.contracts import (
     Actor, CoachInput, CoachView, CourseInput, CourseView, NamedQuery, Page, PageRequest,
@@ -24,6 +24,8 @@ from src.logic.course_logic import CourseLogic
 NOW = datetime(2026, 12, 1, 3, 0, 0, tzinfo=timezone.utc)
 
 ADMIN = Actor(account_id=1, role="admin", member_id=None, coach_id=None)
+
+REQUEST_ID = "6f1c1c2a-8f8f-4f6a-9d2b-2a7f4c0f5e11"
 
 COACH_DATA = CoachInput(name="张教练", phone=None)
 COURSE_DATA = CourseInput(name="私教体验课", description=None, kind="private", duration_minutes=60)
@@ -55,6 +57,18 @@ class _Deadlock(Exception):
 
 def _deadlock_error():
     return OperationalError("UPDATE coaches SET ...", {}, _Deadlock(1213, "Deadlock found"))
+
+
+class _Duplicate(Exception):
+    """伪装的 DBAPI 异常：args[0] 模仿 MySQL 错误码。"""
+
+
+def _duplicate_key_error():
+    return IntegrityError(
+        "INSERT INTO operation_records ...",
+        {},
+        _Duplicate(1062, "Duplicate entry '...' for key 'uq_operation_request'"),
+    )
 
 
 class _FakeSession:
@@ -108,8 +122,11 @@ class _FakeService:
             raise outcome
         return outcome
 
-    def create_coach(self, session, actor, data):
-        return self._handle(("create_coach", data))
+    def create_coach(self, session, actor, data, request_id):
+        return self._handle(("create_coach", data, request_id))
+
+    def get_coach_by_request(self, session, actor, request_id):
+        return self._handle(("get_coach_by_request", request_id))
 
     def update_coach(self, session, actor, coach_id, data):
         return self._handle(("update_coach", coach_id, data))
@@ -165,6 +182,7 @@ class CourseLogicTestBase(unittest.TestCase):
         self.opened: list[_FakeSession] = []
         self.transactions: list[_FakeTransaction] = []
         self.logged: list[dict] = []
+        self.request_logged: list[dict] = []
         self._fail_commit = False
 
         def transaction_factory(session, *, request_id=None, record_id=None):
@@ -182,9 +200,13 @@ class CourseLogicTestBase(unittest.TestCase):
         def log_success(operation, *, actor_id=None, result_id=None):
             self.logged.append({"operation": operation, "actor_id": actor_id, "result_id": result_id})
 
+        def log_event(level, **fields):
+            self.request_logged.append(fields)
+
         self._patches = [
             patch.object(course_logic_module, "transaction", transaction_factory),
             patch.object(course_logic_module, "log_success", log_success),
+            patch.object(course_logic_module, "log_event", log_event),
         ]
         for p in self._patches:
             p.start()
@@ -204,19 +226,21 @@ class WriteEntryTest(CourseLogicTestBase):
         service = _FakeService([_coach_view()])
         self._wire(service, "_coach_service")
 
-        result = self.logic.create_coach(ADMIN, COACH_DATA)
+        result = self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
 
         self.assertEqual(result.id, 7)
         self.assertEqual(len(self.transactions), 1)
         self.assertTrue(self.transactions[0].entered)
         self.assertEqual(self.transactions[0].exited_with, None)
-        # 本单元写操作不带 request_id（操作记录表只覆盖九个幂等操作名）。
-        self.assertIsNone(self.transactions[0].request_id)
+        # 教练建档带请求编号（操作记录表覆盖十个幂等操作名，create_coach 在其中）。
+        self.assertEqual(self.transactions[0].request_id, REQUEST_ID)
+        self.assertEqual(service.calls[0][2], REQUEST_ID)
         self.assertTrue(self.opened[0].closed)
-        self.assertEqual(len(self.logged), 1)
-        self.assertEqual(self.logged[0]["operation"], Operation.COACH_CREATE.value)
-        self.assertEqual(self.logged[0]["actor_id"], 1)
-        self.assertEqual(self.logged[0]["result_id"], 7)
+        self.assertEqual(len(self.request_logged), 1)
+        self.assertEqual(self.request_logged[0]["operation"], Operation.COACH_CREATE.value)
+        self.assertEqual(self.request_logged[0]["actor_id"], 1)
+        self.assertEqual(self.request_logged[0]["request_id"], REQUEST_ID)
+        self.assertEqual(self.request_logged[0]["result_id"], 7)
 
     def test_activate_logs_by_direction(self):
         service = _FakeService([_coach_view()])
@@ -265,7 +289,7 @@ class WriteEntryTest(CourseLogicTestBase):
         self._wire(service, "_coach_service")
 
         with self.assertRaises(StorageError) as ctx:
-            self.logic.create_coach(ADMIN, COACH_DATA)
+            self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
         self.assertIsInstance(ctx.exception.__cause__, SQLAlchemyError)
 
         service = _FakeService([SQLAlchemyError("boom")])
@@ -279,14 +303,14 @@ class WriteEntryTest(CourseLogicTestBase):
         service = _FakeService([_deadlock_error(), _coach_view()])
         self._wire(service, "_coach_service")
 
-        result = self.logic.create_coach(ADMIN, COACH_DATA)
+        result = self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
 
         self.assertEqual(result.id, 7)
         self.assertEqual(len(self.transactions), 2)
         self.assertEqual(len(self.opened), 2)
         self.assertTrue(all(s.closed for s in self.opened))
-        self.assertEqual(len(self.logged), 1)
-        self.assertEqual(self.logged[0]["operation"], Operation.COACH_CREATE.value)
+        self.assertEqual(len(self.request_logged), 1)
+        self.assertEqual(self.request_logged[0]["operation"], Operation.COACH_CREATE.value)
 
     def test_deadlock_twice_raises_storage_error(self):
         """重试机会只有一次：第二次死锁不再重试，按存储失败处理。"""
@@ -358,24 +382,27 @@ class RecordIdTest(CourseLogicTestBase):
     def test_create_has_no_record_id(self):
         service = _FakeService([_coach_view()])
         self._wire(service, "_coach_service")
-        self.logic.create_coach(ADMIN, COACH_DATA)
+        self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
         self.assertIsNone(self.transactions[0].record_id)
 
     def test_create_commit_unknown_attaches_created_id(self):
         """创建无法预先把编号传入事务；提交结果未知时把服务返回的新编号回填到异常。"""
         cases = [
-            ("_coach_service", lambda: self.logic.create_coach(ADMIN, COACH_DATA), _coach_view(7)),
-            ("_course_service", lambda: self.logic.create_course(ADMIN, COURSE_DATA), _course_view(8)),
-            ("_room_service", lambda: self.logic.create_room(ADMIN, ROOM_DATA), _room_view(9)),
+            ("_coach_service", lambda: self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID),
+             _coach_view(7), REQUEST_ID),
+            ("_course_service", lambda: self.logic.create_course(ADMIN, COURSE_DATA),
+             _course_view(8), None),
+            ("_room_service", lambda: self.logic.create_room(ADMIN, ROOM_DATA), _room_view(9), None),
         ]
-        for attr, call, view in cases:
+        for attr, call, view, request_id in cases:
             with self.subTest(record_id=view.id):
                 self._fail_commit = True
                 service = _FakeService([view])
                 self._wire(service, attr)
                 with self.assertRaises(OutcomeUnknownError) as ctx:
                     call()
-                self.assertIsNone(ctx.exception.request_id)
+                # 教练建档与排课的异常带请求编号；不带编号的入口为 None。
+                self.assertEqual(ctx.exception.request_id, request_id)
                 self.assertEqual(ctx.exception.record_id, view.id)
                 # 事务本身仍不带编号：编号是在服务返回后才产生的。
                 self.assertIsNone(self.transactions[-1].record_id)
@@ -420,6 +447,122 @@ class ReadEntryTest(CourseLogicTestBase):
         # 排课与按请求编号核实已实现，用例见 test_course_session_logic.py；
         # 结束课次实现后本类无剩余占位入口。
         self.assertTrue(hasattr(CourseLogic, "complete_session"))
+
+
+class CoachRequestTest(CourseLogicTestBase):
+    """教练建档带请求编号的幂等入口：1062 回放、1213 重试、提交未知与核实（合同 12.7）。"""
+
+    def test_rejects_malformed_request_id_before_opening_session(self):
+        service = _FakeService([_coach_view()])
+        self._wire(service, "_coach_service")
+        for bad in (REQUEST_ID.upper(), "not-a-uuid", "", 123, None):
+            with self.subTest(request_id=bad):
+                with self.assertRaises(InvalidInputError):
+                    self.logic.create_coach(ADMIN, COACH_DATA, bad)
+        self.assertEqual(self.opened, [])
+        self.assertEqual(self.transactions, [])
+        self.assertEqual(service.calls, [])
+        self.assertEqual(self.request_logged, [])
+
+    def test_business_error_propagates_without_logging(self):
+        service = _FakeService([ConflictError("该请求编号已用于其他内容，请使用新的请求编号")])
+        self._wire(service, "_coach_service")
+
+        with self.assertRaises(ConflictError):
+            self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
+
+        self.assertEqual(self.transactions[0].exited_with, ConflictError)
+        self.assertTrue(self.opened[0].closed)
+        self.assertEqual(self.request_logged, [])
+
+    def test_duplicate_key_1062_replays_in_new_transaction(self):
+        """后到者撞 uq_operation_request：换新事务在同一编号上回放胜者结果。"""
+        service = _FakeService([_duplicate_key_error(), _coach_view()])
+        self._wire(service, "_coach_service")
+
+        result = self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
+
+        self.assertEqual(result.id, 7)
+        self.assertEqual(len(self.opened), 2)
+        self.assertEqual(len(self.transactions), 2)
+        for tx in self.transactions:
+            self.assertEqual(tx.request_id, REQUEST_ID)
+        self.assertEqual([call[0] for call in service.calls], ["create_coach", "create_coach"])
+        self.assertEqual(len(self.request_logged), 1)
+        self.assertEqual(self.request_logged[0]["result_id"], 7)
+
+    def test_second_duplicate_key_raises_storage_error(self):
+        """回放后仍 1062：不再重试，按并发冲突映射为 StorageError。"""
+        service = _FakeService([_duplicate_key_error(), _duplicate_key_error()])
+        self._wire(service, "_coach_service")
+
+        with self.assertRaises(StorageError) as ctx:
+            self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
+        self.assertEqual(str(ctx.exception), "同一请求编号并发提交，请按原编号核实结果")
+        self.assertIsInstance(ctx.exception.__cause__, IntegrityError)
+        self.assertEqual(len(self.transactions), 2)
+        self.assertEqual(self.request_logged, [])
+
+    def test_deadlock_1213_retries_once_with_same_request_id(self):
+        """1213 重试在原请求编号上重走全部校验与复核，不换编号才能命中幂等记录。"""
+        service = _FakeService([_deadlock_error(), _coach_view()])
+        self._wire(service, "_coach_service")
+
+        result = self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
+
+        self.assertEqual(result.id, 7)
+        self.assertEqual(len(self.transactions), 2)
+        for tx in self.transactions:
+            self.assertEqual(tx.request_id, REQUEST_ID)
+        self.assertEqual(service.calls[0][2], REQUEST_ID)
+        self.assertEqual(service.calls[1][2], REQUEST_ID)
+        self.assertEqual(len(self.request_logged), 1)
+
+    def test_commit_unknown_raises_outcome_unknown_with_request_and_record_id(self):
+        self._fail_commit = True
+        service = _FakeService([_coach_view()])
+        self._wire(service, "_coach_service")
+
+        with self.assertRaises(OutcomeUnknownError) as ctx:
+            self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
+
+        self.assertEqual(ctx.exception.request_id, REQUEST_ID)
+        self.assertEqual(ctx.exception.record_id, 7)
+        self.assertTrue(self.opened[0].closed)
+        self.assertEqual(self.request_logged, [])
+
+    def test_get_coach_by_request_uses_readonly_short_transaction(self):
+        service = _FakeService([_coach_view()])
+        self._wire(service, "_coach_service")
+
+        result = self.logic.get_coach_by_request(ADMIN, REQUEST_ID)
+
+        self.assertEqual(result.id, 7)
+        self.assertEqual(len(self.transactions), 1)
+        self.assertIsNone(self.transactions[0].request_id)
+        self.assertEqual(service.calls[0][1], REQUEST_ID)
+        self.assertTrue(self.opened[0].closed)
+        self.assertEqual(self.request_logged, [])
+
+    def test_get_coach_by_request_rejects_malformed_request_id_before_session(self):
+        service = _FakeService([_coach_view()])
+        self._wire(service, "_coach_service")
+        for bad in (REQUEST_ID.upper(), "not-a-uuid", "", 123, None):
+            with self.subTest(request_id=bad):
+                with self.assertRaises(InvalidInputError):
+                    self.logic.get_coach_by_request(ADMIN, bad)
+        self.assertEqual(self.opened, [])
+        self.assertEqual(self.transactions, [])
+        self.assertEqual(service.calls, [])
+
+    def test_get_coach_by_request_maps_database_error(self):
+        service = _FakeService([SQLAlchemyError("boom")])
+        self._wire(service, "_coach_service")
+
+        with self.assertRaises(StorageError):
+            self.logic.get_coach_by_request(ADMIN, REQUEST_ID)
+        self.assertTrue(self.opened[0].closed)
+        self.assertEqual(self.request_logged, [])
 
 
 if __name__ == "__main__":

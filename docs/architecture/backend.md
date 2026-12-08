@@ -296,11 +296,12 @@ Service 保留角色、数据归属、状态和领域校验。账号管理中需
 
 | 公开入口与返回类型 | 领域服务 | 会话用途 |
 |---|---|---|
-| `create_coach(actor: Actor, data: CoachInput) -> CoachView` | `CoachService.create_coach` | 写 |
+| `create_coach(actor: Actor, data: CoachInput, request_id: str) -> CoachView` | `CoachService.create_coach` | 写 |
 | `update_coach(actor: Actor, coach_id: int, data: CoachInput) -> CoachView` | `CoachService.update_coach` | 写 |
 | `get_coach(actor: Actor, coach_id: int) -> CoachView` | `CoachService.get_coach` | 读 |
 | `list_coaches(actor: Actor, query: NamedQuery) -> Page[CoachView]` | `CoachService.list_coaches` | 读 |
 | `set_coach_active(actor: Actor, coach_id: int, is_active: bool) -> CoachView` | `CoachService.set_coach_active` | 写 |
+| `get_coach_by_request(actor: Actor, request_id: str) -> CoachView` | `CoachService.get_coach_by_request` | 读 |
 | `create_course(actor: Actor, data: CourseInput) -> CourseView` | `CourseService.create_course` | 写 |
 | `update_course(actor: Actor, course_id: int, data: CourseInput) -> CourseView` | `CourseService.update_course` | 写 |
 | `get_course(actor: Actor, course_id: int) -> CourseView` | `CourseService.get_course` | 读 |
@@ -886,6 +887,7 @@ CONFIRMED_BOOKING_STATUSES: frozenset[BookingStatus] = frozenset(
 )
 OperationName = Literal[
     "create_member",
+    "create_coach",
     "sell_gym_card",
     "sell_lesson_package",
     "create_session",
@@ -3828,6 +3830,7 @@ CREATE TABLE operation_records (
         CHECK (
             operation IN (
                 'create_member',
+                'create_coach',
                 'sell_gym_card',
                 'sell_lesson_package',
                 'create_session',
@@ -3859,6 +3862,7 @@ CREATE TABLE operation_records (
 | 操作名 | 规范载荷字段顺序 | 结果核实 Logic 入口 | 返回类型 |
 |---|---|---|---|
 | `create_member` | `name, phone` | `MemberLogic.get_member_by_request` | `MemberView` |
+| `create_coach` | `name, phone` | `CourseLogic.get_coach_by_request` | `CoachView` |
 | `sell_gym_card` | `member_id, gym_card_product_id, method` | `SalesLogic.get_gym_card_sale_by_request` | `GymCardSaleResultView` |
 | `sell_lesson_package` | `member_id, lesson_package_product_id, method` | `SalesLogic.get_lesson_package_sale_by_request` | `LessonPackageSaleResultView` |
 | `create_session` | `course_id, coach_id, room_id, starts_at, ends_at` | `CourseLogic.get_session_by_request` | `SessionView` |
@@ -4070,11 +4074,14 @@ class BookingQuery:
 ```python
 # src/services/coach_service.py
 class CoachService:
-    def create_coach(self, session: Session, actor: Actor, data: CoachInput) -> CoachView: ...
+    def create_coach(
+        self, session: Session, actor: Actor, data: CoachInput, request_id: str,
+    ) -> CoachView: ...
     def update_coach(
         self, session: Session, actor: Actor, coach_id: int, data: CoachInput,
     ) -> CoachView: ...
     def get_coach(self, session: Session, actor: Actor, coach_id: int) -> CoachView: ...
+    def get_coach_by_request(self, session: Session, actor: Actor, request_id: str) -> CoachView: ...
     def list_coaches(
         self, session: Session, actor: Actor, query: NamedQuery,
     ) -> Page[CoachView]: ...
@@ -4113,9 +4120,9 @@ class RoomService:
 
 创建、修改和启停仅管理员执行；管理员查询全部资源，其他允许浏览课次的角色只能查询启用资源。创建和修改返回写入后的固定 View，列表返回 `Page[View]`；不存在或对象级越权抛异常，不返回 `None`。同目标状态重复启停以锁定行构造 View 返回，不再另行回读。停用教练或场地时，先锁定目标资源，再以锁定当前读检查其 `scheduled` 课次；存在尚未结束的课次时抛 `InvalidState`。停用后的资源保留历史课次和快照。
 
-教练名称为 1～100 字，电话为 `None` 或 1～32 字；课程名称为 1～100 字、说明为 `None` 或 1～1000 字、类型固定为 `private`、时长为 1～150 分钟；场地名称为 1～100 字、位置为 `None` 或 1～200 字。写方法由对应 Logic 开启事务，修改和启停锁定目标行并记录脱敏审计。异常覆盖 `PermissionDenied`、`InvalidInputError` 和 `NotFoundError`。
+教练名称为 1～100 字，电话为 `None` 或 1～32 字；课程名称为 1～100 字、说明为 `None` 或 1～1000 字、类型固定为 `private`、时长为 1～150 分钟；场地名称为 1～100 字、位置为 `None` 或 1～200 字。`create_coach` 的 `request_id` 为规范 UUID，格式在进入事务前校验（见 4.2）。写方法由对应 Logic 开启事务，修改和启停锁定目标行并记录脱敏审计。异常覆盖 `PermissionDenied`、`InvalidInputError` 和 `NotFoundError`；`create_coach` 带请求编号幂等：相同操作者、操作名和输入重试返回原 `CoachView`，同号不同内容或不同操作者抛 `ConflictError`，提交结果不明抛 `OutcomeUnknownError`（提交结果未知时用原 `request_id` 调用 `get_coach_by_request` 核实，核实接口允许原操作者和管理员，不存在或不可见抛 `NotFoundError`，操作类型不符抛 `ConflictError`），外加 `ConflictError` 与 `StorageError`。创建教练的预查、锁定复核、插入教练行和操作记录在同一事务内完成，教练档案没有可锁定的业务行，重复提交由 `uq_operation_request` 唯一约束兜底。
 
-实现状态：三个服务与 `CoachRepository`、`CourseRepository`、`RoomRepository` 及 `SessionRepository` 的停用前课次检查已按本节实现；写入口带死锁重试一次与提交未知上报（创建的未知结果携带新记录编号，修改与启停把目标编号传入事务），CLI 课程菜单对管理员提供全部维护入口、对其他角色提供查询入口。MySQL 集成用例见 `tests/integration/test_course_catalog.py`，运行结果记入测试笔记。
+实现状态：三个服务与 `CoachRepository`、`CourseRepository`、`RoomRepository` 及 `SessionRepository` 的停用前课次检查已按本节实现；写入口带死锁重试一次与提交未知上报（创建的未知结果携带新记录编号，修改与启停把目标编号传入事务），CLI 课程菜单对管理员提供全部维护入口、对其他角色提供查询入口。`create_coach` 与 `get_coach_by_request` 已按本节实现，核实 `create_coach` 一类操作记录并回放结果。MySQL 集成用例见 `tests/integration/test_course_catalog.py` 与 `tests/integration/test_coach_request.py`，运行结果记入测试笔记。
 
 #### 13.2.2 `CourseService.create_session`
 
@@ -5535,13 +5542,14 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 ### 17.5 请求恢复与错误响应
 
-`requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
+`requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、创建教练、售卡、售课包、创建或取消课次、预约、取消预约、入场和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
 
 结果核实按资源分别提供路由，各路由固定返回原用例的结果类型：
 
 | 核实路由（均为 GET，带 `/api` 前缀） | 固定结果 |
 |---|---|
 | `/members/by-request/{requestId}` | MemberView |
+| `/coaches/by-request/{requestId}` | CoachView |
 | `/sales/gym-cards/by-request/{requestId}` | GymCardSaleResultView |
 | `/sales/lesson-packages/by-request/{requestId}` | LessonPackageSaleResultView |
 | `/sessions/by-request/{requestId}` | SessionView |

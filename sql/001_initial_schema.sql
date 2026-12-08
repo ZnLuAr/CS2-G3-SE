@@ -330,6 +330,7 @@ CREATE TABLE operation_records (
         CHECK (
             operation IN (
                 'create_member',
+                'create_coach',
                 'sell_gym_card',
                 'sell_lesson_package',
                 'create_session',
