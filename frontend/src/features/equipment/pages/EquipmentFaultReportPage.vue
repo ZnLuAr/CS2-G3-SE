@@ -372,6 +372,8 @@ function enterPanel(): void {
  * 发请求前记下详情缓存的引用（查询库对内容相同的结果保留原引用）：核对期间缓存被别的查询写过时
  * （如同一键的后台重取取回了更新的状态），核对取回的视图可能更旧，不写入，只让详情查询失效后重取；
  * 结论照常显示，读的是缓存里的当前状态。
+ * 核对期间另有一个详情读取在途时，这个读取取数可能早于这次核对：写入核实视图之前先取消它，等取消结束后
+ * 再查一次代号归属与缓存引用；不取消的话，它迟到后会把刚写入的核实视图盖回旧状态，面板结论与徽标跟着回旧值。
  */
 async function verify(): Promise<void> {
   const id = equipmentId.value
@@ -394,10 +396,23 @@ async function verify(): Promise<void> {
       note.value = 'failed'
       return
     }
-    if (queryClient.getQueryData(detailKey) === cachedBefore) {
-      queryClient.setQueryData(detailKey, view)
-    } else {
+    if (queryClient.getQueryData(detailKey) !== cachedBefore) {
       void queryClient.invalidateQueries({ queryKey: ['equipment', owner, 'detail', id] })
+    } else {
+      // 写入之前先取消在途的详情读取（如窗口重新聚焦触发的后台重取）：它取数可能早于这次核对，迟到后会把
+      // 刚写入的核实视图盖回旧值，待核实面板的结论与「报修对象」徽标跟着回到旧状态。
+      await queryClient.cancelQueries({ queryKey: detailKey, exact: true })
+      // 等待取消期间页面可能已换器械或卸载：核实结果只让器械查询失效，不写缓存与页面状态。
+      if (mine !== attempt) {
+        invalidateEquipment()
+        return
+      }
+      if (queryClient.getQueryData(detailKey) !== cachedBefore) {
+        // 等待期间缓存又被别的查询写过：同样不写入，只让详情查询失效后重取。
+        void queryClient.invalidateQueries({ queryKey: ['equipment', owner, 'detail', id] })
+      } else {
+        queryClient.setQueryData(detailKey, view)
+      }
     }
     phase.value = 'pending'
     note.value = 'status'
