@@ -290,7 +290,7 @@ test('mock：建档重复资产编号返回 409 并保留输入', async ({ page 
   await expect(page.locator('#equipment-asset-code')).toHaveValue('TM-01')
 })
 
-test('mock：建档结果未知按资产编号核对，查到进入详情', async ({ page }) => {
+test('mock：建档结果未知核对到同值记录，显示找到面板，点查看进入详情', async ({ page }) => {
   await signIn(page, ADMIN)
   const posts: object[] = []
   const created = { ...TREADMILL, id: '12', assetCode: 'TM-02', name: '跑步机 02' }
@@ -308,9 +308,72 @@ test('mock：建档结果未知按资产编号核对，查到进入详情', asyn
   await page.locator('#equipment-name').fill('跑步机 02')
   await page.locator('#equipment-location').fill('一楼有氧区')
   await page.getByRole('button', { name: '录入器械', exact: true }).click()
-  // 结果未知后自动按资产编号核对：列表里查到 TM-02 就直接进入详情，不发第二次 POST。
+  // 结果未知后自动按资产编号核对：查到编号、名称与位置都一致的记录时停在找到面板，不自动跳转、不发第二次 POST。
+  await expect(page.locator('.notice--warn .notice__title')).toHaveText('找到一件编号、名称与位置都一致的器械')
+  await expect(page.locator('.notice--warn')).toContainText('无法区分它是这次提交建立的，还是此前就有的同值记录')
+  await expect(page).toHaveURL(/\/admin\/equipment\/new$/)
+  await expect(page.locator('#equipment-asset-code')).toBeEditable({ editable: false })
+  await page.getByRole('button', { name: '查看该器械' }).click()
   await expect(page).toHaveURL(/\/equipment\/12$/)
   expect(posts).toHaveLength(1)
+})
+
+test('mock：建档核对查到异值记录显示冲突，可换编号继续填写', async ({ page }) => {
+  await signIn(page, ADMIN)
+  // 已有 TM-02 编号的器械，名称与本次提交的不同：编号命中不能当作本次建立。
+  const existing = { ...TREADMILL, id: '13', assetCode: 'TM-02', name: '旧跑步机', location: '二楼力量区' }
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: listPage([existing]) })
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
+  await page.goto('/admin/equipment/new')
+  await page.locator('#equipment-asset-code').fill('TM-02')
+  await page.locator('#equipment-name').fill('跑步机 02')
+  await page.locator('#equipment-location').fill('一楼有氧区')
+  await page.getByRole('button', { name: '录入器械', exact: true }).click()
+  const notice = page.locator('.notice--err')
+  await expect(notice.locator('.notice__title')).toHaveText('这个资产编号已有器械')
+  await expect(notice).toContainText('已有同编号的器械（名称「旧跑步机」、位置「二楼力量区」）')
+  await expect(page.locator('a.btn-primary')).toHaveAttribute('href', '/equipment/13')
+  await expect(page.locator('#equipment-asset-code')).toBeEditable({ editable: false })
+
+  await page.getByRole('button', { name: '换一个资产编号' }).click()
+  await expect(page.locator('.notice')).toHaveCount(0)
+  await expect(page.locator('#equipment-asset-code')).toBeEditable()
+  await expect(page.locator('#equipment-asset-code')).toHaveValue('TM-02')
+  await expect(page.locator('#equipment-name')).toHaveValue('跑步机 02')
+  await expect(page.locator('#equipment-location')).toHaveValue('一楼有氧区')
+  await expect(page.locator('#equipment-asset-code')).toBeFocused()
+})
+
+test('mock：建档重发遇 409 先核对，同值记录进找到面板', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const posts: object[] = []
+  const created = { ...TREADMILL, id: '12', assetCode: 'TM-02', name: '跑步机 02' }
+  let postCount = 0
+  await page.route(LIST_URL, async route => {
+    if (route.request().method() !== 'POST') {
+      // 第一次核对（结果未知后）查不到；重发被 409 拒后的核对查到首次提交已建立的记录。
+      const keyword = new URL(route.request().url()).searchParams.get('keyword')
+      return route.fulfill({ json: keyword === 'TM-02' ? listPage(postCount >= 2 ? [created] : []) : listPage(EQUIPMENT) })
+    }
+    posts.push(route.request().postDataJSON())
+    if (postCount === 0) await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+    else await route.fulfill({ status: 409, json: errorPayload('资产编号已存在', 'continue', 'ConflictError') })
+    postCount += 1
+  })
+  await page.goto('/admin/equipment/new')
+  await page.locator('#equipment-asset-code').fill('TM-02')
+  await page.locator('#equipment-name').fill('跑步机 02')
+  await page.locator('#equipment-location').fill('一楼有氧区')
+  await page.getByRole('button', { name: '录入器械', exact: true }).click()
+  await expect(page.locator('.notice--warn')).toContainText('还没有查到这个资产编号的器械')
+  await page.getByRole('button', { name: '重新提交' }).click()
+  // 重发的 409 不按冲突关核对：保持冻结再查一次，占用的编号可能正是首次提交建立的那件。
+  await expect(page.locator('.notice--warn .notice__title')).toHaveText('找到一件编号、名称与位置都一致的器械')
+  await expect(page.locator('#equipment-asset-code')).toBeEditable({ editable: false })
+  await expect(page.getByText('请换一个资产编号后再提交。')).toHaveCount(0)
+  expect(posts).toHaveLength(2)
 })
 
 test('mock：建档结果未知核对不到时停在待核实面板', async ({ page }) => {
@@ -370,6 +433,38 @@ test('mock：修改资料回填、失败保留输入、成功显示已保存', a
     { name: '跑步机 01（东）', location: '一楼有氧区' },
     { name: '跑步机 01（东）', location: '一楼有氧区' },
   ])
+})
+
+test('mock：修改页未改动的字段跟随后台刷新的新值，保存时一并提交', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const puts: object[] = []
+  const saved = { ...TREADMILL, name: '跑步机 01（东）', location: '二楼力量区' }
+  let detailServed = false
+  await page.route(DETAIL_URL, async route => {
+    const method = route.request().method()
+    if (method === 'GET') {
+      // 首次加载回填旧位置；等待新鲜期过后窗口重新可见触发的刷新返回新位置。
+      await route.fulfill({ json: detailServed ? { ...TREADMILL, location: '二楼力量区' } : TREADMILL })
+      detailServed = true
+      return
+    }
+    if (method === 'PUT') {
+      puts.push(route.request().postDataJSON())
+      await route.fulfill({ json: saved })
+      return
+    }
+    return route.fulfill({ status: 405, json: errorPayload('方法不允许', 'continue', 'HttpError') })
+  })
+  await page.goto('/admin/equipment/9007199254740993/edit')
+  await expect(page.locator('#equipment-location')).toHaveValue('一楼有氧区')
+  await page.locator('#equipment-name').fill('跑步机 01（东）')
+  // 详情查询的新鲜期是 30 秒：过后窗口重新可见触发后台刷新，没改过的位置跟随服务端新值。
+  await page.waitForTimeout(30_500)
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.locator('#equipment-location')).toHaveValue('二楼力量区')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.getByRole('region', { name: '保存结果' }).locator('.notice__title')).toHaveText('资料已保存')
+  expect(puts).toEqual([{ name: '跑步机 01（东）', location: '二楼力量区' }])
 })
 
 test('mock：会员提交报修后显示维修记录与状态', async ({ page }) => {
@@ -529,6 +624,35 @@ test('mock：抽屉打开期间弹出离开确认对话框时，Esc 只关对话
   await expect(menu).toBeFocused()
   expect(await isInert()).toBe(false)
   expect(await isOpen()).toBe(false)
+})
+
+test('mock：修改页同一路由换器械编号先确认，放弃后回填新器械', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(DETAIL_URL, route => {
+    const id = new URL(route.request().url()).pathname.split('/').pop()
+    return route.fulfill({ json: id === '6' ? DUMBBELL : TREADMILL })
+  })
+  // 先到器械 6 的修改页，再进跑步机的修改页：浏览器历史里留着前一件，后退是同一路由的参数更新。
+  await page.goto('/admin/equipment/6/edit')
+  await expect(page.locator('#equipment-name')).toHaveValue('可调哑铃架')
+  await page.goto('/admin/equipment/9007199254740993/edit')
+  await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01')
+  await page.locator('#equipment-name').fill('跑步机 01（东）')
+
+  await page.goBack()
+  const dialog = page.getByRole('dialog', { name: '放弃已填写的内容？' })
+  await expect(dialog).toContainText('名称和位置还没有保存，返回后需要重新填写。')
+  await expect(page).toHaveURL(/\/equipment\/9007199254740993\/edit$/)
+  await dialog.getByRole('button', { name: '继续填写' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01（东）')
+
+  await page.goBack()
+  await expect(page.getByRole('dialog', { name: '放弃已填写的内容？' })).toBeVisible()
+  await page.getByRole('dialog', { name: '放弃已填写的内容？' }).getByRole('button', { name: '放弃' }).click()
+  await expect(page).toHaveURL(/\/equipment\/6\/edit$/)
+  await expect(page.locator('#equipment-name')).toHaveValue('可调哑铃架')
+  await expect(page.locator('#equipment-location')).toHaveValue('二楼力量区')
 })
 
 test('mock：列表三列取合同上限时 1024～1280 宽不横向滚动，表格只在面板内滚动', async ({ page }) => {
