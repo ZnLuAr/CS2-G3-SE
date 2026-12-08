@@ -113,7 +113,9 @@ svg { display: block; }
 .topbar { position: sticky; top: 0; z-index: 20; flex: none; height: var(--topbar-h); display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 0 var(--s-4); background: var(--bg); border-bottom: 1px solid var(--line); }
 .topbar h1, .topbar-name { font-size: 32px; line-height: 1.1; font-weight: 900; letter-spacing: .01em; min-width: 0; }
 .who { display: flex; align-items: center; gap: var(--s-2); }
-.who .role { display: inline-flex; align-items: center; height: 24px; padding: 0 var(--s-1); border: 1px solid var(--line-control); border-radius: var(--r-s); font-size: 13px; font-weight: 500; }
+/* 角色徽章的文字保持单行：折行会把「前台」等两字叠成两行、溢出 24px 高的徽章框；
+   顶栏第二行放不下时差值由账号的省略号吸收，徽章保持完整。 */
+.who .role { display: inline-flex; align-items: center; height: 24px; padding: 0 var(--s-1); border: 1px solid var(--line-control); border-radius: var(--r-s); font-size: 13px; font-weight: 500; white-space: nowrap; }
 .who .acct { color: var(--text-2); white-space: nowrap; }
 
 /* 「跳转到内容」的落点：停在吸顶顶栏下方，可见留白由内容区自己的上内边距（24 / 窄屏 16）承担，
@@ -474,7 +476,9 @@ svg { display: block; }
   /* 高度固定的安全网：标题与账号文字不折行，超长时省略，两行高度才由控件高度唯一决定；
      正常内容下外观与折行截断前相同 */
   .topbar h1, .topbar-name { font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .who { width: 100%; justify-content: flex-end; }
+  /* min-width: 0 让第二行自己能收缩到顶栏内容宽：徽章改为不折行后最小内容宽变大，
+     不解除的话整行以内容宽渲染并从顶栏左侧溢出，账号的省略安全网反而不触发。 */
+  .who { width: 100%; min-width: 0; justify-content: flex-end; }
   .who .acct { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .login-page { grid-template-columns: 1fr; }
   .login-intro { padding: 2rem 1.5rem 2rem 2.5rem; }
