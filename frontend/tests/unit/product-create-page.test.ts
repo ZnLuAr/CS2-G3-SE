@@ -210,6 +210,23 @@ describe('产品建档页（模拟响应）', () => {
     expect(create).toHaveBeenCalledTimes(1)
   })
 
+  it('待核对面板期间种类切换不可点：切换会清空种类专属字段，不能破坏冻结的提交值', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '网络中断'))
+    const { page } = await mountCreate({ createGymCardProduct })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    expect(page.get('.notice--warn').text()).toContain('创建结果待核实')
+    // 两级分段的按钮全部禁用。
+    for (const button of page.findAll('.product-type-seg .seg button')) {
+      expect(button.attributes('disabled')).toBeDefined()
+    }
+
+    await page.findAll('button').find(button => button.text() === '返回修改')!.trigger('click')
+    await flushPromises()
+    for (const button of page.findAll('.product-type-seg .seg button')) {
+      expect(button.attributes('disabled')).toBeUndefined()
+    }
+  })
+
   it('创建结果未知且按名称没有查到：notFound 面板；返回修改后内容保留，再提交是新的一次 POST', async () => {
     const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '网络中断'))
     const listGymCardProducts = vi.fn().mockResolvedValue(gymPage([], 0))

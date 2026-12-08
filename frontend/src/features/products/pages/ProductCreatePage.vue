@@ -29,6 +29,7 @@
       <ProductTypeSegment
         :model-value="type"
         :gym-card-kind="type === 'gym-card' ? kind : undefined"
+        :frozen="busy || panel"
         @update:model-value="changeType"
         @update:gym-card-kind="changeKind"
       />
