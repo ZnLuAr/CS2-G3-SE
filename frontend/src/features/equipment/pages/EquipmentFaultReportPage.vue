@@ -64,11 +64,13 @@
       <form v-else class="sheet form" novalidate aria-label="器械报修" @submit.prevent="submit">
         <NoticeBar v-if="panel" variant="warn" title="报修结果未确认">
           <p>上次提交没有收到明确结果，这条报修是否登记无法确认。核对只查询器械状态，不会重复提交。</p>
-          <p v-if="note === 'status' && data?.status === 'maintenance'">器械当前状态：维修中。这件器械已有未完成的报修，但不能确认是这一次提交，请管理员在器械详情的维修记录中核对。</p>
+          <!-- 核对进行中只显示这一句：上一次的结论或失败说明等这次请求结束后再换 -->
+          <p v-if="phase === 'verifying'">正在查询器械当前状态…</p>
+          <p v-else-if="note === 'status' && data?.status === 'maintenance'">器械当前状态：维修中。这件器械已有未完成的报修，但不能确认是这一次提交，请管理员在器械详情的维修记录中核对。</p>
           <p v-else-if="note === 'status' && data?.status === 'available'">器械当前状态：可用。如果刚才的报修已登记，维修也已经完成；需要报修请发起新报修。</p>
           <p v-else-if="note === 'status' && data?.status === 'retired'">器械当前状态：已报废。不能再报修，如有需要请联系前台。</p>
           <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
-          <p v-else-if="phase !== 'verifying'">点“刷新状态”查询器械当前状态。</p>
+          <p v-else>点“刷新状态”查询器械当前状态。</p>
         </NoticeBar>
         <NoticeBar v-else-if="formError" variant="err">
           <p>{{ formError }}</p>
@@ -97,11 +99,12 @@
         <div class="form__actions">
           <template v-if="panel">
             <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
-            <button type="button" class="btn btn-secondary" :disabled="busy" @click="verify">
+            <button type="button" class="btn btn-secondary" :disabled="busy || refreshing" @click="verify">
               {{ phase === 'verifying' ? '正在核对…' : '刷新状态' }}
             </button>
-            <button v-if="note === 'status' && data?.status === 'available'" type="button" class="btn btn-secondary" :disabled="busy" @click="openNewFaultConfirm">
-              发起新报修
+            <!-- 「发起新报修」先重取详情，成功且器械仍可用才打开确认框；重取期间显示「正在刷新…」 -->
+            <button v-if="note === 'status' && data?.status === 'available'" type="button" class="btn btn-secondary" :disabled="busy || refreshing" @click="openNewFaultConfirm">
+              {{ refreshing ? '正在刷新…' : '发起新报修' }}
             </button>
           </template>
           <template v-else>
@@ -226,6 +229,8 @@ const result = ref<FaultResult | null>(null)
 const conflictLocked = ref(false)
 /** 「发起新报修」的确认对话框是否打开。 */
 const confirmingNewFault = ref(false)
+/** 点「发起新报修」后正在重取详情：期间该按钮显示「正在刷新…」并禁用，「刷新状态」也禁用。 */
+const refreshing = ref(false)
 /**
  * 提交代号：开始一次提交或核对、换器械、卸载时自增；在途请求醒来后代号不一致就丢弃结果，
  * 不写页面状态（迟到的报修成功只让器械查询缓存失效）。
@@ -348,11 +353,16 @@ function enterPanel(): void {
  * 结果未知后的核对：只读器械详情；器械状态与本次提交没有绑定关系，不能据此判「已登记」。
  * 核对到的视图写回详情缓存（键与详情查询一致），面板的状态结论与「发起新报修」按钮读这份缓存
  * 里的当前状态，顶部「报修对象」徽标随之更新。
+ * 发请求前记下详情缓存的引用（查询库对内容相同的结果保留原引用）：核对期间缓存被别的查询写过时
+ * （如同一键的后台重取取回了更新的状态），核对取回的视图可能更旧，不写入，只让详情查询失效后重取；
+ * 结论照常显示，读的是缓存里的当前状态。
  */
 async function verify(): Promise<void> {
   const id = equipmentId.value
   if (!id || frozenInput.value === null) return
   const mine = ++attempt
+  const detailKey = ['equipment', owner, 'detail', id] as const
+  const cachedBefore = queryClient.getQueryData(detailKey)
   panel.value = true
   phase.value = 'verifying'
   try {
@@ -362,15 +372,19 @@ async function verify(): Promise<void> {
       invalidateEquipment()
       return
     }
-    if (isEquipmentView(view)) {
-      queryClient.setQueryData(['equipment', owner, 'detail', id], view)
-      phase.value = 'pending'
-      note.value = 'status'
-    } else {
+    if (!isEquipmentView(view)) {
       // 核对拿到的视图形状不合法：与查询失败同样处理。
       phase.value = 'pending'
       note.value = 'failed'
+      return
     }
+    if (queryClient.getQueryData(detailKey) === cachedBefore) {
+      queryClient.setQueryData(detailKey, view)
+    } else {
+      void queryClient.invalidateQueries({ queryKey: ['equipment', owner, 'detail', id] })
+    }
+    phase.value = 'pending'
+    note.value = 'status'
   } catch {
     if (mine !== attempt) return
     phase.value = 'pending'
@@ -389,15 +403,30 @@ function confirmedRecord(record: MaintenanceView): void {
   note.value = 'unchecked'
 }
 
-/** 打开「发起新报修」的确认框：先重取一次详情，确认时按最新状态决定是否恢复表单。 */
-function openNewFaultConfirm(): void {
-  confirmingNewFault.value = true
-  void refetch()
+/**
+ * 「发起新报修」：先重取详情，重取成功且器械仍是可用才打开确认框（先刷新、后开框）。重取失败时不开框、
+ * 保留未确认结果面板，原因由页面上方既有的「器械资料刷新失败」提示给出；重取到不可报修的状态时也不开框，
+ * 面板的结论句随缓存状态更新，「发起新报修」按钮按现有条件不再显示。
+ * 代号在重取开始时自增：在途期间换器械或卸载后，迟到的重取结果不再开框。
+ */
+async function openNewFaultConfirm(): Promise<void> {
+  const id = equipmentId.value
+  if (!id || busy.value || refreshing.value || data.value?.status !== 'available') return
+  const mine = ++attempt
+  refreshing.value = true
+  try {
+    const reread = await refetch()
+    if (mine !== attempt) return
+    if (reread.isError || data.value?.status !== 'available') return
+    confirmingNewFault.value = true
+  } finally {
+    if (mine === attempt) refreshing.value = false
+  }
 }
 
 /**
  * 「发起新报修」确认后：回到可编辑表单，描述保留，再按「提交报修」登记的是一条新报修。
- * 确认时器械已经不能报修（打开确认框后重取到了新状态）：面板保留，不恢复表单。
+ * 确认时器械已经不能报修（确认框开着期间状态又变了）：面板保留，不恢复表单。
  */
 function startNewFault(): void {
   confirmingNewFault.value = false
@@ -417,6 +446,7 @@ watch(equipmentId, () => {
   saveNotFound.value = false
   conflictLocked.value = false
   confirmingNewFault.value = false
+  refreshing.value = false
   panel.value = false
   note.value = 'unchecked'
   frozenInput.value = null
