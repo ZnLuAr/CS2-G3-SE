@@ -115,6 +115,9 @@ class _FakeAuth:
 
 
 class _FakeGymCardRepo:
+    # aggregate 是普通读（get）看到的聚合；card、duration、visit 是锁定读
+    # （lock、lock_duration、lock_visit）返回的根行与子表行。两者分开设置，
+    # 用于断言作废视图取锁定读返回的行而不是等锁前的普通读快照。
     instances = []
     aggregate = None
     card = None
@@ -127,17 +130,11 @@ class _FakeGymCardRepo:
 
     def __init__(self, session):
         self._session = session
-        self._voided = False
         _FakeGymCardRepo.instances.append(self)
 
     def get(self, gym_card_id):
         _FakeGymCardRepo.calls.append("get")
-        aggregate = _FakeGymCardRepo.aggregate
-        if aggregate is None:
-            return None
-        if self._voided:
-            return replace(aggregate, card=replace(aggregate.card, status="void"))
-        return aggregate
+        return _FakeGymCardRepo.aggregate
 
     def lock(self, gym_card_id):
         _FakeGymCardRepo.calls.append("lock")
@@ -153,7 +150,8 @@ class _FakeGymCardRepo:
 
     def set_status(self, gym_card_id, status):
         _FakeGymCardRepo.calls.append(f"set_status:{status}")
-        self._voided = True
+        # 真实仓储更新后以锁定读回读整行；替身按同样语义返回带新状态的根行。
+        return replace(_FakeGymCardRepo.card, status=status)
 
     def list(self, query):
         _FakeGymCardRepo.calls.append("list")
@@ -633,7 +631,40 @@ class VoidGymCardTest(EntitlementServiceTestBase):
         view = self._service().void_gym_card(None, _actor(), 101)
 
         self.assertEqual(view.status, "void")
-        self.assertEqual(_FakeGymCardRepo.calls, ["lock", "get"])
+        self.assertEqual(_FakeGymCardRepo.calls, ["lock", "lock_duration", "get"])
+
+    def test_idempotent_branch_uses_locked_root_status(self):
+        # 幂等分支：普通读还是旧快照（active），锁定读已读到已提交的 void；
+        # 返回视图的状态必须取锁定行。
+        _FakeGymCardRepo.card = _duration_aggregate(status="void").card
+
+        view = self._service().void_gym_card(None, _actor(), 101)
+
+        self.assertEqual(view.status, "void")
+        self.assertNotIn("set_status:void", _FakeGymCardRepo.calls)
+
+    def test_idempotent_branch_locks_child_row_after_root(self):
+        # 幂等分支同样先锁根行再锁 kind 子表行，再取聚合读里的来源。
+        _FakeGymCardRepo.card = _duration_aggregate(status="void").card
+
+        view = self._service().void_gym_card(None, _actor(), 101)
+
+        self.assertEqual(view.status, "void")
+        self.assertEqual(_FakeGymCardRepo.calls, ["lock", "lock_duration", "get"])
+
+    def test_write_branch_uses_locked_child_row(self):
+        # 写入分支：锁定读的子表行余额 4、普通读聚合还是旧值 5，视图取锁定值；
+        # 状态取 set_status 锁定回读行的状态。
+        aggregate = _visit_aggregate()
+        _FakeGymCardRepo.aggregate = aggregate
+        _FakeGymCardRepo.card = aggregate.card
+        _FakeGymCardRepo.duration = None
+        _FakeGymCardRepo.visit = replace(aggregate.visit, remaining_entries=4)
+
+        view = self._service().void_gym_card(None, _actor(), 102)
+
+        self.assertEqual(view.remaining_entries, 4)
+        self.assertEqual(view.status, "void")
 
     def test_missing_duration_detail_is_storage_error(self):
         _FakeGymCardRepo.duration = None
@@ -657,7 +688,13 @@ class VoidGymCardTest(EntitlementServiceTestBase):
             self._service().void_gym_card(None, _actor("coach"), 101)
         self.assertEqual(_FakeGymCardRepo.calls, [])
 
-    def test_non_positive_id_rejected(self):
+    def test_non_admin_with_non_positive_id_denied(self):
+        # 权限判断先于编号校验：非管理员传非法编号得到 PermissionDenied。
+        with self.assertRaises(PermissionDenied):
+            self._service().void_gym_card(None, _actor("receptionist"), -1)
+        self.assertEqual(_FakeGymCardRepo.calls, [])
+
+    def test_non_positive_id_rejected_for_admin(self):
         with self.assertRaises(InvalidInputError):
             self._service().void_gym_card(None, _actor(), -1)
         self.assertEqual(_FakeGymCardRepo.calls, [])
