@@ -209,16 +209,18 @@ const conflict = reactive<{ name: string | null; location: string | null }>({ na
 /** 数据只在第一次拿到详情时回填；之后的后台刷新不再整体覆盖，按字段跟随或记冲突。 */
 let hydrated = false
 
+// 表单值与最近一次服务端值按提交时发出的值比较（去掉首尾空白，见 normalizeEquipmentUpdateInput）：
+// 只多了首尾空白的草稿发出的仍是服务端值，不算改过。
 watch(name, current => {
   delete errors.name
   noChange.value = false
   // 草稿改回了与服务端相同的值：没有竞争值了，撤掉这个字段上的冲突。
-  if (current === baseline.name) conflict.name = null
+  if (current.trim() === baseline.name) conflict.name = null
 })
 watch(location, current => {
   delete errors.location
   noChange.value = false
-  if (current === baseline.location) conflict.location = null
+  if (current.trim() === baseline.location) conflict.location = null
 })
 // 回填用 watch 而不是 onMount：首次详情到达时组件已挂载，直接在回调里填入并记住。
 watch(data, (value) => {
@@ -238,16 +240,19 @@ watch(data, (value) => {
  * 让一份服务端视图按字段进入表单跟踪：与最近一次服务端值不同的字段上，用户没改过就让表单跟随；
  * 用户改过且草稿与新值不同的记冲突（值为服务端推来的新值，由用户选择以哪边为准）；
  * 草稿已经等于新值的不算竞争，连已有的冲突一并撤掉。后台刷新与核实取回的视图都走这里。
+ * 草稿按提交时发出的值（去掉首尾空白）比较：只多了首尾空白的草稿等于服务端值，不算用户改过。
  */
 function trackServerValue(view: EquipmentView): void {
+  const draftName = name.value.trim()
+  const draftLocation = location.value.trim()
   if (view.name !== baseline.name) {
-    if (name.value === baseline.name) name.value = view.name
-    else if (name.value === view.name) conflict.name = null
+    if (draftName === baseline.name) name.value = view.name
+    else if (draftName === view.name) conflict.name = null
     else conflict.name = view.name
   }
   if (view.location !== baseline.location) {
-    if (location.value === baseline.location) location.value = view.location
-    else if (location.value === view.location) conflict.location = null
+    if (draftLocation === baseline.location) location.value = view.location
+    else if (draftLocation === view.location) conflict.location = null
     else conflict.location = view.location
   }
 }
@@ -280,8 +285,8 @@ const busy = computed(() => phase.value === 'submitting' || phase.value === 'ver
 const submitting = computed(() => phase.value === 'submitting')
 const frozen = computed(() => panel.value || submitting.value)
 const saved = computed(() => phase.value === 'success')
-/** 按字段判断用户是否改过：表单值不等于最近一次服务端值的字段算改过（改回原值不算）。 */
-const edited = computed(() => ({ name: name.value !== baseline.name, location: location.value !== baseline.location }))
+/** 按字段判断用户是否改过：表单值去掉首尾空白后不等于最近一次服务端值的字段算改过（改回原值不算）。 */
+const edited = computed(() => ({ name: name.value.trim() !== baseline.name, location: location.value.trim() !== baseline.location }))
 const hasConflict = computed(() => conflict.name !== null || conflict.location !== null)
 /** 回填后用户有改动且处于可编辑态时，离开页面要先确认；待核实与提交中直接离开。 */
 const dirty = computed(() => !panel.value && phase.value === 'form' && hydrated

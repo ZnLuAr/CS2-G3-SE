@@ -261,6 +261,63 @@ describe('修改器械资料页（模拟响应）', () => {
     expect(page.get('.notice--info').text()).toBe('名称和位置与当前资料相同，没有需要保存的改动。')
   })
 
+  it('草稿只多了首尾空白：提交时发出的仍是服务端值，不算改动，离开页面不弹确认对话框', async () => {
+    const { page, router } = await mountEdit()
+    await page.get('#equipment-name').setValue(' 跑步机 01 ')
+    await router.push('/admin/equipment')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/equipment')
+    expect(page.find('dialog').exists()).toBe(false)
+  })
+
+  it('草稿只多了首尾空白、后台刷新改了这个字段：不记冲突，草稿跟随新值，随后只改位置可以保存', async () => {
+    const saved: EquipmentView = { ...TREADMILL, name: '别人的跑步机', location: '三楼动感单车区' }
+    const updateEquipment = vi.fn().mockResolvedValue(saved)
+    const { page, queryClient } = await mountEdit(undefined, { updateEquipment })
+    await page.get('#equipment-name').setValue(' 跑步机 01 ')
+    // 名称没有被用户改过（提交时发出的仍是原值）：后台刷新把名称改成别人的，草稿直接跟随，不记冲突。
+    queryClient.setQueryData(['equipment', '4', 'detail', '9007199254740993'], { ...TREADMILL, name: '别人的跑步机' })
+    await flushPromises()
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe('别人的跑步机')
+    // 随后只改位置：保存照常可用，不会被名称上的冲突拦下，提交体的名称取跟随后的服务端值。
+    await page.get('#equipment-location').setValue('三楼动感单车区')
+    await save(page)
+    expect(updateEquipment).toHaveBeenCalledTimes(1)
+    expect(updateEquipment).toHaveBeenCalledWith('9007199254740993', { name: '别人的跑步机', location: '三楼动感单车区' } satisfies EquipmentUpdateInput)
+    expect(page.get('.result-block .notice--ok').text()).toContain('资料已保存')
+  })
+
+  it('草稿修剪后是另一个名称、后台刷新也改了这个字段：照常记冲突；改成带首尾空白的服务端值后冲突清除', async () => {
+    const { page, queryClient } = await mountEdit()
+    await page.get('#equipment-name').setValue(' 跑步机 02 ')
+    queryClient.setQueryData(['equipment', '4', 'detail', '9007199254740993'], { ...TREADMILL, name: '别人的跑步机' })
+    await flushPromises()
+    const notice = page.get('.notice--err')
+    expect(notice.get('.notice__title').text()).toBe('保存前请先处理冲突')
+    expect(notice.text()).toContain('名称已被他人改为「别人的跑步机」')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['以我的修改保存'])
+    // 把草稿改成服务端值（只多了首尾空白）：同样算改回，冲突清除。
+    await page.get('#equipment-name').setValue(' 别人的跑步机 ')
+    await flushPromises()
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['保存'])
+  })
+
+  it('草稿改成带首尾空白的 B、刷新也带回 B：修剪后与服务端值相同，不算冲突', async () => {
+    const updateEquipment = vi.fn().mockResolvedValue(RENAMED)
+    const { page, queryClient } = await mountEdit(undefined, { updateEquipment })
+    await page.get('#equipment-name').setValue(' 跑步机 02 ')
+    queryClient.setQueryData(['equipment', '4', 'detail', '9007199254740993'], { ...TREADMILL, name: '跑步机 02' })
+    await flushPromises()
+    expect(page.find('.notice--err').exists()).toBe(false)
+    // 草稿保留用户输入的首尾空白；提交时发出的名称等于服务端值，没有需要保存的改动。
+    expect((page.get('#equipment-name').element as HTMLInputElement).value).toBe(' 跑步机 02 ')
+    await save(page)
+    expect(updateEquipment).not.toHaveBeenCalled()
+    expect(page.get('.notice--info').text()).toBe('名称和位置与当前资料相同，没有需要保存的改动。')
+  })
+
   it('结果未知后核实：名称已是提交值、位置被他人改过（用户没改位置）→ 直接进结果态，位置显示服务端当前值', async () => {
     const verified: EquipmentView = { ...TREADMILL, name: '跑步机 02', location: '二楼力量区' }
     const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValue(verified)
