@@ -54,8 +54,9 @@
         </div>
       </section>
 
-      <!-- 状态不可报修：不显示表单，说明原因并给返回入口（待核实面板在表单里，核对期间面板优先） -->
-      <EmptyState v-else-if="data.status !== 'available' && !panel" :title="stateTitle" :message="stateMessage">
+      <!-- 状态不可报修：不显示表单，说明原因并给返回入口（待核实面板在表单里，核对期间面板优先；
+           409 被拒后的锁定期间同样保留表单，后端的拒绝说明与已填的描述都在表单里） -->
+      <EmptyState v-else-if="data.status !== 'available' && !panel && !conflictLocked" :title="stateTitle" :message="stateMessage">
         <template #actions>
           <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
         </template>
@@ -226,7 +227,7 @@ const note = ref<Note>('unchecked')
 /** 结果未知时记下的本次提交描述，核对路径以它为前提；「发起新报修」确认后清空。 */
 const frozenInput = ref<string | null>(null)
 const result = ref<FaultResult | null>(null)
-/** 409「当前不能报修」后提交按钮禁用；输入与顶部提示保留。 */
+/** 409「当前不能报修」后提交按钮禁用；输入与顶部提示保留。详情重新读到器械恢复可用时解除（见下方监听）。 */
 const conflictLocked = ref(false)
 /** 「发起新报修」的确认对话框是否打开。 */
 const confirmingNewFault = ref(false)
@@ -239,6 +240,14 @@ const refreshing = ref(false)
 let attempt = 0
 /** 页面已卸载：之后请求才成功时只失效缓存。 */
 let unmounted = false
+
+// 409 被拒后的锁定期间，详情重新读到的状态决定锁定是否继续：器械恢复可用（如维修完成）时解除锁定并清掉
+// 拒绝说明，可以重新提交；读到其他状态保持锁定。
+watch(() => data.value?.status, (status) => {
+  if (!conflictLocked.value || status !== 'available') return
+  conflictLocked.value = false
+  formError.value = null
+})
 
 const busy = computed(() => phase.value === 'submitting' || phase.value === 'verifying')
 const submitting = computed(() => phase.value === 'submitting')

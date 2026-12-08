@@ -201,6 +201,69 @@ describe('器械报修页（模拟响应）', () => {
     expect(reportFault).toHaveBeenCalledTimes(1)
   })
 
+  it('409 之后详情刷新成维修中：状态卡不替换表单，后端的拒绝说明与已填的描述都保留，提交保持禁用', async () => {
+    const reportFault = vi.fn().mockRejectedValue(failure(409, '这件器械已有未完成的维修，不能重复报修'))
+    // 详情请求依次是：挂载回填（可用）、409 之后让查询失效触发的重取（维修中）。
+    const getEquipment = vi.fn().mockResolvedValueOnce(TREADMILL).mockResolvedValue(IN_REPAIR)
+    const { page, queryClient } = await mountFault({ reportFault, getEquipment })
+    await submit(page, '跑带打滑')
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+    // 顶部的报修对象随刷新显示维修中；表单没有被状态说明卡换掉。
+    expect(page.get('.fault-target .badge').text()).toBe('维修中')
+    expect(page.get('form').attributes('aria-label')).toBe('器械报修')
+    const notice = page.get('.notice--err')
+    expect(notice.text()).toContain('这件器械已有未完成的维修，不能重复报修')
+    expect(notice.get('a').text()).toBe('查看器械详情')
+    expect(notice.get('a').attributes('href')).toBe('/equipment/9007199254740993')
+    expect((page.get('#equipment-description').element as HTMLTextAreaElement).value).toBe('跑带打滑')
+    expect(page.get('#equipment-description').attributes('readonly')).toBeUndefined()
+    expect(page.get('button[type="submit"]').text()).toBe('提交报修')
+    expect(page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    expect(page.find('.state--empty').exists()).toBe(false)
+    expect(queryClient.getQueryData(['equipment', '7', 'detail', '9007199254740993'])).toEqual(IN_REPAIR)
+  })
+
+  it('409 锁定期间详情再读到其他状态：保持锁定；读到器械恢复可用：解除锁定、清掉拒绝说明，可以再次提交', async () => {
+    const reportFault = vi.fn()
+      .mockRejectedValueOnce(failure(409, '这件器械已有未完成的维修，不能重复报修'))
+      .mockResolvedValue(RECORD)
+    // 详情请求依次是：挂载回填（可用）、409 之后的重取（维修中）、之后的两次刷新（已报废、可用）、
+    // 报修成功后让查询失效触发的重取。
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValueOnce(IN_REPAIR)
+      .mockResolvedValueOnce(RETIRED)
+      .mockResolvedValueOnce(TREADMILL)
+      .mockResolvedValue(IN_REPAIR)
+    const { page, queryClient } = await mountFault({ reportFault, getEquipment })
+    await submit(page, '跑带打滑')
+    expect(page.get('.notice--err').text()).toContain('这件器械已有未完成的维修，不能重复报修')
+    expect(page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    const detailKey = ['equipment', '7', 'detail', '9007199254740993'] as const
+
+    // 刷新读到其他状态：锁定与拒绝说明都保持。
+    await queryClient.refetchQueries({ queryKey: detailKey, exact: true })
+    await flushPromises()
+    expect(page.get('.fault-target .badge').text()).toBe('已报废')
+    expect(page.get('.notice--err').text()).toContain('这件器械已有未完成的维修，不能重复报修')
+    expect(page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+
+    // 之后的刷新读到可用：解除锁定、清掉拒绝说明，描述保留。
+    await queryClient.refetchQueries({ queryKey: detailKey, exact: true })
+    await flushPromises()
+    expect(page.get('.fault-target .badge').text()).toBe('可用')
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect(page.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+    expect((page.get('#equipment-description').element as HTMLTextAreaElement).value).toBe('跑带打滑')
+
+    // 再次提交可以发出请求并进入结果面板。
+    await submit(page, '跑带打滑，需要检修')
+    expect(reportFault).toHaveBeenCalledTimes(2)
+    expect(reportFault.mock.calls[1]![1]).toBe('跑带打滑，需要检修')
+    expect(page.find('form').exists()).toBe(false)
+    expect(page.get('.result-block .notice--ok').text()).toContain('报修已登记')
+  })
+
   it('详情 404 与提交期间 404 都按「没有找到这件器械」处理，按角色给返回入口', async () => {
     const missing = await mountFault({ url: '/equipment/999/fault-report', getEquipment: vi.fn().mockRejectedValue(failure(404, '器械不存在')) })
     const alert = missing.page.get('[role="alert"]')
