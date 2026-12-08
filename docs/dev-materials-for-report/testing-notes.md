@@ -12,8 +12,8 @@
 - **现象与改法**：390 宽从已滚动的列表进入编辑态，聚焦的名称输入框停在实际 113px 的两行吸顶顶栏下面——浏览器的聚焦滚动只看目标元素在不在视口内，`scroll-margin-top` 只加在表单容器上，聚焦的输入框上没有，被顶栏盖住时不会滚。新增共享的 `revealThenFocus(container, target)`（先把带 `scroll-margin-top` 的容器滚到顶栏下方，再 `focus({ preventScroll: true })`），进入编辑态与详情、新建面板打开聚焦标题都改为同一写法。详情面板待核实提示条四个按钮与标签分区「重新提交」在查询或提交在途时从 `disabled` 改 `aria-disabled` 加 `aria-busy`、点击由守卫拦住（详情面板的 `close()` 补守卫），查不到结论下的「重新提交」保留禁用外观并附 `title`。
 - **单元测试写法**：详情面板两条既有用例改写——在途用例断言三个在场按钮（收起在查不到结论下才出现在提示条里）的 `aria-disabled`、`aria-busy` 与无 `disabled` 属性，点「重新确认」后焦点仍在该按钮（在途时按钮文字是「正在查询…」，按别名精确匹配；`mountPanel` 需 `attachTo: document.body`，焦点断言才成立），解析恢复后 aria 属性移除；查不到用例断言「重新提交」的 `aria-disabled="true"`、`title` 等于说明文案、无 `disabled` 属性。标签分区补 1 条「提交在途时『重新提交』置 aria 属性且焦点保持在按钮上」（第二次 `addCourseTag` 用 `mockImplementationOnce` 返回不 resolve 的 Promise 挂起）。浏览器用例补 1 条：390 宽先滚动列表再进入编辑态，断言焦点在名称输入框、输入框与「课程名称」标签的中心 `elementFromPoint` 命中自身、输入框顶边不小于吸顶顶栏底边（jsdom 没有 `scrollIntoView`，单元里用空实现打桩，量测只在浏览器用例做）。
 - **过滤运行**：390 编辑态聚焦落点 1 项通过；面板打开路径（「新建模板」、点行打开详情、390 编辑态）3 项通过——面板打开改为先滚到顶栏下方，点行与「新建模板」的既有用例补跑确认交互不受影响；「待核实」组 5 项通过（含归档结果待核实，直接走详情面板提示条按钮）。`npm run build` 第 1 次失败是浏览器用例命中测试函数的参数类型（`Element` 收不进 `HTMLElement` 参数），放宽为 `Element` 后通过。
-- **实际运行**：Vitest 全量 396 项通过（27 个文件；详情面板改写两条不增数，上一批 395 + 浏览器用例 1 条）；`pytest tests/api -q` 112 项通过（沿用上一轮，本轮未改 Python）。
-- **未运行**：全量浏览器用例待负责人在最终提交上重跑；真实 API 联调 0 项。
+- **实际运行**：Vitest 全量 396 项通过（27 个文件；详情面板改写两条不增数，上一批 395 + 浏览器用例 1 条）；`pytest tests/api -q` 112 项通过（沿用上一轮，本轮未改 Python）。全量浏览器用例由负责人在 `8f847f7` 上以 Edge 通道单 worker 运行，98 项全部通过（按文件：`courses.spec.ts` 24、`design-system.spec.ts` 38、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7）。
+- **未运行**：真实 API 联调 0 项。
 
 ### [2026-12-08] 课程管理页第五轮修正的验证
 - **环境**：同前（独立工作树 `feat/web-courses`，本轮起点 `d02784e`）；Vitest、`npm run build` 与过滤浏览器用例在工作树 `frontend/` 经本机浏览器测试脚本（Edge 通道，`--workers=1`）运行，后端路由测试用主检出虚拟环境、替身 Logic。
