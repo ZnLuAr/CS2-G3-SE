@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-08] 结果未知 503 固定消息的用例断言与变异自查
+- **环境**：Windows 11，独立工作树（分支 `fix/web-outcome-unknown-message`，基于 dev `21db7a5`）；被测对象是 `src/web/errors.py` 的 `gym_error_handler` 与 `tests/api` 三处用例。
+- **新增断言**：`test_members.py::test_create_reports_unknown_outcome_with_identifiers` 补 `body["message"]` 等于固定消息「请求结果尚未确认，请查询原请求」、`"提交结果未知" not in response.text`，并加 `caplog` 夹具（`caplog.at_level(logging.ERROR, logger="src.web.errors")`）断言 `caplog.records` 里恰有一条 logger 名 `src.web.errors`、级别 ERROR、`getMessage() == "提交结果未知"`、`extra` 四项 `error_type="OutcomeUnknownError"`、`request_id` 等于用例常量、`record_id == 12`、`detail == "提交结果未知"`（`extra` 字段用 `getattr(record, "…", None)` 取）；`test_auth.py::test_unknown_commit_error_preserves_record_id_as_string` 补 `response.json()["message"]` 等于固定消息；`test_sessions.py::test_business_errors_keep_the_shared_contract` 在 `if status < 500:` 之后补 `else` 分支，断言其余 5xx 统一输出「服务暂时不可用，请联系维护人员检查。」。
+- **变异自查**（两轮，各自临时改回再还原）：变异一把消息选择改回原样（5xx 一律固定文案）并去掉日志调用，两条「请求结果尚未确认」断言失败（`2 failed`）；变异二保留固定消息选择、只去掉日志调用，auth 用例通过而会员用例的 `caplog` 断言失败（`1 failed, 1 passed`）。还原正式实现后全部恢复通过。
+- **本地数字**：`pytest tests/api` 91 项通过；契约 `pytest tests/contracts` 12 项通过、`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项 OK；全量 `src.cmd.test unit` 1339 项通过、155 项 MySQL 排除、0 失败。改动文件另做了 AST 名字定义检查，无未定义名字。
+
 ### [2026-12-08] 课表页 PR #59 第一轮自动审计四条意见的处理
 - **环境**：Windows 11，独立工作树（分支 `feat/web-schedule`）；四条审计意见先逐条用现有代码复现，再按复现结果修正。
 - **处理**：采纳 4 条。教练筛选标签与标签上的移除按钮在宽屏下从 32px 提到不低于 44px，移除按钮取 44×44（与触屏宽度的既有尺寸一致），窄屏覆盖只保留通栏与右贴声明，筛选条底对齐不变；会员课表教练列的文字按钮用 `min-height` 补足 44px，行高 48px 放得下，负外边距保持文字位置不变；起止都是 `9999-12-31` 的单日窗口发不出合法请求（结束日期无法再加一天、接口只接受开始早于结束），地址栏解析按无效日期回落，表单校验给行内错误、不发请求，多日范围到最大日期仍原样发送；空状态里的「清除筛选」改为先重置筛选条里的日期草稿再清地址栏条件（只按教练筛选时地址栏日期没有变化，同步的 watch 不触发），筛选条自己的清除按钮行为不变。
