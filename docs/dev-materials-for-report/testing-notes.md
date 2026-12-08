@@ -7,6 +7,11 @@
 
 ## 测试思路与策略
 
+### [2026-12-09] 器械页第二轮修正后的全量验证
+- **环境**：Windows 11，独立工作树（分支 `feat/web-equipment`）；第二轮修正的四个提交在同一条链上（表单组 `dedf87a`、`253178a`，拣选自另一分支的核实组 `df69a02`、`4854c27`），文档对齐提交 `da770db` 只改 `docs/architecture/frontend.md` 一行，`frontend/`、`src/`、`tests/`、`sql/` 子树与 `4854c27` 相同（`git diff 4854c27 HEAD --stat -- frontend src tests sql` 无输出），全量结果沿用到 `da770db`。
+- **运行**：提交 `4854c27` 上全量浏览器测试 132 项通过，0 项不稳定 / 失败 / 跳过（按文件：`design-system.spec.ts` 54、`equipment.spec.ts` 32、`schedule.spec.ts` 10、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7；Edge 通道、`--workers=1`，约 3.3 分钟）；Vitest 全量 463 项通过（31 个文件）；生产构建 `npm run build`（含 `vue-tsc --noEmit`）通过；替身路由测试 `pytest tests/api` 150 项通过。
+- **数据库测试结果的沿用**：本轮改动只在 `frontend/` 与文档，无 Python 与 SQL 改动；集成测试与命令行入口导入的模块与被测提交 `2219eae` 逐个相同（两条导入闭包核对都通过），该提交的全套结果是 1688 项通过、1 项已知基线失败（`test_mysql_cli_reaches_login_and_exits`，周期任务回调占位所致），结果沿用。两条核对命令输出的最后一行：「改动 Python 文件 4 个，闭包内 0 个；数据库输入 0 个；其他改动按目录：{'docs': 6, 'frontend/src': 17, 'frontend/tests': 11}」；「被测 2219eae 闭包 133 个模块，头 da770db 闭包 133 个模块；只在被测 0，只在头 0，内容不同 0」。
+
 ### [2026-12-08] 器械表单页第二轮自动审计修正的验证
 - **环境**：Windows 11，独立工作树（分支 `feat/web-equipment`），基线提交 `01b170f`；修改页与两组测试在提交 `dedf87a`，建档页、前端合同与开发记录在其后的提交。
 - **运行**：单元测试按文件运行：修改页 23 项、建档页 19 项，共 42 项通过。生产构建 `npm run build`（含 `vue-tsc --noEmit`）通过。浏览器用例按「建档|修改页|修改资料」过滤运行 `equipment.spec.ts`：第一次 10 项通过、1 项失败——新增的「修改页结果未知后位置被他人改过，重新保存不带旧位置」构造有误，核对取回的详情把名称写成了提交值，页面按「用户要改的字段都已是提交值」直接进入结果态，待核实面板不停留，断言面板文案超时；把核对取回的视图改为旧名称加他人改过的新位置（体现「这次保存还没有生效」）后，第二次运行 11 项全部通过（chromium，45.1 秒）。
