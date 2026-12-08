@@ -38,20 +38,24 @@
         <p>{{ verifyMessage }}</p>
         <template #actions>
           <!-- 三个按钮的 DOM 顺序固定（重新确认、重新提交、返回列表核对），主次只切换类名：按钮元素不随结论重建，键盘焦点不会掉回页面；
-               前两个按钮始终存在，第三个「返回列表核对」只在结论是查不到时出现；primaryKind 标出当前结论下的主按钮 -->
+               前两个按钮始终存在，第三个「返回列表核对」只在结论是查不到时出现；primaryKind 标出当前结论下的主按钮。
+               查询中的「重新确认」与「重新提交」不可用时都用 aria-disabled 标注而不用 disabled：禁用的按钮不可聚焦，
+               浏览器会把聚焦中的它的焦点交回 body，键盘焦点掉在页面上；保持可聚焦，焦点留在按钮上等结论落定
+               （点击分别由 verifyOnce 与 resubmitPending 的入口守卫挡住） -->
           <button
             ref="recheckButton"
             type="button"
             class="btn"
             :class="primaryKind === 'recheck' ? 'btn-primary' : 'btn-secondary'"
-            :disabled="verifyChecking"
+            :aria-disabled="verifyChecking ? 'true' : undefined"
+            :aria-busy="verifyChecking ? 'true' : undefined"
             @click="verifyOnce()"
           >{{ verifyChecking ? '正在查询…' : '重新确认' }}</button>
           <button
             type="button"
             class="btn"
             :class="primaryKind === 'resubmit' ? 'btn-primary' : 'btn-secondary'"
-            :disabled="resubmitDisabled"
+            :aria-disabled="resubmitDisabled ? 'true' : undefined"
             :title="resubmitDisabledTitle"
             @click="resubmitPending()"
           >重新提交</button>
@@ -436,7 +440,7 @@ const primaryKind = computed<PrimaryVerifyButton>(() => {
   }
 })
 
-/** 「重新提交」的禁用条件：核实在途，或结论是查不到——档案可能已经不存在，重新提交没有意义。 */
+/** 「重新提交」不可用的条件：核实在途，或结论是查不到——档案可能已经不存在，重新提交没有意义。 */
 const resubmitDisabled = computed(() => verifyChecking.value || primaryKind.value === 'back-to-list')
 const resubmitDisabledTitle = computed(() =>
   primaryKind.value === 'back-to-list' ? '没有查到这个场地的档案，重新提交没有意义，请先返回列表核对。' : undefined)
@@ -495,7 +499,8 @@ async function verifyOnce(): Promise<void> {
 /** 修改与启停都是幂等的：用同一份输入或同一个目标状态再发一次是安全的。 */
 async function resubmitPending(): Promise<void> {
   const pending = pendingVerify.value
-  if (!pending) return
+  // 按钮不可用（核实在途或结论查不到）时点击仍会到达这里：这里的守卫挡住没有意义的重发。
+  if (!pending || resubmitDisabled.value) return
   pendingVerify.value = null
   verifyNote.value = 'unchecked'
   if (pending.kind === 'update' && pending.input) await sendUpdate(pending.input)

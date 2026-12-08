@@ -173,7 +173,7 @@ describe('场地新建面板（模拟响应）', () => {
     expect(created).toEqual([[ROOM1]])
   })
 
-  it('提示条按钮按结论切换主次：没有结论主按钮是重新确认；查不到主按钮是重新提交；不一致主按钮是到列表核对且重新提交禁用', async () => {
+  it('提示条按钮按结论切换主次：没有结论主按钮是重新确认；查不到主按钮是重新提交；不一致主按钮是到列表核对且重新提交不可用', async () => {
     // 没有结论（不带编号的结果未知）：先重新确认一次再决定，主按钮「重新确认」。
     const unchecked = await mountPanel(
       vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')),
@@ -194,7 +194,8 @@ describe('场地新建面板（模拟响应）', () => {
     expect(notFound.panel.get('.notice--warn .btn-primary').text()).toBe('重新提交')
     expect(notFound.panel.get('.notice--warn .btn-secondary').text()).toBe('重新确认')
 
-    // 不一致（编号查到但内容不同）：主按钮换成「到列表核对」；重新提交会建出两条同名场地，按钮禁用兜底。
+    // 不一致（编号查到但内容不同）：主按钮换成「到列表核对」；重新提交会建出两条同名场地，
+    // 按钮用 aria-disabled 标注兜底（不用 disabled：禁用的按钮不可聚焦，键盘焦点会掉回 body）。
     const mismatch = await mountPanel(
       vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'verify', undefined, '9')),
       vi.fn().mockResolvedValue({ ...ROOM1, id: '9', name: '别的场地' }),
@@ -205,7 +206,23 @@ describe('场地新建面板（模拟响应）', () => {
     expect(mismatch.panel.get('.notice--warn .btn-primary').text()).toBe('到列表核对')
     const mismatchResubmit = mismatch.panel.findAll('button').find(button => button.text() === '重新提交')
     expect(mismatchResubmit).toBeDefined()
-    expect(mismatchResubmit!.attributes('disabled')).toBeDefined()
+    expect(mismatchResubmit!.attributes('aria-disabled')).toBe('true')
+    expect(mismatchResubmit!.attributes('disabled')).toBeUndefined()
+    expect(mismatchResubmit!.attributes('title')).toContain('重复提交会建出两条同名场地')
+  })
+
+  it('不一致结论下点「重新提交」不重发：aria-disabled 只是标注，点击由守卫挡住', async () => {
+    const getRoom = vi.fn().mockResolvedValue({ ...ROOM1, id: '9', name: '别的场地' })
+    const { panel, createRoom } = await mountPanel(vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'verify', undefined, '9')), getRoom)
+    await fill(panel, '壁球馆')
+    await submit(panel)
+    expect(panel.get('.notice--warn').text()).toContain('与提交的内容不一致')
+    // 重复提交会建出两条同名场地：按钮保持可聚焦，点击被入口守卫挡住，不发第二次 POST。
+    const resubmit = panel.findAll('button').find(button => button.text() === '重新提交')!
+    expect(resubmit.attributes('aria-disabled')).toBe('true')
+    await resubmit.trigger('click')
+    await flushPromises()
+    expect(createRoom).toHaveBeenCalledTimes(1)
   })
 
   it('不一致后点「到列表核对」：先发出 verify(提交的名称) 让列表按名称筛选，再收起面板，不弹确认', async () => {

@@ -12,8 +12,9 @@
       <template #actions>
         <!-- 三个按钮的 DOM 顺序固定（重新确认、重新提交、到列表核对），主次只切换类名：按钮元素不随结论重建，键盘焦点不会掉回页面；
              前两个按钮始终存在，第三个「到列表核对」只在结论不一致时出现；primaryKind 标出当前结论下的主按钮。
-             查询中的「重新确认」用 aria-disabled + aria-busy 标注而不用 disabled：禁用的按钮不可聚焦，浏览器会把聚焦中的
-             它的焦点交回 body，核实结束前键盘焦点掉在页面上；保持可聚焦，焦点留在按钮上等结论落定（点击由 verify 自己挡） -->
+             查询中的「重新确认」与不可用的「重新提交」都用 aria-disabled 标注而不用 disabled：禁用的按钮不可聚焦，
+             浏览器会把聚焦中的它的焦点交回 body，键盘焦点掉在页面上；保持可聚焦，焦点留在按钮上等结论落定
+             （点击分别由 verify 与 resubmit 的入口守卫挡住） -->
         <button
           ref="recheckButton"
           type="button"
@@ -27,7 +28,7 @@
           type="button"
           class="btn"
           :class="primaryKind === 'resubmit' ? 'btn-primary' : 'btn-secondary'"
-          :disabled="resubmitDisabled"
+          :aria-disabled="resubmitDisabled ? 'true' : undefined"
           :title="resubmitDisabledTitle"
           @click="resubmit()"
         >{{ resubmitting ? '正在建档…' : '重新提交' }}</button>
@@ -137,8 +138,8 @@ async function submit(): Promise<void> {
 /** 「重新提交」用同一份输入再发一次 POST，之后按提交与反馈的同样路径处理（带编号的会再走一次按编号核实）。 */
 async function resubmit(): Promise<void> {
   const input = submitted.value
-  // 核实在途时不重发；待核实阶段没有其他在途请求，这里只挡住意外的并发调用。
-  if (!input || resubmitting.value || verifying.value) return
+  // 按钮不可用（核实在途、重新提交在途、结论不一致）时点击仍会到达这里：这里的守卫挡住不安全的重发。
+  if (!input || resubmitDisabled.value) return
   resubmitting.value = true
   await send(input)
   resubmitting.value = false
@@ -289,7 +290,7 @@ const primaryKind = computed<PrimaryVerifyButton>(() => {
   }
 })
 
-/** 「重新提交」的禁用条件：核实在途、重新提交在途，或结论不一致——重复提交会建出两条同名场地，正文已警告，按钮禁用兜底。 */
+/** 「重新提交」不可用的条件：核实在途、重新提交在途，或结论不一致——重复提交会建出两条同名场地，正文已警告，按钮用 aria-disabled 标注兜底。 */
 const resubmitDisabled = computed(() => resubmitting.value || verifying.value || primaryKind.value === 'to-list')
 const resubmitDisabledTitle = computed(() =>
   primaryKind.value === 'to-list' ? '档案与提交的内容不一致，重复提交会建出两条同名场地，请先到列表核对。' : undefined)

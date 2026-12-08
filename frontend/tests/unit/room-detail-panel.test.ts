@@ -303,12 +303,36 @@ describe('场地详情面板（模拟响应）', () => {
     })
     await confirmActive(gone.panel, '停用场地', '.btn-danger--solid')
     expect(gone.panel.get('.notice--warn').text()).toContain('没有查到这个场地的档案，请返回列表核对')
-    // 查不到时「重新提交」按钮仍在（DOM 顺序固定，不随结论重建）但禁用：对不存在的档案重新提交没有意义。
+    // 查不到时「重新提交」按钮仍在（DOM 顺序固定，不随结论重建）但不可用：对不存在的档案重新提交没有意义。
+    // 不可用按钮用 aria-disabled 标注而不用 disabled：禁用的按钮不可聚焦，键盘焦点会掉回 body。
     const goneResubmit = gone.panel.findAll('button').find(button => button.text() === '重新提交')
     expect(goneResubmit).toBeDefined()
-    expect(goneResubmit!.attributes('disabled')).toBeDefined()
+    expect(goneResubmit!.attributes('aria-disabled')).toBe('true')
+    expect(goneResubmit!.attributes('disabled')).toBeUndefined()
+    expect(goneResubmit!.attributes('title')).toContain('重新提交没有意义')
     // 主按钮让给「返回列表核对」。
     expect(gone.panel.get('.notice--warn .btn-primary').text()).toBe('返回列表核对')
+  })
+
+  it('查询中的「重新确认」用 aria-disabled 与 aria-busy 标注且不带 disabled：点击仍被守卫挡住不重复发', async () => {
+    // 核实查询扣住不返回，停在「正在查询…」；样式与外观由共享的 .btn[aria-disabled="true"] 规则给出。
+    const getRoom = vi.fn()
+      .mockResolvedValueOnce(ROOM1)
+      .mockReturnValue(new Promise<RoomView>(() => {}))
+    const { panel, setRoomActive } = await mountDetail({
+      setRoomActive: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')),
+      getRoom,
+    })
+    await confirmActive(panel, '停用场地', '.btn-danger--solid')
+    const checking = panel.findAll('button').find(button => button.text() === '正在查询…')!
+    expect(checking.attributes('aria-disabled')).toBe('true')
+    expect(checking.attributes('aria-busy')).toBe('true')
+    expect(checking.attributes('disabled')).toBeUndefined()
+    // 查询在途时再点不发第二次核实请求（入口守卫挡住）。
+    await checking.trigger('click')
+    await flushPromises()
+    expect(getRoom).toHaveBeenCalledTimes(2)
+    expect(setRoomActive).toHaveBeenCalledTimes(1)
   })
 
   it('修改结果未知：查到的资料等于提交的输入按成功处理，否则停在待核实', async () => {
