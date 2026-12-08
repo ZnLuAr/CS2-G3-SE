@@ -412,7 +412,9 @@ describe('器械详情页（模拟响应）', () => {
     expect(called).toHaveBeenCalledWith('9007199254740993', '35')
     expect(wrapper.find('dialog').exists()).toBe(false)
     expect(wrapper.get('.notice--ok').text()).toContain('已完成维修')
-    expect(wrapper.get('.notice--ok').text()).toContain('维修记录 35 已标记为已完成，器械「跑步机 01」恢复为可用。')
+    expect(wrapper.get('.notice--ok').text()).toContain('维修记录 35 已标记为已完成。')
+    // 提示只报记录状态：完成之后器械可能又有新报修，当前状态由状态卡显示，正文不再断言它恢复为可用。
+    expect(wrapper.get('.notice--ok').text()).not.toContain('恢复为可用')
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
 
     await wrapper.findAll('button').find(button => button.text() === '知道了')!.trigger('click')
@@ -492,6 +494,60 @@ describe('器械详情页（模拟响应）', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '4'] })
   })
 
+  it('待核实面板里「重新提交」完成维修被 409 拒绝：保留待核实并立即核对，核对到已完成按成功展示且不再重发', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(REPAIRING)
+      .mockResolvedValue(RETIRED)
+    const listMaintenance = vi.fn()
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD, DONE_RECORD]))
+      .mockResolvedValue(maintenance([FINISHED_RECORD, DONE_RECORD]))
+    const finishMaintenance = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+      .mockRejectedValueOnce(failure(409, '器械已报废，不能完成维修'))
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, listMaintenance, finishMaintenance })
+
+    await wrapper.findAll('.related-block tbody button').find(button => button.text() === '完成维修')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '完成维修')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+
+    // 待核实面板里的重发被明确拒绝：原完成可能早已生效（此后器械又被报废），不清待核实状态，立即核对原记录。
+    await wrapper.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(finishMaintenance).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    const ok = wrapper.get('.notice--ok')
+    expect(ok.text()).toContain('已完成维修')
+    expect(ok.text()).toContain('维修记录 35 已标记为已完成。')
+    // 核对到已完成就到此为止：没有第三次完成请求。
+    expect(finishMaintenance).toHaveBeenCalledTimes(2)
+  })
+
+  it('待核实面板里「重新提交」完成维修被 409 拒绝且记录仍未完成：面板保留并显示拒绝原因', async () => {
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(REPAIRING)
+      .mockResolvedValue(REPAIRING)
+    const listMaintenance = vi.fn().mockResolvedValue(maintenance([OPEN_RECORD, DONE_RECORD]))
+    const finishMaintenance = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'HttpError', 'verify'))
+      .mockRejectedValueOnce(failure(409, '器械已报废，不能完成维修'))
+    const { wrapper } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, listMaintenance, finishMaintenance })
+
+    await wrapper.findAll('.related-block tbody button').find(button => button.text() === '完成维修')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '完成维修')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
+
+    await wrapper.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(finishMaintenance).toHaveBeenCalledTimes(2)
+    const warn = wrapper.get('.notice--warn')
+    expect(warn.text()).toContain('结果待核实')
+    expect(warn.text()).toContain('重新提交被拒绝：器械已报废，不能完成维修')
+    expect(warn.text()).toContain('刚刚核对过，这次操作还没有生效。')
+  })
+
   it('完成维修结果未知：记录被新报修挤到那一页之外时逐页翻查到，按完成显示且核对期间不发完成请求', async () => {
     const newer: MaintenanceView = { id: '36', equipmentId: '9007199254740993', description: '显示屏又黑屏。', reportedAt: REPORTED, resolvedAt: null, operatorId: '7', resolvedBy: null }
     const getEquipment = vi.fn().mockResolvedValue(REPAIRING)
@@ -512,7 +568,8 @@ describe('器械详情页（模拟响应）', () => {
     // 核对期间（含翻查）不发完成请求：finishMaintenance 只有最初提交那一次。
     expect(finishMaintenance).toHaveBeenCalledTimes(1)
     expect(wrapper.get('.notice--ok').text()).toContain('已完成维修')
-    expect(wrapper.get('.notice--ok').text()).toContain('维修记录 35 已标记为已完成，器械「跑步机 01」恢复为可用。')
+    expect(wrapper.get('.notice--ok').text()).toContain('维修记录 35 已标记为已完成。')
+    expect(wrapper.get('.notice--ok').text()).not.toContain('恢复为可用')
   })
 
   it('核对时翻完所有页都找不到这条维修记录：说明暂时无法核对，停留在待核实面板且不发完成请求', async () => {

@@ -612,7 +612,45 @@ test('mock：完成维修确认后记录完成且器械恢复可用', async ({ p
   await expect(dialog).toContainText('将把维修记录 35 标记为已完成')
   await dialog.getByRole('button', { name: '完成维修', exact: true }).click()
   await expect(page.locator('.notice--ok')).toContainText('已完成维修')
+  // 成功提示只报记录状态；器械当前状态由状态卡显示。
+  await expect(page.locator('.notice--ok')).toContainText('维修记录 35 已标记为已完成。')
+  await expect(page.locator('.notice--ok')).not.toContainText('恢复为可用')
   await expect(page.locator('dl.kv .badge')).toHaveText('可用')
+})
+
+test('mock：完成维修结果未知，重新提交被拒后核对到记录已完成', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const finished = { ...OPEN_RECORD, resolvedAt: RESOLVED, resolvedBy: '4' }
+  let finishCount = 0
+  let rejected = false
+  // 详情一直是维修中：核对只看维修记录的完成时间，不再由记录状态推断器械状态。
+  await page.route(DETAIL_URL, route => route.fulfill({ json: DUMBBELL }))
+  await page.route(MAINTENANCE_URL, async route => {
+    // 重发被拒绝之后记录翻成已完成：拒绝触发的核对查到的就是已完成。
+    await route.fulfill({ json: rejected ? listPage([finished, DONE_RECORD]) : listPage([OPEN_RECORD, DONE_RECORD]) })
+  })
+  await page.route(FINISH_URL, async route => {
+    finishCount += 1
+    if (finishCount === 1) await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+    else {
+      rejected = true
+      await route.fulfill({ status: 409, json: errorPayload('器械已报废，不能完成维修', 'continue', 'InvalidState') })
+    }
+  })
+  await page.goto('/equipment/6')
+  await page.getByRole('button', { name: '完成维修', exact: true }).first().click()
+  await page.getByRole('dialog', { name: '完成维修？' }).getByRole('button', { name: '完成维修', exact: true }).click()
+  // 首次提交结果未知：自动核对到记录仍未完成，停在待核实面板。
+  const warn = page.locator('.notice--warn')
+  await expect(warn).toContainText('结果待核实')
+  await warn.getByRole('button', { name: '重新提交' }).click()
+  // 重发被明确拒绝，但原完成可能早已生效：保留待核实并核对原记录，查到已完成按成功展示。
+  const ok = page.locator('.notice--ok')
+  await expect(ok).toContainText('已完成维修')
+  await expect(ok).toContainText('维修记录 35 已标记为已完成。')
+  // 核对到已完成就到此为止：没有第三次完成请求，表格记录也翻成已完成。
+  expect(finishCount).toBe(2)
+  await expect(page.getByRole('button', { name: '完成维修', exact: true })).toHaveCount(0)
 })
 
 test('mock：报废确认后详情与列表显示已报废且维修记录仍可查', async ({ page }) => {

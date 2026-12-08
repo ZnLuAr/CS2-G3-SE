@@ -6,6 +6,7 @@
     <!-- 结果待核实：上次提交（报废、完成维修）没有收到明确结果，只做读取核对，不自动重发 -->
     <NoticeBar v-if="pending" variant="warn" title="结果待核实">
       <p>{{ pendingIntro }}</p>
+      <p v-if="pendingRejection">重新提交被拒绝：{{ pendingRejection }}</p>
       <p v-if="pendingNote === 'pending'">刚刚核对过，这次操作还没有生效。</p>
       <p v-else-if="pendingNote === 'failed'">暂时无法查询，请稍后再试。</p>
       <p v-else-if="pendingNote === 'unverifiable'">暂时无法核对这条维修记录，请稍后再试。</p>
@@ -267,6 +268,8 @@ const verifying = ref(false)
 const pending = ref<PendingAction | null>(null)
 /** 待核实面板里的核对说明：unchecked 还没有核对结果，pending 核对到尚未生效，failed 核对本身失败，unverifiable 翻完维修记录都找不到这条记录。 */
 const pendingNote = ref<'unchecked' | 'pending' | 'failed' | 'unverifiable'>('unchecked')
+/** 待核实面板里「重新提交」被明确拒绝时记下后端原句；后续核对决定这条记录的最终展示。 */
+const pendingRejection = ref<string | null>(null)
 const noticing = ref<Notice | null>(null)
 const busy = computed(() => submitting.value !== null || verifying.value)
 
@@ -310,6 +313,7 @@ function retiredDone(view: EquipmentView): void {
   submitting.value = null
   pending.value = null
   pendingNote.value = 'unchecked'
+  pendingRejection.value = null
   noticing.value = { variant: 'info', title: '器械已报废', body: `「${view.name}」已报废。维修记录仍然可以查看。` }
 }
 
@@ -320,17 +324,22 @@ function actionRejected(message: string): void {
   submitting.value = null
   pending.value = null
   pendingNote.value = 'unchecked'
+  pendingRejection.value = null
   noticing.value = { variant: 'err', title: null, body: message }
 }
 
-/** 完成维修成功（或核实到已生效）：失效缓存并显示提示条；完成维修不改器械名称位置，不额外写详情键。 */
-function finishDone(record: MaintenanceView, name = data.value?.name ?? ''): void {
+/**
+ * 完成维修成功（或核实到已生效）：失效缓存并显示提示条；完成维修不改器械名称位置，不额外写详情键。
+ * 提示只报记录状态，器械当前状态由状态卡显示（完成之后可能又有新报修）。
+ */
+function finishDone(record: MaintenanceView): void {
   invalidateEquipment()
   if (unmounted) return
   submitting.value = null
   pending.value = null
   pendingNote.value = 'unchecked'
-  noticing.value = { variant: 'ok', title: '已完成维修', body: `维修记录 ${record.id} 已标记为已完成，器械「${name}」恢复为可用。` }
+  pendingRejection.value = null
+  noticing.value = { variant: 'ok', title: '已完成维修', body: `维修记录 ${record.id} 已标记为已完成。` }
 }
 
 /** 从详情进入报修页。 */
@@ -369,6 +378,7 @@ async function retire(): Promise<void> {
       if (error.payload.action === 'exit') {
         pending.value = { kind: 'retire' }
         pendingNote.value = 'unchecked'
+        pendingRejection.value = null
         return
       }
       enterPendingRetire()
@@ -382,6 +392,7 @@ function enterPendingRetire(): void {
   submitting.value = null
   pending.value = { kind: 'retire' }
   pendingNote.value = 'unchecked'
+  pendingRejection.value = null
   void verifyPending()
 }
 
@@ -417,9 +428,16 @@ async function finish(maintenanceId?: EntityId): Promise<void> {
       if (error.payload.action === 'exit') {
         pending.value = { kind: 'finish', maintenanceId: record, page: maintenancePage.value, pageSize: maintenancePageSize.value }
         pendingNote.value = 'unchecked'
+        pendingRejection.value = null
         return
       }
       enterPendingFinish(record)
+      return
+    }
+    if (pending.value !== null) {
+      // 待核实面板里的重新提交被明确拒绝：原完成可能早已生效、只是器械状态此后又变了（如已报废）。
+      // 保留待核实状态并立即重新核对原记录；核对到已完成才按已完成显示，否则面板保留并显示拒绝原因。
+      retryRejected(error.payload.message)
       return
     }
     actionRejected(error.payload.message)
@@ -430,6 +448,17 @@ function enterPendingFinish(maintenanceId: EntityId): void {
   submitting.value = null
   pending.value = { kind: 'finish', maintenanceId, page: maintenancePage.value, pageSize: maintenancePageSize.value }
   pendingNote.value = 'unchecked'
+  pendingRejection.value = null
+  void verifyPending()
+}
+
+/** 待核实面板里的重新提交被明确拒绝：记下后端原句并立即重新核对原记录，不清待核实状态。 */
+function retryRejected(message: string): void {
+  invalidateEquipment()
+  if (unmounted) return
+  submitting.value = null
+  pendingNote.value = 'unchecked'
+  pendingRejection.value = message
   void verifyPending()
 }
 
@@ -481,24 +510,20 @@ async function verifyPending(): Promise<void> {
     }
     return
   }
-  // 完成维修：详情与记录查找一起做；核对期间不发完成请求，翻完仍找不到按无法核对处理。
+  // 完成维修：按维修记录是否已有完成时间核对；核对期间不发完成请求，翻完仍找不到按无法核对处理。
   try {
-    const [detail, record] = await Promise.all([
-      api.getEquipment(id),
-      findMaintenanceRecord(id, action.maintenanceId, action.page, action.pageSize),
-    ])
+    const record = await findMaintenanceRecord(id, action.maintenanceId, action.page, action.pageSize)
     if (mine !== attempt) {
       invalidateEquipment()
       return
     }
     verifying.value = false
-    const name = isEquipmentView(detail) ? detail.name : (data.value?.name ?? '')
     if (record === null) {
       pendingNote.value = 'unverifiable'
       return
     }
     if (record.resolvedAt !== null) {
-      finishDone(record, name)
+      finishDone(record)
       return
     }
     pendingNote.value = 'pending'
@@ -560,6 +585,7 @@ async function resubmitPending(): Promise<void> {
       if (error.payload.action === 'exit') {
         pending.value = { kind: 'retire' }
         pendingNote.value = 'unchecked'
+        pendingRejection.value = null
         return
       }
       enterPendingRetire()
@@ -588,6 +614,7 @@ watch(equipmentId, () => {
   verifying.value = false
   pending.value = null
   pendingNote.value = 'unchecked'
+  pendingRejection.value = null
   noticing.value = null
   maintenancePage.value = 1
 })
