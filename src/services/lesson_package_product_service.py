@@ -62,6 +62,8 @@ class LessonPackageProductService:
         """管理员输入名称、金额、正课节数与可空有效天数，创建后返回固定 View。
 
         非法条款抛 InvalidInputError，越权抛 PermissionDenied；写入由 Logic 统一提交。
+        身份复核锁定当前账号行并持有到事务结束；身份失效抛 AuthenticationError，
+        数据库错误抛 StorageError，事务由 Logic 回滚。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "创建私教课包产品")
@@ -81,7 +83,9 @@ class LessonPackageProductService:
         """管理员输入产品编号与完整条款，锁内更新后返回 View。
 
         条款用于后续销售，已售课包保留快照；非法条款抛 InvalidInputError，
-        不存在抛 NotFoundError。
+        不存在抛 NotFoundError。先锁定产品行再更新，返回取自写入后的锁定读；
+        事务与锁由调用方 ProductLogic 持有，提交或回滚由它决定；重复提交相同条款
+        按普通更新处理。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "修改私教课包产品")
@@ -100,7 +104,9 @@ class LessonPackageProductService:
     ) -> LessonPackageProductView:
         """输入产品编号，返回固定 View。
 
-        前台限可销售产品，管理员可查全部；不存在或不可见抛 NotFoundError。
+        前台限可销售产品，管理员可查全部；不存在或不可见抛 NotFoundError，
+        无查询权限抛 PermissionDenied，编号非法抛 InvalidInputError。只读，不加产品行锁；
+        身份复核持有的账号行锁到调用方事务结束才释放。
         """
         current = self._auth.verify_actor(session, actor)
         if current.role not in _PRODUCT_READ_ROLES:
@@ -119,7 +125,8 @@ class LessonPackageProductService:
     ) -> Page[LessonPackageProductView]:
         """输入名称、启用与分页条件，按 name ASC, id ASC 返回分页结果。
 
-        前台限可销售产品，管理员可查全部；非法条件抛 InvalidInputError。
+        前台限可销售产品，管理员可查全部；非法条件抛 InvalidInputError，
+        无查询权限抛 PermissionDenied。只读，不加产品行锁。
         """
         current = self._auth.verify_actor(session, actor)
         if current.role not in _PRODUCT_READ_ROLES:
@@ -147,6 +154,8 @@ class LessonPackageProductService:
         """管理员输入产品编号与布尔销售状态，锁内更新后返回 View。
 
         已售课包保留原条款；非法输入抛 InvalidInputError，不存在抛 NotFoundError。
+        先锁定产品行再更新，返回取自写入后的锁定读；事务由调用方 ProductLogic
+        提交或回滚。重复设置同一状态不报错，返回当前视图。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "变更私教课包产品销售状态")
