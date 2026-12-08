@@ -539,6 +539,26 @@ class ProductCardToggleCliTest(ProductCliTestBase):
         self.assertTrue(gift_args[2])
         self.assertIn("可销售：否", output)
         self.assertIn("允许赠送：是", output)
+        self.assertIn("销售状态已单独提交", output)
+
+    def test_gift_failure_keeps_sale_result_output(self):
+        # 两步各自提交：赠送状态变更抛错时，错误照常抛出，
+        # 已提交的销售状态结果与两步提示都已在输出里。
+        self.product_logic.get_gym_card_product.return_value = _duration_product()
+        self.product_logic.set_gym_card_product_sale_enabled.return_value = _duration_product(
+            is_sale_enabled=False
+        )
+        self.product_logic.set_gym_card_product_gift_enabled.side_effect = InvalidState(
+            "赠送状态变更失败"
+        )
+        self._input(["1", "1", "1", "y", "1", "y"])
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            with self.assertRaises(InvalidState):
+                self.handler.set_product_active()
+        output = buffer.getvalue()
+        self.assertIn("可销售：否", output)
+        self.assertIn("销售状态已单独提交", output)
 
     def test_visit_card_has_no_gift_prompt(self):
         self.product_logic.get_gym_card_product.return_value = _visit_product()
