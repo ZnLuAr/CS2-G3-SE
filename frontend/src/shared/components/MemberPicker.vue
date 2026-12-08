@@ -1,6 +1,8 @@
 <template>
-  <section class="sheet member-picker" aria-label="选择会员">
-    <form class="member-picker__form" @submit.prevent="query">
+  <div class="member-picker">
+    <form class="sheet form" novalidate aria-label="选择会员" @submit.prevent="query">
+      <p class="form__legend">带 * 的为必填项</p>
+      <!-- 会员编号是纯数字，没有格式可示例，输入框不带占位符（标签已经写了「会员编号」） -->
       <FormField id="picker-member-id" label="会员编号" required :error="idError">
         <template #default="{ id, invalid, describedby }">
           <input
@@ -9,7 +11,6 @@
             class="input"
             type="text"
             inputmode="numeric"
-            placeholder="会员编号"
             :aria-invalid="invalid"
             :aria-describedby="describedby"
             @input="onIdInput"
@@ -27,39 +28,39 @@
       </div>
     </form>
 
-    <!-- 搜索结果收在面板内：加载、无结果、失败都不影响已选会员与调用方自己的查询结果区 -->
+    <!-- 搜索结果收在面板内：加载、无结果、失败都不影响已选会员与调用方自己的查询结果区；候选表在下方的独立纸面里 -->
     <div v-if="searching" class="member-picker__search-state loading" role="status">正在搜索会员…</div>
     <ErrorState v-else-if="searchError" title="搜索会员失败" :message="loadFailureMessage(searchError)" retryable retry-label="重新搜索" @retry="search" />
     <p v-else-if="searched && results.length === 0" class="member-picker__search-state">没有找到匹配的会员，换个关键字再搜。</p>
-    <table v-else-if="results.length > 0" class="data member-picker__results">
-      <thead>
-        <tr>
-          <th scope="col">会员编号</th>
-          <th scope="col">姓名</th>
-          <th scope="col">状态</th>
-          <th scope="col">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="member in results" :key="member.id">
-          <td class="num" data-label="会员编号">{{ member.id }}</td>
-          <td data-label="姓名">{{ member.name }}</td>
-          <td data-label="状态">
-            <span v-if="member.status === 'active'" class="badge badge-ok">有效</span>
-            <span v-else class="badge badge-muted">已归档</span>
-          </td>
-          <td class="member-picker__action" data-label="操作">
-            <button type="button" class="btn btn-secondary" @click="emit('select', member.id)">选择</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-  </section>
+    <div v-else-if="results.length > 0" class="sheet">
+      <table class="data member-picker__results">
+        <thead>
+          <tr>
+            <th scope="col">会员编号</th>
+            <th scope="col">姓名</th>
+            <th scope="col">状态</th>
+            <th scope="col">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="member in results" :key="member.id">
+            <td class="c-id" data-label="会员编号"><span class="plate num">{{ member.id }}</span></td>
+            <td class="c-name" data-label="姓名">{{ member.name }}</td>
+            <td class="c-status" data-label="状态"><StatusBadge :status="member.status" /></td>
+            <td class="member-picker__action" data-label="操作">
+              <button type="button" class="btn btn-secondary" @click="emit('select', member.id)">选择</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
 </template>
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import FormField from './FormField.vue'
 import ErrorState from './ErrorState.vue'
+import StatusBadge from './StatusBadge.vue'
 import { loadFailureMessage } from '../api/errors'
 import { isEntityId, type EntityId } from '../api/types'
 import { truncateCodePoints } from '../format'
