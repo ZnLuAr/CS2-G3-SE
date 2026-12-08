@@ -39,6 +39,13 @@
 - **命令与结果**：`frontend/` 下 `npm test`、`npm run build` 与 `npm run test:e2e`（Edge 通道、`--workers=1`）。全量浏览器测试 84 项通过 / 0 失败，约 1.7 分钟（按文件：`design-system.spec.ts` 39、`schedule.spec.ts` 9、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7）；Vitest 全量 346 项通过（24 个文件）、生产构建通过、替身路由测试 `pytest tests/api` 91 项通过。
 - **核对**：合并冲突在 `design-system.spec.ts`（文末相邻追加，两边用例都在）、前端架构分册第 8 节与前端测试说明，按两边都保留解决；本条目只记合并后的全量数字，合并前各轮的数字以各自条目为准。
 
+### [2026-12-08] 课表并入 dev 后的全套测试结果沿用（专用测试环境）
+
+- **环境**：Windows 11 独立工作树（分支 `feat/web-schedule`）；被测提交 `0f0f370`（课表并入产品基线分支的合并提交），MySQL 集成在专用测试环境（真实 MySQL）上以 `all` 模式串行运行全套。
+- **结果**：1494 项中 1493 项通过、1 项失败，失败项是已知基线 `test_mysql_cli_reaches_login_and_exits`（周期任务回调占位），满足「其余全部通过」的推送条件；用时 4486 秒，报告 `20261207-203807-fe18-pre-0f0f370.log`。1494 = 产品基线 1455 + 课表 39。
+- **结果沿用**：并入 dev `ddff85b` 后的提交 `cfbc7fa` 相对被测提交，`tests/` 子树相同，`src/` 的差异只有注释与文档字符串（去掉文档字符串后的语法树相同，涉及两个产品服务文件），`frontend/` 子树相同，所以沿用被测提交的全套结果，没有重跑。
+- **本机**：`pytest tests/api` 在 `cfbc7fa` 上 91 项通过。
+
 ### [2026-12-08] 视觉复核后两处样式修正的读数
 
 - 修正后量测（浅色，Edge）：详情字段表「余位」行的数字与「已满」徽标间距 8px（`var(--s-1)`）；标识区日期时段 16px 后，1024 宽下状态徽标折到时段下一行、元信息行高 64px，1440 与 390 下徽标与时段仍同行，无溢出。纯样式修正，用例无行高断言，不需要改用例。
