@@ -30,6 +30,7 @@
 - **变异自查**（两轮，各自临时改回再还原）：变异一把消息选择改回原样（5xx 一律固定文案）并去掉日志调用，两条「请求结果尚未确认」断言失败（`2 failed`）；变异二保留固定消息选择、只去掉日志调用，auth 用例通过而会员用例的 `caplog` 断言失败（`1 failed, 1 passed`）。还原正式实现后全部恢复通过。
 - **本地数字**：`pytest tests/api` 91 项通过；契约 `pytest tests/contracts` 12 项通过、`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项 OK；全量 `src.cmd.test unit` 1339 项通过、155 项 MySQL 排除、0 失败。改动文件另做了 AST 名字定义检查，无未定义名字。
 - **独立审计后的补充**：共享错误契约用例的参数表补一行未分类的业务异常（异常基类 `GymError`）→ 500、`action = exit`、统一的服务不可用文案，把兜底分支也钉住；否定自查把兜底分支的状态码临时改成 503，这一行失败于 `assert 503 == 500`，还原后通过；补后 `pytest tests/api` 92 项通过。
+
 ### [2026-12-08] 赠卡规则评审修正后提交的专用测试环境结果（含翻页页号断言的变异核对）
 - **环境**：专用测试环境（真实 MySQL），被测提交 `cd32efa`（`cd32efa92d8dc8ba863843b7b7ae4ec3016e191f`）；相对下一条的被测提交 `66f21a6` 只改了文档和集成用例的断言，`src/` 逐字相同。
 - **命令**：与 `tests/README.md` 的专用 MySQL 入口是同一条命令，在专用测试环境检出被测提交后的仓库根目录执行：设置 `PYTEST_ADDOPTS="tests/integration/test_gift_rules.py -q -p no:cacheprovider"`，运行 `python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`。

@@ -34,6 +34,7 @@
 - **决定**：取二。`gym_error_handler` 对 `OutcomeUnknownError` 输出与合同示例逐字相同的固定消息，其余 5xx 保持服务不可用文案；固定消息定义为模块级常量 `_OUTCOME_UNKNOWN_MESSAGE`，日志文案固定「提交结果未知」，`extra` 只放 `error_type`、`request_id`、`record_id`、`detail` 四项。
 - **理由**：与合同 17.5 的示例逐字一致，前端无需按消息内容分支；异常自带的消息不经客户端中转，避免内部细节随响应暴露；客户端核实靠响应里已有的 `requestId` / `recordId` 字段与 `/by-request/{requestId}` 核实路由，不依赖消息文案。
 - **影响**：`src/web/errors.py` 的消息选择改为三分支并补 docstring；`tests/api` 三处用例补断言；`docs/architecture/backend.md` 17.5 错误结构段落末尾追加实现说明一句。`src/db/connection.py` 抛出的异常与 `src/errors/` 不变。
+
 ### [2026-12-08] 赠送启停返回视图的根记录取锁定行，锁前普通读只用于判断与加锁范围
 - **背景**：`set_gym_card_product_gift_enabled` 开头的普通读建立事务快照，用于存在与种类判断；三个返回视图位置此前用锁前普通读（或回退到锁前快照行）组装根记录。等锁期间另一事务提交停售或改名时，返回视图带回旧的销售状态与更新时刻；方法自身只写子表赠送开关，根记录值大概率未变，但视图是管理员操作结果的合同返回值，不应依赖并发时序。
 - **选项**：
