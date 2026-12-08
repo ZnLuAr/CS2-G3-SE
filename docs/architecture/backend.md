@@ -5435,7 +5435,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号维护和日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、课次写路由（`POST /api/sessions`、`GET /api/sessions/by-request/{requestId}`、`POST /api/sessions/{id}/cancel`、`POST /api/sessions/{id}/complete`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号维护和日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5475,7 +5475,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 入场 `CARD-11` | `POST /entries`、`GET /entries/today?memberId=...` | EntryView |
 | 教练 `COACH-01`～`COACH-05` | `/coaches` 列表、创建、详情、编辑、`/{id}/active`；`GET /coaches/{id}/sessions` | CoachView、SessionView、Page |
 | 课程与场地 `COURSE-01`、`COURSE-04`～`COURSE-09`、`COURSE-11` | `/courses`、`/rooms` 列表、创建、详情、编辑、状态动作 | CourseView、RoomView、Page |
-| 课次 `COURSE-02`、`COURSE-03`、`COURSE-10` | `/sessions` 列表、创建、详情；`POST /sessions/{id}/cancel`、`/complete` | SessionView、Page |
+| 课次 `COURSE-02`、`COURSE-03`、`COURSE-10` | `/sessions` 列表、创建、详情；`POST /sessions/{id}/cancel`、`/complete`；`GET /sessions/by-request/{requestId}` | SessionView、Page |
 | 预约 `BOOK-01`～`BOOK-05` | `/bookings` 创建、列表、详情；`POST /bookings/{id}/cancel`；`GET /bookings/by-request/{requestId}`；`GET /sessions/{id}/attendees` | BookingView、Page |
 | 到课 `ATT-01`～`ATT-04` | `POST /bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show` | BookingView 或 ConsumptionView，按操作固定 |
 | 评价 `REVIEW-01`、`REVIEW-02` | `/reviews` 创建、按角色范围查询 | ReviewView、Page |
@@ -5491,6 +5491,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 `/measurements/compare` 等固定动作路由优先于 `/{id}` 匹配。路径的完整请求类型、返回类型和允许角色随对应 Logic 的字段与权限合同登记在路由声明中，OpenAPI 由同一类型声明生成。公开路由只连接用户用例；递补、关闭队列、快照刷新和 Worker 调度按系统用例执行。
 
 课次查询路由 `GET /api/sessions`、`GET /api/sessions/{session_id}` 与 `GET /api/coaches/{coach_id}/sessions` 的允许角色是 member、coach、receptionist 与 admin，数据范围由 Service 判定：会员只得到尚未开始的已排课课次，教练传入的教练编号被本人编号覆盖为强制范围，前台与管理员不做范围限制；会员查询不到或越权查看的课次统一按 404 处理。列表路由的查询参数为 `page`、`pageSize`（1～100）、`kind`、`coachId`、`roomId`、`start`、`end` 与 `status`，教练课表路由不声明 `coachId` 查询参数，路径中的教练编号交给 Service 判定归属。响应类型为 `CourseSessionResponse`，内嵌教练只含编号、姓名、启用标记与创建、更新时间，不含联系方式，这是与 `SessionView` 的唯一差异。`start`、`end` 组成前含后不含的日期窗口：前端把用户选择的结束日期加一天后作为 `end` 发送，后端按门店营业时区把两个日期换成当天零点。
+
+课次写路由把排课与状态动作交给课次和预约逻辑：`POST /api/sessions` 创建课次，请求体为 `{courseId, coachId, roomId, startsAt, endsAt, requestId}`，编号是业务编号字符串，起止时间是长度不超过 35 的 ISO 8601 字符串，允许角色为 admin；`POST /api/sessions/{session_id}/cancel` 取消课次，请求体为 `{requestId}`，允许角色为 admin，释放预约占用与关闭候补和取消在同一事务内完成；`POST /api/sessions/{session_id}/complete` 结束课次，不带请求体，允许角色为本课教练或 admin，其他角色与不存在的课次统一按 404 处理，重复调用返回当前课次状态。`GET /api/sessions/by-request/{requestId}` 按请求编号核实课次结果，声明在课次详情路由之前，接受创建与取消两类操作记录，路径编号是普通字符串、原样交给用例，允许角色为原操作者本人或 admin。四条路由的响应类型与课次详情相同，均为 `CourseSessionResponse`；角色与数据范围由 Service 判定，路由不另加角色判断。
 
 预约路由 `POST /api/bookings`、`GET /api/bookings`、`GET /api/bookings/{booking_id}`、`POST /api/bookings/{booking_id}/cancel` 与 `GET /api/bookings/by-request/{requestId}` 调用 `ReservationLogic` 的 `book`、`list_bookings`、`get_booking`、`cancel` 与 `get_booking_by_request`。创建请求体为 `{memberId, sessionId, lessonPackageId, requestId}`，取消请求体为 `{requestId}`；响应为 `BookingResponse`，内嵌课次沿用课表路由的脱敏形态（教练不带联系方式）。列表查询参数为 `page`、`pageSize`（1～100）、`memberId`、`sessionId`、`lessonPackageId`、`status`，以及与课表列表同语义的 `start`、`end` 日期窗口（门店营业时区日历日期，前含后不含，只带一个或次序颠倒返回 422）。允许角色：创建与取消为 member（仅本人）、receptionist、admin，会员为他人预约或教练代预约返回 403，教练取消统一按 404 处理；列表与详情对四角色开放，会员强制限定本人预约、教练强制限定本课预约，越权详情与不存在统一 404「预约不存在」。
 
@@ -5511,6 +5513,10 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | `/waitlist/by-request/{requestId}` | WaitlistView |
 
 核实复用第 12.7.1 节的 Logic 结果查询方法；创建和取消分别核实对应操作记录，类型不匹配返回 `409`。查询不到记录返回 `404`，权限沿用各用例的原操作者或管理员规则。首次核实为未找到时页面允许再次查询；确认重试时继续使用原请求编号及原载荷。
+
+课次创建与取消的请求编号格式在进入事务前校验，不合法返回 `422`。创建课次的起止时间是长度不超过 35 的 ISO 8601 字符串；课程模板、教练或场地不存在返回 `404`，教练或场地撞期、请求编号已被占用返回 `409`，课程类型不支持排课、起止时间差与模板时长不符返回 `422`，模板、教练、场地已停用或开始时刻已过返回 `409`。取消课次的课次不存在返回 `404`，课次已完成或已取消返回 `409`。结束课次不带请求编号：课次不存在或操作者不是本课教练与管理员统一返回 `404`，课次已取消、未到下课时刻或仍有未结算学员返回 `409`，重复调用返回当前课次状态。创建与取消提交结果未知按 `503 verify` 返回，`recordId` 分别为新课次编号与课次编号；结束课次结果未知时 `recordId` 为课次编号。
+
+`/sessions/by-request/{requestId}` 查不到记录或编号格式不合法统一返回 `404`，编号对应其他操作返回 `409`，权限沿用原操作者或管理员规则。
 
 预约的核实路由同时接受创建预约与取消预约两类请求编号：原操作者直接可见，其他身份按预约详情的同一可见范围判定；路径中的请求编号格式不合法返回 `422`，格式合法但查不到记录返回 `404`，编号对应其他操作返回 `409`。创建预约的冲突包括课次满员、同会员同课次已有预约、同会员同时段其他预约、课包课节不足与会员、课次状态不允许，取消预约的冲突包括预约已签到或已终结等状态拒绝，均返回 `409` 并携带服务端文案；预约提交结果未知的 `recordId` 为预约编号。
 
