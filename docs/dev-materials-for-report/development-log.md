@@ -17,6 +17,11 @@
 
 ## 日志
 
+### [2026-12-09] 后端合同补齐会员状态与教练、场地启停的异常说明
+- **变更内容**：`docs/architecture/backend.md` 12.3.1 的 `set_member_status` 异常行由「NotFoundError、PermissionDenied、InvalidState」改为「NotFoundError、PermissionDenied、InvalidInputError、StorageError、OutcomeUnknownError」；13.2.1 末段的异常覆盖补上 `InvalidState`、`StorageError` 和 `OutcomeUnknownError`，并写明 `InvalidState` 在 Web 层对应 409（见 17.5）。
+- **原因**：两处与实现不一致。`MemberService.set_member_status` 在档案已是目标状态时返回当前视图，不抛 `InvalidState`；编号或状态值不合法抛 `InvalidInputError`，用例层把数据库错误转成 `StorageError`，提交结果未知抛 `OutcomeUnknownError`，与同节 `update_member` 的异常行写法一致。停用仍有未结束课次的教练或场地时 `CoachService.set_coach_active` 与 `RoomService.set_room_active` 抛 `InvalidState`，Web 层的错误处理把它转成 409，原句漏列。本节的九个写入口（教练、课程模板、场地各自的创建、修改与启停）都在 `CourseLogic` 里把数据库错误转成 `StorageError`、把提交结果未知上报为 `OutcomeUnknownError`，原句同样漏列，与 12.3.1 写方法的异常行口径不一。
+- **测试**：纯文档提交，未改代码与用例。合同测试读取这份文档：标准库入口 `python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过，`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 103 项通过。
+
 ### [2026-12-08] 按独立审计结论更正登录页的文档描述
 - **变更内容**：前端合同第 5 节登录页窄屏句更正为两档口径（720～1023 表单面板限宽居中，719 及以下占满视口宽、靠内边距留白）；前端测试说明登录段末句写明深色核对的辖域（1440 / 1024 与 390 的用例在两主题下核对，768 宽的留白只在浅色量测）；设计决策里本分支新标题前补一个空行；测试笔记补审计结论条目。
 - **原因**：独立审计（阻塞 0、应修 2、建议 2、界外 2）发现合同窄屏句与 `styles.css` 719 块的实际行为不符、测试说明的「（深色主题同样核对）」辖域有歧义、标题前缺空行。应修 1（第 8 节段首「当前」句的 63 项）按该节「只追加不改写」的约定不改，等所有分支并完后统一改。
