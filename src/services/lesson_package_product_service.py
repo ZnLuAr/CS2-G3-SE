@@ -2,8 +2,9 @@
 
 权限在服务层校验：调用方传入的 actor 先经 AuthService.verify_actor 在当前事务内复核。
 课包产品的创建、修改、详情、列表和销售启停与健身房卡产品保持相同的返回类型、
-分页与异常合同；赠卡规则的查询、创建、替换与启停在锁内按
-lesson_package_product → gift_rule → gym_card_product 的固定顺序取得行锁。
+分页与异常合同；赠卡规则的创建、替换与启停是写操作，在锁内按
+lesson_package_product → gift_rule → gym_card_product 的固定顺序取得行锁；
+两个查询只做一致性读，不加规则行与产品行锁。
 """
 
 from __future__ import annotations
@@ -183,7 +184,8 @@ class LessonPackageProductService:
         """管理员输入规则编号，返回固定版本的 LessonPackageGiftRuleView。
 
         规则详情属管理功能，仅管理员可查（合同 12.3.3）；编号非法抛 InvalidInputError，
-        不存在抛 NotFoundError，越权抛 PermissionDenied。普通一致性读，不加锁、无数据变更。
+        不存在抛 NotFoundError，越权抛 PermissionDenied。只读，不加规则行锁与产品行锁；
+        身份复核持有的账号行锁到调用方事务结束才释放。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "查询赠卡规则")
@@ -200,8 +202,8 @@ class LessonPackageProductService:
         """管理员输入触发产品、奖励产品、启用与分页条件，返回 Page[LessonPackageGiftRuleView]。
 
         排序与分页由仓储按 trigger_product_id ASC, version DESC, id DESC 固定；
-        非法条件抛 InvalidInputError，越权抛 PermissionDenied。
-        普通一致性读，不加锁、无数据变更。
+        非法条件抛 InvalidInputError，越权抛 PermissionDenied。只读，不加规则行锁与
+        产品行锁；身份复核持有的账号行锁到调用方事务结束才释放。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "查询赠卡规则")
@@ -224,8 +226,9 @@ class LessonPackageProductService:
         先锁触发课包产品，再锁该触发产品全部规则（已有任何版本即拒绝，版本只能经
         replace_gift_rule 递增），最后锁奖励期限卡产品并复核 kind 与赠送资格。
         新版本默认启用（表默认 is_active=TRUE，且不存在并存版本）。
-        产品资格不符抛 InvalidState，重复创建抛 ConflictError，越权抛 PermissionDenied。
-        写入由 Logic 统一提交。
+        触发课包或奖励产品不存在抛 NotFoundError，奖励产品不是期限卡或未启用赠送资格、
+        触发课包已停售抛 InvalidState，重复创建抛 ConflictError，输入非法抛
+        InvalidInputError，越权抛 PermissionDenied。写入由 Logic 统一提交。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "创建赠卡规则")
@@ -274,7 +277,11 @@ class LessonPackageProductService:
         启用状态，取锁定当前读的行（等锁期间原版本状态可能被并发事务改变）；版本号
         比较同样用锁内行（版本列不可变，统一取值来源）。锁定读集合里找不到原规则行
         抛 StorageError。停用原版本与写入新版本在同一事务内（先 UPDATE 后 INSERT，
-        避免生成列唯一约束冲突）。对历史版本替换抛 ConflictError，越权抛
+        避免生成列唯一约束冲突）。原版本处于启用状态而触发课包已停售时，替换出
+        启用的版本视同启用规则，抛 InvalidState（可先停用原版本再替换）；原版本
+        已停用时新版本也是停用，不受此限。规则或奖励产品不存在抛 NotFoundError，
+        触发课包已停售、奖励产品不是期限卡或未启用赠送资格抛 InvalidState，对历史
+        版本替换抛 ConflictError，输入非法抛 InvalidInputError，越权抛
         PermissionDenied。写入由 Logic 统一提交。
         """
         current = self._auth.verify_actor(session, actor)
@@ -316,6 +323,11 @@ class LessonPackageProductService:
         if not child.is_gift_enabled:
             raise InvalidState("奖励产品未启用赠送资格")
 
+        if locked_original.is_active and not trigger.is_sale_enabled:
+            raise InvalidState(
+                "触发课包产品已停售，不能替换出启用的赠卡规则，请先停用原版本再替换"
+            )
+
         rules_repo.set_active(target_id, False)
         created = rules_repo.create_version(
             LessonPackageGiftRuleInput(
@@ -339,8 +351,10 @@ class LessonPackageProductService:
         全部规则；幂等判断、返回视图与后续启用检查的奖励产品编号都取锁定当前读的
         规则行，不用普通读快照。启用时拒绝与另一启用版本并存（ConflictError），并复核
         触发课包产品可销售、奖励产品为允许赠送的期限卡；停用只锁产品与规则，不锁
-        奖励产品。目标已是该状态时直接返回当前 View，不写入（幂等）。
-        越权抛 PermissionDenied。写入由 Logic 统一提交。
+        奖励产品。目标已是该状态时直接返回当前 View，不写入（幂等）。规则不存在抛
+        NotFoundError，启用时另一版本已启用抛 ConflictError，触发课包已停售、奖励产品
+        不存在或不可赠送抛 InvalidState，输入非法抛 InvalidInputError，越权抛
+        PermissionDenied。写入由 Logic 统一提交。
         """
         current = self._auth.verify_actor(session, actor)
         _require_admin(current, "启停赠卡规则")
