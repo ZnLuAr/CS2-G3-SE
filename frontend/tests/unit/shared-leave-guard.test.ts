@@ -43,6 +43,8 @@ async function mountGuarded(url = '/admin/things/7/edit'): Promise<Harness> {
       { path: '/admin/things/:id/edit', component: GuardedForm },
       { path: '/admin/things/:id', component: { template: '<div>详情 {{ $route.params.id }}</div>' } },
       { path: '/admin/things', component: { template: '<div>列表</div>' } },
+      { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
+      { path: '/unavailable', name: 'unavailable', component: { template: '<div>服务不可用</div>' } },
     ],
   })
   router.push(url)
@@ -116,6 +118,24 @@ describe('离开确认（useLeaveGuard）', () => {
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/admin/things/7/edit')
     expect(guard.confirming.value).toBe(false)
+  })
+
+  it('dirty 为真时离开到登录页（登录失效的全局跳转）直接放行，confirming 保持假', async () => {
+    const { host, router, dirty, guard } = await mountGuarded()
+    dirty.value = true
+    await router.push({ name: 'login' })
+    expect(router.currentRoute.value.name).toBe('login')
+    expect(guard.confirming.value).toBe(false)
+    expect(host.get('dialog').attributes('open')).toBeUndefined()
+  })
+
+  it('dirty 为真时离开到服务不可用页（全局跳转）直接放行，confirming 保持假', async () => {
+    const { host, router, dirty, guard } = await mountGuarded()
+    dirty.value = true
+    await router.push({ name: 'unavailable' })
+    expect(router.currentRoute.value.name).toBe('unavailable')
+    expect(guard.confirming.value).toBe(false)
+    expect(host.get('dialog').attributes('open')).toBeUndefined()
   })
 
   it('同一条路由只改 query 的更新直接放行，不弹确认', async () => {
