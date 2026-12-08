@@ -632,19 +632,29 @@ test('mock：修改页同一路由换器械编号先确认，放弃后回填新�
     const id = new URL(route.request().url()).pathname.split('/').pop()
     return route.fulfill({ json: id === '6' ? DUMBBELL : TREADMILL })
   })
-  // 先到器械 6 的修改页，再进跑步机的修改页：浏览器历史里留着前一件，后退是同一路由的参数更新。
+  // 两个修改页之间没有直达链接：先整页加载器械 6 的修改页，再用 history API 在同一文档里
+  // 压入跑步机修改页的历史项并通知路由器（等价于应用内跳转），这样浏览器后退才是同文档的
+  // 路由参数更新，而不是重新加载整个页面。
   await page.goto('/admin/equipment/6/edit')
   await expect(page.locator('#equipment-name')).toHaveValue('可调哑铃架')
-  await page.goto('/admin/equipment/9007199254740993/edit')
+  await page.evaluate(path => {
+    const previous = window.history.state ?? { position: 0 }
+    const state = { ...previous, back: window.location.pathname, current: path, forward: null, position: previous.position + 1 }
+    window.history.pushState(state, '', path)
+    window.dispatchEvent(new PopStateEvent('popstate', { state }))
+  }, '/admin/equipment/9007199254740993/edit')
   await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01')
+  // 表单没有改动时换器械不弹确认，直接回填新器械。
+  await expect(page.getByRole('dialog', { name: '放弃已填写的内容？' })).toHaveCount(0)
   await page.locator('#equipment-name').fill('跑步机 01（东）')
 
   await page.goBack()
   const dialog = page.getByRole('dialog', { name: '放弃已填写的内容？' })
   await expect(dialog).toContainText('名称和位置还没有保存，返回后需要重新填写。')
-  await expect(page).toHaveURL(/\/equipment\/9007199254740993\/edit$/)
   await dialog.getByRole('button', { name: '继续填写' }).click()
   await expect(dialog).toHaveCount(0)
+  // 不离开时路由器把地址恢复为弹窗前的修改页，已填的内容不动。
+  await expect(page).toHaveURL(/\/equipment\/9007199254740993\/edit$/)
   await expect(page.locator('#equipment-name')).toHaveValue('跑步机 01（东）')
 
   await page.goBack()
