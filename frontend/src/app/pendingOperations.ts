@@ -2,6 +2,8 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { OperationSpecs } from '../shared/pendingCommands'
 import { CREATE_MEMBER_PATH } from '../features/members/listQuery'
 import { isMemberInput } from '../features/members/validation'
+import { BOOKINGS_PATH } from '../features/reservations/listQuery'
+import { isBookingCancelInput, isBookingInput } from '../features/reservations/validation'
 
 /**
  * 可核实操作在前端的登记：读回记录时校验输入形状，横幅据此说明是哪笔业务并给出处理页。
@@ -13,6 +15,18 @@ export const pendingSpecs: OperationSpecs = {
     label: '建档结果待核实',
     describe: input => (isMemberInput(input) ? input.name : ''),
     path: CREATE_MEMBER_PATH,
+  },
+  book: {
+    validate: isBookingInput,
+    label: '预约结果待核实',
+    describe: input => (isBookingInput(input) ? `课次 ${input.sessionId}` : ''),
+    path: BOOKINGS_PATH,
+  },
+  cancel_booking: {
+    validate: isBookingCancelInput,
+    label: '取消预约结果待核实',
+    describe: input => (isBookingCancelInput(input) ? `预约 ${input.bookingId}` : ''),
+    path: BOOKINGS_PATH,
   },
 }
 

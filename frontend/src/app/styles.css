@@ -548,3 +548,46 @@ svg { display: block; }
 @media (max-width: 719px) {
   .member-picker__btns .btn { flex: 1 1 auto; }
 }
+
+/* ---------- 预约办理：我的预约、前台代办的两栏布局与预约表格 ---------- */
+/* 预约行内的动作组：按钮补足 44px 触控目标（行高 48px 放得下） */
+.booking-actions { display: inline-flex; gap: var(--s-1); }
+.booking-actions .btn { min-height: var(--ctl-h); }
+/* 课次详情页的预约动作区：提示条或按钮各自成块，块间留出间距 */
+.booking-panel { display: grid; gap: var(--s-2); margin-top: var(--s-3); }
+/* 前台预约办理的两栏：左栏（选会员与代预约）0.618、右栏（预约记录）1，比例取黄金分割；窄屏折成单列 */
+.booking-layout { display: grid; grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+.booking-col { display: grid; gap: var(--s-3); min-width: 0; }
+/* 已选会员的上下文行：编号、姓名、有效状态同行，「更换会员」贴右端 */
+.booking-context { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.booking-context .btn { min-height: var(--ctl-h); margin-left: auto; }
+/* 两页共用的筛选条：带标签的字段与按钮底对齐，编号与日期字段限宽，状态分段随内容 */
+.booking-filters { align-items: end; }
+.booking-filters .field { flex: 0 1 200px; }
+/* 预约表格：时间、会员、教练、状态、动作定宽，课程名弹性；横向内边距收到 8px */
+.data.booking-table th, .data.booking-table td { padding: 0 var(--s-1); }
+.booking-table .c-time { width: 128px; }
+.booking-table .c-member { width: 112px; }
+.booking-table .c-coach { width: 104px; }
+.data.booking-table .c-status { width: 96px; }
+.booking-table .c-action { width: 132px; }
+/* 时间单元格两行；课程名与会员名允许在单元格内折行 */
+.booking-table td.c-time { line-height: 1.25; }
+.booking-table td.c-time small { display: block; font-size: 13px; color: var(--text-2); }
+.booking-table td.c-name, .booking-table td.c-member { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 1023px) { .booking-layout { grid-template-columns: minmax(0, 1fr); } }
+
+@media (max-width: 719px) {
+  .booking-filters { align-items: stretch; }
+  .booking-filters .field { flex: 1 1 auto; width: 100%; }
+  .booking-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 卡片第一行：时间 + 课程 + 状态；会员、教练通栏作灰色小字，前面带列名；动作按钮通栏 */
+  .booking-table td.c-time { grid-column: 1; grid-row: 1; width: auto; white-space: normal; overflow-wrap: anywhere; }
+  .booking-table td.c-name { grid-column: 2; grid-row: 1; }
+  .booking-table td.c-status { grid-column: 3; grid-row: 1; }
+  .booking-table td.c-status .badge { flex-shrink: 0; }
+  .booking-table td.c-member, .booking-table td.c-coach { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .booking-table td.c-member::before, .booking-table td.c-coach::before { content: attr(data-label) " "; color: var(--text-3); }
+  .booking-table td.c-action { grid-column: 1 / -1; grid-row: auto; }
+  .booking-table .c-time, .booking-table .c-member, .booking-table .c-coach, .booking-table .c-action, .data.booking-table .c-status { width: auto; }
+}
