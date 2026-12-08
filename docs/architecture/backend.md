@@ -5114,7 +5114,7 @@ class WaitlistService:
 
 加入候补要求课次为尚未开始的 `scheduled` 状态且预约容量已满。会员或代办员必须明确选择会员和用于递补的私教课包。服务校验会员和课包归属、会员状态、课包 `active` 状态、课次日期资格、至少一节可用课、没有同课次有效预约，以及没有与其他已确认预约重叠的时段。已确认预约状态统一为 `reserved`、`checked_in`；重叠区间按 `[starts_at, ends_at)` 判断。任一校验失败时不写候补记录。
 
-候补期间不增加 `reserved_lessons`。`join_waitlist` 使用标准 UUID `request_id` 幂等，`operation_records.operation` 为 `join_waitlist`、`result_id` 指向候补记录。相同请求编号重试返回该记录当前的 View。不同请求编号再次提交时，Logic 在取得会员与课次锁后协调 `WaitlistService`；已有同会员、同课次 `waiting` 记录时抛 `ConflictError`，不创建第二条活动候补。有效预约（`reserved/checked_in`）与 `waiting` 候补互斥；候补转正后保留 `promoted` 历史并关联正式预约。`cancelled` 和 `closed` 候补是否允许再次入队按本节末尾的待确认项收敛；历史预约不允许重复预约。
+候补期间不增加 `reserved_lessons`。`join_waitlist` 使用标准 UUID `request_id` 幂等，`operation_records.operation` 为 `join_waitlist`、`result_id` 指向候补记录。相同请求编号重试返回该记录当前的 View。不同请求编号再次提交时，Logic 在取得会员与课次锁后协调 `WaitlistService`；已有同会员、同课次 `waiting` 记录时抛 `ConflictError`，不创建第二条活动候补。有效预约（`reserved/checked_in`）与 `waiting` 候补互斥；候补转正后保留 `promoted` 历史并关联正式预约。`cancelled` 候补允许同一会员再次加入同一课次，每次入队是一条新记录；`closed` 候补不允许，Logic 在取得课次锁后查到同会员、同课次的 `closed` 记录时抛 `InvalidState`。历史预约不允许重复预约。
 
 `leave_waitlist` 只将 `waiting` 改为 `cancelled` 并设置 `closed_at`，重复退出返回当前 View。已经 `promoted` 的记录抛 `InvalidState`，会员按普通取消预约流程释放课节。`cancelled` 和 `closed` 记录保持终态。
 
@@ -5134,9 +5134,9 @@ promoted / cancelled / closed 为终态
 
 递补成功时，在同一事务中创建 `reserved` 预约、增加课包 `reserved_lessons`、将候补改为 `promoted` 并回填 `booking_id`，最后创建 `waitlist_promoted` 通知。任一步失败时整个递补事务回滚。系统生成的预约不写 `operation_records`；事务重试依靠课次锁、容量复核和 `waiting → promoted` 状态变化保持幂等。
 
-队首会员不再满足资格或与其他已确认预约撞期时，候补服务将该记录改为 `closed`，Logic 调用通知服务写入 `waitlist_closed` 通知并提交。尝试下一位时由 Logic 新开事务并从会员锁开始。处理持续到递补一人、队列为空或课次不再可约；已完成的每笔事务分别保留结果。Worker 在任务之间检查停止信号，正在执行的回调完成当前批次后退出。普通预约与等待队列竞争空位的优先规则列为待确认事项。
+队首会员不再满足资格或与其他已确认预约撞期时，候补服务将该记录改为 `closed`，Logic 调用通知服务写入 `waitlist_closed` 通知并提交。尝试下一位时由 Logic 新开事务并从会员锁开始。处理持续到递补一人、队列为空、课次不再可约或复核没有空位；已完成的每笔事务分别保留结果。Worker 在任务之间检查停止信号，正在执行的回调完成当前批次后退出。普通预约优先于候补：课次存在 `waiting` 队列时，普通预约照常受理并占用空位，空位不为候补预留。
 
-取消和递补采用两个事务，两次提交之间存在空位窗口。空位核对任务补做进程中断时遗漏的递补；窗口内的名额分配遵循待确认的公平规则。`cancel` 仍返回 `BookingView`；前台查询候补列表确认递补结果，会员通过站内通知获知递补。
+取消和递补采用两个事务，两次提交之间存在空位窗口；窗口内空位可能先被普通预约占用，递补事务在课次锁内复核容量，没有空位时不做任何写入，候补保持 `waiting`。空位核对任务补做进程中断时遗漏的递补。`cancel` 仍返回 `BookingView`；前台查询候补列表确认递补结果，会员通过站内通知获知递补。
 
 #### 16.3.4 `waitlist_entries` 表
 
@@ -5175,16 +5175,14 @@ CREATE TABLE waitlist_entries (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
 
-复合外键保证课包和递补预约都属于同一会员；`UNIQUE(booking_id)` 保证一条预约最多由一条候补记录生成。历史候补记录和重新入队规则见本节末尾的待确认项。
+复合外键保证课包和递补预约都属于同一会员；`UNIQUE(booking_id)` 保证一条预约最多由一条候补记录生成。候补记录保留为历史，重新入队规则见 16.3.2。
 
-#### 16.3.5 待确认的业务规则
+#### 16.3.5 候补历史与空位分配规则
 
-| 规则 | 需要确定的结果 |
+| 规则 | 约定 |
 |---|---|
-| 候补历史与重新入队 | `cancelled/closed` 候补是否允许同一会员再次加入同一课次；同步确定历史唯一约束 |
-| 空位分配 | 存在 `waiting` 队列时，普通预约和递补的优先顺序，以及取消提交至递补提交期间的处理 |
-
-候补历史重入和空位分配规则在功能清单中保留待确认状态。
+| 候补历史与重新入队 | `promoted`、`cancelled`、`closed` 都是终态，记录保留为历史，不删除、不复用。`cancelled` 的会员可以再次加入同一课次，每次入队是一条新记录；`closed` 的会员不能再加入同一课次。唯一约束只有 `UNIQUE(booking_id)`，同一会员同一课次至多一条 `waiting` 由 Logic 在课次锁内校验。 |
+| 空位分配 | 课次有 `waiting` 队列时普通预约优先：普通预约照常占用空位，空位不为候补预留。取消提交到递补提交之间空位被普通预约占走时，递补不做写入，候补保持 `waiting`，等下一次空位。 |
 
 ### 16.4 课程推荐
 

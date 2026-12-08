@@ -920,3 +920,9 @@
 - **推送前数据库测试**：提交 `822c8d4` 经 labs 以 `all` 模式运行全套（推送到临时 ref `labs-run-20261201` 触发）：1036 项中 1035 项通过、1 项失败，用时 414.59 秒，唯一失败为已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，报告 `20261201-084425-labs-run-20261201-822c8d4.log`。
 - **评审修正（CodeRabbit #36）**：仓储 `_to_product` 把 MySQL 的 `is_sale_enabled`（TINYINT）归一为 `bool`；服务 `_normalize_query` 在读取分页字段前校验 `PageRequest` 实例，`paging=None` 改抛 `InvalidInputError`；两个测试模块改用共用的 `tests/support/sqlalchemy_stub.py`，不再互相覆盖替身（同进程两种导入顺序均通过，38 项）。
 - **待办**：赠卡规则的 5 个服务方法仍为占位，属 GIFT-01/02/03；CLI 与 Web 入口未接入。
+
+### [2026-12-08] 确认候补历史与空位分配规则
+
+- **变更内容**：后端分册 16.3.5 由待确认项改为两条约定：`cancelled` 的会员可以再次加入同一课次，`closed` 的不可以；课次有等待队列时普通预约优先，空位不为候补预留，取消提交到递补提交之间空位被占走时递补不做写入。同步改写 16.3.2、16.3.3 与 `waitlist_entries` 表说明里引用待确认项的句子，16.3.3 的递补终止条件补上「复核没有空位」，前端分册三处；功能清单 11 行只改状态与开发备注：WAI-01、02、04、05 与 FE-WAI-01、02 由「待确认」改为「待开发」，WAI-03、COURSE-03、BOOK-02 的开发备注去掉待确认的说法，FE-COURSE-03、FE-BOOK-01 去掉「随合同确认后验收」的条件。
+- **原因**：候补的五个后端条目、三个页面与 JOB-02（候补残留状态核对）都以这两条规则为前提，项目发起人确认后可以开工。
+- **遗留问题**：契约测试 `test_waitlist_history_rule_is_not_frozen_by_unique_constraint` 的说明文字仍写着规则未确认，随候补实现单元一并更正。表结构没有变化；纯文档提交，未改代码与用例，未重跑测试。
