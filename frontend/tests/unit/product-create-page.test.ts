@@ -255,6 +255,40 @@ describe('产品建档页（模拟响应）', () => {
     expect(createGymCardProduct).toHaveBeenCalledTimes(2)
   })
 
+  it('按名称核实翻到第二页才命中：每页 100 条，逐页按名称全等找第一条', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '网络中断'))
+    // 第一页是别的产品（名称不同），total 150 表示还有第二页；第二页才出现同值记录。
+    const OTHER: DurationGymCardProductView = { ...DURATION, id: '13', name: '90 天期限卡', validDays: 90 }
+    const listGymCardProducts = vi.fn()
+      .mockResolvedValueOnce(gymPage([OTHER], 150))
+      .mockResolvedValueOnce(gymPage([DURATION], 150))
+    const { page, listGymCardProducts: list } = await mountCreate({ createGymCardProduct, listGymCardProducts })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(list.mock.calls.map(call => call[0])).toEqual([
+      { page: 1, pageSize: 100, keyword: '30 天期限卡' },
+      { page: 2, pageSize: 100, keyword: '30 天期限卡' },
+    ])
+    expect(page.get('.notice--warn').text()).toContain('查到一条名称与条款都一致的产品')
+  })
+
+  it('按名称核实翻完全部页仍不命中：notFound 面板', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '网络中断'))
+    const listGymCardProducts = vi.fn()
+      .mockResolvedValue(gymPage([], 150))
+    const { page, listGymCardProducts: list } = await mountCreate({ createGymCardProduct, listGymCardProducts })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(list.mock.calls.map(call => call[0])).toEqual([
+      { page: 1, pageSize: 100, keyword: '30 天期限卡' },
+      { page: 2, pageSize: 100, keyword: '30 天期限卡' },
+    ])
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(page.get('.notice--warn').text()).toContain('刚刚查询过，还没有查到这个名称的产品')
+  })
+
   it('按名称查到同名但条款不同：conflict 面板，主按钮「查看该产品」、次按钮「返回修改」', async () => {
     const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '网络中断'))
     const OTHER: DurationGymCardProductView = { ...DURATION, validDays: 90 }
