@@ -17,6 +17,11 @@
 
 ## 日志
 
+### [2026-12-09] 按独立审计修正课程推荐的用例期望与装配顺序
+- **变更内容**：`navigation.test.ts` 的已实现清单期望跟上两条推荐路由挂上页面后的实际（管理员加 `/front/recommendations`、会员按分组顺序加 `/recommendations`）；`recommendations.spec.ts` 的失败用例后半段改为按组件实际行为断言（换显示数量是新查询键，失败回到替换式「课程推荐加载失败」、卡片消失，与课表页翻页失败同一口径），用例名同步改写；`src/web/main.py` 的推荐路由 import 与 `include_router` 两行移到各自列表末尾；`courses/routes.ts` 的课次详情 `roles` 改回字面量并还原 import 行；`MemberPicker.vue` 补文件末尾换行；`RecommendationCard.vue` 的课次时间格改为每行只格式化一次（computed 把课次与格式化结果配对后进 `v-for`）。
+- **原因**：独立审计给出阻塞 1、应修 4、建议 3：全量 Vitest 有 1 条既有用例期望未随推荐路由挂上页面同步；e2e 用例把「查询键变化后的失败」当成「后台刷新失败」断言，与组件实际行为不符；`main.py` 的插入位置与 `courses/routes.ts` 的 import 改动会放大与并行分支在同一段落的冲突面；文件末尾缺换行；模板对同一行的课次时间重复计算两次。
+- **测试**：Vitest 全量 379 项通过（27 个文件，含修正后的清单断言）；`npm run build` 通过；`pytest tests/api` 108 项通过（`main.py` 装配顺序调整后复跑）；浏览器用例 `recommendations.spec.ts` 8 项全部通过，`design-system.spec.ts` 本单元追加条目按关键词复跑通过。
+
 ### [2026-12-08] 课程推荐单元交付推荐查询路由与会员、前台两个推荐页面
 - **变更内容**：后端新增只读路由 `GET /api/recommendations`（装配 `RecommendationLogic.recommend_courses`，`memberId` 必填、`topN` 1～20 默认 3）与 `RecommendedCourseResponse` 分页响应；前端新增 `/recommendations`（会员，只查本人）与 `/front/recommendations`（前台与管理员，选会员面板：编号行内校验加姓名关键字搜索，固定 10 条结果点击选择）两个页面与共用结果视图（显示数量分段、摘要行、推荐卡、空 / 加载 / 失败 / 404 分态）；课次详情路由对前台与管理员放开，返回链接按角色指向课程安排或课程推荐；设计系统样式新增 `.rec-*` 分节。
 - **原因**：落实功能清单 `REC-01` / `FE-REC-01` 的 Web 交付；推荐快照由既有后台任务刷新，本单元只做查询呈现，不新增写路径。
