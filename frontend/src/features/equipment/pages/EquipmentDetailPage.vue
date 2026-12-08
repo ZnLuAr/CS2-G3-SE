@@ -177,6 +177,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import axios from 'axios'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog.vue'
@@ -382,6 +383,8 @@ async function retire(): Promise<void> {
   } catch (error) {
     if (mine !== attempt) return
     submitting.value = null
+    // 会话清除（退出、登录失效、切换账号）会中止在途请求：取消不代表结果未知，不进待核实、不发核对。
+    if (axios.isCancel(error)) return
     // 401 与 exit 由全局处理器接管；网络失败、5xx 与 verify 按结果未知进入待核实面板。
     if (!(error instanceof ApiError)) {
       enterPendingRetire()
@@ -436,6 +439,8 @@ async function finish(maintenanceId?: EntityId): Promise<void> {
   } catch (error) {
     if (mine !== attempt) return
     submitting.value = null
+    // 会话清除（退出、登录失效、切换账号）会中止在途请求：取消不代表结果未知，不进待核实、不发核对。
+    if (axios.isCancel(error)) return
     // 401 与 exit 由全局处理器接管；网络失败、5xx 与 verify 按结果未知进入待核实面板。
     if (!(error instanceof ApiError)) {
       enterPendingFinish(record)
@@ -524,9 +529,11 @@ async function verifyPending(): Promise<void> {
         return
       }
       pendingNote.value = 'pending'
-    } catch {
+    } catch (error) {
       if (mine !== attempt) return
       verifying.value = false
+      // 核对请求被取消：不是核对失败，待核实面板与核对说明保持原样。
+      if (axios.isCancel(error)) return
       pendingNote.value = 'failed'
     }
     return
@@ -548,9 +555,11 @@ async function verifyPending(): Promise<void> {
       return
     }
     pendingNote.value = 'pending'
-  } catch {
+  } catch (error) {
     if (mine !== attempt) return
     verifying.value = false
+    // 核对请求被取消：不是核对失败，待核实面板与核对说明保持原样。
+    if (axios.isCancel(error)) return
     pendingNote.value = 'failed'
   }
 }
@@ -581,6 +590,8 @@ async function resubmitPending(): Promise<void> {
   } catch (error) {
     if (mine !== attempt) return
     submitting.value = null
+    // 会话清除（退出、登录失效、切换账号）会中止在途请求：取消不代表结果未知，不进待核实、不发核对。
+    if (axios.isCancel(error)) return
     if (!(error instanceof ApiError)) {
       enterPendingRetire()
       return

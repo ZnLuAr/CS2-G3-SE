@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import axios from 'axios'
 import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import EquipmentDetailPage from '../../src/features/equipment/pages/EquipmentDetailPage.vue'
@@ -452,6 +453,25 @@ describe('器械详情页（模拟响应）', () => {
     expect(listMaintenance).toHaveBeenCalledTimes(2)
     expect(wrapper.get('.notice--warn').text()).toContain('结果待核实')
     expect(wrapper.find('.notice--err').exists()).toBe(false)
+  })
+
+  it('提交在途时请求被取消：回到可提交状态，不进待核实，也不发核对请求', async () => {
+    const getEquipment = vi.fn().mockResolvedValue(TREADMILL)
+    const retireEquipment = vi.fn().mockRejectedValueOnce(new axios.CanceledError())
+    const { wrapper, queryClient } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, retireEquipment })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await wrapper.findAll('.detail-actions button').find(button => button.text() === '报废')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认报废')!.trigger('click')
+    await flushPromises()
+
+    // 会话清除会中止在途写请求：取消只说明请求没有送到，页面回到可提交状态，不进待核实面板，也不发没有令牌的核对。
+    expect(retireEquipment).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    expect(wrapper.find('.notice--err').exists()).toBe(false)
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(getEquipment).toHaveBeenCalledTimes(1)
+    expect(buttons(wrapper.get('.detail-actions'))['报废']).toBe('enabled')
   })
 
   it('报废提交与待核实面板里重新提交报废收到 401：不失效缓存、不显示拒绝提示，待核实面板保留', async () => {
