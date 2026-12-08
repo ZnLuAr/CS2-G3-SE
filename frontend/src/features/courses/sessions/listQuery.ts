@@ -45,7 +45,7 @@ export function addOneDay(value: string): string {
   return `${next.getUTCFullYear()}-${pad(next.getUTCMonth() + 1)}-${pad(next.getUTCDate())}`
 }
 
-/** 读取地址栏里的日期、状态、教练与分页；无效值回落到默认值，不报错。 */
+/** 读取地址栏里的日期、状态、教练与分页；无效值回落到默认值，不报错。起止都是 9999-12-31 时单日窗口发不出合法请求，同样按无效处理。 */
 export function parseSessionListQuery(query: LocationQuery, role: 'member' | 'coach'): SessionListQuery {
   const page = Number(text(query, 'page'))
   const size = Number(text(query, 'pageSize'))
@@ -53,8 +53,10 @@ export function parseSessionListQuery(query: LocationQuery, role: 'member' | 'co
   const end = text(query, 'end')
   const status = text(query, 'status')
   const coachId = text(query, 'coachId')
-  // 日期成对且次序正确才一起生效，否则两个都置空。
+  // 日期成对、次序正确且不是 9999-12-31 单日窗口才一起生效，否则两个都置空：
+  // 起止都是最大日期时结束日期无法再加一天，接口只接受 start < end，这样的窗口发不出去。
   const datesValid = start !== '' && end !== '' && isCalendarDate(start) && isCalendarDate(end) && start <= end
+    && !(start === '9999-12-31' && end === '9999-12-31')
   // 会员一律不带状态；教练的 scheduled 与没带都表示已排课，其他值按已排课。
   const statusView: SessionStatusView = role === 'member' ? 'scheduled'
     : status === 'completed' || status === 'cancelled' || status === 'all' ? status
@@ -92,6 +94,7 @@ export function hasSessionFilters(query: SessionListQuery, role: 'member' | 'coa
 /**
  * 转为列表接口参数：日期窗口前含后不含（结束日期加一天），已排课发送 scheduled，「全部」不带。
  * 结束日期是最大日期 9999-12-31 时加一天会溢出，改为原样发送：界面显示的筛选与请求一致，只是最后一天不含在内。
+ * 起止都是 9999-12-31 的单日窗口在解析与表单校验处已被拒绝，不会带着这个组合走到这里。
  */
 export function toSessionListParams(query: SessionListQuery, role: 'member' | 'coach'): CourseSessionListParams {
   const params: CourseSessionListParams = { page: query.page, pageSize: query.pageSize }
