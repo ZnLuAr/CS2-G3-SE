@@ -7,7 +7,7 @@
         type="button"
         class="btn"
         :class="DANGER_ACTIONS.has(action) ? 'btn-danger' : 'btn-secondary'"
-        :disabled="busy !== null"
+        :disabled="busy !== null || anyBusy === true"
         @click="ask(action)"
       >{{ BUTTON_LABELS[action] }}</button>
     </template>
@@ -32,14 +32,16 @@ import type { BookingView, RosterActionType } from '../api'
 /**
  * 名单行的动作按钮组与确认对话框宿主。按钮显隐按预约状态、课次状态与当前时段组合计算（引导用，
  * 服务端是判定方）；每个动作先弹确认对话框，确认后才发出动作事件。
- * 同一时刻全表只允许一个在途动作：busy 非空时本行所有按钮禁用。
+ * 同一时刻全表只允许一个在途动作：busy（本行）非空或 anyBusy（全表任一行）为真时按钮禁用。
  */
 const props = defineProps<{
   booking: BookingView
   /** 页面持有的当前时钟（毫秒）；每 60 秒更新，查询返回时立即重算。 */
   now: number
-  /** 全表在途的动作；null 表示没有在途提交。 */
+  /** 本行在途的动作；null 表示本行没有在途提交。 */
   busy: RosterActionType | null
+  /** 全表是否存在在途动作（不限本行）：为真时所有行的按钮都禁用，避免确认后被页面静默丢弃。 */
+  anyBusy?: boolean
 }>()
 const emit = defineEmits<{ submit: [action: RosterActionType] }>()
 
@@ -137,7 +139,7 @@ const pending = ref<RosterActionType | null>(null)
 const dialog = computed(() => pending.value !== null ? dialogFor(pending.value) : dialogFor('check-in'))
 
 function ask(action: RosterActionType): void {
-  if (props.busy !== null) return
+  if (props.busy !== null || props.anyBusy === true) return
   pending.value = action
 }
 

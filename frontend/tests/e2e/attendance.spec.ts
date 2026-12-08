@@ -140,6 +140,8 @@ test('mock：签到流程完整闭环，成功后行状态换徽标与按钮组'
       return [booking(status, { checkedInAt: status === 'checked_in' ? iso(-1) : null })]
     },
   })
+  // 写接口替身：签到成功返回已签到的预约记录（BookingView），页面据此显示成功并刷新名单与占用。
+  await page.route(/\/api\/bookings\/\d+\/check-in/, route => route.fulfill({ json: booking('checked_in', { checkedInAt: iso(-1) }) }))
   await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
   const row = page.locator('tbody tr').first()
   await expect(row.locator('.badge')).toHaveText('已预约')
@@ -183,9 +185,10 @@ test('mock：消课需先确认，破坏性按钮为红、确认键实色红，�
   await expect(dialog).toContainText('确认消课？')
   const confirm = dialog.getByRole('button', { name: '消课', exact: true })
   await expect(confirm).toHaveClass(/btn-danger--solid/)
-  // 拦截写接口：成功返回消费记录；消费记录不含 session，校验守卫按合同形状核对。
+  // 拦截写接口：替身返回合同形状的消费记录（id、bookingId、lessonPackageId、lessonsUsed、completedAt、operatorId），
+  // 缺字段会被形状校验当作结果未知送进核实面板而不是显示成功。
   await page.route(/\/api\/bookings\/\d+\/complete/, route => route.fulfill({
-    json: { lessonPackageId: '55', sessionId: SESSION_ID, bookingId: '8001', completedAt: iso(-1), operatorId: '3' },
+    json: { id: '3001', bookingId: '8001', lessonPackageId: '55', lessonsUsed: 1, completedAt: iso(-1), operatorId: '3' },
   }))
   await confirm.click()
   await expect(page.locator('.notice--ok')).toContainText('已完成消课：课包 55 扣除 1 节')
@@ -210,20 +213,32 @@ test('mock：消课返回 409 时显示后端原句并再次拉取名单', async
 })
 
 test('mock：标记缺席释放占用，课次头余位与行徽标同步', async ({ page }) => {
-  const after = session({ occupiedCount: 0, availableCount: 1 })
-  await mockRoster(page, {
-    bookings: [booking('reserved', { session: session({ startsAt: iso(-120), endsAt: iso(-60) }) })],
-    sessionDetail: after,
+  await signIn(page, COACH)
+  // 课次头替身按调用次序返回：初始已约 1（与名单一致），缺席成功失效重取后已约 0——
+  // 断言「1 变 0」才算验证了占用释放；若替身一开始就是 0，后面的断言是空的。
+  let detailCalls = 0
+  await page.route(DETAIL_URL, async (route: Route) => {
+    detailCalls += 1
+    const occupied = detailCalls === 1 ? 1 : 0
+    await route.fulfill({ json: session({ occupiedCount: occupied, availableCount: occupied === 1 ? 0 : 1 }) })
   })
-  await page.route(/\/api\/bookings\/\d+\/no-show/, route => route.fulfill({ json: booking('no_show') }))
+  // 名单替身跟写动作联动：缺席成功后重取名单返回缺席行，行徽标才会换。
+  let bookingStatus = 'reserved'
+  await page.route(BOOKINGS_URL, route => route.fulfill({ json: pageOf([booking(bookingStatus, { session: session({ startsAt: iso(-120), endsAt: iso(-60) }) })]) }))
+  await page.route(/\/api\/bookings\/\d+\/no-show/, async route => {
+    bookingStatus = 'no_show'
+    await route.fulfill({ json: booking('no_show') })
+  })
   await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
   const row = page.locator('tbody tr').first()
+  const occupiedCell = page.getByLabel('课次信息').locator('dt:has-text("已约") + dd')
+  await expect(occupiedCell).toHaveText('1')
   // 课后已预约行：补签与标记缺席两个动作。
   await row.locator('.roster-actions > button').nth(1).click()
   await page.locator('dialog').getByRole('button', { name: '标记缺席', exact: true }).click()
   await expect(page.locator('.notice--ok')).toContainText('已标记缺席')
-  // 名单与课次头失效重取：课次头 occupiedCount 减 1、行徽标变「缺席」。
-  await expect(page.getByLabel('课次信息').getByText('已约').locator('..')).toContainText('0')
+  // 名单与课次头失效重取：课次头已约从 1 减到 0、行徽标变「缺席」。
+  await expect(occupiedCell).toHaveText('0')
   await expect(row.locator('.badge')).toHaveText('缺席')
 })
 
@@ -231,6 +246,13 @@ test('mock：结果未知进入核实面板，没有重发按钮，再查一次�
   let writeCalls = 0
   await mockRoster(page, {
     bookings: [booking('reserved')],
+  })
+  // 名单计数路由在 mockRoster 之后注册（同一 URL 后注册先匹配）：核实流程必须只发只读名单请求，
+  // 这里的计数是真实请求数，不是占位。
+  let bookingGets = 0
+  await page.route(BOOKINGS_URL, async (route: Route) => {
+    bookingGets += 1
+    await route.fulfill({ json: pageOf([booking('reserved')]) })
   })
   // 写接口返回 503 + action=verify（结果未知）；随后名单重取返回原状态（核实未达成）。
   await page.route(/\/api\/bookings\/\d+\/check-in/, async route => {
@@ -243,17 +265,18 @@ test('mock：结果未知进入核实面板，没有重发按钮，再查一次�
 
   const panel = page.locator('.notice--warn')
   await expect(panel).toContainText('操作结果待核实')
+  // 名单 GET 恰好 2 次：初始加载 1 次 + 提交后自动核实 1 次。
+  await expect.poll(() => bookingGets).toBe(2)
   await expect(panel).toContainText('服务端这条预约仍是已预约，上次的签到没有生效或还在处理中。')
   // 面板内没有指向写路由的按钮：唯一的按钮是「再查一次」。
   const panelButtons = panel.locator('button')
   await expect(panelButtons).toHaveText(['再查一次'])
 
-  let bookingGets = 0
-  // 「再查一次」只发只读名单请求；写请求计数保持 1（同一时刻没有第二次写）。
+  // 「再查一次」恰好多发一次名单 GET；写请求计数保持 1（同一时刻没有第二次写）。
   await panelButtons.first().click()
+  await expect.poll(() => bookingGets).toBe(3)
   await expect.poll(() => writeCalls).toBe(1)
   await expect(panel).toContainText('服务端这条预约仍是已预约')
-  void bookingGets
 })
 
 test('mock：核实成功文案只描述服务端记录，不含「已生效」', async ({ page }) => {
@@ -288,6 +311,8 @@ test('mock：管理员从到课管理进入名单并代签，同一签到路由'
     const status = states[Math.min(call - 1, states.length - 1)]
     await route.fulfill({ json: pageOf([booking(status, { checkedInAt: status === 'checked_in' ? iso(-1) : null })]) })
   })
+  // 写接口替身：代签成功返回已签到的预约记录（与管理员同一条签到路由）；名单重取把行换到已签到。
+  await page.route(/\/api\/bookings\/\d+\/check-in/, route => route.fulfill({ json: booking('checked_in', { checkedInAt: iso(-1) }) }))
   await page.goto('/admin/attendance')
   await expect(page.getByRole('heading', { level: 1, name: '到课管理' })).toBeVisible()
   // admin 态列表显示教练列，名单链接指向管理员路径。
@@ -312,12 +337,14 @@ test('mock：教练打开他人课次名单显示未找到', async ({ page }) =>
   await expect(page.getByRole('link', { name: '返回到课记录' })).toBeVisible()
 })
 
-test('mock：越角色进入被拦截，显示禁止访问状态页', async ({ page }) => {
+test('mock：越角色进入被拦截，显示无权访问状态页', async ({ page }) => {
   await signIn(page, COACH)
   await page.route(LIST_URL, route => route.fulfill({ json: pageOf([]) }))
   await page.goto('/admin/attendance')
   await expect(page).toHaveURL(/forbidden/)
-  await expect(page.getByText('禁止访问')).toBeVisible()
+  // 外壳顶栏的 h1 来自路由标题「无权访问」（状态页自己的 h2 同名，按层级区分），正文说明从菜单选择可用功能。
+  await expect(page.getByRole('heading', { level: 1, name: '无权访问' })).toBeVisible()
+  await expect(page.getByText('当前账号无法进入此页面，请从菜单选择可用功能。')).toBeVisible()
 })
 
 test('mock：确认对话框打开的瞬间主视图按钮仍只有至多一个主按钮', async ({ page }) => {

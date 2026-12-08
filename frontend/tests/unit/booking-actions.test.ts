@@ -50,7 +50,7 @@ function booking(status: BookingView['status'], startsAtMinutes: number, endsAtM
   }
 }
 
-function mountActions(props: { booking: BookingView; now?: number; busy?: RosterActionType | null }) {
+function mountActions(props: { booking: BookingView; now?: number; busy?: RosterActionType | null; anyBusy?: boolean }) {
   return mount(BookingActions, {
     props: { now: Date.now(), busy: null, ...props },
   })
@@ -102,6 +102,15 @@ describe('名单行动作按钮组（BookingActions）', () => {
     expect(wrapper.emitted('submit')).toBeUndefined()
   })
 
+  it('anyBusy 为真时（另一行有在途动作）本行按钮也禁用，点击不打开对话框', async () => {
+    const wrapper = mountActions({ booking: booking('reserved', -10, 50), anyBusy: true })
+    const button = wrapper.get('.roster-actions > button')
+    expect(button.attributes('disabled')).toBeDefined()
+    await button.trigger('click')
+    expect(wrapper.get('dialog').attributes('open')).toBeUndefined()
+    expect(wrapper.emitted('submit')).toBeUndefined()
+  })
+
   it('确认后到提交完成前对话框关闭，重复确认只发一次', async () => {
     const wrapper = mountActions({ booking: booking('reserved', -10, 50) })
     await wrapper.get('.roster-actions > button').trigger('click')
@@ -147,6 +156,7 @@ describe('待核实面板（RosterVerifyPanel）', () => {
 
     const absentOk = mountPanel('absent', 'confirmed', booking('reserved', -10, 50, { checkedInAt: null }))
     expect(absentOk.text()).toContain('服务端记录：这条预约已回到已预约，签到时间已清空。')
+    expect(absentOk.text()).toContain('结果以服务端记录为准。')
 
     const absentNo = mountPanel('absent', 'unconfirmed', booking('checked_in', -10, 50))
     expect(absentNo.text()).toContain('服务端这条预约仍是已签到，上次的更正没有生效或还在处理中。')
@@ -155,6 +165,7 @@ describe('待核实面板（RosterVerifyPanel）', () => {
   it('消课的两种结论：成功写明结算时间与扣 1 节；未达成说明当前状态', () => {
     const ok = mountPanel('complete', 'confirmed', booking('completed', -120, -60))
     expect(ok.text()).toContain('服务端记录：这条预约已完成消课，结算完成时间 2026-12-08 19:00，课包扣除 1 节。')
+    expect(ok.text()).toContain('结果以服务端记录为准。')
 
     const no = mountPanel('complete', 'unconfirmed', booking('checked_in', -120, -60))
     expect(no.text()).toContain('服务端这条预约是已签到，上次的消课没有生效或还在处理中。')
@@ -163,6 +174,7 @@ describe('待核实面板（RosterVerifyPanel）', () => {
   it('缺席的两种结论', () => {
     const ok = mountPanel('no-show', 'confirmed', booking('no_show', -120, -60))
     expect(ok.text()).toContain('服务端记录：这条预约已标记缺席，处理时间 2026-12-08 19:00，不扣除课节。')
+    expect(ok.text()).toContain('结果以服务端记录为准。')
 
     const no = mountPanel('no-show', 'unconfirmed', booking('reserved', -120, -60))
     expect(no.text()).toContain('服务端这条预约仍是已预约，上次的缺席标记没有生效或还在处理中。')

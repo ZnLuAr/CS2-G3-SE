@@ -33,7 +33,7 @@
           <header class="session-identity">
             <p class="session-identity__name">{{ sessionQuery.data.value.courseName }}</p>
             <p class="session-identity__meta">
-              <span class="num">{{ sessionTimeParts(sessionQuery.data.value.startsAt, sessionQuery.data.value.endsAt).date }} {{ sessionTimeParts(sessionQuery.data.value.startsAt, sessionQuery.data.value.endsAt).time }}</span>
+              <span class="num">{{ sessionTime.date }} {{ sessionTime.time }}</span>
               <SessionStatusBadge :status="sessionQuery.data.value.status" />
             </p>
             <p class="session-identity__id">课次编号 <span class="num">{{ sessionQuery.data.value.id }}</span></p>
@@ -122,7 +122,7 @@
                     <td class="c-created num" :class="{ 'empty-cell': row.checkedInAt === null }">{{ formatDateTime(row.checkedInAt) || '—' }}</td>
                     <td class="c-created num" :class="{ 'empty-cell': row.closedAt === null }">{{ formatDateTime(row.closedAt) || '—' }}</td>
                     <td>
-                      <BookingActions :booking="row" :now="now" :busy="busyFor(row.id)" @submit="action => submit(row, action)" />
+                      <BookingActions :booking="row" :now="now" :busy="busyFor(row.id)" :any-busy="actionState !== null" @submit="action => submit(row, action)" />
                     </td>
                   </tr>
                 </tbody>
@@ -218,6 +218,14 @@ const notFoundMessage = computed(() => {
   return '课次编号应是不以 0 开头的正整数，请从课程安排重新进入。'
 })
 
+/** 课次头标识区的起止时间两段（日期与时分），课次数据变化时跟随重算。 */
+const sessionTime = computed(() => {
+  const view = sessionQuery.data.value
+  return view !== undefined
+    ? sessionTimeParts(view.startsAt, view.endsAt)
+    : { date: '', time: '' }
+})
+
 // 名单分页用页面内的局部状态：名单极短（私教课容量 1），换页不是要分享的界面状态，不进地址栏。
 const rosterPage = ref(1)
 const rosterPageSize = ref(20)
@@ -264,6 +272,16 @@ let submissionSeq = 0
 function busyFor(bookingId: EntityId): RosterActionType | null {
   return actionState.value !== null && actionState.value.bookingId === bookingId ? actionState.value.action : null
 }
+
+// 同一条路由记录内只换课次编号（手改地址栏、历史记录回到另一课次）时组件实例复用、不重新挂载：
+// 提示条、核实面板、在途动作与名单页码都不带进新课次；提交序号自增让在途提交的迟到响应不再写状态。
+watch(sessionId, () => {
+  submissionSeq += 1
+  notice.value = null
+  verify.value = null
+  actionState.value = null
+  rosterPage.value = 1
+})
 
 function callAction(action: RosterActionType, bookingId: EntityId): Promise<BookingView | ConsumptionView> {
   switch (action) {

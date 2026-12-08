@@ -1563,7 +1563,8 @@ async function openRoster(page: Page): Promise<void> {
 }
 
 // 到课列表页布局核对在 4 个宽度下循环；900 落在 720～1023 的平板档。页面不写口号式引言：
-// h1 之后直接是记分牌，教练态唯一的段落是可见范围说明（.session-scope，与我的课表同一文案位）。
+// h1 之后直接是记分牌，教练态的段落只有可见范围说明（.session-scope，与我的课表同一文案位），
+// 另有数据说明脚注（.footnote）；两者都不算引言，断言豁免。
 for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]] as const) {
   test(`到课列表页（教练）布局 ${width} 宽：无横向滚动、一页一个 h1、无口号式引言、行高与触控尺寸`, async ({ page }) => {
     await page.setViewportSize({ width, height })
@@ -1572,7 +1573,7 @@ for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]]
       [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
     expect(scrollWidth).toBe(clientWidth)
     await expect(page.locator('h1')).toHaveCount(1)
-    await expect(page.locator('.page > p:not(.session-scope)')).toHaveCount(0)
+    await expect(page.locator('.page > p:not(.footnote):not(.session-scope)')).toHaveCount(0)
     await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
 
     const rows = await heights(page, 'tbody tr')
@@ -1599,7 +1600,8 @@ for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]]
       [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
     expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
     await expect(page.locator('h1')).toHaveCount(1)
-    await expect(page.locator('.page > p')).toHaveCount(0)
+    // 页面尾部的数据说明脚注（.footnote）不算引言，断言豁免。
+    await expect(page.locator('.page > p:not(.footnote)')).toHaveCount(0)
 
     // 课次头两栏：与课次详情页同一排布规则（1440 另量列宽比，容差约 1%）。
     const [identityBox, kvBox] = await page.locator('.session-identity, dl.kv').evaluateAll(elements =>

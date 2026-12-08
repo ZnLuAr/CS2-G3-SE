@@ -42,17 +42,17 @@ const line = computed(() => {
   const status = props.booking.status
   if (props.action === 'absent') {
     return props.phase === 'confirmed' && status === 'reserved' && props.booking.checkedInAt === null
-      ? '服务端记录：这条预约已回到已预约，签到时间已清空。'
+      ? '服务端记录：这条预约已回到已预约，签到时间已清空。结果以服务端记录为准。'
       : `服务端这条预约仍是${BOOKING_STATUS_LABELS[status]}，上次的更正没有生效或还在处理中。`
   }
   if (props.action === 'complete') {
     return props.phase === 'confirmed' && status === 'completed'
-      ? `服务端记录：这条预约已完成消课，结算完成时间 ${formatDateTime(props.booking.closedAt) || '—'}，课包扣除 1 节。`
+      ? `服务端记录：这条预约已完成消课，结算完成时间 ${formatDateTime(props.booking.closedAt) || '—'}，课包扣除 1 节。结果以服务端记录为准。`
       : `服务端这条预约是${BOOKING_STATUS_LABELS[status]}，上次的消课没有生效或还在处理中。`
   }
   if (props.action === 'no-show') {
     return props.phase === 'confirmed' && status === 'no_show'
-      ? `服务端记录：这条预约已标记缺席，处理时间 ${formatDateTime(props.booking.closedAt) || '—'}，不扣除课节。`
+      ? `服务端记录：这条预约已标记缺席，处理时间 ${formatDateTime(props.booking.closedAt) || '—'}，不扣除课节。结果以服务端记录为准。`
       : `服务端这条预约仍是${BOOKING_STATUS_LABELS[status]}，上次的缺席标记没有生效或还在处理中。`
   }
   // 签到与补签：目标状态都是 checked_in，文案按入口称呼区分。
