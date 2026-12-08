@@ -182,6 +182,27 @@ describe('产品修改页（模拟响应）', () => {
     expect(update).toHaveBeenCalledTimes(1)
   })
 
+  it('待核对面板核对进行中「返回修改」不可点：旧核对响应落地前不能回表单发起新保存', async () => {
+    const updateGymCardProduct = vi.fn().mockRejectedValue(failure(null, '网络中断'))
+    // 第一次 GET 是挂载时的详情查询；「再查一次」的核对挂起不返回，页面停在核对进行中。
+    const getGymCardProduct = vi.fn()
+      .mockResolvedValueOnce(DURATION)
+      .mockReturnValue(new Promise(() => {}))
+    const { page, updateGymCardProduct: update } = await mountEdit({ updateGymCardProduct, getGymCardProduct })
+    await page.get('#product-name').setValue('改名')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('保存结果待核实')
+    expect(page.findAll('button').find(button => button.text() === '返回修改')!.attributes('disabled')).toBeUndefined()
+
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    // 核对进行中两个按钮都不可点：防止退出面板后旧核对响应落地覆写状态、诱发第二次 PUT。
+    expect(page.findAll('button').find(button => button.text() === '正在查询…')!.attributes('disabled')).toBeDefined()
+    expect(page.findAll('button').find(button => button.text() === '返回修改')!.attributes('disabled')).toBeDefined()
+    expect(update).toHaveBeenCalledTimes(1)
+  })
+
   it('保存结果未知且重读不一致：差异面板逐行列出，返回修改后冲突条与表单状态就绪，可放弃我的修改', async () => {
     const updateGymCardProduct = vi.fn().mockRejectedValue(failure(null, '网络中断'))
     const getGymCardProduct = vi.fn().mockResolvedValue(DURATION)

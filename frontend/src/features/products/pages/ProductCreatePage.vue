@@ -79,7 +79,7 @@
             <button v-else type="button" class="btn btn-secondary" @click="backToForm">返回修改</button>
           </template>
           <template v-else-if="note === 'recordMissing'">
-            <button type="button" class="btn btn-primary" @click="backToForm">返回修改</button>
+            <button type="button" class="btn btn-primary" :disabled="busy" @click="backToForm">返回修改</button>
             <button type="button" class="btn btn-secondary" :disabled="busy" @click="verify">
               {{ phase === 'verifying' ? '正在查询…' : '再查一次' }}
             </button>

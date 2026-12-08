@@ -52,11 +52,10 @@
       <EmptyState
         v-if="settled && data.items.length === 0"
         :title="filtered ? '没有符合条件的产品' : '还没有产品'"
-        :message="filtered ? '调整筛选条件，或新建一个产品。' : '先建一个健身房卡产品或私教课包产品。'"
+        :message="filtered ? '调整筛选条件，或新建一个产品。' : '用工具行的「新建产品」建第一个健身房卡产品或私教课包产品。'"
       >
-        <template #actions>
-          <button v-if="filtered" type="button" class="btn btn-secondary" @click="clearFilters">清除筛选</button>
-          <RouterLink v-else-if="emptyWithoutFilters" class="btn btn-secondary" :to="productCreatePath(list.type)">新建产品</RouterLink>
+        <template v-if="filtered" #actions>
+          <button type="button" class="btn btn-secondary" @click="clearFilters">清除筛选</button>
         </template>
       </EmptyState>
       <template v-else>
@@ -148,9 +147,6 @@ const { data, isPending, isError, error, isFetching, isPlaceholderData, refetch 
 /** 当前查询已经拿到自己的结果；翻页或改条件期间 data 是上一页的占位数据，不能拿它下「空库」这类结论。 */
 const settled = computed(() => data.value !== undefined && !isPlaceholderData.value)
 const forbidden = computed(() => isError.value && error.value instanceof ApiError && error.value.status === 403)
-
-/** 空库且没有筛选条件：空状态里的「新建产品」是本页主按钮，工具行上的降为次按钮。 */
-const emptyWithoutFilters = computed(() => settled.value && !filtered.value && data.value?.total === 0)
 
 /** 记分牌第三格的筛选摘要，只复述地址栏里已有的条件。 */
 const activeFilters = computed(() => {

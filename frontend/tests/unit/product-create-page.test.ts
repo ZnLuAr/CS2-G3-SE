@@ -319,6 +319,24 @@ describe('产品建档页（模拟响应）', () => {
     expect(create).toHaveBeenCalledTimes(1)
   })
 
+  it('recordMissing 面板核对进行中「返回修改」不可点：旧核对响应落地前不能回表单发起新提交', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请核实。', 'verify', undefined, '34'))
+    // 第一次按编号核对得到 recordMissing；第二次「再查一次」的核对挂起不返回，页面停在核对进行中。
+    const getGymCardProduct = vi.fn()
+      .mockRejectedValueOnce(failure(404, '未找到'))
+      .mockReturnValue(new Promise(() => {}))
+    const { page } = await mountCreate({ createGymCardProduct, getGymCardProduct })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    expect(page.get('.notice--warn').text()).toContain('没有查到上次提交对应编号的产品')
+    expect(page.findAll('button').find(button => button.text() === '返回修改')!.attributes('disabled')).toBeUndefined()
+
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    // 核对进行中两个按钮都不可点：防止退出面板后旧核对响应落地覆写状态、诱发第二次 POST。
+    expect(page.findAll('button').find(button => button.text() === '返回修改')!.attributes('disabled')).toBeDefined()
+    expect(page.findAll('button').find(button => button.text() === '正在查询…')!.attributes('disabled')).toBeDefined()
+  })
+
   it('503 verify 带编号但读到的条款与提交不一致：recordConflict 面板，主按钮「查看该产品」、次按钮「返回修改」', async () => {
     const createGymCardProduct = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请核实。', 'verify', undefined, '34'))
     const getGymCardProduct = vi.fn().mockResolvedValue({ ...DURATION, id: '34', validDays: 90 })

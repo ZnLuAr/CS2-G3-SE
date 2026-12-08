@@ -124,7 +124,7 @@
             <button v-if="note === 'unchecked' || note === 'failed'" type="button" class="btn btn-primary" :disabled="verifying" @click="verify">
               {{ verifying ? '正在查询…' : '再查一次' }}
             </button>
-            <button v-if="note === 'unchecked' || note === 'failed'" type="button" class="btn btn-secondary" @click="backToForm">返回修改</button>
+            <button v-if="note === 'unchecked' || note === 'failed'" type="button" class="btn btn-secondary" :disabled="verifying" @click="backToForm">返回修改</button>
             <button v-else type="button" class="btn btn-primary" @click="backToForm">返回修改</button>
             <RouterLink class="btn btn-secondary" :to="detailPath">返回产品详情</RouterLink>
           </template>

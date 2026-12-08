@@ -145,13 +145,12 @@ describe('产品列表页（模拟响应）', () => {
     expect((wrapper.get('input[aria-label="产品名称"]').element as HTMLInputElement).value).toBe('')
   })
 
-  it('空库提示先建一个产品；带筛选无结果提供清除筛选', async () => {
+  it('空库提示用工具行新建；空状态里没有新建入口，工具行的主按钮仍在；带筛选无结果提供清除筛选', async () => {
     const empty = await mountList('/admin/products', vi.fn().mockResolvedValue(gymPage([], 0)))
     expect(empty.wrapper.text()).toContain('还没有产品')
-    expect(empty.wrapper.text()).toContain('先建一个健身房卡产品或私教课包产品。')
-    // 空库时工具行上的「新建产品」仍是主按钮，空状态里降为次按钮。
+    expect(empty.wrapper.text()).toContain('用工具行的「新建产品」建第一个健身房卡产品或私教课包产品。')
+    expect(empty.wrapper.find('.state a').exists()).toBe(false)
     expect(empty.wrapper.get('.filters a.btn-primary').text()).toBe('新建产品')
-    expect(empty.wrapper.get('.state a.btn-secondary').text()).toBe('新建产品')
 
     const noMatch = await mountList('/admin/products?keyword=不存在', vi.fn().mockResolvedValue(gymPage([], 0)))
     expect(noMatch.wrapper.text()).toContain('没有符合条件的产品')
