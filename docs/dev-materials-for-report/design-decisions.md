@@ -19,6 +19,14 @@
 
 ## 决策记录
 
+### [2026-12-09] 离开确认与会员选择器先加共享副本，后去重
+
+- **背景**：表单页的离开确认（`useLeaveGuard`）与员工选会员的面板（`MemberPicker`）此前只在几条尚未合入 dev 的分支里，各自放在功能域内部：器械管理与产品管理分支各有一份离开确认，课程推荐分支有一份会员选择器，它直接调用会员功能域的接口。销售办理与订单、赠卡规则、权益查询三条正在并行开发的分支也都要用。本项目约定功能域之间不互相 import，共用代码放 `frontend/src/shared/`。
+- **选项**：一是等来源分支合入 dev 后再把实现上提到 `shared/`，同一次改完所有引用；二是先在 `shared/` 加一份共享副本，不改任何既有页面的引用，来源分支合入后再把各功能域里的用法改为引用 `shared/`。
+- **决定**：选二。离开确认以器械管理分支的 `useLeaveGuard` 为准（只依赖 `vue` 与 `vue-router`；产品管理那份是较简单的版本）；会员选择器以课程推荐分支的为底，去掉对功能域的依赖——搜索函数改为必填 prop `searchMembers`，候选结构在组件内声明并导出为 `MemberPickerOption`，会员视图类型满足它即可传入；`truncateCodePoints` 加进 `shared/format.ts`；提交按钮文字做成 prop `submitLabel`。
+- **理由**：并行开发的分支不必等来源分支合入就能引用同一份实现；先加副本不改既有引用，来源分支合入后改引用是独立的另一步，每一步都可以单独回滚；来源分支没合入时直接上提，要和那些分支各自的功能域改动一起解决冲突。
+- **影响**：`frontend/src/shared/leaveGuard.ts`、`frontend/src/shared/components/MemberPicker.vue`、`frontend/src/shared/format.ts`、`frontend/src/app/styles.css` 文末“共用会员选择器”一节与两个单元测试文件；`docs/architecture/frontend.md` 第 5 节、`frontend/tests/README.md`。去重（器械管理、产品管理、课程推荐三处改为引用 `shared/`）等来源分支合入 dev 后进行。
+
 ### [2026-12-07] 课表查询的日期窗口用门店营业日，内嵌教练不带联系方式
 
 - **背景**：课次列表要支持按日期筛选；`SessionView` 内嵌的教练带联系方式；课次查询要与报表的日期参数保持同一种口径。
