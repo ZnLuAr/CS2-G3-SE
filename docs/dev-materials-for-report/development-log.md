@@ -20,8 +20,8 @@
 ### [2026-12-08] 创建教练带请求编号幂等（COACH-01）
 - **变更内容**：`coach_service.create_coach` 幂等化（验证身份与输入后按请求编号预查、锁定复核 `get_by_request_for_update`，未命中时插入教练行与 `operation_records` 同一事务，命中时 `_replay_create` 按 operation、actor_id、payload_hash 三项核对回放或抛 `ConflictError`），新增 `get_coach_by_request`（原操作者与管理员可核实，返回当前 `CoachView`）与模块级 `_payload_hash`（姓名与电话按规范顺序的 SHA-256）；`course_logic.create_coach` 承接事务边界（会话外规范化编号、外层唯一键冲突换新事务重试一次、`_create_coach_once` 内 1213 死锁原编号重试一次、提交未知带 `request_id` 与新教练编号上报），新增只读短事务 `get_coach_by_request`，日志助手 `_log_session_operation` 更名 `_log_request_operation`；`OperationName` Literal 与建表 CHECK 增加 `create_coach`；CLI 建档在确认前生成并打印请求编号附核实提示，课程菜单新增「按请求编号核实教练」入口（原 2～23 顺移为 3～24）；合同 backend.md 六处同步（Logic 入口表、操作名 Literal、建表语句、幂等操作名表、coach_service 签名与实现状态、请求恢复清单与核实路由表）；功能清单 COACH-01 开发备注追加。
 - **原因**：教练建档与会员建档、排课同为写操作，提交结果未知或网络中断时操作者需凭编号核实；与合同 12.7 的请求编号幂等口径对齐（同号同操作者同内容重试回放原结果，不同内容或不同操作者拒绝）。
-- **测试**：单元新增 service 12 项、logic 新类 9 项与既有用例同步、CLI 新增 2 项（确认前打印编号、按编号核实交互）与菜单清单同步（含 `test_course_session_cli` 的编号断言顺移）；全量单元 1312 项通过、170 项按入口 deselect，契约 9 项、`tests/api` 52 项通过；MySQL 集成新增 `tests/integration/test_coach_request.py` 8 条（`--collect-only` 核对一致，待专用测试环境运行）；首轮集成子集 24 通过 18 失败，原因是既有集成用例未随签名变化补请求编号，已修正。
-- **遗留问题**：MySQL 集成 8 条与两条并发用例的变异核对待专用测试环境运行；Web 核实路由 `GET /api/coaches/by-request/{requestId}` 随前端教练分支接入（本单元不触碰 `src/web/`）。
+- **测试**：单元新增 service 12 项、logic 新类 9 项与既有用例同步、CLI 新增 2 项（确认前打印编号、按编号核实交互）与菜单清单同步（含 `test_course_session_cli` 的编号断言顺移）；全量单元 1312 项通过、170 项按入口 deselect，契约 9 项、`tests/api` 52 项通过；MySQL 集成新增 `tests/integration/test_coach_request.py` 8 条（`--collect-only` 核对一致；修正后在专用测试环境复跑建档、课程目录、排课三个集成文件合计 42 条全部通过，930.30 秒）；首轮集成子集 24 通过 18 失败，原因是既有集成用例未随签名变化补请求编号，已修正。复跑在修正后的提交上完成，两条并发用例各做一次变异核对，均失败在被守护的路径上、不是超时。
+- **遗留问题**：Web 核实路由 `GET /api/coaches/by-request/{requestId}` 随前端教练分支接入（本单元不触碰 `src/web/`）。
 
 ### [2026-12-07] 随课次取消幂等分支的回读改用锁定当前读
 - **变更内容**：`src/db/booking_repo.py` 新增 `lock_view`（预约自身字段用 FOR UPDATE 锁定当前读，会员姓名与课次视图沿用事务快照的普通读）；`booking_service.cancel_for_session` 的幂等分支由普通一致性读改用 `lock_view` 回读已取消的预约。

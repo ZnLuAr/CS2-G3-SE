@@ -7,13 +7,14 @@
 
 ## 测试思路与策略
 
-### [2026-12-08] 创建教练请求编号幂等的验证（单元完成，集成子集首轮已运行）
-- **环境**：Windows 11 独立工作树（分支 `feat/coach-request-id`，基于合并提交 `9f5e9ac`）；解释器用主检出的虚拟环境；MySQL 集成用例只编写不运行，待接入专用测试环境后执行。
+### [2026-12-08] 创建教练请求编号幂等的验证（单元、集成子集与变异核对已完成）
+- **环境**：Windows 11 独立工作树（分支 `feat/coach-request-id`，基于合并提交 `9f5e9ac`）；解释器用主检出的虚拟环境；MySQL 集成用例在专用测试环境（真实 MySQL）上运行。
 - **单元**：`pytest tests/unit/test_coach_service.py` 34 项、`tests/unit/test_course_logic.py` 与相邻两文件合计 68 项、`tests/unit/test_course_catalog_cli.py` 与 `tests/unit/test_menu_operations.py` 合计 47 项、契约 `tests/contracts/test_backend_contracts.py` 9 项、`tests/api` 52 项通过；收尾全量 `src.cmd.test unit` 1312 项通过、170 项按入口 deselect。
-- **MySQL 集成**：新建 `tests/integration/test_coach_request.py` 8 条（落行与操作记录、归一化输入重放、同号不同内容与不同操作者拒绝、CHECK 拒绝未登记操作名、提交结果未知前后核实、同号并发单教练、异号并发 1213 重试双成功），`--collect-only` 核对条数一致。并发写法遵守既有规则：两个线程用不同管理员账号（无会员或教练档案关联，不在账号行锁与档案关联上互挡）；固定窗口用第二个 Barrier（`threading.local` 只在线程首次调用处等待）与 Event；所有同步原语与结果收集带超时。服务层替身断言预查、锁定复核、回放三核对与操作记录写入的调用次序。
+- **MySQL 集成**：新建 `tests/integration/test_coach_request.py` 8 条（落行与操作记录、归一化输入重放、同号不同内容与不同操作者拒绝、CHECK 拒绝未登记操作名、提交结果未知前后核实、同号并发单教练、异号并发 1213 重试双成功），`--collect-only` 核对条数一致。修正后的提交在专用测试环境运行同三个集成文件，42 条全部通过（930.30 秒，2026-12-08）。并发写法遵守既有规则：两个线程用不同管理员账号（无会员或教练档案关联，不在账号行锁与档案关联上互挡）；固定窗口用第二个 Barrier（`threading.local` 只在线程首次调用处等待）与 Event；所有同步原语与结果收集带超时。服务层替身断言预查、锁定复核、回放三核对与操作记录写入的调用次序。
 - **首轮结果**：三个集成文件（建档请求编号、课程目录、排课）合计 42 条，24 通过 18 失败；17 条失败是课程目录与排课的既有用例仍按旧签名调用创建教练（缺少请求编号参数），1 条失败是建档核实用例把 pytest 的异常信息对象当成 unittest 的上下文读取；已在后续修正提交里逐处补上请求编号并改正读取方式。
 - **发现与修正**：① 服务层替身预置的操作记录最初用占位摘要（64 个 `a`），与服务按 `CoachInput` 现算的 SHA-256 不一致，回放用例以 `ConflictError` 失败——加 `_matching_hash` 助手按同一函数现算摘要，预置记录全部改用；② `CourseLogicTestBase` 原本只替换事务边界与成功日志，`create_coach` 改走更名后的 `_log_request_operation`（`log_event`）后单测会触达真实日志——基类补 `log_event` 替身并记入独立列表，不与成功日志混淆；③ `test_course_session_cli.py` 的课程菜单编号断言（21 排课、22 核实课次、23 结束课次）随新菜单项插入顺移为 22/23/24，设计清单未列该文件，全量单元跑出该失败后同步修正。
-- **变异点**（写入两条并发用例的 docstring，待专用环境核对）：同号用例去掉 `_replay_create` 的三项冲突核对——败者拿到记录后直接按 `result_id` 读教练行，回放里的一致性读沿用等锁前快照读不到胜者提交的教练行，败者以 `StorageError("原请求的教练档案不存在，无法重放结果")` 收场；异号用例去掉 `_create_coach_once` 的 1213 重试开关——被回滚一方不再重试，以 `StorageError("保存教练档案失败")` 收场，间歇窗口下也可能双方如此。
+- **变异点**（写入两条并发用例的 docstring，已在专用测试环境核对）：同号用例去掉 `_replay_create` 的三项冲突核对——败者拿到记录后直接按 `result_id` 读教练行，回放里的一致性读沿用等锁前快照读不到胜者提交的教练行，败者以 `StorageError("原请求的教练档案不存在，无法重放结果")` 收场；异号用例去掉 `_create_coach_once` 的 1213 重试开关——被回滚一方不再重试，以 `StorageError("保存教练档案失败")` 收场，间歇窗口下也可能双方如此。
+- **变异核对**（专用测试环境，每条变异单独运行一次，均失败在被守护的路径上、不是超时）：去掉 1213 重试开关的变异运行 `test_concurrent_different_requests_deadlock_retries_both_succeed`，1 failed / 7 deselected（22.71 秒），失败在 `tests/integration/test_coach_request.py:351` 的 `assert [status for status, _ in outcomes] == ["ok", "ok"]`，实际是 `['ok', 'error']`——被数据库回滚的一方不再重试、以错误收场；去掉回放三项核对的变异运行 `test_concurrent_same_request_single_coach_loser_conflicts`，1 failed / 7 deselected（22.40 秒），失败在 `tests/integration/test_coach_request.py:263` 的 `assert isinstance(errors[0], ConflictError)`，实际错误是 `StorageError('原请求的教练档案不存在，无法重放结果')`——败者不做冲突核对、直接回放，读不到胜者提交的教练行。两条守护均有效。
 
 ### [2026-12-07] 随课次取消幂等分支锁定读回读的验证
 - **单元**：`pytest tests/unit/test_booking_service.py` 85 项通过（新增 3 项）。`test_cancel_for_session_replays_with_locking_read` 用 `get` 替身返回过时的 `reserved`（模拟旧快照），断言幂等分支返回 `cancelled` 且课包占用不变；另两条调用顺序断言用包装方法记录调用序列，钉住 `book` 与 `cancel` 的请求编号锁定复核恰好调用一次、排在全部业务行锁与业务检查之后、`reserve_one` / `release_one` 写入之前（合同 12.4.2 的锁序）。收尾提交上契约 12 项 + 9 项、`tests/api` 52 项、`test_menu_operations` 17 项通过。
