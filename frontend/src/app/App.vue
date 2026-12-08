@@ -80,8 +80,10 @@ async function closeMenu(returnFocus: boolean): Promise<void> {
   document.getElementById('menu-button')?.focus()
 }
 
-/** Esc 关闭抽屉；抽屉打开期间 Tab 在抽屉内从末尾绕回开头、从开头绕回末尾，中间的步进交给浏览器。 */
+/** Esc 关闭抽屉；抽屉打开期间 Tab 在抽屉内从末尾绕回开头、从开头绕回末尾，中间的步进交给浏览器。有打开的模态对话框时不处理：Esc 由浏览器关闭对话框并把焦点还给打开前的控件，抽屉不动。 */
 function onKeydown(event: KeyboardEvent): void {
+  // 页面上有打开的模态对话框时，键盘事件交给对话框处理（焦点留在对话框内，Esc 关闭对话框），外壳不再收抽屉。
+  if (document.querySelector('dialog[open]')) return
   if (event.key === 'Escape') {
     void closeMenu(true)
     return

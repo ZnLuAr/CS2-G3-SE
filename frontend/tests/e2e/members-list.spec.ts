@@ -64,12 +64,16 @@ test('mock：管理员外壳与账号页入口', async ({ page }) => {
   await expect(page.getByText('还没有账号')).toBeVisible()
 })
 
-test('mock：教练首页指向课表占位页', async ({ page }) => {
+test('mock：教练首页进入我的课表', async ({ page }) => {
   await signIn(page, { accountId: '3', role: 'coach', memberId: null, coachId: '5' })
+  // 课表页现在会请求 /api/sessions，拦下并返回合同形状的空页，让页面走已排课的空态。
+  await page.route(/\/api\/sessions(\?|$)/, route => route.fulfill({
+    json: { items: [], total: 0, page: 1, pageSize: 20 },
+  }))
   await page.goto('/')
   await expect(page).toHaveURL(/\/coach\/sessions$/)
   await expect(page.getByRole('heading', { level: 1, name: '我的课表' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '相关功能未实现' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: '现在没有已排课的课次' })).toBeVisible()
   await expect(page.getByRole('banner').getByText('教练', { exact: true })).toBeVisible()
 })
 
