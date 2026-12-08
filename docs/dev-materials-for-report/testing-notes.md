@@ -18,6 +18,14 @@
 - **并入排课与预约分支之后的全套**（专用测试环境、真实 MySQL，2026-12-08）：对 `9369bc0`（合并排课与预约分支之后再修正命令行打印顺序的提交）运行全部用例，1761 通过、1 项失败（已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`），855.30 秒，服务器报告文件名 `20261208-102421-be8-full-9369bc0.log`；`test_coach_request.py` 8 条全部通过。
 
 
+### [2026-12-08] 预约的课包不适用业务错误映射用例与否定自查
+- **环境**：Windows 11，独立工作树（分支 `feat/booking`）；接口测试用本地虚拟环境解释器运行 `pytest tests/api -q -p no:cacheprovider`。
+- **用例**：`tests/api/test_members.py` 新增 `test_lesson_package_not_eligible_maps_to_409`，两条参数各验一次：`LessonPackageNotEligible` 从会员列表接口抛出时返回 409、`action == "continue"`、`errorType == "LessonPackageNotEligible"`、消息等于异常自带消息、`requestId` 与 `recordId` 为 `None`。
+- **否定自查**：临时删掉 `src/web/errors.py` 409 分支元组里的 `LessonPackageNotEligible` 再跑该用例，两条参数都失败于 `assert response.status_code == 409`（实际 500，落到兜底分支，`action` 为 `exit`、消息为统一文案）——确认用例守护的是这行映射。立刻还原该文件后复跑，54 项通过（原 52 加新增 2）。
+- **结果**：`pytest tests/api` 54 项通过、0 失败；`git diff --check` 干净。本轮不涉及 SQL、约束与并发，未跑 MySQL 用例。
+
+
+
 ### [2026-12-08] 产品基线 PR #54 第二轮自动审计七条意见的处理
 - **环境**：Windows 11，独立工作树（分支 `feat/product-base`）；本轮两个提交都只改文档与注释——一个是开发记录的修正与补记，另一个只改两个产品服务文件的文档字符串与注释。
 - **处理**：采纳 5 条——设计决策里快照建立时机的表述（身份复核先锁定账号行，普通读关联编号才建立快照）、开发日志对测试笔记的引用（指向补记的 2026-12-07 条目）、两个产品服务公开方法的文档字符串（异常、锁与事务归属、重复调用的行为）、列表路径「外键保证子表存在」的错误注释（外键只保证子表行必有根记录；这条分支有单元用例，去掉覆盖豁免）。不采纳 2 条——分页偏移上界：分页页码不设上界是此前已定的口径，各服务保持一致。

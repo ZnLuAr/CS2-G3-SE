@@ -12,7 +12,7 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient
 
 from src.config import AppSettings, DatabaseConfig, WebConfig
-from src.errors.business import ConflictError, NotFoundError, PermissionDenied
+from src.errors.business import ConflictError, LessonPackageNotEligible, NotFoundError, PermissionDenied
 from src.errors.storage import OutcomeUnknownError
 from src.models.contracts import Actor, MemberInput, MemberQuery, MemberView, Page, PageRequest
 from src.web.main import create_app
@@ -179,6 +179,20 @@ def test_business_errors_keep_the_shared_contract(client):
     conflict = client.get(f"/api/members/by-request/{REQUEST_ID}", headers=auth(RECEPTIONIST))
     assert conflict.status_code == 409
     assert conflict.json()["errorType"] == "ConflictError"
+
+
+@pytest.mark.parametrize(("message",), [
+    ("课包已作废，不能预约",),
+    ("课包在该课次的上课日期不适用",),
+])
+def test_lesson_package_not_eligible_maps_to_409(client, message):
+    logic().error = LessonPackageNotEligible(message)
+    response = client.get("/api/members", headers=auth(RECEPTIONIST))
+    assert response.status_code == 409
+    assert response.json()["action"] == "continue"
+    assert response.json()["errorType"] == "LessonPackageNotEligible"
+    assert response.json()["message"] == message
+    assert response.json()["requestId"] is None and response.json()["recordId"] is None
 
 
 def test_create_maps_body_fields_and_request_id(client):
