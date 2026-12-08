@@ -8,13 +8,13 @@
 ## 测试思路与策略
 
 ### [2026-12-09] 独立审计定位课程推荐 e2e 失败用例：新查询键的失败不是后台刷新失败
-- **环境**：Windows 11，独立工作树（分支 `feat/web-recommendations`，审计基点 `ab870e2`）；Edge 通道浏览器测试，统一入口管理开发服务器与端口归属核对。
+- **环境**：Windows 11，独立工作树（分支 `feat/web-recommendations`，审计基点 `ab870e2`）；Edge 通道浏览器测试，串行运行。
 - **发现与定位**：审计指出 `recommendations.spec.ts` 的失败用例后半段把「点选显示数量、新查询键的请求失败」当成「已有结果后的后台刷新失败」断言（期望保留卡片），而 `RecommendationsView` 依赖的 TanStack Query 只在查询处于 pending 时应用上一份数据作占位，新键失败后 `data` 回到 `undefined`，组件走替换式「课程推荐加载失败」——该用例正式运行必然失败。「保留卡片并在上方提示」的行为只在同一查询键的后台刷新失败时出现：单元测试 `member-recommendations-page.test.ts` 用同键 `refetchQueries` 模拟后台刷新，覆盖的就是这条路径，该用例仍然成立、未改。
 - **修正**：e2e 用例后半段改为断言替换式错误态（标题「课程推荐加载失败」、卡片计数 0、重试可恢复），用例名同步改写；`frontend.md` §7 前台段把编号输入的校验时点从「失焦或提交时校验」改为与 `MemberPicker` 实际一致的「输入即校验（非数字当场剥掉，剩下的值不规范立即提示）」；上一条目的环境句按记录规范删去工具侧说法。
 - **验证**：Vitest 全量 379 项通过（27 个文件，含修正后的 `navigation.test.ts` 清单断言——两条推荐路由挂上页面后管理员与会员的已实现入口各多一个）；`npm run build` 通过；`pytest tests/api` 108 项通过（`main.py` 装配顺序调整后复跑）；`recommendations.spec.ts` 8 项全部通过，`design-system.spec.ts` 本单元追加条目按关键词复跑通过。
 
 ### [2026-12-08] 课程推荐单元的替身路由测试、前端单元测试与两条实现期发现
-- **环境**：Windows 11，独立工作树（分支 `feat/web-recommendations`，基线 dev `21db7a5`）；本地虚拟环境跑 `pytest`，`frontend/` 下跑 Vitest 与构建；重型命令串行执行。
+- **环境**：Windows 11，独立工作树（分支 `feat/web-recommendations`，基线 dev `21db7a5`）；本地虚拟环境跑 `pytest`，`frontend/` 下跑 Vitest 与构建；串行运行。
 - **命令与结果**：`pytest tests/api -q` 108 项通过（基线 91，`test_recommendations.py` 新增 17 项：四角色可见性、`memberId` / `topN` 参数 422、业务 403 / 404 / 503、教练联系方式不出现在响应、naive datetime 按 UTC 序列化）；`npx vitest run` 三个新文件 30 项通过（`recommendations-api.test.ts` 11、`member-recommendations-page.test.ts` 10、`front-recommendations-page.test.ts` 9，均为模拟响应）；`npm run build`（`vue-tsc --noEmit` 加 vite build）通过。浏览器用例（`recommendations.spec.ts` 8 项与 `design-system.spec.ts` 推荐页核对项）只写未跑。
 - **发现与修复**：FastAPI 0.150 下 `BusinessId = Query(...)` 旧式注解对查询参数不生效校验（`memberId=abc` 返回 200，最小应用复现后确认），改用语义等价的 `Annotated[BusinessId, Query(alias="memberId")]`；5xx 响应的消息由全局错误处理器统一替换，替身测试只在状态码小于 500 时断言消息原文；vue-router 的 query 值恒为字符串，`parseTopN` 先转数字再校验，否则 `?topN=7` 被误判为非法回落 3；前台选会员面板的编号输入在 `input` 事件剥掉非数字字符，字段错误提示只对「纯数字但不规范」的值（如以 0 开头）出现，测试输入相应取这类值。
 - **口径**：后端验证用替身 Logic、前端验证用拦截接口的模拟响应，均未接入真实 MySQL 与真实推荐快照；真实联调与浏览器测试执行待后续回填。
