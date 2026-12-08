@@ -166,34 +166,46 @@ def test_create_coach_collects_and_calls_logic(monkeypatch, capsys):
     assert "编号：7" in capsys.readouterr().out
 
 
-def test_create_coach_prints_request_id_before_confirmation(monkeypatch, capsys):
-    """请求编号与核实提示在确认提问发出前已在标准输出：提交结果未知时用户已握有核实凭据。"""
+def test_create_coach_prints_request_id_after_confirmation_before_submit(monkeypatch, capsys):
+    """请求编号在确认之后生成、在提交之前已打印：用户否认时不留作废编号，提交结果未知时用户已握有核实凭据。"""
     import re
 
     logic = Mock()
-    logic.create_coach.return_value = _coach_view()
     handler = CourseHandler(logic, lambda: _actor(), timezone_name="Asia/Shanghai")
     _input(monkeypatch, ["张教练", "", "y"])
 
-    # 确认提问被 Mock 掉后提示文字不进 stdout，用替身在进入确认前截取已打印的输出。
-    before_confirm: list[str] = []
-    original_confirm = prompts.prompt_confirm
+    # 确认提问与提交两处都用替身截取当时的标准输出，钉住「编号在确认之后、提交之前打印」。
+    snapshots: dict[str, str] = {}
 
     def confirm_snapshot(message):
-        before_confirm.append(capsys.readouterr().out)
-        return original_confirm(message)
+        snapshots["confirm"] = capsys.readouterr().out
+        return True
+
+    def create_snapshot(actor, data, request_id):
+        snapshots["submit"] = capsys.readouterr().out
+        return _coach_view()
 
     monkeypatch.setattr(prompts, "prompt_confirm", confirm_snapshot)
+    logic.create_coach.side_effect = create_snapshot
     handler.create_coach()
 
-    pre = before_confirm[0]
-    printed = re.search(r"本次教练建档请求编号：([0-9a-f-]{36})", pre)
+    assert "请求编号" not in snapshots["confirm"]
+    printed = re.search(r"本次教练建档请求编号：([0-9a-f-]{36})", snapshots["submit"])
     assert printed is not None
-    assert "如提交后未显示结果，请用该编号在课程菜单中核实。" in pre
+    assert "如提交后未显示结果，请用该编号在课程菜单中核实。" in snapshots["submit"]
     assert logic.create_coach.call_args.args[2] == printed.group(1)
-    # 确认后的输出里有教练视图（姓名）。
-    post = capsys.readouterr().out
-    assert "张教练" in post
+    # 提交后的输出里有教练视图（姓名）。
+    assert "张教练" in capsys.readouterr().out
+
+
+def test_create_coach_declined_confirmation_prints_no_request_id(monkeypatch, capsys):
+    """拒绝确认时不生成、不打印请求编号，也不提交。"""
+    logic = Mock()
+    handler = CourseHandler(logic, lambda: _actor(), timezone_name="Asia/Shanghai")
+    _input(monkeypatch, ["张教练", "", "n"])
+    handler.create_coach()
+    assert "请求编号" not in capsys.readouterr().out
+    logic.create_coach.assert_not_called()
 
 
 def test_get_coach_by_request_prompts_and_prints_view(monkeypatch, capsys):
