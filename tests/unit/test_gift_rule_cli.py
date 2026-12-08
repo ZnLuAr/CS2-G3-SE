@@ -48,7 +48,7 @@ def test_product_menu_shows_gift_items_for_admin_only():
     coach_items = product_menu(_handler(Mock(), _actor("coach")))
     assert coach_items == []
     member_items = product_menu(_handler(Mock(), _actor("member")))
-    assert [item.key for item in member_items] == ["10", "11", "12", "13", "14", "19", "20"]
+    assert [item.key for item in member_items] == ["10", "11", "12", "13", "14", "19", "20", "21"]
     assert [item.operation for item in member_items] == [
         Operation.GYM_CARD_QUERY.value,
         Operation.GYM_CARD_QUERY.value,
@@ -57,9 +57,10 @@ def test_product_menu_shows_gift_items_for_admin_only():
         Operation.GYM_MEMBERSHIP_QUERY.value,
         Operation.SALE_ORDER_QUERY.value,
         Operation.SALE_ORDER_QUERY.value,
+        Operation.ENTRY_QUERY.value,
     ]
     admin_items = product_menu(_handler(Mock(), _actor("admin")))
-    assert [item.key for item in admin_items] == [str(number) for number in range(1, 21)]
+    assert [item.key for item in admin_items] == [str(number) for number in range(1, 24)]
     gift_and_sale = [item for item in admin_items if item.key in {"6", "7", "8", "9", "17", "18"}]
     assert [item.label for item in gift_and_sale] == [
         "赠卡规则列表", "创建赠卡规则", "替换赠卡规则", "赠卡规则启停",
@@ -78,7 +79,7 @@ def test_product_menu_shows_gift_items_for_admin_only():
 def test_product_menu_shows_sale_items_for_receptionist():
     items = product_menu(_handler(Mock(), _actor("receptionist")))
     assert [item.key for item in items] == [
-        "1", "2", "10", "11", "12", "13", "14", "17", "18", "19", "20",
+        "1", "2", "10", "11", "12", "13", "14", "17", "18", "19", "20", "21", "22", "23",
     ]
     sale_items = [item for item in items if item.key in {"17", "18"}]
     assert [item.operation for item in sale_items] == [
