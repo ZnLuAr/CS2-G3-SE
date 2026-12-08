@@ -558,6 +558,8 @@ svg { display: block; }
 .booking-panel { display: grid; gap: var(--s-2); margin-top: var(--s-3); }
 /* 前台预约办理的两栏：左栏（选会员与代预约）0.618、右栏（预约记录）1，比例取黄金分割；窄屏折成单列 */
 .booking-layout { display: grid; grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+/* 右栏的预约表格六列定宽合计约 530px，两栏布局要到约 1200px 视口才放得下，1280 以下折成单列 */
+@media (max-width: 1279px) { .booking-layout { grid-template-columns: minmax(0, 1fr); } }
 .booking-col { display: grid; gap: var(--s-3); min-width: 0; }
 /* 已选会员的上下文行：编号、姓名、有效状态同行，「更换会员」贴右端 */
 .booking-context { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
@@ -576,7 +578,6 @@ svg { display: block; }
 .booking-table td.c-time { line-height: 1.25; }
 .booking-table td.c-time small { display: block; font-size: 13px; color: var(--text-2); }
 .booking-table td.c-name, .booking-table td.c-member { white-space: normal; overflow-wrap: anywhere; }
-@media (max-width: 1023px) { .booking-layout { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 719px) {
   .booking-filters { align-items: stretch; }
