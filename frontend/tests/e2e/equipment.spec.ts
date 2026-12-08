@@ -436,6 +436,8 @@ test('mock：修改资料回填、失败保留输入、成功显示已保存', a
 })
 
 test('mock：修改页未改动的字段跟随后台刷新的新值，保存时一并提交', async ({ page }) => {
+  // 等待要超过详情查询 30 秒的新鲜期（见下方 waitForTimeout 的说明），本条用例单独放宽超时到 60 秒。
+  test.setTimeout(60_000)
   await signIn(page, ADMIN)
   const puts: object[] = []
   const saved = { ...TREADMILL, name: '跑步机 01（东）', location: '二楼力量区' }
@@ -458,9 +460,12 @@ test('mock：修改页未改动的字段跟随后台刷新的新值，保存时�
   await page.goto('/admin/equipment/9007199254740993/edit')
   await expect(page.locator('#equipment-location')).toHaveValue('一楼有氧区')
   await page.locator('#equipment-name').fill('跑步机 01（东）')
-  // 详情查询的新鲜期是 30 秒：过后窗口重新可见触发后台刷新，没改过的位置跟随服务端新值。
+  // 详情查询的新鲜期是 30 秒：过后窗口重新可见触发后台刷新，没改过的位置跟随服务端新值；
+  // 等待要超过这 30 秒的新鲜期，所以本条用例在开头单独放宽了超时。
   await page.waitForTimeout(30_500)
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  // 真实的 visibilitychange 目标是 document 并会传播到 window；查询库的 focusManager 监听在
+  // window 上，所以要带 bubbles 派发，不冒泡的事件到不了那里。
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })))
   await expect(page.locator('#equipment-location')).toHaveValue('二楼力量区')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.getByRole('region', { name: '保存结果' }).locator('.notice__title')).toHaveText('资料已保存')
