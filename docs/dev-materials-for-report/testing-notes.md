@@ -7,6 +7,11 @@
 
 ## 测试思路与策略
 
+### [2026-12-09] 提交结果未知日志的实际输出核对
+- **发现**：评审意见指出这条日志的诊断字段没有输出。本地探测：用 `logging.config.dictConfig` 载入 Uvicorn 的默认日志配置后，在 `src.web.errors` 日志器上以 `extra` 带四个字段记一条 ERROR，标准错误只出现「提交结果未知」一行——应用只为操作日志器配置了文件处理器，这个日志器没有处理器，记录一路传到根日志器，由 Python 的兜底处理器输出，而兜底只输出消息。原用例断言的是 `caplog.records` 上的属性，属性在格式化之前就在记录上，所以用例通过而输出里没有这些字段。
+- **处理**：把请求编号、记录编号与异常自带的消息写进日志消息本身（见开发日志与设计决策同日条目）；HTTP 响应不变。
+- **验证**：`test_create_reports_unknown_outcome_with_identifiers` 给 `src.web.errors` 临时挂一个输出到内存流的 `StreamHandler`（不设格式器，输出与兜底处理器相同，只有消息），断言写出的文本恰是 `提交结果未知 request_id=<用例的请求编号> record_id=12 detail=提交结果未知` 加一个换行；仍用 `caplog` 断言恰有一条该日志器的 ERROR 记录。变异自查：把三个占位符参数去掉、消息改回固定文案「提交结果未知」，该文件只有这一条失败，失败在写出文本的断言；还原后通过。`pytest tests/contracts tests/api` 104 项通过，契约 `unittest` 9 项 OK。
+
 ### [2026-12-09] 赠卡规则第四轮评审修正后提交的专用测试环境结果（含替换启用版本时在售复核的变异核对）
 - **环境**：专用测试环境（真实 MySQL），被测提交 `1c7e123`；相对上次整文件运行的 `cd32efa`，本分支改动的源码文件是 `src/services/lesson_package_product_service.py`（替换启用中的规则前复核触发课包在售；文档字符串）与 `src/ui/cli/handlers/product.py`（提示上限与停用确认文案），都在赠卡规则模块里。
 - **命令**：与 `tests/README.md` 的专用 MySQL 入口是同一条命令，在专用测试环境检出被测提交后的仓库根目录执行：设置 `PYTEST_ADDOPTS="tests/integration/test_gift_rules.py -q -p no:cacheprovider"`，运行 `python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`。
@@ -23,6 +28,13 @@
 - **环境**：Windows 11，独立工作树（分支 `feat/gift-rules-pr`）；用主检出的虚拟环境解释器在工作树根目录运行。
 - **本地验证**：`python -B -X utf8 -m src.cmd.test unit` 1437 项通过；`python -B -X utf8 -m pytest tests/contracts -q -p no:cacheprovider` 12 项通过；`python -B -X utf8 -m pytest tests/api -q -p no:cacheprovider` 91 项通过；`python -B -X utf8 -m pytest tests/integration/test_gift_rules.py --collect-only -q -p no:cacheprovider` 收集 19 项（新增一条：原版本启用而触发课包停售时替换被拒且无数据变更、停用原版本后替换成功、恢复在售后启用成功）。
 - **新增单元用例**：服务层三条（原版本启用而触发课包停售时替换被拒且没有任何写入、原版本停用时照常替换、课包在售时照常替换）；命令行三条（奖励数量超过有符号 INT 上限在提示处被拒后重输、规则编号超过有符号 BIGINT 上限在提示处被拒后重输、列表的触发课包编号 0 仍表示全部），另把停用确认文案的断言换成「已有的赠送不变」并断言不再出现「销售」。集成用例在专用测试环境运行的结果见上一条。
+
+### [2026-12-08] 结果未知 503 固定消息的用例断言与变异自查
+- **环境**：Windows 11，独立工作树（分支 `fix/web-outcome-unknown-message`，基于 dev `21db7a5`）；被测对象是 `src/web/errors.py` 的 `gym_error_handler` 与 `tests/api` 三处用例。
+- **新增断言**：`test_members.py::test_create_reports_unknown_outcome_with_identifiers` 补 `body["message"]` 等于固定消息「请求结果尚未确认，请查询原请求」、`"提交结果未知" not in response.text`，并加 `caplog` 夹具（`caplog.at_level(logging.ERROR, logger="src.web.errors")`）断言 `caplog.records` 里恰有一条 logger 名 `src.web.errors`、级别 ERROR、`getMessage() == "提交结果未知"`、`extra` 四项 `error_type="OutcomeUnknownError"`、`request_id` 等于用例常量、`record_id == 12`、`detail == "提交结果未知"`（`extra` 字段用 `getattr(record, "…", None)` 取）；`test_auth.py::test_unknown_commit_error_preserves_record_id_as_string` 补 `response.json()["message"]` 等于固定消息；`test_sessions.py::test_business_errors_keep_the_shared_contract` 在 `if status < 500:` 之后补 `else` 分支，断言其余 5xx 统一输出「服务暂时不可用，请联系维护人员检查。」。
+- **变异自查**（两轮，各自临时改回再还原）：变异一把消息选择改回原样（5xx 一律固定文案）并去掉日志调用，两条「请求结果尚未确认」断言失败（`2 failed`）；变异二保留固定消息选择、只去掉日志调用，auth 用例通过而会员用例的 `caplog` 断言失败（`1 failed, 1 passed`）。还原正式实现后全部恢复通过。
+- **本地数字**：`pytest tests/api` 91 项通过；契约 `pytest tests/contracts` 12 项通过、`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项 OK；全量 `src.cmd.test unit` 1339 项通过、155 项 MySQL 排除、0 失败。改动文件另做了 AST 名字定义检查，无未定义名字。
+- **独立审计后的补充**：共享错误契约用例的参数表补一行未分类的业务异常（异常基类 `GymError`）→ 500、`action = exit`、统一的服务不可用文案，把兜底分支也钉住；否定自查把兜底分支的状态码临时改成 503，这一行失败于 `assert 503 == 500`，还原后通过；补后 `pytest tests/api` 92 项通过。
 
 ### [2026-12-08] 赠卡规则评审修正后提交的专用测试环境结果（含翻页页号断言的变异核对）
 - **环境**：专用测试环境（真实 MySQL），被测提交 `cd32efa`（`cd32efa92d8dc8ba863843b7b7ae4ec3016e191f`）；相对下一条的被测提交 `66f21a6` 只改了文档和集成用例的断言，`src/` 逐字相同。
