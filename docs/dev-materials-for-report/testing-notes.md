@@ -1060,3 +1060,11 @@
 - **推送前数据库测试**：按 `AGENTS.md`「测试环境」接入 labs。首次 `git push test HEAD` 在服务器跑测试、回传结果时连接中断（`curl 18`），分支已建立但输出丢失；改用临时 ref 重跑：`git push test HEAD:refs/heads/labs-run-20261201`，在提交 `822c8d4` 上以 `all` 模式运行全套——1036 项中 1035 项通过、1 项失败，用时 414.59 秒，唯一失败是已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`（周期任务回调仍为占位），报告 `20261201-084425-labs-run-20261201-822c8d4.log`。用例数与基线一致：dev 基线 1000 项 + 本次新增 36 项。
 - **评审修正后复跑（#36）**：按 CodeRabbit 意见修正布尔归一、分页校验与共用测试替身后，在提交 `88558d9` 上执行 `git push test HEAD:refs/heads/labs-pkg-review-88558d9`：1038 项中 1037 项通过、1 项失败，用时 514.84 秒，唯一失败仍是已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，报告 `20261202-050707-labs-pkg-review-88558d9.log`。
 - **未覆盖**：赠卡规则的 5 个服务方法仍为占位（GIFT-01/02/03）；课包产品的 MySQL 并发与约束用例未单独编写（属 TEST-06）；CLI 与 Web 入口未接入。
+
+### [2026-12-09] 销售路由的替身测试
+
+- **环境**：Windows 11、独立工作树、分支 `feat/web-sales`、项目虚拟环境；路由用替身 Logic，不需要数据库。
+- **命令**：在工作树根目录执行 `python -B -X utf8 -m pytest tests/api -q -rs -p no:cacheprovider`。
+- **结果**：164 项通过，其中 `tests/api/test_sales.py` 73 项。
+- **覆盖点**：两条写入的成功形状（编号转字符串、金额两位小数、时间转 UTC，`requestId` 原样透传给 Logic）与失败状态——请求体缺字段、取值越界、多余字段的 422 逐字段带 `fields`，逻辑层的 403 / 404 / 409 / 503 共用错误结构，提交结果未知返回 503 并回显 `requestId` 与 `recordId`；售课包的成功响应带赠送记录（`giftGrants`）与赠卡（`originKind` 为 `gift`）。两条按请求编号核实的 200 形状，查不到与别人的编号统一 404 且消息相同，请求编号对应其他操作返回 409，路径编号非标准小写 UUID（含大写与花括号编码）返回 422 不带 `fields`，且编号原样交给 Logic。订单列表核对查询参数别名映射、无过滤时默认第 1 页 20 条，字段级 422 带 `fields`（`pageSize` 101、日期格式不合法等），日期只给一个或次序颠倒的 422 不带 `fields`，教练越权与无会员档案返回 403，会员显式查他人与订单不存在统一 404。订单详情核对全分节形状（含超过双精度安全整数的大数编号字符串往返）、403 / 404 / 503 与路径编号格式不合法的 422。六条路由未登录统一 401（`action` 为 `login`）；无时区信息的朴素时间按 UTC 序列化。
+- **已知**：替身 Logic 按 dev 上 `SalesLogic` 的占位签名编写；请求编号的格式规则取自会员服务的 `normalize_request_id`，真实销售 Logic 合入后需要联调。

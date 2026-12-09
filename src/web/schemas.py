@@ -311,3 +311,397 @@ class CourseSessionResponse(ApiModel):
 
 
 CourseSessionPageResponse = PageResponse[CourseSessionResponse]
+
+
+# ---- 销售办理与订单查询（销售路由）追加的请求与响应类型 ----
+
+from decimal import Decimal
+
+from src.models.contracts import (
+    DurationGymCardView,
+    GiftGrantView,
+    GiftedGymCardOriginView,
+    GymCardSaleResultView,
+    GymCardStartPolicy,
+    GymCardStatus,
+    LessonPackageSaleResultView,
+    LessonPackageStatus,
+    LessonPackageView,
+    PaymentMethod,
+    PaymentView,
+    PurchasedGymCardOriginView,
+    SaleItemKind,
+    SaleItemView,
+    SaleKind,
+    SaleOrderDetailView,
+    SaleOrderView,
+    VisitGymCardView,
+)
+
+
+def _money(value: Decimal) -> str:
+    """金额固定两位小数的字符串（合同 17.3）。"""
+    return f"{value:.2f}"
+
+
+class GymCardSaleRequest(ApiModel):
+    """售卡请求；`requestId` 是幂等键，格式校验在 Logic 开启会话前完成。"""
+
+    member_id: BusinessId
+    gym_card_product_id: BusinessId
+    method: PaymentMethod
+    request_id: str = Field(min_length=1)
+
+
+class LessonPackageSaleRequest(ApiModel):
+    """售课包请求；`requestId` 的口径与售卡相同。"""
+
+    member_id: BusinessId
+    lesson_package_product_id: BusinessId
+    method: PaymentMethod
+    request_id: str = Field(min_length=1)
+
+
+class SaleOrderResponse(ApiModel):
+    """`SaleOrderView` 的 HTTP 表示：编号转字符串，金额两位小数，时间转 UTC。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    kind: SaleKind
+    total_amount: str
+    sold_at: datetime
+    operator_id: BusinessId
+
+    @classmethod
+    def from_view(cls, view: SaleOrderView) -> SaleOrderResponse:
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            kind=view.kind,
+            total_amount=_money(view.total_amount),
+            sold_at=to_utc(view.sold_at),
+            operator_id=str(view.operator_id),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[SaleOrderView]) -> SaleOrderPageResponse:
+        return SaleOrderPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+SaleOrderPageResponse = PageResponse[SaleOrderResponse]
+
+
+class SaleItemResponse(ApiModel):
+    """`SaleItemView` 的 HTTP 表示：订单内一条销售项目。"""
+
+    id: BusinessId
+    sale_order_id: BusinessId
+    kind: SaleItemKind
+    product_id: BusinessId
+    product_name: str
+    quantity: int
+    unit_price: str
+    line_amount: str
+
+    @classmethod
+    def from_view(cls, view: SaleItemView) -> SaleItemResponse:
+        return cls(
+            id=str(view.id),
+            sale_order_id=str(view.sale_order_id),
+            kind=view.kind,
+            product_id=str(view.product_id),
+            product_name=view.product_name,
+            quantity=view.quantity,
+            unit_price=_money(view.unit_price),
+            line_amount=_money(view.line_amount),
+        )
+
+
+class SalePaymentResponse(ApiModel):
+    """`PaymentView` 的 HTTP 表示：订单那一笔收款（销售域内嵌形态）。"""
+
+    id: BusinessId
+    sale_order_id: BusinessId
+    member_id: BusinessId
+    amount: str
+    method: PaymentMethod
+    paid_at: datetime
+    operator_id: BusinessId
+
+    @classmethod
+    def from_view(cls, view: PaymentView) -> SalePaymentResponse:
+        return cls(
+            id=str(view.id),
+            sale_order_id=str(view.sale_order_id),
+            member_id=str(view.member_id),
+            amount=_money(view.amount),
+            method=view.method,
+            paid_at=to_utc(view.paid_at),
+            operator_id=str(view.operator_id),
+        )
+
+
+class PurchasedGymCardOriginResponse(ApiModel):
+    """卡的购买来源；`originKind` 是 HTTP 层新增的判别字段。"""
+
+    origin_kind: Literal["purchase"]
+    sale_order_id: BusinessId
+    sale_item_id: BusinessId
+
+    @classmethod
+    def from_view(cls, view: PurchasedGymCardOriginView) -> PurchasedGymCardOriginResponse:
+        return cls(
+            origin_kind="purchase",
+            sale_order_id=str(view.sale_order_id),
+            sale_item_id=str(view.sale_item_id),
+        )
+
+
+class GiftedGymCardOriginResponse(ApiModel):
+    """卡的赠送来源；判别字段与购买形同键。"""
+
+    origin_kind: Literal["gift"]
+    gift_grant_id: BusinessId
+    trigger_sale_order_id: BusinessId
+    trigger_sale_item_id: BusinessId
+    gift_rule_id: BusinessId
+
+    @classmethod
+    def from_view(cls, view: GiftedGymCardOriginView) -> GiftedGymCardOriginResponse:
+        return cls(
+            origin_kind="gift",
+            gift_grant_id=str(view.gift_grant_id),
+            trigger_sale_order_id=str(view.trigger_sale_order_id),
+            trigger_sale_item_id=str(view.trigger_sale_item_id),
+            gift_rule_id=str(view.gift_rule_id),
+        )
+
+
+GymCardOriginResponse = Annotated[
+    PurchasedGymCardOriginResponse | GiftedGymCardOriginResponse,
+    Field(discriminator="origin_kind"),
+]
+
+
+def _origin_from_view(
+    origin: PurchasedGymCardOriginView | GiftedGymCardOriginView,
+) -> PurchasedGymCardOriginResponse | GiftedGymCardOriginResponse:
+    if isinstance(origin, GiftedGymCardOriginView):
+        return GiftedGymCardOriginResponse.from_view(origin)
+    return PurchasedGymCardOriginResponse.from_view(origin)
+
+
+class DurationGymCardResponse(ApiModel):
+    """`DurationGymCardView` 的 HTTP 表示；`kind` 判别期限卡与次卡。"""
+
+    kind: Literal["duration"]
+    id: BusinessId
+    member_id: BusinessId
+    product_id: BusinessId
+    name: str
+    valid_days: int
+    start_policy: GymCardStartPolicy
+    valid_from: date
+    valid_until: date
+    status: GymCardStatus
+    origin: GymCardOriginResponse
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: DurationGymCardView) -> DurationGymCardResponse:
+        return cls(
+            kind="duration",
+            id=str(view.id),
+            member_id=str(view.member_id),
+            product_id=str(view.product_id),
+            name=view.name,
+            valid_days=view.valid_days,
+            start_policy=view.start_policy,
+            valid_from=view.valid_from,
+            valid_until=view.valid_until,
+            status=view.status,
+            origin=_origin_from_view(view.origin),
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+class VisitGymCardResponse(ApiModel):
+    """`VisitGymCardView` 的 HTTP 表示；次卡只有购买来源。"""
+
+    kind: Literal["visit"]
+    id: BusinessId
+    member_id: BusinessId
+    product_id: BusinessId
+    name: str
+    total_entries: int
+    remaining_entries: int
+    status: GymCardStatus
+    origin: PurchasedGymCardOriginResponse
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: VisitGymCardView) -> VisitGymCardResponse:
+        return cls(
+            kind="visit",
+            id=str(view.id),
+            member_id=str(view.member_id),
+            product_id=str(view.product_id),
+            name=view.name,
+            total_entries=view.total_entries,
+            remaining_entries=view.remaining_entries,
+            status=view.status,
+            origin=PurchasedGymCardOriginResponse.from_view(view.origin),
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+GymCardResponse = Annotated[
+    DurationGymCardResponse | VisitGymCardResponse,
+    Field(discriminator="kind"),
+]
+
+
+def _card_from_view(
+    card: DurationGymCardView | VisitGymCardView,
+) -> DurationGymCardResponse | VisitGymCardResponse:
+    if isinstance(card, VisitGymCardView):
+        return VisitGymCardResponse.from_view(card)
+    return DurationGymCardResponse.from_view(card)
+
+
+class LessonPackageResponse(ApiModel):
+    """`LessonPackageView` 的 HTTP 表示；长期课包的 `validUntil` 为空。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    product_id: BusinessId
+    sale_order_id: BusinessId
+    sale_item_id: BusinessId
+    name: str
+    total_lessons: int
+    remaining_lessons: int
+    reserved_lessons: int
+    valid_from: date
+    valid_until: date | None
+    status: LessonPackageStatus
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: LessonPackageView) -> LessonPackageResponse:
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            product_id=str(view.product_id),
+            sale_order_id=str(view.sale_order_id),
+            sale_item_id=str(view.sale_item_id),
+            name=view.name,
+            total_lessons=view.total_lessons,
+            remaining_lessons=view.remaining_lessons,
+            reserved_lessons=view.reserved_lessons,
+            valid_from=view.valid_from,
+            valid_until=view.valid_until,
+            status=view.status,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+class GiftGrantResponse(ApiModel):
+    """`GiftGrantView` 的 HTTP 表示：一条赠送记录与其发出的卡。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    trigger_sale_order_id: BusinessId
+    trigger_sale_item_id: BusinessId
+    gift_rule_id: BusinessId
+    sequence: int
+    gym_card_id: BusinessId
+    granted_at: datetime
+
+    @classmethod
+    def from_view(cls, view: GiftGrantView) -> GiftGrantResponse:
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            trigger_sale_order_id=str(view.trigger_sale_order_id),
+            trigger_sale_item_id=str(view.trigger_sale_item_id),
+            gift_rule_id=str(view.gift_rule_id),
+            sequence=view.sequence,
+            gym_card_id=str(view.gym_card_id),
+            granted_at=to_utc(view.granted_at),
+        )
+
+
+class SaleOrderDetailResponse(ApiModel):
+    """`SaleOrderDetailView` 的 HTTP 表示：订单、项目、付款、卡、课包与赠送记录。"""
+
+    order: SaleOrderResponse
+    items: list[SaleItemResponse]
+    payment: SalePaymentResponse
+    gym_cards: list[GymCardResponse]
+    lesson_packages: list[LessonPackageResponse]
+    gift_grants: list[GiftGrantResponse]
+
+    @classmethod
+    def from_view(cls, view: SaleOrderDetailView) -> SaleOrderDetailResponse:
+        return cls(
+            order=SaleOrderResponse.from_view(view.order),
+            items=[SaleItemResponse.from_view(item) for item in view.items],
+            payment=SalePaymentResponse.from_view(view.payment),
+            gym_cards=[_card_from_view(card) for card in view.gym_cards],
+            lesson_packages=[
+                LessonPackageResponse.from_view(package)
+                for package in view.lesson_packages
+            ],
+            gift_grants=[GiftGrantResponse.from_view(grant) for grant in view.gift_grants],
+        )
+
+
+class GymCardSaleResultResponse(ApiModel):
+    """`GymCardSaleResultView` 的 HTTP 表示：订单、项目、付款与所办的卡。"""
+
+    order: SaleOrderResponse
+    item: SaleItemResponse
+    payment: SalePaymentResponse
+    card: GymCardResponse
+
+    @classmethod
+    def from_view(cls, view: GymCardSaleResultView) -> GymCardSaleResultResponse:
+        return cls(
+            order=SaleOrderResponse.from_view(view.order),
+            item=SaleItemResponse.from_view(view.item),
+            payment=SalePaymentResponse.from_view(view.payment),
+            card=_card_from_view(view.card),
+        )
+
+
+class LessonPackageSaleResultResponse(ApiModel):
+    """`LessonPackageSaleResultView` 的 HTTP 表示：课包结果附赠送记录与赠卡。"""
+
+    order: SaleOrderResponse
+    item: SaleItemResponse
+    payment: SalePaymentResponse
+    package: LessonPackageResponse
+    gift_grants: list[GiftGrantResponse]
+    gifted_cards: list[GymCardResponse]
+
+    @classmethod
+    def from_view(cls, view: LessonPackageSaleResultView) -> LessonPackageSaleResultResponse:
+        return cls(
+            order=SaleOrderResponse.from_view(view.order),
+            item=SaleItemResponse.from_view(view.item),
+            payment=SalePaymentResponse.from_view(view.payment),
+            package=LessonPackageResponse.from_view(view.package),
+            gift_grants=[GiftGrantResponse.from_view(grant) for grant in view.gift_grants],
+            gifted_cards=[_card_from_view(card) for card in view.gifted_cards],
+        )
