@@ -57,7 +57,8 @@ function clear(): void {
 }
 
 function select(value: 'all' | 'true' | 'false'): void {
-  emit('apply', draft(value === 'all' ? undefined : value === 'true'))
+  // 点状态分段立即生效的是状态：关键字用地址栏里已生效的值，输入框里没提交的草稿不带上，用户点「搜索」时才生效。
+  emit('apply', { keyword: props.keyword.trim(), isActive: value === 'all' ? undefined : value === 'true' })
 }
 
 /** 列表页另一个「清除筛选」入口（空状态里的按钮）调用：那个入口不经过本组件的 clear()，输入框里没提交的草稿要在这里清掉。 */

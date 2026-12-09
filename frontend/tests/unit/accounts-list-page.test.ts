@@ -385,6 +385,50 @@ describe('账号列表页（模拟响应）', () => {
     expect(listAccounts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, isActive: true }, expect.any(AbortSignal))
   })
 
+  it('输入关键字未提交时点状态分段只写状态，草稿保留到点「搜索」', async () => {
+    const { wrapper, router, listAccounts } = await mountList('/admin/accounts')
+    // 输入 alice 但不提交，点「停用」：地址栏与请求只带状态，输入框里的草稿保留。
+    await wrapper.get('input[aria-label="用户名"]').setValue('alice')
+    await wrapper.findAll('.seg button')[2]!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ isActive: 'false' })
+    expect(listAccounts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, isActive: false }, expect.any(AbortSignal))
+    expect((wrapper.get('input[aria-label="用户名"]').element as HTMLInputElement).value).toBe('alice')
+
+    // 点「搜索」时草稿才生效：地址栏与请求同时带关键字与状态。
+    await wrapper.get('form.filters').trigger('submit')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ keyword: 'alice', isActive: 'false' })
+    expect(listAccounts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, keyword: 'alice', isActive: false }, expect.any(AbortSignal))
+  })
+
+  it('表格不在时收起详情面板把焦点移到「新建账号」', async () => {
+    // 焦点断言要求元素挂在文档里：未连接的元素 focus 是 no-op，activeElement 不会变。
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    try {
+      const listAccounts = vi.fn()
+        .mockResolvedValueOnce(reply([ALICE, BOB, CAROL]))
+        .mockResolvedValueOnce(reply([], 0))
+      const harness = await mountList('/admin/accounts', listAccounts, undefined, host)
+      const { wrapper } = harness
+      vi.mocked(harness.accountApi.getAccount).mockResolvedValue(ALICE)
+      await wrapper.findAll('tbody tr')[0]!.trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[aria-label="账号详情"]').exists()).toBe(true)
+
+      // 打开详情后把列表筛到无结果：空状态分支撤掉表格，收起面板时行与表格都不在。
+      await go(wrapper, '/admin/accounts?keyword=zzz')
+      expect(wrapper.find('tbody').exists()).toBe(false)
+      await wrapper.get('.account-panel__actions .btn-quiet').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[aria-label="账号详情"]').exists()).toBe(false)
+      expect(document.activeElement).toBe(wrapper.get('.filters .btns button:last-child').element)
+    } finally {
+      document.body.removeChild(host)
+    }
+  })
+
   it('新建面板关闭后焦点回到筛选条上的「新建账号」', async () => {
     // 焦点断言要求元素挂在文档里：未连接的元素 focus 是 no-op，activeElement 不会变。
     const host = document.createElement('div')

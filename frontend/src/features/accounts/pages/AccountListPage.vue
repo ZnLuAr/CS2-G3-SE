@@ -209,12 +209,13 @@ function closeCreate(): void {
   void nextTick(() => filtersRef.value?.focusCreate())
 }
 
-/** 收起面板后焦点回到打开面板的那一行；行已不在文档里（翻页、筛选变化）时回到列表表格。 */
+/** 收起面板后焦点回到打开面板的那一行；行已不在文档里（翻页、筛选变化）时回到列表表格，表格也不在（筛选无结果）时回到筛选条的「新建账号」。 */
 function returnFocusToRow(): void {
   void nextTick(() => {
     const row = triggerRow.value
     if (row?.isConnected) row.focus()
-    else tableRef.value?.focusTable()
+    else if (tableRef.value) tableRef.value.focusTable()
+    else filtersRef.value?.focusCreate()
   })
 }
 
