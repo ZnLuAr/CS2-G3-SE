@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 权益命令行分支并入销售分支之后的合并提交与全套结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/entitlement-cli`），用主检出的虚拟环境解释器在工作树根目录运行；全套在专用测试环境（真实 MySQL）上运行，被测提交 `afbe002`（并入销售分支 `efdd28c` 之后的头）。
+- **合并提交**：`afbe002` 并入销售分支的 `efdd28c`，其中已含开发分支 `7d0c26d` 的课表、赠卡规则、账号管理页面与报修请求编号等改动；开发分支随后合并销售功能得到的 `94f5134` 与 `efdd28c` 的树相同，所以这个头已经含有开发分支的全部内容。冲突五个文件：三份开发记录两边条目都保留；`docs/architecture/backend.md` 的 12.3.2、12.3.3、12.3.5 三处「实现状态」段落两侧都改过，按句子合并，两侧的改动都在；`src/ui/cli/handlers/product.py` 的导入表两侧各加一行，两行都保留。其余文件自动合并。
+- **合并提交上的本地验证**：`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`pytest tests/contracts tests/api tests/unit/test_menu_operations.py -q -p no:cacheprovider` 191 项通过；`python -B -X utf8 -m src.cmd.test unit` 1853 项通过、230 项未选中（MySQL 标记）。
+- **模块比对**：相对合并前的头 `6e25a2c`，依赖 MySQL 的测试与命令行入口所用到的模块由 148 个变为 149 个，多出的一个是 `tests/integration/test_equipment_request.py`；另有 18 个内容不同，是 `src/db/connection.py`、`src/db/gym_card_repo.py`、`src/db/lesson_package_gift_rule_repo.py`、`src/logic/equipment_logic.py`、`src/logic/product_logic.py`、`src/logic/sales_logic.py`、`src/models/contracts.py`、`src/services/equipment_service.py`、`src/services/gym_card_product_service.py`、`src/services/lesson_package_product_service.py`、`src/services/sales_service.py`、`src/ui/cli/handlers/equipment.py`、`src/ui/cli/handlers/product.py`、`src/ui/cli/menus.py`、`tests/integration/test_database_init.py`、`tests/integration/test_equipment.py`、`tests/integration/test_gift_rules.py`、`tests/integration/test_sales.py`；建表脚本 `sql/001_initial_schema.sql` 也有改动。合并前的 MySQL 结果是在不包含销售分支这些改动的头上得到的，不能沿用，在这个合并提交上运行全套。
+- **命令**：专用测试环境的 `all` 模式（`python -B -X utf8 -m src.cmd.test all --config <专用测试配置路径>`）。
+- **全套**：收集 2083 条，2082 passed、1 failed、201 warnings，1140.48 秒；服务器报告文件名 `20261209-113644-entcli-full-r1-afbe002.log`。唯一失败是 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，即 `AGENTS.md`「测试环境」写明的已知基线项（周期任务回调占位，标准错误输出里多了「后台任务执行失败」），不是本分支引入；本分支的 `tests/integration/test_entitlements.py` 8 条，以及销售、赠卡规则、器械、器械报修的集成文件全部通过。
+
 ### [2026-12-09] 回放冲突用例的变异核对与第三轮评审修正后的测试结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/sales`），用主检出的虚拟环境解释器在工作树根目录运行；MySQL 用例在专用测试环境（真实 MySQL）上运行，被测提交 `7dd0f25`。
 - **用例的问题**：售卡回放的「操作者不同」「操作名不同」两条冲突用例里，命中记录的内容摘要与本次销售不同。修正前做变异核对：去掉 `_replay_gym_card` 里的操作者判断或操作名判断，三条冲突用例仍各 3 passed——两个判断都没有被守住，因为摘要不符同样抛冲突。
