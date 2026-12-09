@@ -9,6 +9,7 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import src.services.sales_service as sales_service_module
 from src.errors import StorageError
@@ -1099,6 +1100,39 @@ class GetSaleOrderServiceTests(SalesServiceTestBase):
             )
 
         self.assertEqual(ctx.exception.message, "时间范围不合法")
+        self.assertEqual(_FakeSaleOrderRepo.last_query, None)
+
+    def test_window_on_dst_fall_back_is_accepted(self):
+        """回拨当天跨重复时段的合法窗口通过校验，查询条件仍带原时区。"""
+        ny = ZoneInfo("America/New_York")
+        start = datetime(2026, 11, 1, 1, 45, tzinfo=ny)        # EDT，重复时段的第一次出现
+        end = datetime(2026, 11, 1, 1, 15, fold=1, tzinfo=ny)  # EST，第二次出现
+        query = SaleOrderQuery(window=DateWindow(start=start, end=end))
+
+        self._service().list_sale_orders(None, _actor(), query)
+
+        window = _FakeSaleOrderRepo.last_query.window
+        self.assertIs(window.start.tzinfo, ny)
+        self.assertIs(window.end.tzinfo, ny)
+        self.assertEqual(window.end.fold, 1)
+
+    def test_reversed_window_on_dst_days_is_rejected(self):
+        """回拨当天与拨快当天的颠倒窗口：墙上时间开始早于结束，UTC 时刻却相反。"""
+        ny = ZoneInfo("America/New_York")
+        cases = {
+            "fall_back": DateWindow(
+                start=datetime(2026, 11, 1, 1, 15, fold=1, tzinfo=ny),   # EST，06:15 UTC
+                end=datetime(2026, 11, 1, 1, 45, tzinfo=ny),             # EDT，05:45 UTC
+            ),
+            "spring_forward": DateWindow(
+                start=datetime(2026, 3, 8, 2, 30, tzinfo=ny),            # 不存在的本地时刻，07:30 UTC
+                end=datetime(2026, 3, 8, 3, 15, tzinfo=ny),              # EDT，07:15 UTC
+            ),
+        }
+        for name, window in cases.items():
+            with self.subTest(case=name), self.assertRaises(InvalidInputError) as ctx:
+                self._service().list_sale_orders(None, _actor(), SaleOrderQuery(window=window))
+            self.assertEqual(ctx.exception.message, "时间范围的开始必须早于结束")
         self.assertEqual(_FakeSaleOrderRepo.last_query, None)
 
     def test_list_orders_member_scope(self):

@@ -773,9 +773,11 @@ def _validate_sale_order_query(query: SaleOrderQuery) -> SaleOrderQuery:
     if query.window is not None:
         if not isinstance(query.window, DateWindow):
             raise InvalidInputError("时间范围不合法")
-        require_timestamp(query.window.start)
-        require_timestamp(query.window.end)
-        if query.window.start >= query.window.end:
+        # 两端是同一个带夏令时的时区对象时，直接比较得到的是墙上时间的先后；
+        # 这里比较校验函数换算到 UTC 的时刻。
+        window_start = require_timestamp(query.window.start)
+        window_end = require_timestamp(query.window.end)
+        if window_start >= window_end:
             raise InvalidInputError("时间范围的开始必须早于结束")
     paging = _normalize_paging(query.paging)
     return SaleOrderQuery(
