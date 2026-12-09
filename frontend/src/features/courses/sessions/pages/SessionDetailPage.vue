@@ -165,8 +165,14 @@ const bookError = ref<string | null>(null)
 /** 动作区的提示条：成功结论与结果未知的说明；服务端拒绝显示在对话框里，不上这里。 */
 const bookingNotice = ref<{ variant: 'ok' | 'warn'; text: string; toBookings: boolean } | null>(null)
 
-// 课次编号变化时组件被复用（同一路由、参数不同，浏览器前进后退会触发）：上一课次的预约提示不属于新课次。
-watch(sessionId, () => { bookingNotice.value = null })
+// 课次编号变化时组件被复用（同一路由、参数不同，浏览器前进后退会触发）：上一课次的预约提示与提交状态不属于新课次，
+// 动作区与对话框复位成干净状态；在途提交的迟到结果见 confirmBooking 里的处理。
+watch(sessionId, () => {
+  bookingNotice.value = null
+  bookPending.value = false
+  bookError.value = null
+  bookDialogOpen.value = false
+})
 
 function openBookingDialog(): void {
   bookError.value = null
@@ -186,49 +192,60 @@ async function confirmBooking({ lessonPackageId }: { lessonPackageId: EntityId }
   bookError.value = null
   const input = { memberId: actor.memberId, sessionId: session.id, lessonPackageId }
   const requestId = newRequestId()
+  // 记下提交时的课次：续体回来时路由若已换到别的课次（换课次的监听已把动作区复位），迟到的结果只做缓存写入与查询失效，不写提示、不动按钮与对话框。
+  const submittedSessionId = session.id
+  const movedToAnotherSession = (): boolean => sessionId.value !== submittedSessionId
   let view: unknown
   try {
     view = await reservations.book(input, requestId)
   } catch (caught) {
-    bookPending.value = false
+    if (!movedToAnotherSession()) bookPending.value = false
     if (handledGlobally(caught)) return
     if (isUnknownOutcome(caught) || !(caught instanceof ApiError)) {
-      // 结果未知：不重发，请求编号存进待核实记录，交给「我的预约」页核实。
-      bookDialogOpen.value = false
-      startUnknownBooking(input, requestId)
+      // 结果未知：不重发，请求编号存进待核实记录，交给「我的预约」页核实；换了课次也照存，只是不在页面上提示。
+      if (!movedToAnotherSession()) bookDialogOpen.value = false
+      startUnknownBooking(input, requestId, movedToAnotherSession())
       return
     }
-    bookError.value = bookingErrorText(caught)
+    if (!movedToAnotherSession()) bookError.value = bookingErrorText(caught)
     return
   }
-  bookPending.value = false
+  if (!movedToAnotherSession()) bookPending.value = false
   // 2xx 但响应体不是合同形状的预约对象：结果按未知处理，不当作已预约。
   if (!isBookingView(view)) {
-    bookDialogOpen.value = false
-    startUnknownBooking(input, requestId)
+    if (!movedToAnotherSession()) bookDialogOpen.value = false
+    startUnknownBooking(input, requestId, movedToAnotherSession())
     return
   }
-  bookDialogOpen.value = false
+  if (!movedToAnotherSession()) bookDialogOpen.value = false
   invalidateForBooking(session.id, view.id)
-  bookingNotice.value = { variant: 'ok', text: '已预约。', toBookings: true }
+  // 迟到的成功结果只失效缓存，「已预约」提示不落在新课次的动作区上。
+  if (!movedToAnotherSession()) bookingNotice.value = { variant: 'ok', text: '已预约。', toBookings: true }
 }
 
-/** 结果未知时存待核实记录：存不下来（浏览器存储不可用）也要让用户知道去哪里核对。 */
-function startUnknownBooking(input: { memberId: string; sessionId: string; lessonPackageId: string }, requestId: string): void {
+/**
+ * 结果未知时存待核实记录：存不下来（浏览器存储不可用）也要让用户知道去哪里核对。
+ * 已换课次的迟到结果仍照存记录（到「我的预约」页核实），但不显示提示。
+ */
+function startUnknownBooking(input: { memberId: string; sessionId: string; lessonPackageId: string }, requestId: string, movedToAnotherSession: boolean): void {
   try {
     pendingCommands.save(owner, { requestId, operation: 'book', input, savedAt: new Date().toISOString() })
   } catch {
-    bookingNotice.value = {
-      variant: 'warn',
-      text: '浏览器存储不可用，无法记录本次请求编号。请允许本站使用站点存储后刷新页面，再核对预约结果。',
-      toBookings: false,
+    if (!movedToAnotherSession) {
+      bookingNotice.value = {
+        variant: 'warn',
+        text: '浏览器存储不可用，无法记录本次请求编号。请允许本站使用站点存储后刷新页面，再核对预约结果。',
+        toBookings: false,
+      }
     }
     return
   }
-  bookingNotice.value = {
-    variant: 'warn',
-    text: '预约提交结果还没有核实。请到我的预约页核实结果，不要重复提交。',
-    toBookings: true,
+  if (!movedToAnotherSession) {
+    bookingNotice.value = {
+      variant: 'warn',
+      text: '预约提交结果还没有核实。请到我的预约页核实结果，不要重复提交。',
+      toBookings: true,
+    }
   }
 }
 

@@ -169,6 +169,13 @@ describe('前台预约办理页（模拟响应）', () => {
     expect(row.findAll('button').map(button => button.text())).toEqual(['代取消'])
   })
 
+  it('前台模式下课程名渲染为纯文本不是链接（课次详情页只允许会员进入）', async () => {
+    const { page } = await mountFront()
+    const cell = page.get('.booking-table tbody .c-name')
+    expect(cell.text()).toBe('体态评估体验课')
+    expect(cell.find('a').exists()).toBe(false)
+  })
+
   it('未选会员且列表为空时，右栏空态写明先选会员再办理预约', async () => {
     const { page } = await mountFront({ listBookings: vi.fn().mockResolvedValue(pageOf([])) })
     const empty = page.get('.state--empty')
@@ -382,6 +389,27 @@ describe('前台预约办理页（模拟响应）', () => {
     await flushPromises()
     expect(router.currentRoute.value.query).toEqual({ sessionId: '9001' })
     expect(page.find('.member-picker form').exists()).toBe(true)
+  })
+
+  it('选会员的资料在途时离开页面：页面卸载后迟到的返回不改写地址栏、不跳转、不抛错', async () => {
+    let resolveMember: (view: MemberView) => void = () => {}
+    const getMember = vi.fn().mockImplementation(() => new Promise<MemberView>((resolve) => { resolveMember = resolve }))
+    const harness = await mountFront({ getMember })
+    await harness.page.get('#picker-member-id').setValue('12')
+    await harness.page.get('.member-picker form').trigger('submit')
+    // 资料在途时没有已选会员也没有草稿，离开确认不拦，页面直接卸载。
+    await harness.router.push('/front/members')
+    await flushPromises()
+    expect(harness.router.currentRoute.value.path).toBe('/front/members')
+    expect(harness.page.exists()).toBe(false)
+    const replace = vi.spyOn(harness.router, 'replace')
+    const push = vi.spyOn(harness.router, 'push')
+    resolveMember(MEMBER)
+    await flushPromises()
+    expect(replace).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    expect(harness.router.currentRoute.value.path).toBe('/front/members')
+    expect(harness.router.currentRoute.value.query).toEqual({})
   })
 
   it('离开确认：已选会员时站内离开先弹对话框，「继续填写」留下、「放弃」放行；什么都没填时直接离开', async () => {

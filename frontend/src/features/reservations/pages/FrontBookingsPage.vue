@@ -264,7 +264,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
@@ -444,18 +444,24 @@ function refreshList(): void {
 const selectedMember = ref<{ id: string; name: string; status: 'active' | 'archived' } | null>(null)
 const memberLoading = ref(false)
 
+// 选会员的资料查询在途时没有已选会员也没有草稿，离开确认不会拦，页面可能已卸载；
+// 作用域销毁时置位，迟到的续体不再写地址栏与任何页面状态。
+let memberScopeDisposed = false
+onScopeDispose(() => { memberScopeDisposed = true })
+
 /** 姓名关键字搜索，交给选人面板展示候选。 */
 async function searchMembers(keyword: string): Promise<MemberPickerOption[]> {
   const page = await memberApi.listMembers({ page: 1, pageSize: 10, ...(keyword === '' ? {} : { keyword }) })
   return page.items.map(member => ({ id: member.id, name: member.name, status: member.status }))
 }
 
-/** 从面板选会员（编号提交或搜索结果点「选择」）：按编号查资料回显姓名与状态，查不到不进入表单。 */
+/** 从面板选会员（编号提交或搜索结果点「选择」）：按编号查资料回显姓名与状态，查不到不进入表单；资料返回时页面已卸载就不再改写。 */
 async function selectMember(memberId: string): Promise<void> {
   if (memberLoading.value) return
   memberLoading.value = true
   try {
     const view = await memberApi.getMember(memberId)
+    if (memberScopeDisposed) return
     if (!isMemberView(view)) {
       notice.value = { variant: 'err', text: '会员资料格式不正确，请稍后再试。' }
       return
@@ -465,6 +471,7 @@ async function selectMember(memberId: string): Promise<void> {
     // 右栏列表跟随选中的会员：会员筛选写进地址栏并回到第 1 页；输入框草稿由已有的地址栏 watch 同步。
     writeQuery({ memberId: view.id, page: 1 })
   } catch (caught) {
+    if (memberScopeDisposed) return
     if (handledGlobally(caught)) return
     if (caught instanceof ApiError && caught.status === 404) {
       notice.value = { variant: 'err', text: '会员档案不存在，请核对编号。' }
@@ -472,7 +479,7 @@ async function selectMember(memberId: string): Promise<void> {
     }
     notice.value = { variant: 'err', text: loadFailureMessage(caught) }
   } finally {
-    memberLoading.value = false
+    if (!memberScopeDisposed) memberLoading.value = false
   }
 }
 

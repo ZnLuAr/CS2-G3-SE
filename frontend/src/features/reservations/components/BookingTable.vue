@@ -18,7 +18,8 @@
         </td>
         <td v-if="mode === 'front'" class="c-member" data-label="会员">{{ row.memberName }}</td>
         <td class="c-name">
-          <RouterLink class="name" :to="sessionDetailPath(row.session.id)">{{ row.session.courseName }}</RouterLink>
+          <RouterLink v-if="mode === 'member'" class="name" :to="sessionDetailPath(row.session.id)">{{ row.session.courseName }}</RouterLink>
+          <template v-else>{{ row.session.courseName }}</template>
         </td>
         <td class="c-coach" data-label="教练">{{ row.session.coach.name }}</td>
         <td class="c-status"><BookingStatusBadge :status="row.status" /></td>
@@ -47,7 +48,7 @@ import BookingStatusBadge from './BookingStatusBadge.vue'
 
 /**
  * 预约表格，会员的我的预约与前台办理共用；动作按钮的文字按 mode 区分（取消预约/代取消、签到/代签到）。
- * 课程名链接到课次详情页，两个角色都能进入。
+ * 课程名在会员模式下链接到课次详情页（该路由只允许会员进入），前台模式渲染纯文本。
  */
 defineProps<{ rows: BookingView[]; mode: 'member' | 'front' }>()
 const emit = defineEmits<{ cancel: [booking: BookingView]; checkIn: [booking: BookingView] }>()

@@ -62,6 +62,7 @@ interface Harness {
 async function mountDetail(options: {
   actor?: Actor
   session?: CourseSessionView
+  getSession?: ReturnType<typeof vi.fn>
   book?: ReturnType<typeof vi.fn>
   saveThrows?: boolean
 } = {}): Promise<Harness> {
@@ -83,7 +84,7 @@ async function mountDetail(options: {
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
-        [courseSessionApiKey as symbol]: { listSessions: vi.fn(), getSession: vi.fn().mockResolvedValue(options.session ?? session()) } as unknown as CourseSessionApi,
+        [courseSessionApiKey as symbol]: { listSessions: vi.fn(), getSession: options.getSession ?? vi.fn().mockResolvedValue(options.session ?? session()) } as unknown as CourseSessionApi,
         [reservationApiKey as symbol]: { book } as unknown as ReservationsApi,
         [appContextKey as symbol]: {
           auth: reactive({ actor: options.actor ?? MEMBER }), fatalMessage: ref<string | null>(null), pendingCommands,
@@ -176,6 +177,27 @@ describe('课次详情页的会员预约动作（模拟响应）', () => {
     await flushPromises()
     expect(page.find('.notice--ok').exists()).toBe(false)
     expect(page.get('.booking-panel .btn-primary').text()).toBe('预约')
+  })
+
+  it('提交在途时换到另一个课次：迟到的成功结果只失效缓存，新课次的动作区没有上一课次的提示、仍是自己的「预约」按钮', async () => {
+    let resolveBook: (view: BookingView) => void = () => {}
+    const book = vi.fn().mockImplementation(() => new Promise<BookingView>((resolve) => { resolveBook = resolve }))
+    const getSession = vi.fn((id: string) => Promise.resolve(id === '9002' ? session({ id: '9002' }) : session()))
+    const { page, router, queryClient } = await mountDetail({ book, getSession })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await page.get('.booking-panel .btn-primary').trigger('click')
+    await page.get('#book-package-id').setValue('77')
+    await dialogButton(page, '确认预约').trigger('click')
+    // 提交在途时经路由参数换到另一个课次（同一路由组件复用，浏览器前进后退同样触发）。
+    await router.push('/sessions/9002')
+    await flushPromises()
+    resolveBook(booking())
+    await flushPromises()
+    // 迟到的成功结果照常失效上一课次的缓存，但「已预约」提示不落在新课次的动作区上。
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSession', '7', '9001'] })
+    expect(page.find('.notice--ok').exists()).toBe(false)
+    expect(page.get('.booking-panel .btn-primary').text()).toBe('预约')
+    expect(page.get('.booking-panel .btn-primary').attributes('disabled')).toBeUndefined()
   })
 
   it('结果未知：只发一次预约命令，请求编号存进待核实记录，提示去我的预约核实；存储不可用时说明恢复办法', async () => {
