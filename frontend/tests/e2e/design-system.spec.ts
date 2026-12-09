@@ -1609,7 +1609,15 @@ async function openFrontBookings(page: Page, items: unknown[]): Promise<void> {
   await expect(page.locator('tbody tr')).toHaveCount(items.length)
 }
 
-for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
+/** 六项状态分段在窄屏折成两行三列后的核对：每个分段项的标签单行且没有被外框裁切。 */
+async function expectSegLabelsIntact(page: Page, width: number): Promise<void> {
+  const overflows = await page.locator('.booking-filters .seg button').evaluateAll(buttons =>
+    buttons.map(button => Math.max(button.scrollWidth - button.clientWidth, button.scrollHeight - button.clientHeight)))
+  expect(overflows, `${width} 宽分段项数`).toHaveLength(6)
+  for (const overflow of overflows) expect(overflow, `${width} 宽分段项标签单行不被裁切`).toBeLessThanOrEqual(1)
+}
+
+for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [375, 667]] as const) {
   test(`我的预约页布局 ${width} 宽：无横向滚动、一页一个 h1、没有主按钮、行高与触控尺寸`, async ({ page }) => {
     await page.setViewportSize({ width, height })
     await openBookings(page, [bookingRecord()])
@@ -1634,6 +1642,8 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
       for (const name of BOOKING_MEMBER_COLUMNS) {
         await expect(page.getByRole('columnheader', { name })).toHaveCount(1)
       }
+      // 六项状态分段折成两行三列：标签单行、没有被裁切。
+      await expectSegLabelsIntact(page, width)
     }
     // 关闭状态的取消预约对话框仍挂在页面里，里面的按钮高度为 0：触控尺寸只量画出来的按钮。
     for (const selector of ['.btn:visible', '.input', '.select', '.pages button', '#app-sidebar nav a']) {
@@ -1676,6 +1686,8 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
       for (const name of BOOKING_FRONT_COLUMNS) {
         await expect(page.getByRole('columnheader', { name })).toHaveCount(1)
       }
+      // 六项状态分段折成两行三列：标签单行、没有被裁切。
+      await expectSegLabelsIntact(page, width)
     }
     // 关闭状态的取消预约对话框仍挂在页面里，里面的按钮高度为 0：触控尺寸只量画出来的按钮。
     for (const selector of ['.btn:visible', '.input', '.select', '.pages button', '#app-sidebar nav a']) {
@@ -1707,6 +1719,46 @@ test('我的预约页主按钮：空库时在空状态卡里，筛选无结果�
   await expect(page.getByRole('heading', { level: 2, name: '这个筛选条件下没有预约记录' })).toBeVisible()
   await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
   await expect(page.locator('.state--empty .btn-secondary')).toHaveText('清除筛选')
+})
+
+test('前台预约办理页两栏的课程列：1440 / 1366 / 1280 宽列宽不小于 80px、行高不超过 72px', async ({ page }) => {
+  for (const width of [1440, 1366, 1280] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await openFrontBookings(page, [bookingRecord()])
+    // 课程列是这张表上辨认记录的主要文字：五个定宽列收到内容宽后，两栏下 7 字课名最多占两行。
+    const cellBox = (await page.locator('tbody td.c-name').first().boundingBox())!
+    expect(cellBox.width, `${width} 宽课程列宽`).toBeGreaterThanOrEqual(80)
+    const rowBox = (await page.locator('tbody tr').first().boundingBox())!
+    expect(rowBox.height, `${width} 宽行高上限`).toBeLessThanOrEqual(72)
+    expect(rowBox.height, `${width} 宽行高下限`).toBeGreaterThanOrEqual(48)
+    // 量到的数值打进日志，供开发记录引用。
+    console.log(`front course column at ${width}: width=${cellBox.width}, rowHeight=${rowBox.height}`)
+  }
+})
+
+test('预约筛选条 1440 宽：前台起止日期同一行，我的预约带筛选时按钮组不折行、表格位置不动', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  // 前台右栏：起止日期字段同在一行（顶边对齐）。
+  await openFrontBookings(page, [bookingRecord()])
+  const dateTops = await edges(page, '.booking-filters .field--date', 'top')
+  expect(dateTops).toHaveLength(2)
+  expect(Math.abs(dateTops[0]! - dateTops[1]!), '前台起止日期同一行').toBeLessThanOrEqual(1)
+  // 前台的分段与按钮组也同放一行：按钮组的顶边不落到分段的底边之下。
+  const segBox = (await page.locator('.booking-filters .seg').boundingBox())!
+  const frontBtnsTop = (await page.locator('.booking-filters .btns').boundingBox())!.y
+  expect(frontBtnsTop, '前台分段与按钮组同行').toBeLessThan(segBox.y + segBox.height)
+
+  // 我的预约：带筛选出现「清除筛选」后按钮组仍与分段同行，表格顶端位置与不带筛选时相同（不上下跳）。
+  await openBookings(page, [bookingRecord()])
+  const bareTableTop = (await page.locator('.table-block').boundingBox())!.y
+  await page.goto('/bookings?status=reserved')
+  await expect(page.getByRole('button', { name: '清除筛选' })).toBeVisible()
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  const filteredSegBox = (await page.locator('.booking-filters .seg').boundingBox())!
+  const filteredBtnsTop = (await page.locator('.booking-filters .btns').boundingBox())!.y
+  expect(filteredBtnsTop, '带筛选时按钮组不折行').toBeLessThan(filteredSegBox.y + filteredSegBox.height)
+  const filteredTableTop = (await page.locator('.table-block').boundingBox())!.y
+  expect(filteredTableTop, '带筛选时表格顶端位置不变').toBe(bareTableTop)
 })
 
 test('预约页对比度：浅色与深色主题下正文、三种状态徽标、待核实面板与按钮配对达到 4.5:1', async ({ page }) => {
@@ -1798,4 +1850,18 @@ test('课次详情页会员预约面板：面板在字段区之后、预约主�
   await expect(panel.getByRole('button', { name: '预约' })).toHaveText('预约')
   await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
   await expect(panel.locator('.btn-secondary')).toHaveCount(0)
+})
+
+test('课次详情页预约主按钮宽度：1440 宽按内容宽，390 宽通栏', async ({ page }) => {
+  await openSessionDetail(page)
+  // 宽屏：主按钮按内容宽，小于所在动作区的宽度（提示条才通栏）。
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const widePanel = (await page.locator('.booking-panel').boundingBox())!
+  const wideButton = (await page.locator('.booking-panel .btn-primary').boundingBox())!
+  expect(wideButton.width, '1440 宽主按钮按内容宽').toBeLessThan(widePanel.width)
+  // 窄屏：按钮恢复通栏的惯例，宽度与动作区一致。
+  await page.setViewportSize({ width: 390, height: 844 })
+  const narrowPanel = (await page.locator('.booking-panel').boundingBox())!
+  const narrowButton = (await page.locator('.booking-panel .btn-primary').boundingBox())!
+  expect(Math.abs(narrowButton.width - narrowPanel.width), '390 宽主按钮通栏').toBeLessThanOrEqual(1)
 })

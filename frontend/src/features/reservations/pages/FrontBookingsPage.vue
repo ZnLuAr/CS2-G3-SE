@@ -128,7 +128,7 @@
               @input="clearFrontError('sessionId')"
             />
           </div>
-          <div class="field">
+          <div class="field field--date">
             <label class="field__label" for="booking-filter-start">开始日期</label>
             <input
               id="booking-filter-start"
@@ -139,7 +139,7 @@
               :aria-describedby="dateError ? 'booking-filter-date-error' : undefined"
             />
           </div>
-          <div class="field">
+          <div class="field field--date">
             <label class="field__label" for="booking-filter-end">结束日期</label>
             <input
               id="booking-filter-end"
