@@ -17,7 +17,8 @@ import pytest
 from sqlalchemy import text
 
 from src.cmd import db as db_command
-from src.db.connection import check_schema
+from src.db.connection import check_schema, missing_operation_check_values
+from src.errors.business import InvalidState
 from tests.support.mysql import EXPECTED_TABLES
 from tests.support.schema_script import (
     index_mismatches,
@@ -411,6 +412,92 @@ def test_version_mismatch_is_reported_by_check_and_startup_without_upgrade(
     assert "1 登录" not in started.stdout
     # 普通启动不改表也不改版本行：既不会把 3 升到 4，也不会把 5 降回 4。
     assert _schema_snapshot(engine) == (tuple(sorted(EXPECTED_TABLES)), (version,))
+
+
+OUTDATED_OPERATION_CHECK = (
+    "operation IN ('create_member', 'sell_gym_card', 'sell_lesson_package', 'create_session', "
+    "'cancel_session', 'book', 'cancel_booking', 'register_entry', 'join_waitlist')"
+)
+
+
+def _current_operation_check_clause() -> str:
+    """从初始脚本取出操作约束当前的括号内定义，用来在用例结束时恢复约束。"""
+    match = re.search(
+        r"CONSTRAINT\s+ck_operation_records_operation\s+CHECK\s*\((.*?)\)\s*,\s*CONSTRAINT",
+        script_source(), re.S,
+    )
+    assert match is not None
+    return match.group(1)
+
+
+def test_outdated_operation_check_is_reported_by_check_and_startup_without_repair(
+    empty_mysql_database, test_settings, tmp_path, run_module, run_cli,
+):
+    """用旧脚本建成的 v4 库：表和版本都对，只有操作记录表的操作约束不含 report_fault；
+    check 与普通启动拒绝并提示换全新数据库，库不被改动。
+    约束是 DDL，不能回滚，用 try/finally 保证断言失败时也恢复。
+    """
+    engine = empty_mysql_database
+    config = _write_config(test_settings, tmp_path)
+    env = _env_with_password(test_settings)
+    assert run_module("src.cmd.db", ["init", "--config", str(config)], env=env).returncode == 0
+    current = _current_operation_check_clause()
+    assert "'report_fault'" in current
+    # 新建的库先通过结构检查，后面的拒绝才是换回旧定义造成的。
+    check_schema(engine, required_version=4)
+    try:
+        # 同一事务里把约束换回旧定义；MySQL 的 DDL 隐式提交，事务退出不影响结果。
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE operation_records DROP CHECK ck_operation_records_operation")
+            )
+            connection.execute(text(
+                "ALTER TABLE operation_records ADD CONSTRAINT ck_operation_records_operation "
+                f"CHECK ({OUTDATED_OPERATION_CHECK})"
+            ))
+
+        message = "数据库结构过期，操作记录表的操作约束不含 report_fault；" + FRESH_HINT
+        with pytest.raises(InvalidState) as caught:
+            check_schema(engine, required_version=4)
+        assert str(caught.value) == message
+
+        checked = run_module("src.cmd.db", ["check", "--config", str(config)], env=env)
+        assert checked.returncode == 1
+        assert f"操作失败：{message}" in checked.stderr
+
+        started = run_cli(["--config", str(config)], env=env)
+        assert started.returncode == 1
+        assert f"启动失败：{message}" in started.stderr
+        assert "1 登录" not in started.stdout
+
+        # 只读核对没有被修复：约束定义里仍没有报修操作名，表和版本行保持原样。
+        with engine.connect() as connection:
+            clause_rows = connection.execute(text(
+                "SELECT check_clause FROM information_schema.check_constraints "
+                "WHERE constraint_schema = DATABASE() "
+                "AND constraint_name = 'ck_operation_records_operation'"
+            )).all()
+        assert missing_operation_check_values([row[0] for row in clause_rows]) == ("report_fault",)
+        assert _schema_snapshot(engine) == (tuple(sorted(EXPECTED_TABLES)), (4,))
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE operation_records DROP CHECK ck_operation_records_operation")
+            )
+            connection.execute(text(
+                "ALTER TABLE operation_records ADD CONSTRAINT ck_operation_records_operation "
+                f"CHECK ({current})"
+            ))
+
+    # 恢复成功：结构检查重新通过，约束定义重新包含报修操作名。
+    check_schema(engine, required_version=4)
+    with engine.connect() as connection:
+        clause_rows = connection.execute(text(
+            "SELECT check_clause FROM information_schema.check_constraints "
+            "WHERE constraint_schema = DATABASE() "
+            "AND constraint_name = 'ck_operation_records_operation'"
+        )).all()
+    assert missing_operation_check_values([row[0] for row in clause_rows]) == ()
 
 
 @pytest.mark.parametrize(
