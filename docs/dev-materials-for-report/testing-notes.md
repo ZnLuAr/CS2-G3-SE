@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-09] 建档页刷新拦截分支三次并入 dev 后的全量验证
+- **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）；本机无 MySQL。
+- **处理**：分支先后并入 dev `9c7af33`、dev `84db674` 与 dev `7d0c26d`，每次并入后都在合并提交上重新运行全量检查；三次并线的冲突都只有开发日志与测试笔记，两边条目都保留。每次合并提交都用字符级差异对两个父提交各复核一次：两份记录的条目数等于两个父提交的并集，只有插入、没有删除；最后一次并入后 `src`、`tests`、`sql` 三个目录相对 dev 没有变化。
+- **验证（合并提交 `daee275`）**：全量浏览器测试 107 项通过 / 0 失败（按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 44、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7；Edge 通道）；`npx vitest run` 438 项通过（29 个文件）；生产构建（含 `vue-tsc --noEmit`）通过；`pytest tests/api` 162 项通过，与 dev `7d0c26d` 相同。
+- **MySQL（真实 MySQL）**：本分支不改 `src`、`tests`、`sql`；依赖 MySQL 的测试所导入的模块与 dev `7d0c26d` 逐个相同（137 个），沿用 dev 自身的结果，没有重跑。
+
 ### [2026-12-09] 建档页 beforeunload 拦截的用例写法与 jsdom 监听串扰
 - **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）。
 - **处理**：建档页补刷新与关闭标签页的 `beforeunload` 拦截及全局跳转放行（同日开发日志条目）。单元用例照修改页的写法派发可取消的 `beforeunload` 事件、断言 `defaultPrevented`：jsdom 不实现这个事件的默认行为，监听器照常触发。复核中发现窗口在同一测试文件内共享，建档页此前没有用例后卸载机制，前面用例留下的脏表单监听会让「不拦」的断言误判——照修改页测试加 `enableAutoUnmount(afterEach)`，每条用例结束后卸载组件、监听随卸载移除。全局跳转放行的用例在替身路由里加 `login` 与 `unavailable` 两个带名路由，按路由名 push，核对不弹离开确认直接放行。
