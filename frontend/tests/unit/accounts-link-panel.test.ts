@@ -91,9 +91,11 @@ async function mountLinkHost(options: {
   }
   const host = defineComponent({
     setup() {
+      // 模拟函数的类型不带调用签名：按它被调用的签名声明后再调用，查询结果的类型才是账号视图。
+      const read = api.getAccount as unknown as (id: string) => Promise<AccountView>
       const { data } = useQuery({
         queryKey: ['account', ADMIN.accountId, MEMBER_ACCOUNT.id],
-        queryFn: () => api.getAccount(MEMBER_ACCOUNT.id),
+        queryFn: () => read(MEMBER_ACCOUNT.id),
       })
       return () => data.value ? h(AccountLinkPanel, { account: data.value }) : null
     },
