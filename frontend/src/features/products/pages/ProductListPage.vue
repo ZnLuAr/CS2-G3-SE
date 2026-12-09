@@ -70,7 +70,6 @@
                   <th scope="col">价格（元）</th>
                   <th scope="col">条款</th>
                   <th scope="col">销售状态</th>
-                  <th scope="col"><span class="sr-only">操作</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -80,7 +79,6 @@
                   <td class="num c-price" data-label="价格（元）">{{ row.price }}</td>
                   <td class="c-terms" data-label="条款">{{ productTermsText(row) }}</td>
                   <td class="c-sale"><span class="badge" :class="row.isSaleEnabled ? 'badge-ok' : 'badge-off'">{{ row.isSaleEnabled ? '销售中' : '已停售' }}</span></td>
-                  <td class="c-actions"><RouterLink class="btn btn-secondary product-detail-link" :to="detailPathOf(row)" @click.stop>详情</RouterLink></td>
                 </tr>
               </tbody>
             </table>
@@ -95,9 +93,9 @@
           @update:page="writeQuery({ page: $event })"
           @update:page-size="writeQuery({ pageSize: $event, page: 1 })"
         />
+        <p class="footnote">停售的产品不再出现在可销售产品里；已售出的卡和课包不受影响。</p>
       </template>
     </template>
-    <p class="footnote">停售的产品不再出现在可销售产品里；已售出的卡和课包不受影响。</p>
   </div>
 </template>
 <script setup lang="ts">

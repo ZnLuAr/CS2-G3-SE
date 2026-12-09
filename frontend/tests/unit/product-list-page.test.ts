@@ -101,12 +101,20 @@ describe('产品列表页（模拟响应）', () => {
     expect(wrapper.text()).toContain('停售的产品不再出现在可销售产品里；已售出的卡和课包不受影响。')
   })
 
-  it('详情链接与行跳转按行的种类带类别段；新建按钮指向新建页', async () => {
+  it('行里没有单独的详情按钮：名称链接与整行点击都是详情入口，按行的种类带类别段', async () => {
     const { wrapper } = await mountList()
     const links = wrapper.findAll('tbody a').map(a => a.attributes('href'))
     expect(links).toContain('/admin/products/gym-card/12')
     expect(links).toContain('/admin/products/gym-card/13')
+    // 每行只有名称一个链接，没有「详情」按钮列。
+    expect(wrapper.findAll('tbody a').length).toBe(2)
+    expect(wrapper.findAll('tbody button').length).toBe(0)
+    expect(wrapper.findAll('td.c-actions').length).toBe(0)
     expect(wrapper.get('.filters a.btn-primary').attributes('href')).toBe('/admin/products/new')
+
+    // 点整行同样进入详情。
+    await wrapper.findAll('tbody tr')[0]!.trigger('click')
+    await flushPromises()
   })
 
   it('类别分段切换调用对应域的接口，页码回 1，关键词保留并写进地址栏', async () => {
@@ -155,6 +163,9 @@ describe('产品列表页（模拟响应）', () => {
     const noMatch = await mountList('/admin/products?keyword=不存在', vi.fn().mockResolvedValue(gymPage([], 0)))
     expect(noMatch.wrapper.text()).toContain('没有符合条件的产品')
     expect(noMatch.wrapper.findAll('button').map(button => button.text())).toContain('清除筛选')
+    // 没有表格（空库与筛选空态）时不渲染表格脚注。
+    expect(noMatch.wrapper.text()).not.toContain('停售的产品不再出现在可销售产品里')
+    expect(empty.wrapper.text()).not.toContain('停售的产品不再出现在可销售产品里')
   })
 
   it('403：错误态说明只对管理员开放，没有重试按钮，提供返回管理员首页', async () => {
@@ -163,6 +174,8 @@ describe('产品列表页（模拟响应）', () => {
     expect(harness.wrapper.text()).toContain('产品管理只对管理员开放。')
     expect(harness.wrapper.findAll('button').map(button => button.text())).not.toContain('重试')
     expect(harness.wrapper.get('a.btn-secondary').attributes('href')).toBe('/admin/members')
+    // 首次加载失败的替换式错误态没有表格，也不渲染表格脚注。
+    expect(harness.wrapper.text()).not.toContain('停售的产品不再出现在可销售产品里')
   })
 
   it('首次加载失败可重试；翻页与每页条数写进地址栏并作为请求参数', async () => {
