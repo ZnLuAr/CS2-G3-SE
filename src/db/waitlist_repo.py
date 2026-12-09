@@ -65,7 +65,8 @@ class WaitlistRepository:
     ) -> WaitlistView | None:
         """会员/课次/课包/预约锁取得后以锁定当前读检查活动候补。
 
-        FOR UPDATE 只锁定命中的候补行；同一会员同课次
+        以 FOR UPDATE 读取，至少锁定命中的候补行；可重复读下语句扫描到的索引
+        记录与两端间隙同样加锁，范围取决于执行计划选用的索引。同一会员同课次
         的 waiting 由业务互斥保证至多一行，多行时取第一行即可，服务只判存在性。
         返回：WaitlistView | None，不提交事务。"""
         row = self._session.execute(text(
