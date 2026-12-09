@@ -2405,7 +2405,7 @@ class AccessService:
 - 消课按会员、课次、课包、预约加锁。
 - 预约入场按会员、课次、预约、入场记录加锁。
 - 购买课包赠卡按会员、课包产品、赠卡规则、健身房卡产品、既有健身房卡加锁。
-- 首次读取 operation_records 只能是普通查询；未命中时，除会员建档外，先取得本次操作需要的全部业务行锁，再以锁定当前读复核 operation_records。会员建档使用唯一约束处理并发：冲突事务回滚会员行，并由 Logic 在新事务核对和回放已提交结果。任何路径都不得先锁 operation_records 再继续取得业务锁；锁定复核命中后只重建结果并结束事务，不再获取其他业务锁。
+- 首次读取 operation_records 只能是普通查询；未命中时，除会员建档外，先取得本次操作需要的全部业务行锁，再以锁定当前读复核 operation_records。会员建档使用唯一约束处理并发：冲突事务回滚会员行，并由 Logic 在新事务核对和回放已提交结果。任何路径都不得先锁 operation_records 再继续取得业务锁；锁定复核命中后只回放结果，不做状态检查与写入并结束事务。回放读胜者的结果行同样按 12.4.4 用锁定当前读，不沿用等锁前的快照；这把锁排在本次操作已取得的业务锁与 operation_records 之后，锁的是该操作正常路径会写入的那张表里的行。
 - 通知读写先完成身份与会员范围校验，再锁 `notifications`；批量更新按通知主键升序。写事务插入通知时也排在候补、预约和操作记录等业务写入之后。
 - 课程标签维护先锁课程模板，再写 `course_tags`；推荐快照构建只读业务数据，不持有行锁。
 
@@ -3099,7 +3099,7 @@ class OperationRepository(Protocol):
     ) -> OperationRecord: ...
 ```
 
-`get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`get_by_request_for_update` 取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务回放其结果且不再取得其他业务锁。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
+`get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`get_by_request_for_update` 取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务只回放其结果，不做状态检查与写入；回放要读的结果行是胜者等锁期间提交的，普通读沿用等锁前的快照看不到，所以读结果行也用锁定当前读（12.4.4），这把锁按 12.4.2 的顺序加在本次操作已取得的业务锁之后。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
 
 ### 12.6 SQL 表、字段、约束和索引
 

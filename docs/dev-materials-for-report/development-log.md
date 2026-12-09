@@ -17,6 +17,11 @@
 
 ## 日志
 
+### [2026-12-10] 更正锁定复核命中后的回放说明
+- **变更内容**：合同 `docs/architecture/backend.md` 12.4.2 全局锁顺序规则的末句、12.5.13 的说明段，以及开发日志里报修请求编号那条的同一句，把「锁定复核命中后……不再取得其他业务锁」改成「只回放结果，不做状态检查与写入；回放读胜者写入的结果行用锁定当前读」，并写明这把锁按全局锁顺序加在本次操作已取得的业务锁之后。
+- **原因**：说明与实现不符。操作记录只存结果的编号，回放必须再读结果行；这一行是并发胜者在等锁期间提交的，可重复读下同一事务的普通读沿用等锁前的快照，读不到它。报修的回放读维修记录用的是锁定当前读（`FOR UPDATE`），PR #69 的自动审计指出了这处不符。
+- **测试**：纯文档提交，未改代码与用例。合同测试读取这份文档：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过，`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 174 项通过。
+
 ### [2026-12-09] 后端合同补齐会员状态与教练、场地启停的异常说明
 - **变更内容**：`docs/architecture/backend.md` 12.3.1 的 `set_member_status` 异常行由「NotFoundError、PermissionDenied、InvalidState」改为「NotFoundError、PermissionDenied、InvalidInputError、StorageError、OutcomeUnknownError」；13.2.1 末段的异常覆盖补上 `InvalidState`、`StorageError` 和 `OutcomeUnknownError`，并写明 `InvalidState` 在 Web 层对应 409（见 17.5）。
 - **原因**：两处与实现不一致。`MemberService.set_member_status` 在档案已是目标状态时返回当前视图，不抛 `InvalidState`；编号或状态值不合法抛 `InvalidInputError`，用例层把数据库错误转成 `StorageError`，提交结果未知抛 `OutcomeUnknownError`，与同节 `update_member` 的异常行写法一致。停用仍有未结束课次的教练或场地时 `CoachService.set_coach_active` 与 `RoomService.set_room_active` 抛 `InvalidState`，Web 层的错误处理把它转成 409，原句漏列。本节的九个写入口（教练、课程模板、场地各自的创建、修改与启停）都在 `CourseLogic` 里把数据库错误转成 `StorageError`、把提交结果未知上报为 `OutcomeUnknownError`，原句同样漏列，与 12.3.1 写方法的异常行口径不一。
@@ -43,7 +48,7 @@
 - **测试**：见测试笔记同日条目。
 
 ### [2026-12-09] 补登记按请求编号锁定读操作记录的仓储方法并对齐 1213 成因描述
-- **变更内容**：后端合同 12.5.13 的 `OperationRepository` 声明块补 `get_by_request_for_update` 的签名，说明段补一句用途：取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务回放其结果且不再取得其他业务锁。14.2 说明段里不同器械并发报修可能被 1213 回滚的成因补全为两项：未完成维修检查的锁定读在 `maintenance_records` 留间隙锁，取得器械行锁后对 `operation_records` 的锁定复核在唯一索引上留间隙锁。
+- **变更内容**：后端合同 12.5.13 的 `OperationRepository` 声明块补 `get_by_request_for_update` 的签名，说明段补一句用途：取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务只回放其结果，回放读结果行按 12.4.4 用锁定当前读。14.2 说明段里不同器械并发报修可能被 1213 回滚的成因补全为两项：未完成维修检查的锁定读在 `maintenance_records` 留间隙锁，取得器械行锁后对 `operation_records` 的锁定复核在唯一索引上留间隙锁。
 - **原因**：独立审计发现该方法已随报修的请求编号幂等一起加入 `src/db/operation_repo.py`，合同没有跟上；合同测试不比对仓储的声明块，测试通过不能说明文档完整。成因那一句是基线既有文字，本分支加入锁定复核后多了一项成因，原文只写了一项，与代码的模块说明和集成用例的说明不一致。
 - **测试**：纯文档提交，未改代码与用例，未重跑测试。
 
