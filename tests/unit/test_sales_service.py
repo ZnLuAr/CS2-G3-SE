@@ -653,6 +653,20 @@ class SellGymCardServiceTests(SalesServiceTestBase):
         # 次卡不进入日期接续，两个接续方法都没有被调用。
         self.assertEqual(_FakeGymCardRepo.calls, [])
 
+    def test_duration_card_valid_days_overflow_raises_storage_error(self):
+        """期限卡的有效天数大到日期加法溢出：按存储错误拒绝，不抛未归类的 OverflowError。"""
+        _FakeMemberRepo.rows[7] = _member()
+        root, duration, _ = _gym_card_product(
+            duration=_duration_terms(valid_days=2_000_000_000),
+        )
+        _FakeGymCardProductRepo.root = root
+        _FakeGymCardProductRepo.duration = duration
+
+        with self.assertRaises(StorageError) as ctx:
+            self._sell()
+
+        self.assertEqual(ctx.exception.message, "产品的有效期天数超出可表示的日期范围")
+
     def test_precheck_hit_replays_without_writes(self):
         _FakeMemberRepo.rows[7] = _member()
         card = _purchased_card()
@@ -777,6 +791,27 @@ class SellLessonPackageServiceTests(SalesServiceTestBase):
         _FakeLessonPackageProductRepo.product = _lesson_product(valid_days=None)
         view = self._sell()
         self.assertIsNone(view.package.valid_until)
+
+    def test_package_valid_days_overflow_raises_storage_error(self):
+        """课包的有效天数大到日期加法溢出：按存储错误拒绝，不抛未归类的 OverflowError。"""
+        _FakeLessonPackageProductRepo.product = _lesson_product(valid_days=2_000_000_000)
+
+        with self.assertRaises(StorageError) as ctx:
+            self._sell()
+
+        self.assertEqual(ctx.exception.message, "产品的有效期天数超出可表示的日期范围")
+
+    def test_gift_card_valid_days_overflow_raises_storage_error(self):
+        """append 赠卡接续时奖励产品的有效天数溢出：整笔销售按存储错误拒绝。"""
+        self._with_gift_rule(_gift_rule(activation_policy="append", reward_quantity=2))
+        _FakeGymCardProductRepo.duration = _duration_terms(
+            valid_days=2_000_000_000, is_gift_enabled=True,
+        )
+
+        with self.assertRaises(StorageError) as ctx:
+            self._sell()
+
+        self.assertEqual(ctx.exception.message, "产品的有效期天数超出可表示的日期范围")
 
     def test_gift_rule_generates_grants_and_cards(self):
         self._with_gift_rule(_gift_rule(activation_policy="append", reward_quantity=2))
@@ -941,6 +976,19 @@ class GetSaleOrderServiceTests(SalesServiceTestBase):
         self.assertEqual(view.lesson_packages, ())
         self.assertEqual(view.gift_grants, ())
 
+    def test_detail_grant_without_card_raises_storage_error(self):
+        """订单详情遇到没有对应赠卡的赠送记录：存储不完整的订单抛 StorageError。"""
+        _FakeSaleOrderRepo.detail = SaleOrderAggregate(
+            order=_order(kind="lesson_package"),
+            items=(_item(item_id=501, kind="lesson_package"),), payment=_payment(),
+            gym_cards=(), lesson_packages=(_package(),), gift_grants=(_grant(),),
+        )
+
+        with self.assertRaises(StorageError) as ctx:
+            self._service().get_sale_order(None, _actor(), 900)
+
+        self.assertEqual(ctx.exception.message, "赠送记录缺少对应的赠卡")
+
     def test_get_order_not_found(self):
         _FakeSaleOrderRepo.detail = None
         with self.assertRaises(NotFoundError):
@@ -975,6 +1023,16 @@ class GetSaleOrderServiceTests(SalesServiceTestBase):
         for query in cases:
             with self.subTest(query=query), self.assertRaises(InvalidInputError):
                 self._service().list_sale_orders(None, _actor(), query)
+        self.assertEqual(_FakeSaleOrderRepo.last_query, None)
+
+    def test_list_orders_rejects_non_date_window(self):
+        """时间窗口不是 DateWindow（例如传了字典）：按输入不合法拒绝，不抛 AttributeError。"""
+        with self.assertRaises(InvalidInputError) as ctx:
+            self._service().list_sale_orders(
+                None, _actor(), SaleOrderQuery(window={"start": NOW}),
+            )
+
+        self.assertEqual(ctx.exception.message, "时间范围不合法")
         self.assertEqual(_FakeSaleOrderRepo.last_query, None)
 
     def test_list_orders_member_scope(self):
@@ -1020,6 +1078,106 @@ class GetSaleByRequestServiceTests(SalesServiceTestBase):
         _FakeOperationRepo.existing = _record(operation="create_member")
         with self.assertRaises(ConflictError):
             self._service().get_gym_card_sale_by_request(None, _actor(), REQUEST_ID)
+
+    def _lesson_package_detail(self, *, grants=(), cards=(), packages=()):
+        """一张课包订单的聚合：一条课包项目；课包、赠送记录与赠卡按参数给。"""
+        return SaleOrderAggregate(
+            order=_order(kind="lesson_package"),
+            items=(_item(item_id=501, kind="lesson_package"),), payment=_payment(),
+            gym_cards=cards, lesson_packages=packages, gift_grants=grants,
+        )
+
+    def test_gym_card_verify_conflict_on_lesson_package_request(self):
+        """用售卡核实查售课包的编号：订单本身完好，按操作名与入口不符抛冲突。"""
+        _FakeOperationRepo.existing = _record(operation="sell_lesson_package")
+        _FakeSaleOrderRepo.detail = self._lesson_package_detail(
+            grants=(_grant(),), cards=(_gifted_card(),), packages=(_package(),),
+        )
+
+        with self.assertRaises(ConflictError) as ctx:
+            self._service().get_gym_card_sale_by_request(None, _actor(), REQUEST_ID)
+
+        self.assertEqual(ctx.exception.message, "该请求编号对应其他操作")
+
+    def test_lesson_package_verify_conflict_on_gym_card_request(self):
+        """用售课包核实查售卡的编号：订单本身完好，按操作名与入口不符抛冲突。"""
+        _FakeOperationRepo.existing = _record()
+        _FakeSaleOrderRepo.detail = SaleOrderAggregate(
+            order=_order(), items=(_item(),), payment=_payment(),
+            gym_cards=(_purchased_card(),), lesson_packages=(), gift_grants=(),
+        )
+
+        with self.assertRaises(ConflictError) as ctx:
+            self._service().get_lesson_package_sale_by_request(None, _actor(), REQUEST_ID)
+
+        self.assertEqual(ctx.exception.message, "该请求编号对应其他操作")
+
+    def test_gym_card_verify_order_without_items_raises_storage_error(self):
+        """售卡核实的订单没有销售项目：存储不完整的订单抛 StorageError。"""
+        _FakeOperationRepo.existing = _record()
+        _FakeSaleOrderRepo.detail = SaleOrderAggregate(
+            order=_order(), items=(), payment=_payment(),
+            gym_cards=(), lesson_packages=(), gift_grants=(),
+        )
+
+        with self.assertRaises(StorageError) as ctx:
+            self._service().get_gym_card_sale_by_request(None, _actor(), REQUEST_ID)
+
+        self.assertEqual(ctx.exception.message, "销售订单不完整：没有销售项目")
+
+    def test_gym_card_verify_item_without_purchased_card_raises_storage_error(self):
+        """售卡核实的订单有销售项目，但没有以它为购买来源的卡：抛 StorageError。"""
+        _FakeOperationRepo.existing = _record()
+        _FakeSaleOrderRepo.detail = SaleOrderAggregate(
+            order=_order(), items=(_item(),), payment=_payment(),
+            gym_cards=(), lesson_packages=(), gift_grants=(),
+        )
+
+        with self.assertRaises(StorageError) as ctx:
+            self._service().get_gym_card_sale_by_request(None, _actor(), REQUEST_ID)
+
+        self.assertEqual(
+            ctx.exception.message, "销售订单不完整：销售项目缺少对应的产品来源",
+        )
+
+    def test_lesson_package_verify_order_without_items_raises_storage_error(self):
+        """售课包核实的订单没有销售项目：存储不完整的订单抛 StorageError。"""
+        _FakeOperationRepo.existing = _record(operation="sell_lesson_package")
+        _FakeSaleOrderRepo.detail = SaleOrderAggregate(
+            order=_order(kind="lesson_package"), items=(), payment=_payment(),
+            gym_cards=(), lesson_packages=(), gift_grants=(),
+        )
+
+        with self.assertRaises(StorageError) as ctx:
+            self._service().get_lesson_package_sale_by_request(None, _actor(), REQUEST_ID)
+
+        self.assertEqual(ctx.exception.message, "销售订单不完整：没有销售项目")
+
+    def test_lesson_package_verify_item_without_package_raises_storage_error(self):
+        """售课包核实的订单有销售项目但没有课包：抛 StorageError。"""
+        _FakeOperationRepo.existing = _record(operation="sell_lesson_package")
+        _FakeSaleOrderRepo.detail = self._lesson_package_detail()
+
+        with self.assertRaises(StorageError) as ctx:
+            self._service().get_lesson_package_sale_by_request(None, _actor(), REQUEST_ID)
+
+        self.assertEqual(
+            ctx.exception.message, "销售订单不完整：销售项目缺少对应的产品来源",
+        )
+
+    def test_lesson_package_verify_grant_without_card_raises_storage_error(self):
+        """售课包核实的订单有两条赠送记录但只有第一张赠卡：抛 StorageError。"""
+        _FakeOperationRepo.existing = _record(operation="sell_lesson_package")
+        _FakeSaleOrderRepo.detail = self._lesson_package_detail(
+            grants=(_grant(), _grant(grant_id=301, sequence=2)),
+            cards=(_gifted_card(grant_id=300),),
+            packages=(_package(),),
+        )
+
+        with self.assertRaises(StorageError) as ctx:
+            self._service().get_lesson_package_sale_by_request(None, _actor(), REQUEST_ID)
+
+        self.assertEqual(ctx.exception.message, "赠送记录缺少对应的赠卡")
 
     def test_replays_result_from_detail(self):
         card = _purchased_card()

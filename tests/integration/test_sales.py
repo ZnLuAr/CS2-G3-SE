@@ -194,19 +194,20 @@ def test_sell_gym_card_creates_single_order_item_payment_and_card(initialized_my
     engine = initialized_mysql_database
     _seed_base(engine)
     logic = _logic(engine)
-    today = _today()
 
     result = logic.sell_gym_card(
         ACTOR1, GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"), REQUEST_ID,
     )
 
+    # 营业日期取这笔销售的售出时间：服务在取得全部业务锁之后才生成时间戳。
+    sold_date = result.order.sold_at.astimezone(ZoneInfo(ZONE)).date()
     assert result.order.kind == "gym_card"
     assert result.order.total_amount == 1999.00
     assert result.item.product_name == "Year card"
     assert result.payment.method == "cash"
     assert result.card.kind == "duration"
-    assert result.card.valid_from == today
-    assert result.card.valid_until == today + timedelta(days=365)
+    assert result.card.valid_from == sold_date
+    assert result.card.valid_until == sold_date + timedelta(days=365)
 
     with engine.connect() as connection:
         order = connection.execute(text(
@@ -242,8 +243,8 @@ def test_sell_gym_card_creates_single_order_item_payment_and_card(initialized_my
     assert card.purchase_sale_item_id is not None
     assert item.product_name == card.name
     assert duration.valid_days == 365 and duration.start_policy == "immediate"
-    assert duration.valid_from == today
-    assert duration.valid_until == today + timedelta(days=365)
+    assert duration.valid_from == sold_date
+    assert duration.valid_until == sold_date + timedelta(days=365)
     assert operation.operation == "sell_gym_card" and operation.actor_id == 1
     assert operation.result_id == order.id
 
@@ -252,11 +253,12 @@ def test_immediate_and_append_examples(initialized_mysql_database):
     """立即生效从门店当天开始；接续排在该会员现有期限卡之后，互不重叠。"""
     engine = initialized_mysql_database
     _seed_base(engine)
-    today = _today()
-    # 会员 8 已有一张 30 天接续卡，10 天后到期；再买一张接续卡应从到期日接着排。
+    # 种子卡的日期按采样当天推算；销售的营业日期另取各笔销售的售出时间。
+    sampled_date = _today()
+    # 会员 8 已有一张 30 天接续卡，采样当天起 10 天后到期；再买一张接续卡应从到期日接着排。
     _seed_existing_duration_card(
         engine, member_id=8, product_id=3,
-        valid_from=today - timedelta(days=20), valid_days=30,
+        valid_from=sampled_date - timedelta(days=20), valid_days=30,
     )
     logic = _logic(engine)
 
@@ -267,9 +269,12 @@ def test_immediate_and_append_examples(initialized_mysql_database):
         ACTOR1, GymCardSaleInput(member_id=8, gym_card_product_id=3, method="cash"), OTHER_REQUEST_ID,
     )
 
-    assert immediate.card.valid_from == today
-    assert immediate.card.valid_until == today + timedelta(days=365)
-    existing_end = today + timedelta(days=10)
+    # 立即生效卡从这笔销售的营业日期开始：日期取售出时间，服务在取锁之后才生成它。
+    immediate_date = immediate.order.sold_at.astimezone(ZoneInfo(ZONE)).date()
+    assert immediate.card.valid_from == immediate_date
+    assert immediate.card.valid_until == immediate_date + timedelta(days=365)
+    existing_end = sampled_date + timedelta(days=10)
+    # 接续销售仍以更晚的种子到期日为期望开始日，即使销售的营业日期已跨过门店零点。
     assert append.card.valid_from == existing_end
     assert append.card.valid_until == existing_end + timedelta(days=30)
     # 接续卡与已有卡的日期正好衔接，不重叠、不留空隙。
@@ -279,7 +284,7 @@ def test_immediate_and_append_examples(initialized_mysql_database):
             "JOIN gym_cards c ON c.id = d.gym_card_id "
             "WHERE c.member_id = 8 ORDER BY valid_from"
         )).all()
-    assert [row.valid_from for row in rows] == [today - timedelta(days=20), existing_end]
+    assert [row.valid_from for row in rows] == [sampled_date - timedelta(days=20), existing_end]
     assert rows[0].valid_until == rows[1].valid_from
 
 
@@ -401,7 +406,6 @@ def test_append_sales_dates_do_not_overlap_under_concurrency(initialized_mysql_d
     monkeypatch.setattr(
         OperationRepository, "get_by_request", _synchronize_on_first_miss(barrier),
     )
-    today = _today()
 
     def sell(index):
         actor = ACTOR1 if index == 0 else ACTOR2
@@ -416,6 +420,9 @@ def test_append_sales_dates_do_not_overlap_under_concurrency(initialized_mysql_d
         results = [future.result(timeout=30) for future in futures]
 
     assert all(not isinstance(result, Exception) for result in results)
+    # 先售出的一张从它自己售出时刻的营业日期开始；两张卡按开始日区分先后。
+    first = min(results, key=lambda view: view.card.valid_from)
+    first_date = first.order.sold_at.astimezone(ZoneInfo(ZONE)).date()
     with engine.connect() as connection:
         rows = connection.execute(text(
             "SELECT valid_from, valid_until FROM duration_gym_cards d "
@@ -423,8 +430,8 @@ def test_append_sales_dates_do_not_overlap_under_concurrency(initialized_mysql_d
             "ORDER BY valid_from"
         )).all()
     assert len(rows) == 2
-    assert rows[0].valid_from == today
-    assert rows[0].valid_until == today + timedelta(days=30)
+    assert rows[0].valid_from == first_date
+    assert rows[0].valid_until == first_date + timedelta(days=30)
     assert rows[1].valid_from == rows[0].valid_until
     assert rows[1].valid_until == rows[0].valid_until + timedelta(days=30)
     assert _counts(engine, "payments") == 2
@@ -658,7 +665,6 @@ def test_gift_grants_and_cards_same_transaction(initialized_mysql_database):
         reward_quantity=2, activation_policy="append",
     )
     _seed_lesson_product(engine, 5, name="PT pack plain")
-    today = _today()
     logic = _logic(engine)
 
     with_gift = logic.sell_lesson_package(
@@ -666,6 +672,8 @@ def test_gift_grants_and_cards_same_transaction(initialized_mysql_database):
         REQUEST_ID,
     )
 
+    # 首张赠卡从这笔销售的营业日期开始：日期取售出时间，而不是提交前的采样值。
+    sold_date = with_gift.order.sold_at.astimezone(ZoneInfo(ZONE)).date()
     assert len(with_gift.gift_grants) == 2
     assert len(with_gift.gifted_cards) == 2
     assert _counts(engine, "payments") == 1  # 赠卡没有第二笔付款
@@ -686,8 +694,8 @@ def test_gift_grants_and_cards_same_transaction(initialized_mysql_database):
     assert all(grant.reward_product_name == "Year card" for grant in grants)
     assert all(grant.reward_valid_days == 365 for grant in grants)
     assert grants[0].trigger_sale_item_id == grants[1].trigger_sale_item_id
-    assert with_gift.gifted_cards[0].valid_from == today
-    assert with_gift.gifted_cards[0].valid_until == today + timedelta(days=365)
+    assert with_gift.gifted_cards[0].valid_from == sold_date
+    assert with_gift.gifted_cards[0].valid_until == sold_date + timedelta(days=365)
     assert with_gift.gifted_cards[1].valid_from == with_gift.gifted_cards[0].valid_until
     assert with_gift.gifted_cards[1].valid_until == (
         with_gift.gifted_cards[0].valid_until + timedelta(days=365)
@@ -716,7 +724,6 @@ def test_gifted_card_dates_sequence(initialized_mysql_database):
         engine, trigger_product_id=4, reward_product_id=3,
         reward_quantity=3, activation_policy="append",
     )
-    today = _today()
     logic = _logic(engine)
 
     result = logic.sell_lesson_package(
@@ -724,11 +731,13 @@ def test_gifted_card_dates_sequence(initialized_mysql_database):
         REQUEST_ID,
     )
 
+    # 首张赠卡从这笔销售的营业日期开始：日期取售出时间，而不是提交前的采样值。
+    sold_date = result.order.sold_at.astimezone(ZoneInfo(ZONE)).date()
     assert len(result.gifted_cards) == 3
     starts = [card.valid_from for card in result.gifted_cards]
     ends = [card.valid_until for card in result.gifted_cards]
-    assert starts == [today, today + timedelta(days=30), today + timedelta(days=60)]
-    assert ends == [today + timedelta(days=30), today + timedelta(days=60), today + timedelta(days=90)]
+    assert starts == [sold_date, sold_date + timedelta(days=30), sold_date + timedelta(days=60)]
+    assert ends == [sold_date + timedelta(days=30), sold_date + timedelta(days=60), sold_date + timedelta(days=90)]
     assert [grant.sequence for grant in result.gift_grants] == [1, 2, 3]
     assert [card.origin.gift_grant_id for card in result.gifted_cards] == [
         grant.id for grant in result.gift_grants
