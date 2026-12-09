@@ -18,7 +18,7 @@
 - **处理**：会员列表的关键词去首尾空白后超过 100 字按输入不合法拒绝。`tests/unit/test_member_service.py` 新增 2 条用例：超长关键词在调用仓储之前抛 `InvalidInputError`（消息「搜索关键词最多 100 字」）；恰好 100 字、以及只因首尾空白而总长超过 100 字的关键词原样下传。`tests/api/test_members.py` 新增 2 条用例：路由层不截断关键词；服务层拒绝时返回 422、`action` 为 `continue`、提示原样返回。
 - **变异核对**（临时改源码，跑完立刻还原）：把上限阈值临时加 1000 后，`pytest tests/unit/test_member_service.py` 1 项失败、62 项通过，失败的是超长关键词那条用例（`InvalidInputError not raised`）；还原后 63 项通过。
 - **验证**（代码提交与记录提交之间只有文档改动，以下数字在提交 `3c6e266` 上计得）：`pytest tests/unit/test_member_service.py` 63 项通过，`python -m unittest tests.unit.test_member_service` 63 项通过；`pytest tests/api/test_members.py` 32 项；`pytest tests/unit/test_member_cli.py tests/unit/test_member_logic.py tests/unit/test_member_conflict_retry.py` 45 项；`pytest tests/contracts tests/api` 176 项；全量单元 `python -B -X utf8 -m src.cmd.test unit` 1738 项通过、222 项按入口排除。
-- **MySQL**：专用测试环境在 `3c6e266` 上运行全套，1959 项通过、1 项失败，用时 983.78 秒。失败的是 `test_mysql_cli_reaches_login_and_exits`，原因仍是周期任务回调占位（命令行进程的标准错误输出「后台任务执行失败」），属于已知项。报告：`20261209-162807-memberkw-full-3c6e266.log`。
+- **MySQL**：专用测试环境在 `3c6e266` 上以 `all` 模式运行全套（`python -B -X utf8 -m src.cmd.test all --config <专用测试配置路径>`），1959 项通过、1 项失败，用时 983.78 秒。失败的是 `test_mysql_cli_reaches_login_and_exits`，原因仍是周期任务回调占位（命令行进程的标准错误输出「后台任务执行失败」），属于已知项。报告：`20261209-162807-memberkw-full-3c6e266.log`。
 
 ### [2026-12-10] 建档页改向后不重复确认的回归用例
 - **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）；本机无 MySQL。
