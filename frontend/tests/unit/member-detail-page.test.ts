@@ -102,8 +102,8 @@ describe('会员详情页（模拟响应）', () => {
       ['查看', '/entitlements/cards?memberId=1043'],
       ['查看', '/entitlements/packages?memberId=1043'],
     ])
-    // 资格摘要是关联业务上方的一行数据摘要。
-    expect(wrapper.get('.entitlement-summary').text()).toContain('健身资格：生效中（可用来源 2 张）')
+    // 资格摘要是关联业务上方的一行数据摘要；容器是带无障碍名称的 section（分组），读屏能按名称定位这块。
+    expect(wrapper.get('section[aria-label="健身资格"]').text()).toContain('健身资格：生效中（可用来源 2 张）')
     expect(wrapper.findAll('h1')).toHaveLength(0)
   })
 

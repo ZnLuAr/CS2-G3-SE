@@ -73,8 +73,8 @@ const ORIGIN_OPTIONS: ReadonlyArray<{ value: OriginKindView; label: string }> = 
 
 /**
  * 权益筛选面板，健身卡与课包两个列表复用：种类与来源只有卡用（`withKind` / `withOriginKind`）。
- * 分段条件点击立即生效；日期在点「查询」或回车提交时生效。地址栏里带不进 date 输入框的
- * 无效日期在解析处已回落，这里只拦输入框里的草稿：不是真实公历日期时不发请求。
+ * 分段条件点击立即生效，只携带地址栏里已生效的日期，输入框里的日期草稿要等点「查询」或
+ * 回车提交才生效；草稿不是真实公历日期时只拦「查询」，不拦分段点击。
  */
 const props = withDefaults(defineProps<{
   /** 页面名词，用于无障碍标签（如「筛选我的健身卡」）。 */
@@ -114,19 +114,17 @@ function submit(): void {
   })
 }
 
+/** 分段点击只携带地址栏里已生效的日期（`props` 里的值），输入框里的草稿不随之提交，草稿不合法也不拦分段点击。 */
 function selectKind(value: GymCardKindView): void {
-  if (dateError.value) return
-  emit('apply', { kind: value, status: props.status, originKind: props.originKind, validOn: draftValidOn.value, expiresBefore: draftExpiresBefore.value })
+  emit('apply', { kind: value, status: props.status, originKind: props.originKind, validOn: props.validOn, expiresBefore: props.expiresBefore })
 }
 
 function selectStatus(value: StatusView): void {
-  if (dateError.value) return
-  emit('apply', { kind: props.kind, status: value, originKind: props.originKind, validOn: draftValidOn.value, expiresBefore: draftExpiresBefore.value })
+  emit('apply', { kind: props.kind, status: value, originKind: props.originKind, validOn: props.validOn, expiresBefore: props.expiresBefore })
 }
 
 function selectOrigin(value: OriginKindView): void {
-  if (dateError.value) return
-  emit('apply', { kind: props.kind, status: props.status, originKind: value, validOn: draftValidOn.value, expiresBefore: draftExpiresBefore.value })
+  emit('apply', { kind: props.kind, status: props.status, originKind: value, validOn: props.validOn, expiresBefore: props.expiresBefore })
 }
 
 /** 清除筛选先清掉输入框里的日期草稿，再交页面重置地址栏条件。 */

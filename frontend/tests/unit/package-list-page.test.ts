@@ -4,6 +4,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import PackageListPage from '../../src/features/products/entitlements/pages/PackageListPage.vue'
+import EntitlementFilters from '../../src/features/products/entitlements/components/EntitlementFilters.vue'
 import { appContextKey } from '../../src/app/context'
 import { entitlementApiKey, type EntitlementApi, type LessonPackageView } from '../../src/features/products/entitlements/api'
 import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
@@ -116,6 +117,50 @@ describe('我的课包列表页（模拟响应）', () => {
     await flushPromises()
     expect(router.currentRoute.value.query).toEqual({ status: 'void', validOn: '2026-12-01' })
     expect(listPackages).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, status: 'void', validOn: '2026-12-01' }, expect.any(AbortSignal))
+  })
+
+  it('填了日期草稿没点查询时点分段：只带地址栏里已生效的日期', async () => {
+    const { wrapper, router, listPackages } = await mountList('/entitlements/packages?expiresBefore=2027-01-01', MEMBER,
+      vi.fn().mockResolvedValue(reply([])))
+    await wrapper.get('#entitlement-filter-valid-on').setValue('2026-12-05')
+    await wrapper.get('#entitlement-filter-expires-before').setValue('2027-02-01')
+    await wrapper.findAll('.seg')[0]!.findAll('button')[2]!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ status: 'void', expiresBefore: '2027-01-01' })
+    expect(listPackages).toHaveBeenLastCalledWith(
+      { page: 1, pageSize: 20, status: 'void', expiresBefore: '2027-01-01' }, expect.any(AbortSignal),
+    )
+    // 草稿留在输入框里，点「查询」才生效。
+    expect((wrapper.get('#entitlement-filter-expires-before').element as HTMLInputElement).value).toBe('2027-02-01')
+  })
+
+  it('日期草稿不合法时分段点击照常生效', async () => {
+    const { wrapper, router, listPackages } = await mountList('/entitlements/packages', MEMBER,
+      vi.fn().mockResolvedValue(reply([])))
+    // jsdom 会把 date 输入框里的不合法日期清成空串，这里直接改组件里的草稿来构造该状态。
+    const filters = wrapper.findComponent(EntitlementFilters)
+    ;(filters.vm as unknown as { draftValidOn: string }).draftValidOn = '2026-1-1'
+    await flushPromises()
+    expect(wrapper.text()).toContain('请填写真实公历日期')
+    await wrapper.findAll('.seg')[0]!.findAll('button')[2]!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ status: 'void' })
+    expect(listPackages).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, status: 'void' }, expect.any(AbortSignal))
+  })
+
+  it('员工视角的加载与失败文案不带「我的」', async () => {
+    let resolve!: (value: Page<LessonPackageView>) => void
+    const pending = new Promise<Page<LessonPackageView>>(done => { resolve = done })
+    const loading = await mountList('/entitlements/packages?memberId=12', ADMIN, vi.fn().mockReturnValue(pending))
+    expect(loading.wrapper.get('[role="status"]').text()).toBe('正在加载课包…')
+    expect(loading.wrapper.text()).not.toContain('我的课包…')
+    resolve(reply([OPEN_ENDED]))
+    await flushPromises()
+
+    const failed = await mountList('/entitlements/packages?memberId=12', ADMIN,
+      vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')))
+    expect(failed.wrapper.get('[role="alert"]').text()).toContain('课包加载失败')
+    expect(failed.wrapper.text()).not.toContain('我的课包')
   })
 
   it('空库与筛选无结果区分', async () => {

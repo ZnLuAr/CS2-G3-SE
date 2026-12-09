@@ -58,13 +58,13 @@
       <section class="related-block" :aria-labelledby="relatedTitle">
         <h2 :id="relatedTitle" class="section-title">关联业务</h2>
         <!-- 资格摘要：一行数据摘要，失败只降级为小字提示，不阻塞页面其余内容 -->
-        <div v-if="canSeeEntitlements" class="sheet entitlement-summary" aria-label="健身资格">
+        <section v-if="canSeeEntitlements" class="sheet entitlement-summary" aria-label="健身资格">
           <p v-if="membershipPending">健身资格：查询中…</p>
           <p v-else-if="membershipError" class="footnote">资格加载失败，可稍后重查。</p>
           <p v-else-if="membership">
             健身资格：{{ membership.isMember ? `生效中（可用来源 ${membership.eligibleCardIds.length} 张）` : '无' }}
           </p>
-        </div>
+        </section>
         <ul class="sheet related">
           <li v-for="item in relatedItems" :key="item.label" class="related__row">
             <span>{{ item.label }}</span>

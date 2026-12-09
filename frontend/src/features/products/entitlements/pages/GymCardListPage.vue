@@ -41,11 +41,11 @@
           @clear="clearFilters"
         />
         <div class="entitlements-main">
-          <LoadingState v-if="isPending" message="正在加载我的健身卡…" />
+          <LoadingState v-if="isPending" :message="`正在加载${stateNoun}…`" />
           <!-- 当前查询还没有自己的结果（首次加载、翻页或改条件）就失败：整页替换为错误态 -->
           <ErrorState
             v-else-if="isError && !settled"
-            title="我的健身卡加载失败"
+            :title="`${stateNoun}加载失败`"
             :message="loadFailureMessage(error)"
             retryable
             retry-label="重试"
@@ -54,7 +54,7 @@
           <template v-else-if="data">
             <ErrorState
               v-if="isError"
-              title="我的健身卡刷新失败"
+              :title="`${stateNoun}刷新失败`"
               :message="loadFailureMessage(error)"
               retryable
               retry-label="重试"
@@ -147,6 +147,9 @@ const { data, isPending, isError, error, isFetching, isPlaceholderData, refetch 
 
 /** 当前查询已经拿到自己的结果；翻页或改条件期间 data 是上一页的占位数据，不能拿它下结论。 */
 const settled = computed(() => data.value !== undefined && !isPlaceholderData.value)
+
+/** 加载与失败文案的名词：会员视角是「我的健身卡」，员工视角替会员查，不带「我的」。 */
+const stateNoun = computed(() => (isStaff.value ? '健身卡' : '我的健身卡'))
 
 // 地址栏里的页码超出范围时回到第 1 页，不停在一张空页上。
 watch(data, (value) => {

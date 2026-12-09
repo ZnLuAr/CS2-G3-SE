@@ -4,6 +4,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import GymCardListPage from '../../src/features/products/entitlements/pages/GymCardListPage.vue'
+import EntitlementFilters from '../../src/features/products/entitlements/components/EntitlementFilters.vue'
 import { appContextKey } from '../../src/app/context'
 import { entitlementApiKey, type EntitlementApi, type GymCardView } from '../../src/features/products/entitlements/api'
 import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
@@ -182,6 +183,50 @@ describe('我的健身卡列表页（模拟响应）', () => {
     expect(router.currentRoute.value.query).toEqual({})
     expect(listGymCards).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
     expect((wrapper.get('#entitlement-filter-valid-on').element as HTMLInputElement).value).toBe('')
+  })
+
+  it('填了日期草稿没点查询时点分段：只带地址栏里已生效的日期', async () => {
+    const { wrapper, router, listGymCards } = await mountList('/entitlements/cards?validOn=2026-12-01', MEMBER,
+      vi.fn().mockResolvedValue(reply([])))
+    await wrapper.get('#entitlement-filter-valid-on').setValue('2026-12-05')
+    await wrapper.get('#entitlement-filter-expires-before').setValue('2027-01-01')
+    await wrapper.findAll('.seg')[0]!.findAll('button')[2]!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ kind: 'visit', validOn: '2026-12-01' })
+    expect(listGymCards).toHaveBeenLastCalledWith(
+      { page: 1, pageSize: 20, kind: 'visit', validOn: '2026-12-01' }, expect.any(AbortSignal),
+    )
+    // 草稿留在输入框里，点「查询」才生效。
+    expect((wrapper.get('#entitlement-filter-valid-on').element as HTMLInputElement).value).toBe('2026-12-05')
+  })
+
+  it('日期草稿不合法时分段点击照常生效', async () => {
+    const { wrapper, router, listGymCards } = await mountList('/entitlements/cards', MEMBER,
+      vi.fn().mockResolvedValue(reply([])))
+    // jsdom 会把 date 输入框里的不合法日期清成空串，这里直接改组件里的草稿来构造该状态。
+    const filters = wrapper.findComponent(EntitlementFilters)
+    ;(filters.vm as unknown as { draftValidOn: string }).draftValidOn = '2026-02-30'
+    await flushPromises()
+    expect(wrapper.text()).toContain('请填写真实公历日期')
+    await wrapper.findAll('.seg')[1]!.findAll('button')[2]!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ status: 'void' })
+    expect(listGymCards).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, status: 'void' }, expect.any(AbortSignal))
+  })
+
+  it('员工视角的加载与失败文案不带「我的」', async () => {
+    let resolve!: (value: Page<GymCardView>) => void
+    const pending = new Promise<Page<GymCardView>>(done => { resolve = done })
+    const loading = await mountList('/entitlements/cards?memberId=12', ADMIN, vi.fn().mockReturnValue(pending))
+    expect(loading.wrapper.get('[role="status"]').text()).toBe('正在加载健身卡…')
+    expect(loading.wrapper.text()).not.toContain('我的健身卡…')
+    resolve(reply([DURATION]))
+    await flushPromises()
+
+    const failed = await mountList('/entitlements/cards?memberId=12', ADMIN,
+      vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')))
+    expect(failed.wrapper.get('[role="alert"]').text()).toContain('健身卡加载失败')
+    expect(failed.wrapper.text()).not.toContain('我的健身卡')
   })
 
   it('空库与筛选无结果区分：筛选空提供清除筛选', async () => {

@@ -37,10 +37,10 @@
           @clear="clearFilters"
         />
         <div class="entitlements-main">
-          <LoadingState v-if="isPending" message="正在加载我的课包…" />
+          <LoadingState v-if="isPending" :message="`正在加载${stateNoun}…`" />
           <ErrorState
             v-else-if="isError && !settled"
-            title="我的课包加载失败"
+            :title="`${stateNoun}加载失败`"
             :message="loadFailureMessage(error)"
             retryable
             retry-label="重试"
@@ -49,7 +49,7 @@
           <template v-else-if="data">
             <ErrorState
               v-if="isError"
-              title="我的课包刷新失败"
+              :title="`${stateNoun}刷新失败`"
               :message="loadFailureMessage(error)"
               retryable
               retry-label="重试"
@@ -171,6 +171,9 @@ const { data, isPending, isError, error, isFetching, isPlaceholderData, refetch 
 })
 
 const settled = computed(() => data.value !== undefined && !isPlaceholderData.value)
+
+/** 加载与失败文案的名词：会员视角是「我的课包」，员工视角替会员查，不带「我的」。 */
+const stateNoun = computed(() => (isStaff.value ? '课包' : '我的课包'))
 
 // 地址栏里的页码超出范围时回到第 1 页，不停在一张空页上。
 watch(data, (value) => {
