@@ -339,8 +339,15 @@ onBeforeRouteLeave((to) => {
   // 全局的登录失效跳转与服务不可用页直接放行：页面已经把这类错误交给全局处理，草稿守卫不能把跳转拦下来。
   if (to.name === 'login' || to.name === 'unavailable') return true
   if (!dirty.value) return true
+  // 已确认的离开被全局守卫改向（如首页按角色改向）：改向后的这次导航是它的延续，用户已经确认过离开，
+  // 不再问第二遍，直接放行。目标对象保持为最初确认的那次离开的目标——改向链上每一跳的 redirectedFrom
+  // 都指向它（不是上一跳），isConfirmedDeparture 靠它认出整条链；另起的一次独立导航 redirectedFrom 不是它，
+  // 落到下面照旧复位标记并重新询问。
+  if (departing.value && to.redirectedFrom === departureTarget) {
+    return true
+  }
   departing.value = false
-  // 上一次还没回答的离开请求按「继续填写」处理，只保留最新的一次。
+  // 上一次还没回答的离开请求按「继续填写」处理，只保留最新的一次；已确认的那次离开也随之作废（新导航开始）。
   resolveLeave(false)
   pendingTarget = to
   confirming.value = true
@@ -402,7 +409,8 @@ const removeOnError = router.onError((_error, to) => {
  * 提交中（submitting）或核实中（verifying）时请求还在途，离开会丢掉拿到结果的机会；待核实
  * （pending）时档案可能已经建立，离开前都要拦。空表单且空闲、已建档（success）不拦；用户已在
  * 离开确认里选「放弃」（departing）后、这次导航结束前不拦。与站内守卫的差别：守卫里新导航会先
- * 作废旧确认再重新问，刷新与关闭没有导航对象可认，departing 为真时一律不拦。
+ * 作废旧确认再重新问（被守卫改向的延续不算新导航，不问第二遍），刷新与关闭没有导航对象可认，
+ * departing 为真时一律不拦。
  */
 function needsUnloadGuard(): boolean {
   if (departing.value) return false

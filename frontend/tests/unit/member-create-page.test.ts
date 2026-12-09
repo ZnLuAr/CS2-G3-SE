@@ -656,6 +656,39 @@ describe('会员建档页（模拟响应）', () => {
       removeBlock()
     })
 
+    it('已确认的离开被全局守卫改向后不再问第二遍：改向后的导航直接放行、departing 保持，另起的独立导航照旧复位并询问', async () => {
+      const { page, router } = await mountCreate()
+      await Promise.all(fill(page, '顾清言'))
+      // 去前台会员列表的导航在 beforeResolve 被改向到管理员会员列表，改向后的导航扣在自己的 gate 上
+      //（相当于代码块迟迟没加载完）：离开守卫对它收到的 to.redirectedFrom 指向最初确认的目标。
+      const gate = deferred<boolean>()
+      const removeRedirect = router.beforeResolve(to => (to.path === '/front/members'
+        ? { path: '/admin/members' }
+        : to.path === '/admin/members'
+          ? gate.promise
+          : true))
+      const leaving = router.push('/front/members')
+      await flushPromises()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      // 改向后的这次导航是已确认离开的延续：不打开第二个确认框，departing 保持为真，刷新拦截不恢复。
+      expect(page.find('dialog').exists()).toBe(false)
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+      // 在途期间另起一次独立导航（redirectedFrom 不是最初确认的目标）：照旧复位标记并重新询问。
+      const independent = router.push('/front/members/1062')
+      await flushPromises()
+      expect(page.get('dialog').attributes('open')).toBeDefined()
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await independent
+      // 独立导航放行后页面卸载、去到详情；改向链上的那导航已被它取代，收掉 gate 让它的 promise 也完成。
+      expect(router.currentRoute.value.path).toBe('/front/members/1062')
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+      gate.resolve(true)
+      await leaving
+      removeRedirect()
+    })
+
     it('页面卸载后派发 beforeunload 不再被拦（监听已移除）', async () => {
       const { page, router } = await mountCreate()
       await Promise.all(fill(page, '顾清言'))
