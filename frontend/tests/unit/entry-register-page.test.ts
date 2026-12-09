@@ -319,7 +319,7 @@ describe('入场登记页（模拟响应）', () => {
     await pickSource(page, 'visit_gym_card:32')
     await submit(page)
     expect(page.get('.entry-outcome__title').text()).toBe('登记成功')
-    expect(page.get('.entry-outcome__hint').text()).toContain('本次登记已按这张卡建立')
+    expect(page.get('.entry-outcome__hint').text()).toContain('本次登记已按这个来源建立')
     expect(page.get('.kv').text()).toContain('26 次')
     expect(storedKeys()).toEqual([])
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['entry-today', '3'] })

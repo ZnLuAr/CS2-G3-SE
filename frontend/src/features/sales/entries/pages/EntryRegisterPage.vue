@@ -69,7 +69,7 @@
               </button>
             </div>
             <EntryOutcomeCard v-else-if="result" :title="resultTitle" :view="result" :source-name="sourceNameFor(result)">
-              <p class="entry-outcome__hint">{{ resultTitle === '找到入场记录' ? '这条记录来自按请求编号的核实结果。' : '本次登记已按这张卡建立；同日再次登记返回这条记录，不再扣次。' }}</p>
+              <p class="entry-outcome__hint">{{ resultTitle === '找到入场记录' ? '这条记录来自按请求编号的核实结果。' : '本次登记已按这个来源建立；同日再次登记返回这条记录，不再扣次。' }}</p>
             </EntryOutcomeCard>
             <EntryOutcomeCard v-else-if="today !== null" title="今日已入场" :view="today" :source-name="sourceNameFor(today)">
               <p class="entry-outcome__hint">同日重复登记返回这条首次记录，不再扣次。</p>
