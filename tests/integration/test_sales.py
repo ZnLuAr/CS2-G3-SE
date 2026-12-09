@@ -316,7 +316,7 @@ def test_concurrent_same_request_id_single_commit(initialized_mysql_database, mo
     预查未命中后 Barrier 会合，胜者线程（账号 1）直接通过锁定复核写入，
     操作记录插入返回后置位 Event；败者线程（账号 2）在进入锁定复核前
     等待该 Event，其 FOR UPDATE 阻塞在胜者未提交的行上，胜者提交后读到
-    胜者记录，按操作者不同回放 ConflictError。
+    胜者记录，操作者与内容摘要都与自己的请求不同，按冲突回放 ConflictError。
 
     变异点：去掉 SalesService._replay_gym_card 的整个冲突判断（操作者、
     内容摘要与操作名三条件的那个 if）。预期失败断言：败者拿等锁前的
@@ -369,7 +369,7 @@ def test_concurrent_same_request_id_single_commit(initialized_mysql_database, mo
         futures = [executor.submit(sell, index) for index in range(2)]
         results = [future.result(timeout=30) for future in futures]
 
-    # 败者的锁定复核等到胜者提交后才执行，读到胜者记录并按内容不符拒绝。
+    # 败者的锁定复核等到胜者提交后才执行，读到胜者记录并按冲突回放（操作者与内容都不同）。
     winners = [result for result in results if not isinstance(result, ConflictError)]
     losers = [result for result in results if isinstance(result, ConflictError)]
     assert len(winners) == 1 and len(losers) == 1
