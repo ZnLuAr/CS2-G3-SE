@@ -294,4 +294,77 @@ describe('账号详情面板（模拟响应）', () => {
     expect(toggle.attributes('aria-expanded')).toBe('false')
     expect(wrapper.find('.account-link').exists()).toBe(false)
   })
+
+  it('停用的响应丢失、没有编号时按提交的账号编号核实，查回已停用进成功提示', async () => {
+    // 不是 ApiError 的失败没有后端回填的编号：按提交的账号编号核实。
+    const setAccountActive = vi.fn().mockRejectedValue(new Error('Network Error'))
+    // 首次加载返回启用的账号；按提交的账号编号核实时返回已停用的账号。
+    const getAccount = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValue(ALICE_OFF)
+    const { wrapper, api } = await mountPanel({ setAccountActive, getAccount })
+    await wrapper.get('.account-panel__actions button.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(wrapper.text()).toContain('已停用账号 alice。')
+    expect(setAccountActive).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).not.toContain('结果待核实')
+  })
+
+  it('503 verify 且 recordId 为空时同样按账号编号核实', async () => {
+    const setAccountActive = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: null }))
+    const getAccount = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValue(ALICE_OFF)
+    const { wrapper, api } = await mountPanel({ setAccountActive, getAccount })
+    await wrapper.get('.account-panel__actions button.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(wrapper.text()).toContain('已停用账号 alice。')
+    expect(setAccountActive).toHaveBeenCalledTimes(1)
+  })
+
+  it('停用返回 2xx 但响应体不是账号对象时，同样按提交的账号编号核实', async () => {
+    const setAccountActive = vi.fn().mockResolvedValue('')
+    const getAccount = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValue(ALICE_OFF)
+    const { wrapper, api } = await mountPanel({ setAccountActive, getAccount })
+    await wrapper.get('.account-panel__actions button.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(wrapper.text()).toContain('已停用账号 alice。')
+  })
+
+  it('核实进行中再确认一次状态命令不发请求', async () => {
+    const setAccountActive = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+    // 首次加载与自动核实都返回仍启用的账号：停在待核实并提供「重新提交」；之后的查询默认返回停用后的账号。
+    const getAccount = vi.fn().mockResolvedValueOnce(ALICE).mockResolvedValueOnce(ALICE).mockResolvedValue(ALICE_OFF)
+    const { wrapper } = await mountPanel({ setAccountActive, getAccount })
+    await wrapper.get('.account-panel__actions button.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('结果待核实')
+    expect(setAccountActive).toHaveBeenCalledTimes(1)
+
+    // 「再查一次」的查询挂起期间：状态按钮与「重新提交」禁用，确认对话框里点确认也不再发请求。
+    let resolve!: (value: AccountView) => void
+    getAccount.mockReturnValueOnce(new Promise<AccountView>(done => { resolve = done }))
+    await wrapper.get('.notice__actions button').trigger('click')
+    await flushPromises()
+    const resubmit = wrapper.findAll('.account-panel__actions button').find((b) => b.text() === '重新提交')!
+    expect(resubmit.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.account-panel__actions button.btn-danger').attributes('disabled')).toBeDefined()
+    await wrapper.get('dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(setAccountActive).toHaveBeenCalledTimes(1)
+
+    // 查询带回目标状态：进成功提示，状态按钮（此时是「恢复账号」）恢复可用。
+    resolve(ALICE_OFF)
+    await flushPromises()
+    expect(wrapper.text()).toContain('已停用账号 alice。')
+    expect(wrapper.get('.account-panel__actions button.btn-primary').attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).not.toContain('结果待核实')
+  })
 })

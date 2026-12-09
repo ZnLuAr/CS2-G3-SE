@@ -26,8 +26,10 @@
       @close="showCreate = false"
       @go-link="goLinkFromCreate"
     />
+    <!-- 按账号编号分键：换账号时是新实例，上一个账号在途的命令、待核实状态与「是否当前登录账号」不会带到新账号的面板上 -->
     <AccountDetailPanel
       v-else-if="openAccountId"
+      :key="openAccountId"
       ref="detailPanel"
       :account-id="openAccountId"
       :open-link="openLinkOnOpen"

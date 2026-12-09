@@ -30,6 +30,7 @@ interface Harness {
   queryClient: QueryClient
   listAccounts: ReturnType<typeof vi.fn>
   accountApi: AccountApi
+  clearSession: ReturnType<typeof vi.fn>
 }
 
 async function mountList(
@@ -50,6 +51,7 @@ async function mountList(
     linkAccountProfile: vi.fn(), relinkAccountProfile: vi.fn(),
     getAccount: vi.fn(),
   }
+  const clearSession = vi.fn()
   const wrapper = mount(AccountListPage, {
     attachTo,
     global: {
@@ -59,12 +61,12 @@ async function mountList(
         [accountApiKey as symbol]: accountApi as unknown as AccountApi,
         [memberApiKey as symbol]: { getMember: vi.fn().mockResolvedValue(null), listMembers: vi.fn() } as unknown as MemberApi,
         // 列表页从应用上下文取当前账号放进查询键；actor 是普通对象，与 Pinia store 解包后的形态一致。
-        [appContextKey as symbol]: { auth: { actor: ADMIN }, fatalMessage: ref<string | null>(null) },
+        [appContextKey as symbol]: { auth: { actor: ADMIN, clearSession }, fatalMessage: ref<string | null>(null) },
       },
     },
   })
   await flushPromises()
-  return { wrapper, router, queryClient, listAccounts, accountApi: accountApi as unknown as AccountApi }
+  return { wrapper, router, queryClient, listAccounts, accountApi: accountApi as unknown as AccountApi, clearSession }
 }
 
 async function go(wrapper: VueWrapper, url: string): Promise<void> {
@@ -75,7 +77,15 @@ async function go(wrapper: VueWrapper, url: string): Promise<void> {
 describe('账号列表页（模拟响应）', () => {
   // jsdom 没有实现 scrollIntoView：打桩后断言调用，生产代码不做存在性判断。
   const scrollIntoView = vi.fn()
-  beforeAll(() => { Element.prototype.scrollIntoView = scrollIntoView })
+  // jsdom 也没有实现 <dialog> 的 showModal / close：详情面板的停用确认对话框要靠它开关。
+  beforeAll(() => {
+    Element.prototype.scrollIntoView = scrollIntoView
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+      this.removeAttribute('open')
+      this.dispatchEvent(new Event('close'))
+    }
+  })
   afterEach(() => { scrollIntoView.mockClear() })
 
   it('首次加载先显示加载反馈，随后按编号、用户名、角色、状态与关联档案渲染每一行', async () => {
@@ -281,6 +291,61 @@ describe('账号列表页（模拟响应）', () => {
     } finally {
       document.body.removeChild(host)
     }
+  })
+
+  it('停用 A 的请求在途时切到 B：A 迟到的结果未知不出现在 B 的面板上', async () => {
+    const A: AccountView = { id: '12', username: 'alice', role: 'member', isActive: true, memberId: '34', coachId: null }
+    const B: AccountView = { id: '13', username: 'bob', role: 'coach', isActive: true, memberId: null, coachId: null }
+    const { wrapper, accountApi } = await mountList('/admin/accounts', vi.fn().mockResolvedValue(reply([A, B])))
+    // 两个账号打开时都返回各自的详情；A 的停用请求挂在手动控制的 Promise 上。
+    vi.mocked(accountApi.getAccount).mockImplementation(id => Promise.resolve(id === A.id ? A : B))
+    let rejectA!: (reason: unknown) => void
+    vi.mocked(accountApi.setAccountActive).mockReturnValue(new Promise<AccountView>((_, reject) => { rejectA = reject }))
+    const rows = wrapper.findAll('tbody tr')
+    await rows[0]!.trigger('click')
+    await flushPromises()
+    await wrapper.get('[aria-label="账号详情"] .account-panel__actions button.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(accountApi.setAccountActive).toHaveBeenCalledTimes(1)
+
+    // A 的请求在途时切到 B，随后 A 的请求以带 A 编号的结果未知返回。
+    await rows[1]!.trigger('click')
+    await flushPromises()
+    const panel = wrapper.get('[aria-label="账号详情"]')
+    expect(panel.text()).toContain('bob')
+    rejectA(new ApiError({ message: '提交结果未知', action: 'verify', errorType: 'OutcomeUnknown', requestId: null, recordId: A.id }, 503))
+    await flushPromises()
+    expect(panel.text()).not.toContain('结果待核实')
+    expect(panel.text()).not.toContain('重新提交')
+    expect(accountApi.setAccountActive).toHaveBeenCalledTimes(1)
+    // 卸载的 A 面板照常按自己的编号核实。
+    expect(accountApi.getAccount).toHaveBeenCalledWith('12', expect.anything())
+  })
+
+  it('先打开自己的账号再切到 B，停用 B 后不登出', async () => {
+    const SELF: AccountView = { id: '4', username: 'me', role: 'admin', isActive: true, memberId: null, coachId: null }
+    const OTHER: AccountView = { id: '12', username: 'alice', role: 'member', isActive: true, memberId: '34', coachId: null }
+    const { wrapper, router, accountApi, clearSession } = await mountList('/admin/accounts', vi.fn().mockResolvedValue(reply([SELF, OTHER])))
+    vi.mocked(accountApi.getAccount).mockImplementation(id => Promise.resolve(id === '4' ? SELF : OTHER))
+    vi.mocked(accountApi.setAccountActive).mockResolvedValue({ ...OTHER, isActive: false })
+    const rows = wrapper.findAll('tbody tr')
+    await rows[0]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[aria-label="账号详情"]').text()).toContain('me')
+    await rows[1]!.trigger('click')
+    await flushPromises()
+    const panel = wrapper.get('[aria-label="账号详情"]')
+    expect(panel.text()).toContain('alice')
+
+    await panel.get('.account-panel__actions button.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(accountApi.setAccountActive).toHaveBeenCalledWith('12', false)
+    expect(clearSession).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.path).toBe('/admin/accounts')
   })
 
   it('窄屏下详情面板动作按钮为触控高度、账号表格的用户名格允许折行', () => {

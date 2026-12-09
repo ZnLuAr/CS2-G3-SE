@@ -30,7 +30,7 @@
       />
       <NoticeBar v-if="commandError" variant="err">{{ commandError }}</NoticeBar>
       <NoticeBar v-if="commandNotice" variant="ok">{{ commandNotice }}</NoticeBar>
-      <!-- 结果未知：不重发停用或恢复请求，只按后端给的账号编号核实 -->
+      <!-- 结果未知：不重发停用或恢复请求，按这次提交的账号编号核实 -->
       <NoticeBar v-if="pending.active" variant="warn" title="结果待核实">
         <p v-if="pending.phase === 'verifying'">正在查询操作结果…</p>
         <p v-else-if="pending.note === 'notFound'">暂时查不到这次操作的结果，可以稍后再查。</p>
@@ -38,12 +38,10 @@
         <p v-else-if="pending.note === 'mismatch'">
           {{ pending.target ? '刚刚查询过，账号仍是停用状态。要恢复就点「重新提交」。' : '刚刚查询过，账号仍是启用状态。要停用就点「重新提交」。' }}
         </p>
-        <p v-else>这次提交没有拿到账号编号，请稍后刷新账号列表核对结果。</p>
         <template #actions>
-          <button v-if="pending.note !== 'noRecord'" type="button" class="btn btn-secondary" :disabled="pending.phase === 'verifying'" @click="verifyPending">
+          <button type="button" class="btn btn-secondary" :disabled="pending.phase === 'verifying'" @click="verifyPending">
             {{ pending.phase === 'verifying' ? '正在查询…' : '再查一次' }}
           </button>
-          <button v-if="pending.note === 'noRecord'" type="button" class="btn btn-secondary" @click="refreshList">刷新列表</button>
         </template>
       </NoticeBar>
 
@@ -100,7 +98,7 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
@@ -139,7 +137,8 @@ const { auth } = useAppContext()
 const owner = auth.actor?.accountId ?? 'anonymous'
 const isSelfAccount = auth.actor?.accountId === props.accountId
 
-// useQuery 返回一组 ref，解构后在模板里直接使用；查询键带上当前账号与目标编号（行间切换时 prop 变化会换键重查），取消信号交给接口适配。
+// useQuery 返回一组 ref，解构后在模板里直接使用；查询键带上当前账号与目标编号，取消信号交给接口适配。
+// 列表页按账号编号给面板分键：换账号时这里是新实例，实例内 accountId 不变。
 const { data, isPending, isError, error, refetch } = useQuery({
   queryKey: computed(() => ['account', owner, props.accountId]),
   queryFn: ({ queryKey, signal }) => api.getAccount(queryKey[2] as string, signal),
@@ -169,8 +168,8 @@ const confirming = ref(false)
 const busy = ref(false)
 const commandError = ref<string | null>(null)
 const commandNotice = ref<string | null>(null)
-/** 结果未知状态：phase verifying 正在按编号查询；note notFound 查到「账号不存在」，failed 查询失败，noRecord 没有编号可查，mismatch 查到的状态与这次操作的目标不一致；target 是这次操作要达到的启用状态。 */
-const pending = reactive<{ active: boolean; phase: 'idle' | 'verifying'; note: 'unchecked' | 'notFound' | 'failed' | 'noRecord' | 'mismatch'; recordId: EntityId | null; target: boolean }>({
+/** 结果未知状态：phase verifying 正在按编号查询；note notFound 查到「账号不存在」，failed 查询失败，mismatch 查到的状态与这次操作的目标不一致；recordId 是核实用的账号编号；target 是这次操作要达到的启用状态。 */
+const pending = reactive<{ active: boolean; phase: 'idle' | 'verifying'; note: 'unchecked' | 'notFound' | 'failed' | 'mismatch'; recordId: EntityId | null; target: boolean }>({
   active: false, phase: 'idle', note: 'unchecked', recordId: null, target: true,
 })
 
@@ -190,30 +189,36 @@ async function toggleActive(): Promise<void> {
   await setActive(!data.value.isActive)
 }
 
-/** 发送停用或恢复请求并处理结果；确认对话框的首次提交与待核实后的「重新提交」都走这里。 */
+/** 发送停用或恢复请求并处理结果；确认对话框的首次提交与待核实后的「重新提交」都走这里。核实或另一次提交进行中直接返回。 */
 async function setActive(target: boolean): Promise<void> {
+  if (busy.value) return
+  const accountId = props.accountId
   busy.value = true
   commandError.value = null
   commandNotice.value = null
   pending.active = false
   pending.target = target
   try {
-    const updated = await api.setAccountActive(props.accountId, target)
-    // 2xx 但响应体不是账号对象：结果按未知处理，没有编号可查。
+    const updated = await api.setAccountActive(accountId, target)
+    // 2xx 但响应体不是账号对象：结果按未知处理，按提交的账号编号核实。
     if (!isAccountView(updated)) {
-      enterPending(null, target)
+      enterPending(accountId, target)
+      await verifyByRecordId(accountId)
       return
     }
     await applyActiveResult(updated)
   } catch (caught) {
     if (!(caught instanceof ApiError)) {
-      enterPending(null, target)
+      // 连接中断、超时这类拿不到错误体的失败：结果未知，按提交的账号编号核实。
+      enterPending(accountId, target)
+      await verifyByRecordId(accountId)
       return
     }
     if (isUnknownOutcome(caught)) {
-      // 结果未知：不自动重发停用或恢复请求，按后端回填的账号编号核实。exit 由全局处理跳服务不可用页。
-      enterPending(caught.payload.recordId, target)
-      if (caught.payload.action !== 'exit') await verifyPending()
+      // 结果未知：不自动重发停用或恢复请求，按后端回填的账号编号核实，错误里没有编号时用提交的账号编号。exit 由全局处理跳服务不可用页。
+      const recordId = caught.payload.recordId ?? accountId
+      enterPending(recordId, target)
+      if (caught.payload.action !== 'exit') await verifyByRecordId(recordId)
       return
     }
     if (caught.status === 404) {
@@ -234,18 +239,29 @@ async function setActive(target: boolean): Promise<void> {
   }
 }
 
-function enterPending(recordId: EntityId | null, target: boolean): void {
+function enterPending(recordId: EntityId, target: boolean): void {
   pending.active = true
   pending.target = target
   pending.recordId = recordId
-  pending.note = recordId === null ? 'noRecord' : 'unchecked'
+  pending.note = 'unchecked'
   pending.phase = 'idle'
 }
 
-/** 按账号编号核实停用或恢复的结果；结果未知后的自动核实与用户点「再查一次」都走这里。 */
+/** 用户点「再查一次」的入口：状态命令或另一次核实进行中时不重复发起；结果未知后的自动核实由 setActive 在同一个 busy 里直接调 verifyByRecordId。 */
 async function verifyPending(): Promise<void> {
   const id = pending.recordId
-  if (!id || pending.phase === 'verifying') return
+  if (!id || busy.value) return
+  busy.value = true
+  try {
+    await verifyByRecordId(id)
+  } finally {
+    busy.value = false
+  }
+}
+
+/** 按账号编号核实停用或恢复的结果；调用方已经持有 busy，核实期间发不出新的状态命令，比较用的是开始时记下的目标。 */
+async function verifyByRecordId(id: EntityId): Promise<void> {
+  const target = pending.target
   pending.phase = 'verifying'
   try {
     const view = await queryClient.fetchQuery({
@@ -254,13 +270,14 @@ async function verifyPending(): Promise<void> {
       staleTime: 0,
       retry: false,
     })
-    if (!isAccountView(view)) {
+    // 取回的必须正是这个编号的账号，不是的按查询失败处理。
+    if (!isAccountView(view) || view.id !== id) {
       pending.phase = 'idle'
       pending.note = 'failed'
       return
     }
     // 查到的状态要与这次操作的目标一致才算成功：不一致说明停用或恢复没有落地，停在待核实并提供「重新提交」。
-    if (view.isActive !== pending.target) {
+    if (view.isActive !== target) {
       pending.phase = 'idle'
       pending.note = 'mismatch'
       return
@@ -286,20 +303,4 @@ async function applyActiveResult(updated: AccountView): Promise<void> {
   }
   commandNotice.value = updated.isActive ? `已恢复账号 ${updated.username}。` : `已停用账号 ${updated.username}。`
 }
-
-function refreshList(): void {
-  void queryClient.invalidateQueries({ queryKey: ['accounts', owner] })
-}
-
-// 目标账号切换（面板保持打开，列表里点了另一行）时清掉上一个账号的命令状态与面板展开项。
-watch(() => props.accountId, () => {
-  linkOpen.value = props.openLink === true
-  confirming.value = false
-  busy.value = false
-  commandError.value = null
-  commandNotice.value = null
-  pending.active = false
-  pending.phase = 'idle'
-  pending.recordId = null
-})
 </script>
