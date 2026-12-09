@@ -439,7 +439,7 @@ describe('入场登记页（模拟响应）', () => {
     expect(storedKeys()).toEqual([pendingKey('3', STORED_ENTRY)])
   })
 
-  it('不带会员编号进入且已有本账号的待核实记录：地址栏带上记录里的会员编号，显示待核实面板', async () => {
+  it('不带会员编号进入且已有本账号的待核实记录：地址栏带上记录里的会员编号，显示该会员的核实结果', async () => {
     const getEntryByRequest = vi.fn().mockResolvedValue(visitEntry())
     const { page, router } = await mountEntry({ seed: [STORED_ENTRY], getEntryByRequest })
     expect(router.currentRoute.value.query.memberId).toBe('12')
@@ -472,6 +472,61 @@ describe('入场登记页（模拟响应）', () => {
     expect(page.find('.notice--err').exists()).toBe(false)
     expect(page.findAll('input[name="entry-source"]').length).toBeGreaterThan(0)
     expect(page.findAll('button').some(button => button.text() === '登记入场')).toBe(true)
+  })
+
+  it('提交在途时更换会员：迟到的成功结果不显示在新会员的页面，待核实记录照常清除', async () => {
+    let releaseRegister!: (value: EntryView) => void
+    const registerEntry = vi.fn().mockReturnValue(new Promise<EntryView>(resolve => { releaseRegister = resolve }))
+    const { page, pendingCommands } = await mountEntry({ registerEntry })
+    await locate(page)
+    await pickSource(page, 'visit_gym_card:32')
+    await submit(page)
+
+    // 提交在途时换到会员 15：页面实例不卸载，迟到的定论不写进新会员的页面。
+    await page.findAll('button').find(button => button.text() === '更换会员')!.trigger('click')
+    await flushPromises()
+    await locate(page, '15')
+    releaseRegister(visitEntry())
+    await flushPromises()
+    expect(page.find('.entry-outcome').exists()).toBe(false)
+    // 定论后阶段复位，会员 15 的表单可选来源，「登记入场」可点。
+    expect(page.findAll('input[name="entry-source"]').length).toBeGreaterThan(0)
+    await pickSource(page, 'visit_gym_card:32')
+    const submitButton = page.findAll('button').find(button => button.text() === '登记入场')!
+    expect(submitButton.attributes('disabled')).toBeUndefined()
+    // 记录的清除是账号级动作，换了会员也照常执行。
+    expect(pendingCommands.listFor('3')).toEqual([])
+  })
+
+  it('核实在途时更换会员：迟到的 404 不在新会员的页面显示提示，待核实记录照常清除', async () => {
+    let rejectVerify!: (reason: unknown) => void
+    const getEntryByRequest = vi.fn().mockReturnValue(new Promise<EntryView>((_, reject) => { rejectVerify = reject }))
+    const { page, pendingCommands } = await mountEntry({ seed: [STORED_ENTRY], getEntryByRequest })
+    expect(page.get('.entry-pending__title').text()).toBe('入场登记结果待核实')
+
+    // 自动核实挂起时换到会员 15：404 的提示不带进新会员的页面。
+    await page.findAll('button').find(button => button.text() === '更换会员')!.trigger('click')
+    await flushPromises()
+    await locate(page, '15')
+    rejectVerify(failure(404, '该请求编号没有对应的入场结果'))
+    await flushPromises()
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect(pendingCommands.listFor('3')).toEqual([])
+    expect(page.findAll('input[name="entry-source"]').length).toBeGreaterThan(0)
+  })
+
+  it('被 409 拒绝后更换会员：新会员的页面不显示上一位会员的拒绝提示', async () => {
+    const registerEntry = vi.fn().mockRejectedValueOnce(failure(409, '次卡余额不足'))
+    const { page } = await mountEntry({ registerEntry })
+    await locate(page)
+    await pickSource(page, 'visit_gym_card:32')
+    await submit(page)
+    expect(page.get('.notice--err').text()).toBe('次卡余额不足')
+
+    await page.findAll('button').find(button => button.text() === '更换会员')!.trigger('click')
+    await flushPromises()
+    await locate(page, '15')
+    expect(page.find('.notice--err').exists()).toBe(false)
   })
 
   it('核实面板点「按请求编号核实」：查到后清记录；409 提示编号被占用并恢复表单', async () => {

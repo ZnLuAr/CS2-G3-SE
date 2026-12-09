@@ -161,7 +161,7 @@ import EntryOutcomeCard from '../components/EntryOutcomeCard.vue'
 const STORAGE_ERROR = '浏览器存储不可用，无法记录本次登记的请求编号。请允许本站使用站点存储后刷新页面再试。'
 const REQUEST_ID_CONFLICT = '请求编号已被其他操作使用，请重新提交。'
 
-/** 页面阶段：idle 就绪；submitting 正在发 POST；verifying 正在按编号核实。submitting 与 verifying 期间右栏都处于待核实状态。 */
+/** 页面阶段：idle 就绪；submitting 正在发 POST；verifying 正在按编号核实。submitting 期间右栏是禁用的登记表单，verifying 期间是待核实面板；两个阶段都没有可点的「登记入场」。 */
 type Phase = 'idle' | 'submitting' | 'verifying'
 
 /**
@@ -371,7 +371,7 @@ async function send(command: PendingCommand<EntryInput>): Promise<void> {
       enterPanel()
       return
     }
-    confirmed(view, '登记成功')
+    confirmed(view, '登记成功', command)
   } catch (error) {
     if (!(error instanceof ApiError)) {
       enterPanel()
@@ -396,7 +396,8 @@ async function send(command: PendingCommand<EntryInput>): Promise<void> {
     forgetRecord()
     panel.value = false
     phase.value = 'idle'
-    formNotice.value = error.payload.message
+    // 拒绝提示按会员展示：在途换了会员后，上一位会员的后端原句不写进新会员的页面。
+    if (command.input.memberId === memberId.value) formNotice.value = error.payload.message
     // 候选与资格的缓存一并失效：卡作废或资格变化导致的拒绝，重试前能看到新的候选。
     void queryClient.invalidateQueries({ queryKey: ['gym-cards', owner.value] })
     void queryClient.invalidateQueries({ queryKey: ['gym-membership', owner.value] })
@@ -425,21 +426,24 @@ async function verify(): Promise<void> {
       note.value = 'failed'
       return
     }
-    confirmed(view, '找到入场记录')
+    confirmed(view, '找到入场记录', command)
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
       // 本次登记未建立：移除记录，恢复表单；重新登记是新的提交（新请求编号）。
       forgetRecord()
       panel.value = false
       note.value = 'unchecked'
-      formNotice.value = '该请求编号没有入场记录，本次登记未建立。可以重新选择来源登记。'
+      // 提示按会员展示：在途换了会员后，不带进新会员的页面。
+      if (command.input.memberId === memberId.value) {
+        formNotice.value = '该请求编号没有入场记录，本次登记未建立。可以重新选择来源登记。'
+      }
       return
     }
     if (error instanceof ApiError && error.status === 409) {
       // 编号被别的操作占用：这份记录已无法核实，清掉后按新提交重新开始。
       forgetRecord()
       panel.value = false
-      formNotice.value = REQUEST_ID_CONFLICT
+      if (command.input.memberId === memberId.value) formNotice.value = REQUEST_ID_CONFLICT
       return
     }
     // 其余失败（网络、5xx）：记录保留，面板说明暂时无法核实，用户可稍后再查。
@@ -449,7 +453,7 @@ async function verify(): Promise<void> {
   }
 }
 
-function confirmed(view: EntryView, title: string): void {
+function confirmed(view: EntryView, title: string, command: PendingCommand<EntryInput>): void {
   // 定论即回到就绪：提交与核实阶段都结束，之后页面不再有在途操作。
   phase.value = 'idle'
   // 让今日记录、资格、候选来源与卡详情缓存失效，回到页面时看到已入场状态与扣次后的余额。
@@ -460,12 +464,17 @@ function confirmed(view: EntryView, title: string): void {
   void queryClient.invalidateQueries({ queryKey: ['gym-card', owner.value] })
   // 提交在途时离开了页面，请求在卸载后才成功：记录留给下次进入（沿建档页的定案）。
   if (unmounted) return
+  // 这以上是账号级动作：清记录、关面板、复位核实说明，换了会员也照常执行。
   forgetRecord()
-  result.value = view
-  resultTitle.value = title
   panel.value = false
   note.value = 'unchecked'
-  selectedKey.value = ''
+  // 以下按会员展示：页面仍显示这次命令所属会员时才写定论，在途换了会员后
+  // 上一位会员的结果卡不写进新会员的页面（与会员修改页同一口径）。
+  if (command.input.memberId === memberId.value) {
+    result.value = view
+    resultTitle.value = title
+    selectedKey.value = ''
+  }
 }
 
 function forgetRecord(): void {
