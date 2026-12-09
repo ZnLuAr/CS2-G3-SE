@@ -1,13 +1,14 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
-import { ref } from 'vue'
+import { QueryClient, useQuery, VueQueryPlugin } from '@tanstack/vue-query'
+import { defineComponent, h, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import AccountLinkPanel from '../../src/features/accounts/components/AccountLinkPanel.vue'
 import { appContextKey } from '../../src/app/context'
 import { accountApiKey, type AccountApi, type AccountView } from '../../src/features/accounts/api'
 import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
 import { ApiError } from '../../src/shared/api/errors'
+import type { Page } from '../../src/shared/api/types'
 
 const MEMBER_ACCOUNT: AccountView = { id: '12', username: 'alice', role: 'member', isActive: true, memberId: null, coachId: null }
 const LINKED_MEMBER: AccountView = { ...MEMBER_ACCOUNT, memberId: '34' }
@@ -58,6 +59,53 @@ async function mountPanel(options: {
         [accountApiKey as symbol]: api as unknown as AccountApi,
         [memberApiKey as symbol]: { getMember, listMembers } as unknown as MemberApi,
         [appContextKey as symbol]: { auth: { actor: ref(ADMIN) }, fatalMessage: ref<string | null>(null) },
+      },
+    },
+  })
+  await flushPromises()
+  return { wrapper, api, getMember, listMembers }
+}
+
+/**
+ * 用宿主组件渲染面板：宿主用与列表页详情面板相同的查询键经 useQuery 取账号，再传给面板。
+ * 面板让详情缓存失效时宿主会重取，传给面板的账号随之换成最新的。
+ */
+async function mountLinkHost(options: {
+  getAccount: ReturnType<typeof vi.fn>
+  linkAccountProfile?: ReturnType<typeof vi.fn>
+  relinkAccountProfile?: ReturnType<typeof vi.fn>
+  listMembers?: ReturnType<typeof vi.fn>
+  getMember?: ReturnType<typeof vi.fn>
+}): Promise<Harness> {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/x', component: { template: '<div />' } }] })
+  router.push('/x')
+  await router.isReady()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const getMember = options.getMember ?? vi.fn().mockResolvedValue(MEMBER)
+  const listMembers = options.listMembers ?? vi.fn().mockResolvedValue({ items: [MEMBER, ARCHIVED], total: 2, page: 1, pageSize: 10 })
+  const api = {
+    listAccounts: vi.fn(), createAccount: vi.fn(), setAccountActive: vi.fn(),
+    linkAccountProfile: options.linkAccountProfile ?? vi.fn().mockResolvedValue(LINKED_MEMBER),
+    relinkAccountProfile: options.relinkAccountProfile ?? vi.fn(),
+    getAccount: options.getAccount,
+  }
+  const host = defineComponent({
+    setup() {
+      const { data } = useQuery({
+        queryKey: ['account', ADMIN.accountId, MEMBER_ACCOUNT.id],
+        queryFn: () => api.getAccount(MEMBER_ACCOUNT.id),
+      })
+      return () => data.value ? h(AccountLinkPanel, { account: data.value }) : null
+    },
+  })
+  const wrapper = mount(host, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [accountApiKey as symbol]: api as unknown as AccountApi,
+        [memberApiKey as symbol]: { getMember, listMembers } as unknown as MemberApi,
+        // actor 是普通对象，与 Pinia store 解包后的形态一致。
+        [appContextKey as symbol]: { auth: { actor: ADMIN }, fatalMessage: ref<string | null>(null) },
       },
     },
   })
@@ -226,16 +274,30 @@ describe('关联与移交面板（模拟响应）', () => {
     expect(wrapper.get('.account-link').text()).toContain('已移交')
   })
 
-  it('404 区分账号与档案；角色与档案类型不匹配时给出固定文案', async () => {
-    const relinkAccountProfile = vi.fn().mockRejectedValue(failure(404, '会员档案不存在'))
+  it('404 按后端说明区分账号不存在与会员、教练档案不存在，不按账号角色推断', async () => {
+    const relinkAccountProfile = vi.fn()
+      .mockRejectedValueOnce(failure(404, '账号不存在'))
+      .mockRejectedValueOnce(failure(404, '会员档案不存在'))
+      .mockRejectedValueOnce(failure(404, '教练档案不存在'))
+      .mockRejectedValueOnce(failure(404, '档案不存在'))
     const { wrapper } = await mountPanel({ account: LINKED_MEMBER, relinkAccountProfile })
     await wrapper.get('.account-link').get('#account-link-member-id').setValue('999')
     await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
-    await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
-    await flushPromises()
-    await wrapper.get('dialog .btn-secondary').trigger('click')
-    await flushPromises()
-    expect(wrapper.get('.account-link').text()).toContain('没有找到对应档案，请确认编号。')
+    // 会员账号上输入不存在的教练编号，后端回「教练档案不存在」：按说明提示教练档案，不说账号不存在。
+    const expected = [
+      '没有找到这个账号。',
+      '没有找到对应的会员档案，请确认编号。',
+      '没有找到对应的教练档案，请确认编号。',
+      '没有找到对应档案，请确认编号。',
+    ]
+    for (const message of expected) {
+      await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
+      await flushPromises()
+      await wrapper.get('dialog .btn-secondary').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.account-link .notice--err').text()).toContain(message)
+    }
+    expect(relinkAccountProfile).toHaveBeenCalledTimes(4)
   })
 
   it('结果未知按 recordId 核实；核实到的关联与选择一致才算成功', async () => {
@@ -254,7 +316,7 @@ describe('关联与移交面板（模拟响应）', () => {
     expect(wrapper.find('[aria-label="关联档案"] .notice--warn').exists()).toBe(false)
   })
 
-  it('核实结果与本次选择不一致时提示刷新核对', async () => {
+  it('核实到的关联与提交的档案不一致时提示刷新核对', async () => {
     const relinkAccountProfile = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
     const getAccount = vi.fn().mockResolvedValue({ ...LINKED_MEMBER, memberId: '99' })
     const { wrapper } = await mountPanel({ account: LINKED_MEMBER, relinkAccountProfile, getAccount })
@@ -264,6 +326,157 @@ describe('关联与移交面板（模拟响应）', () => {
     await flushPromises()
     await wrapper.get('dialog .btn-secondary').trigger('click')
     await flushPromises()
-    expect(wrapper.get('.account-link').text()).toContain('这次操作的结果与当前选择不一致，请刷新后核对。')
+    expect(wrapper.get('.account-link').text()).toContain('这次操作的结果与提交的档案不一致，请刷新后核对。')
+  })
+
+  it('首次关联的成功提示是「已关联」，不随详情刷新后的关联状态变成「已移交」', async () => {
+    const linkAccountProfile = vi.fn().mockResolvedValue(LINKED_MEMBER)
+    // 面板加载时账号没有关联；关联成功后详情重取，拿到的账号已经带上关联。
+    const getAccount = vi.fn().mockResolvedValueOnce(MEMBER_ACCOUNT).mockResolvedValue(LINKED_MEMBER)
+    const { wrapper, api } = await mountLinkHost({ getAccount, linkAccountProfile })
+    await wrapper.get('.account-link').get('input[aria-label="会员姓名"]').setValue('林')
+    await wrapper.get('.account-link').get('.account-link__picker .search button').trigger('click')
+    await flushPromises()
+    await wrapper.get('.account-link').findAll('.account-link__results button')[0]!.trigger('click')
+    await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(api.linkAccountProfile).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.account-link').text()).toContain('已关联 会员 34 · 林晓棠。')
+    expect(wrapper.get('.account-link').text()).not.toContain('已移交')
+    // 详情只重取一次：成功后的缓存失效让宿主重取，不再另外重复读取。
+    expect(api.getAccount).toHaveBeenCalledTimes(2)
+  })
+
+  it('关联的响应丢失、没有编号时按提交的账号编号核实', async () => {
+    const linkAccountProfile = vi.fn().mockRejectedValue(new Error('Network Error'))
+    const getAccount = vi.fn().mockResolvedValue(LINKED_MEMBER)
+    const { wrapper, api } = await mountPanel({ linkAccountProfile, getAccount })
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('34')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
+    await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(wrapper.get('.account-link').text()).toContain('已关联 会员 34')
+    expect(api.linkAccountProfile).toHaveBeenCalledTimes(1)
+  })
+
+  it('关联返回 2xx 但响应体不是账号对象时，同样按提交的账号编号核实', async () => {
+    const linkAccountProfile = vi.fn().mockResolvedValue('')
+    const getAccount = vi.fn().mockResolvedValue(LINKED_MEMBER)
+    const { wrapper, api } = await mountPanel({ linkAccountProfile, getAccount })
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('34')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
+    await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(wrapper.get('.account-link').text()).toContain('已关联 会员 34')
+    expect(wrapper.get('.account-link').text()).not.toContain('结果待核实')
+  })
+
+  it('核实比较的是提交时的选择', async () => {
+    const linkAccountProfile = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+    // 自动核实失败停在待核实；「再查一次」取回的账号关联到提交时选的 34。
+    const getAccount = vi.fn().mockRejectedValueOnce(failure(500, '服务暂时不可用')).mockResolvedValue(LINKED_MEMBER)
+    const { wrapper, api } = await mountPanel({ linkAccountProfile, getAccount })
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('34')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
+    await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.account-link').text()).toContain('结果待核实')
+
+    // 停在待核实期间改选 35，再查一次：比较的仍是提交时的 34。
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('35')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
+    await wrapper.get('.account-link .notice__actions button').trigger('click')
+    await flushPromises()
+    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(wrapper.get('.account-link').text()).toContain('已关联 会员 34')
+    expect(wrapper.get('.account-link').text()).not.toContain('结果待核实')
+  })
+
+  it('核实进行中不能再提交', async () => {
+    const linkAccountProfile = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+    let resolve!: (value: AccountView) => void
+    // 自动核实失败停在待核实；「再查一次」的查询挂在手动控制的 Promise 上。
+    const getAccount = vi.fn()
+      .mockRejectedValueOnce(failure(500, '服务暂时不可用'))
+      .mockReturnValueOnce(new Promise<AccountView>(done => { resolve = done }))
+    const { wrapper, api } = await mountPanel({ linkAccountProfile, getAccount })
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('34')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
+    await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.account-link').text()).toContain('结果待核实')
+
+    await wrapper.get('.account-link .notice__actions button').trigger('click')
+    await flushPromises()
+    const confirm = wrapper.get('.account-link .form__actions button.btn-secondary')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    // 确认对话框里点确认：核实进行中不发行第二次请求。
+    await wrapper.get('dialog .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(api.linkAccountProfile).toHaveBeenCalledTimes(1)
+
+    resolve(LINKED_MEMBER)
+    await flushPromises()
+    expect(wrapper.get('.account-link').text()).toContain('已关联 会员 34')
+  })
+
+  it('首次关联返回「目标账号已关联」的 409：重取详情、切到移交，不发 PUT', async () => {
+    const linkAccountProfile = vi.fn().mockRejectedValue(failure(409, '目标账号已关联其他会员档案'))
+    // 面板加载时账号没有关联；409 之后详情重取，拿到的是别人刚关联过的账号。
+    const getAccount = vi.fn().mockResolvedValueOnce(MEMBER_ACCOUNT).mockResolvedValue(LINKED_MEMBER)
+    const relinkAccountProfile = vi.fn()
+    const { wrapper, api } = await mountLinkHost({ getAccount, linkAccountProfile, relinkAccountProfile })
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('35')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
+    await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(api.getAccount).toHaveBeenCalledTimes(2)
+    expect(relinkAccountProfile).not.toHaveBeenCalled()
+    const panel = wrapper.get('.account-link')
+    expect(panel.text()).toContain('该账号已关联其他档案，请改用移交。')
+    // 详情带上关联后按钮切成移交；移交仍要经确认对话框，所以这里只看按钮，不自动发 PUT。
+    expect(panel.get('.form__actions button.btn-secondary').text()).toBe('确认移交')
+    // 已选档案保留，确认按钮可用。
+    expect(panel.get('.form__actions button.btn-secondary').attributes('disabled')).toBeUndefined()
+    expect((panel.get('#account-link-member-id').element as HTMLInputElement).value).toBe('35')
+  })
+
+  it('会员搜索只采用最后一次提交的结果', async () => {
+    let resolveFirst!: (value: Page<MemberView>) => void
+    const first = new Promise<Page<MemberView>>(done => { resolveFirst = done })
+    const listMembers = vi.fn()
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce({ items: [ARCHIVED], total: 1, page: 1, pageSize: 10 })
+    const { wrapper } = await mountPanel({ listMembers })
+    const keyword = wrapper.get('.account-link').get('input[aria-label="会员姓名"]')
+    const search = wrapper.get('.account-link').get('.account-link__picker .search button')
+    await keyword.setValue('林')
+    await search.trigger('click')
+    await keyword.setValue('沈')
+    await search.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.account-link').text()).toContain('沈一心')
+
+    // 第一次的响应后到：不能盖掉第二次的结果，也不追加错误说明。
+    resolveFirst({ items: [MEMBER], total: 1, page: 1, pageSize: 10 })
+    await flushPromises()
+    const rows = wrapper.get('.account-link').findAll('.account-link__results li').map(row => row.text())
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toContain('沈一心')
+    expect(wrapper.get('.account-link').find('.field__error').exists()).toBe(false)
   })
 })
