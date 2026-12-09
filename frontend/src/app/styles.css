@@ -628,3 +628,31 @@ svg { display: block; }
   .booking-table td.c-action { grid-column: 1 / -1; grid-row: auto; }
   .booking-table .c-time, .booking-table .c-member, .booking-table .c-coach, .booking-table .c-action, .data.booking-table .c-status { width: auto; }
 }
+
+/* ---------- 候补：我的候补、前台候补办理的表格与教练页的候补人数列 ---------- */
+/* 候补表格：会员/课次/状态/位置/动作定宽，加入时刻定宽；横向内边距收到 8px */
+.data.waitlist-table th, .data.waitlist-table td { padding: 0 var(--s-1); }
+.waitlist-table .c-member { width: 112px; }
+.waitlist-table .c-joined { width: 176px; }
+.data.waitlist-table .c-status { width: 96px; }
+.waitlist-table .c-position { width: 96px; }
+.waitlist-table .c-action { width: 132px; }
+.waitlist-table td.c-session { white-space: normal; overflow-wrap: anywhere; }
+/* 教练页的候补人数列：与课次表格（session-table）同款列规则复用，这里只补人数列 */
+.waitlist-summary-table .c-count { width: 96px; }
+/* 位置列的数字（第 N 位）沿用 .num 的等宽数字，不另设样式 */
+
+@media (max-width: 719px) {
+  /* 候补表格折卡片：第一行 课次 + 状态；会员（前台）、加入时刻、位置通栏作灰色小字，前面带列名；动作按钮通栏 */
+  .waitlist-table td.c-session { grid-column: 1 / 3; grid-row: 1; width: auto; }
+  .waitlist-table td.c-status { grid-column: 3; grid-row: 1; width: auto; }
+  .waitlist-table td.c-status .badge { flex-shrink: 0; }
+  .waitlist-table td.c-member, .waitlist-table td.c-joined, .waitlist-table td.c-position { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .waitlist-table td.c-member::before, .waitlist-table td.c-joined::before, .waitlist-table td.c-position::before { content: attr(data-label) " "; color: var(--text-3); }
+  .waitlist-table td.c-action { grid-column: 1 / -1; grid-row: auto; }
+  .waitlist-table .c-member, .waitlist-table .c-joined, .waitlist-table .c-position, .waitlist-table .c-action, .data.waitlist-table .c-status { width: auto; }
+  /* 教练页的人数列折卡片后通栏作灰色小字，与场地、名额同款 */
+  .waitlist-summary-table td.c-count { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); }
+  .waitlist-summary-table td.c-count::before { content: attr(data-label) " "; color: var(--text-3); }
+  .waitlist-summary-table .c-count { width: auto; }
+}
