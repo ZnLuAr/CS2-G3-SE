@@ -167,7 +167,7 @@ test('mock：切换显示数量写入地址栏并按新条数重新请求', asyn
   await expect(page).toHaveURL(/topN=5$/)
   await expect.poll(() => searches.at(-1)).toBe('?memberId=12&topN=5')
 
-  // 整页刷新口径（沿 FE-5 教训）：地址栏的 topN 在刷新后还原，并按 5 重新请求。
+  // 整页刷新口径（与通知页同一教训：切回还在新鲜期内的查询键时不重取）：地址栏的 topN 在刷新后还原，并按 5 重新请求。
   await page.reload()
   await expect(page).toHaveURL(/topN=5$/)
   await expect.poll(() => searches.at(-1)).toBe('?memberId=12&topN=5')
@@ -214,7 +214,7 @@ test('mock：前台按姓名搜索会员并选择，查询目标会员的推荐'
   await page.locator('.member-picker__results tbody tr').nth(1).getByRole('button', { name: '选择' }).click()
   await expect(page).toHaveURL(/memberId=14$/)
   await expect.poll(() => recoSearches.at(-1)).toBe('?memberId=14&topN=3')
-  await expect(page.locator('.rec-member')).toContainText('14')
+  await expect(page.locator('.rec-member .plate')).toHaveText('14')
   await expect(page.locator('.member-picker')).not.toBeVisible()
   await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
   await expect(page.locator('.rec-card')).toHaveCount(1)

@@ -1597,6 +1597,9 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
     await expect(page.locator('.btn-primary:visible')).toHaveText('查询推荐')
     for (const value of await heights(page, '.member-picker__btns .btn')) expect(value).toBeGreaterThanOrEqual(44)
+    // 表单工作面最宽 640，与既有表单规格一致（390 档受视口限制必然更窄）。
+    const form = (await page.locator('.member-picker form').boundingBox())!
+    expect(form.width).toBeLessThanOrEqual(640)
 
     // 搜索结果行：桌面档恰好 48px，窄屏折卡后只设下限（通用 .data 折表规则）。
     await page.getByLabel('姓名关键字').fill('张')
@@ -1605,6 +1608,14 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     for (const value of await heights(page, '.member-picker__results tbody tr')) {
       if (width >= 720) expect(value).toBe(48)
       else expect(value).toBeGreaterThanOrEqual(48)
+    }
+    if (width < 720) {
+      // 窄屏卡片式：「选择」独占第二行并靠右，右缘贴表格右缘（差不超过单元格内边距），不随编号列宽度偏移。
+      const table = (await page.locator('.member-picker__results').boundingBox())!
+      const btn = (await page.locator('.member-picker__results td.member-picker__action .btn').first().boundingBox())!
+      const idCell = (await page.locator('.member-picker__results td.c-id').first().boundingBox())!
+      expect(btn.y).toBeGreaterThan(idCell.y)
+      expect(table.x + table.width - (btn.x + btn.width)).toBeLessThanOrEqual(20)
     }
 
     // 选中会员后：面板 v-show 收起，结果区没有主按钮，「更换会员」达到触控尺寸。

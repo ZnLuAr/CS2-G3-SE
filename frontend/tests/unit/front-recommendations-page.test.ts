@@ -83,6 +83,23 @@ describe('前台课程推荐页（模拟响应）', () => {
     expect(wrapper.get('.btn-primary').text()).toBe('查询推荐')
   })
 
+  it('选会员面板按表单工作面排布：必填图例、编号输入不带占位符、候选表带列类与号牌', async () => {
+    const { wrapper } = await mountPage('/front/recommendations')
+    // 外层是普通容器，表单自己是纸面工作面（sheet form），带必填图例。
+    expect(wrapper.find('div.member-picker > form[aria-label="选择会员"].form').exists()).toBe(true)
+    expect(wrapper.get('form .form__legend').text()).toBe('带 * 的为必填项')
+    // 标签已写「会员编号」，编号没有格式可示例，输入框不带占位符；姓名占位符与标签不同，保留。
+    expect(wrapper.get('#picker-member-id').attributes('placeholder')).toBeUndefined()
+    expect(wrapper.get('#picker-keyword').attributes('placeholder')).toBe('按姓名搜索')
+    await wrapper.get('.member-picker__btns .btn-secondary').trigger('click')
+    await flushPromises()
+    const row = wrapper.get('.member-picker__results tbody tr')
+    expect(row.get('td.c-id .plate').text()).toBe('12')
+    expect(row.get('td.c-name').text()).toBe('张小')
+    expect(row.get('td.c-status .badge').classes()).toContain('badge-ok')
+    expect(row.get('td.member-picker__action button').text()).toBe('选择')
+  })
+
   it('编号非法时查询推荐禁用且字段下提示；空编号只禁用不提示', async () => {
     const { wrapper } = await mountPage('/front/recommendations')
     const queryButton = wrapper.get('.btn-primary')
@@ -105,7 +122,7 @@ describe('前台课程推荐页（模拟响应）', () => {
     await flushPromises()
     await flushPromises()
     expect(router.currentRoute.value.query.memberId).toBe('12')
-    expect(wrapper.get('.rec-member').text()).toContain('12')
+    expect(wrapper.get('.rec-member .plate.num').text()).toBe('12')
     expect(wrapper.findComponent(RecommendationsView).exists()).toBe(true)
     expect(listRecommendations).toHaveBeenCalledWith({ memberId: '12', topN: 3 }, expect.anything())
     expect(wrapper.find('.member-picker').isVisible()).toBe(false)

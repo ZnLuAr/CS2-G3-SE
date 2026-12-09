@@ -8,7 +8,7 @@
     <template v-if="memberId">
       <!-- 会员不存在时上下文行只报编号：换会员的出口只留状态卡里的「重新选择会员」 -->
       <p class="rec-member">
-        会员 <span class="num">{{ memberId }}</span>
+        会员 <span class="plate num">{{ memberId }}</span>
         <button v-if="!memberMissing" type="button" class="btn btn-secondary" @click="clearMember">更换会员</button>
       </p>
       <RecommendationsView :member-id="memberId" :top-n="topN" variant="front" @reselect="clearMember" @member-missing="onMemberMissing" />
