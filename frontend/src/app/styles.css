@@ -637,6 +637,13 @@ svg { display: block; }
 .entry-source__note { font-size: 13px; color: var(--text-3); }
 /* 预约来源占位说明：单独一行小字 */
 .entry-bookings__hint { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 结果待核实面板：标题、说明与核实按钮；核实失败沿用全局错误条 */
+.entry-pending { display: grid; gap: var(--s-2); padding: var(--s-3); }
+.entry-pending__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entry-pending__message { margin: 0; font-size: 14px; }
+.entry-pending__verify { justify-self: start; }
+/* 提交「登记入场」：主按钮，靠左与候选列表对齐 */
+.entry-submit__btn { justify-self: start; }
 /* 入场结果卡：标题与键值表 */
 .entry-outcome { display: grid; gap: var(--s-2); padding: var(--s-3); }
 .entry-outcome__title { margin: 0; font-size: 16px; font-weight: 700; }

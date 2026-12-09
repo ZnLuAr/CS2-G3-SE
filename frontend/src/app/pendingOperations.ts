@@ -2,6 +2,8 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { OperationSpecs } from '../shared/pendingCommands'
 import { CREATE_MEMBER_PATH } from '../features/members/listQuery'
 import { isMemberInput } from '../features/members/validation'
+import { ENTRY_REGISTER_PATH } from '../features/sales/entries/routes'
+import { isEntryInput } from '../features/sales/entries/validation'
 
 /**
  * 可核实操作在前端的登记：读回记录时校验输入形状，横幅据此说明是哪笔业务并给出处理页。
@@ -13,6 +15,12 @@ export const pendingSpecs: OperationSpecs = {
     label: '建档结果待核实',
     describe: input => (isMemberInput(input) ? input.name : ''),
     path: CREATE_MEMBER_PATH,
+  },
+  register_entry: {
+    validate: isEntryInput,
+    label: '入场登记结果待核实',
+    describe: input => (isEntryInput(input) ? `会员 ${input.memberId}` : ''),
+    path: ENTRY_REGISTER_PATH,
   },
 }
 
