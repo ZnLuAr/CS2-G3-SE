@@ -1163,9 +1163,15 @@
 - **导入闭包**：本轮只改前端与文档，被测提交 `c80bfd3` 的后端闭包不变。
 ### [2026-12-10] 入场登记单元的验证
 
-- **环境**：Windows 11、独立工作树、分支 `feat/web-entry`、起点 `7e73e7f`；前端命令经本机闸串行执行。
+- **环境**：Windows 11、独立工作树、分支 `feat/web-entry`、起点 `7e73e7f`；前端命令在本机串行执行。
 - **后端**：`pytest tests/api` 243 项通过（起点 220，入场路由新增 23）。首跑 5 失败均为用例问题：三分支各需显式设置替身返回的视图；422 的 fields 实际带判别键值（如 `source.visit_gym_card.gymCardId`），按实际行为修订期望后全过。
 - **单元**：全量 Vitest 536 项通过（40 个文件；起点 512/37）。新增 `entries-api.test.ts` 6 项、`entry-register-page.test.ts` 13 项、`pending-register-entry.test.ts` 4 项，并扩充 `pending-commands.test.ts`（规格登记补入场项，类型检查覆盖该文件）与 `shell.test.ts`（入场横幅用例）。页面用例首跑暴露两处实现问题：`invalidateQueries` 的键不解包响应式引用（改传当前值）、离开确认对话框需要打桩 `showModal` / `close`。
 - **构建**：`npm run build` 通过；类型检查拦下两处（`owner` 以响应式引用传给 `string` 参数、守卫测试把 `authorization: null` 写进 `Partial` 覆盖）。
-- **浏览器**：两段式脚本带过滤器运行。`entries.spec` 首跑 4/6，两处失败一为断言与实现不一致（结果卡来源未带卡名，页面补 `sourceNameFor` 后显示「次卡 30 次卡（编号 32）」）、一为核实编号是页面新生成的随机 UUID（断言改按 UUID 形状），第二跑 6/6；`design-system.spec` 46/46（含新增入场页布局核对 1 项）。
-- **已知项**：全量浏览器测试由负责人统一运行后回填；`test_mysql_cli_reaches_login_and_exits` 仍为仓库基线已知失败项。
+- **浏览器**：按单元过滤器运行 `npx playwright test`（入场与设计系统两个文件）。`entries.spec` 首跑 4/6，两处失败一为断言与实现不一致（结果卡来源未带卡名，页面补 `sourceNameFor` 后显示「次卡 30 次卡（编号 32）」）、一为核实编号是页面新生成的随机 UUID（断言改按 UUID 形状），第二跑 6/6；`design-system.spec` 46/46（含新增入场页布局核对 1 项）。
+- **已知项**：全量浏览器测试 121 项通过 / 0 失败，在首轮独立审计修正后的 `b44aadb` 上运行（见下方修正条目）；`test_mysql_cli_reaches_login_and_exits` 仍为仓库基线已知失败项。
+
+### [2026-12-10] 入场登记单元首轮独立审计修正的验证
+- **环境**：Windows 11，同一独立工作树（分支 `feat/web-entry`）；前端命令在本机串行运行。
+- **处理**：独立审计发现两条阻塞与若干应修：结果未知且自动核实也失败时页面落回登记表单、换会员后显示上一位会员的结果卡、带记录进入时地址栏与待核实内容脱节、卡详情缓存不失效、会员加载失败状态未实现、多处失败分支无用例。修正集中在页面状态机（核实先进面板再核实、换会员重置、地址栏对准后再核实、定论与拒绝后的缓存失效、会员详情错误态），配套单元用例新增九条、改写一条；浏览器用例「横幅跳转处理页」改写末尾断言。
+- **验证**：`5cf35da` 上 `pytest tests/api` 243 项通过、`frontend/` 目录 `npx vitest run` 全量 545 项通过（40 个文件，入场页文件 22 项）、`npm run build` 通过、`npx playwright test` 按单元过滤器运行入场 6 项与设计系统入场布局 1 项通过；`b44aadb`（结果卡说明对三种来源成立）上入场页测试文件 22 项通过，并在此提交上复跑全量：`pytest tests/api` 243 项通过、全量 Vitest 545 项通过（40 个文件）、`npm run build` 通过、全量浏览器测试 121 项通过 / 0 失败（Edge 通道，约 2.2 分钟；按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 46、`entitlements.spec.ts` 7、`entries.spec.ts` 6、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7）。
+- **导入闭包**：本轮只改前端、测试与文档；`b44aadb` 上依赖 MySQL 的测试所导入的模块与起点 `7e73e7f` 相同（各 136 个模块），数据库测试沿用起点口径，本轮未重跑。
