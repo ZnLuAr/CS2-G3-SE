@@ -45,6 +45,11 @@ async function mountDialog(props: Record<string, unknown> = {}): Promise<VueWrap
 const confirmEventsOf = (wrapper: VueWrapper) => wrapper.emitted<{ lessonPackageId: EntityId; mode: 'book' | 'waitlist' }>('confirm') ?? []
 const openEventsOf = (wrapper: VueWrapper) => wrapper.emitted<[boolean]>('update:open') ?? []
 
+/** switchMode 经 defineExpose 暴露，wrapper.vm 的静态类型上看不到，测试里经断言调用。 */
+function switchModeOf(wrapper: VueWrapper, mode: 'book' | 'waitlist') {
+  ;(wrapper.vm as unknown as { switchMode: (next: 'book' | 'waitlist') => void }).switchMode(mode)
+}
+
 describe('预约确认对话框（会员态）', () => {
   it('打开时展示标题与课次摘要（课程、时间、编号、教练、余位）和课包编号字段', async () => {
     const wrapper = await mountDialog()
@@ -166,13 +171,13 @@ describe('预约确认对话框的候补确认态', () => {
   it('调用方经 switchMode 切换：预约被满员拒绝后切入候补确认（课包保留），被告知尚有空位后切回预约', async () => {
     const wrapper = await mountDialog()
     await wrapper.get('#book-package-id').setValue('77')
-    wrapper.vm.switchMode('waitlist')
+    switchModeOf(wrapper, 'waitlist')
     await flushPromises()
     expect(wrapper.get('.dialog__title').text()).toBe('加入候补队列？')
     expect(wrapper.text()).toContain('该课次已满。')
     expect((wrapper.get('#book-package-id').element as HTMLInputElement).value).toBe('77')
 
-    wrapper.vm.switchMode('book')
+    switchModeOf(wrapper, 'book')
     await flushPromises()
     expect(wrapper.get('.dialog__title').text()).toBe('确认预约该课次？')
     expect(wrapper.text()).toContain('余位 1')
@@ -187,7 +192,7 @@ describe('预约确认对话框的候补确认态', () => {
       sessionId: '9001',
       lessonPackageId: '77',
     })
-    wrapper.vm.switchMode('waitlist')
+    switchModeOf(wrapper, 'waitlist')
     await flushPromises()
     expect(wrapper.get('.dialog__title').text()).toBe('加入候补队列？')
     const lines = wrapper.findAll('.dialog__message').map(line => line.text())
@@ -206,14 +211,14 @@ describe('预约确认对话框的候补确认态', () => {
   it('重新打开时按余位重置确认态：已满课次重开仍是候补确认，有余位课次重开回到预约', async () => {
     const wrapper = await mountDialog({ session: session({ occupiedCount: 1, availableCount: 0 }) })
     expect(wrapper.get('.dialog__title').text()).toBe('加入候补队列？')
-    wrapper.vm.switchMode('book')
+    switchModeOf(wrapper, 'book')
     await flushPromises()
     await wrapper.setProps({ open: false })
     await wrapper.setProps({ open: true })
     expect(wrapper.get('.dialog__title').text()).toBe('加入候补队列？')
 
     const reopened = await mountDialog()
-    reopened.vm.switchMode('waitlist')
+    switchModeOf(reopened, 'waitlist')
     await flushPromises()
     await reopened.setProps({ open: false })
     await reopened.setProps({ open: true })

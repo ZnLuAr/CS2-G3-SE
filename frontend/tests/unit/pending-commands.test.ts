@@ -12,6 +12,7 @@ const SPECS: OperationSpecs = {
   create_member: { validate: isMemberInput, label: '建档结果待核实', describe: () => '', path: '/front/members/new' },
   book: { validate: isBookingInput, label: '预约结果待核实', describe: () => '', path: '/bookings' },
   cancel_booking: { validate: isBookingCancelInput, label: '取消预约结果待核实', describe: () => '', path: '/bookings' },
+  join_waitlist: { validate: isBookingInput, label: '候补结果待核实', describe: () => '', path: '/waitlist' },
 }
 const ID_A = '550e8400-e29b-41d4-a716-446655440000'
 const ID_B = '0b1e8a5e-6f1d-4d2b-9c3a-7e5f1a2b3c4d'

@@ -146,12 +146,12 @@ describe('候补办理页（模拟响应）', () => {
     const context = ok.page.get('.booking-context')
     expect(context.get('.num').text()).toBe('12')
     expect(context.text()).toContain('顾清言')
-    expect(ok.page.get('form[aria-label="代候补"]').exists()).toBe(true)
+    expect(ok.page.find('form[aria-label="代候补"]').exists()).toBe(true)
     expect(ok.router.currentRoute.value.query).toMatchObject({ memberId: '12' })
     expect(ok.listWaitlist.mock.calls.at(-1)![0]).toMatchObject({ memberId: '12' })
 
     sessionStorage.clear()
-    const missing = await mountFront({ getMember: vi.fn().mockRejectedValue(failure(404, '会员不存在', 'NotFound')) })
+    const missing = await mountFront({ getMember: vi.fn().mockRejectedValue(failure(404, '会员不存在', 'continue', 'NotFound')) })
     await selectMember(missing.page, '999')
     expect(missing.page.get('.notice--err').text()).toBe('会员档案不存在，请核对编号。')
     expect(missing.page.find('form[aria-label="代候补"]').exists()).toBe(false)
@@ -196,7 +196,7 @@ describe('候补办理页（模拟响应）', () => {
 
   it('409 尚有空位：收起对话框并提示去预约办理页；其余 409 的服务端文案显示在对话框内', async () => {
     const { page, joinWaitlist } = await mountFront({
-      joinWaitlist: vi.fn().mockRejectedValue(failure(409, '该课次尚有空位，请直接预约', 'InvalidState')),
+      joinWaitlist: vi.fn().mockRejectedValue(failure(409, '该课次尚有空位，请直接预约', 'continue', 'InvalidState')),
     })
     await selectMember(page)
     await page.get('#front-waitlist-session-id').setValue('9001')
@@ -212,7 +212,7 @@ describe('候补办理页（模拟响应）', () => {
 
     sessionStorage.clear()
     const conflict = await mountFront({
-      joinWaitlist: vi.fn().mockRejectedValue(failure(409, '该会员已在候补队列中', 'ConflictError')),
+      joinWaitlist: vi.fn().mockRejectedValue(failure(409, '该会员已在候补队列中', 'continue', 'ConflictError')),
     })
     await selectMember(conflict.page)
     await conflict.page.get('#front-waitlist-session-id').setValue('9001')
@@ -226,7 +226,7 @@ describe('候补办理页（模拟响应）', () => {
 
   it('加入结果未知：整个流程只发一次加入命令，内联面板按请求编号核实；404 时停在未确认，再查一次只发 GET；查到给结论', async () => {
     const joinWaitlist = vi.fn().mockRejectedValue(new TypeError('adapter crashed'))
-    const getWaitlistByRequest = vi.fn().mockRejectedValue(failure(404, '没有对应的候补结果', 'NotFound'))
+    const getWaitlistByRequest = vi.fn().mockRejectedValue(failure(404, '没有对应的候补结果', 'continue', 'NotFound'))
     const { page } = await mountFront({ joinWaitlist, getWaitlistByRequest })
     await selectMember(page)
     await page.get('#front-waitlist-session-id').setValue('9001')

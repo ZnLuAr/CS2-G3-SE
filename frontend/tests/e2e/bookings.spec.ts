@@ -166,7 +166,7 @@ test('mock：会员从课次详情预约成功', async ({ page }) => {
   await expect(page.locator('tbody .badge')).toHaveText(['已预约'])
 })
 
-test('mock：满员课次显示已满，预约被拒的说明显示在对话框内', async ({ page }) => {
+test('mock：满员课次的预约入口直接进入候补确认', async ({ page }) => {
   await signIn(page, MEMBER)
   await page.route(SESSION_URL, route => route.fulfill({ json: sessionView({ occupiedCount: 1, availableCount: 0 }) }))
   let createBody: Record<string, unknown> | null = null
@@ -177,18 +177,18 @@ test('mock：满员课次显示已满，预约被拒的说明显示在对话框�
   })
   await page.goto('/sessions/9001')
   await expect(page.locator('dl.kv').getByText('已满')).toBeVisible()
-  // 满员的课次仍显示预约入口：提交后由后端拒绝并说明。
+  // 满员的课次仍显示预约入口：打开后同一对话框直接进入候补确认态（候补单元起替换原先
+  // 「提交预约被拒后再说明」的路径），不再先发预约请求；提交预约被满员拒绝后的切换
+  // 与候补确认的完整流程在 waitlist.spec.ts 覆盖。
   await page.locator('.booking-panel').getByRole('button', { name: '预约' }).click()
-  const dialog = page.getByRole('dialog', { name: '确认预约该课次？' })
+  const dialog = page.getByRole('dialog', { name: '加入候补队列？' })
   await expect(dialog).toBeVisible()
-  await page.locator('#book-package-id').fill('77')
-  await dialog.getByRole('button', { name: '确认预约' }).click()
-  // 409 加 CapacityExceeded 被页面映射为带去向说明的固定文案，不透传服务端原文。
-  await expect(dialog.locator('.notice--err')).toHaveText('该课次已满。候补功能随后开放。')
-  // 对话框不关闭，输入保留，可以换课包再试。
-  await expect(dialog).toBeVisible()
-  await expect(page.locator('#book-package-id')).toHaveValue('77')
-  expect(createBody).toMatchObject({ memberId: '12', sessionId: '9001', lessonPackageId: '77' })
+  await expect(dialog).toContainText('该课次已满。')
+  await expect(dialog).toContainText('是否加入候补队列？')
+  // 候补确认态不显示余位行；确认按钮文字换成「加入候补」。
+  await expect(dialog).not.toContainText('余位')
+  await expect(dialog.getByRole('button', { name: '加入候补' })).toBeVisible()
+  expect(createBody).toBeNull()
 })
 
 test('mock：重复预约提示已有记录', async ({ page }) => {
