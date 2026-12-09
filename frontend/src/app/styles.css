@@ -538,7 +538,7 @@ svg { display: block; }
 }
 
 /* ---------- 课程推荐 ---------- */
-/* 摘要行与显示数量分段的横向排布；窄屏折行后分段占满一行 */
+/* 摘要行与显示数量分段的横向排布；窄屏标签不折行，分段占满剩余宽度 */
 .rec { position: relative; display: grid; gap: var(--s-3); }
 .rec-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
 .rec-summary__control { display: inline-flex; align-items: center; gap: var(--s-2); }
@@ -551,7 +551,7 @@ svg { display: block; }
 .rec-card__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-1) var(--s-3); }
 .rec-card__name { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
 .rec-card__score { margin: 0; font-size: 14px; color: var(--text-2); }
-.rec-card__reason { margin: 0; font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
+.rec-card__reason { margin: 0; font-size: 14px; color: var(--text); max-width: 40em; overflow-wrap: anywhere; }
 /* 卡内课次小表沿用 .data 列样式；时间列两行与课表一致 */
 .rec-card__sessions td.rec-card__time { line-height: 1.25; }
 .rec-card__sessions td.rec-card__time small { display: block; font-size: 13px; color: var(--text-2); }
@@ -571,7 +571,8 @@ svg { display: block; }
 .member-picker__results td.member-picker__action { text-align: right; }
 @media (max-width: 719px) {
   .rec-summary__control { flex: 1 1 auto; width: 100%; justify-content: space-between; }
-  .rec-summary__control .seg { flex: 1 1 auto; width: 100%; }
+  .rec-summary__label { flex: none; white-space: nowrap; }
+  .rec-summary__control .seg { flex: 1 1 0; width: auto; min-width: 0; }
   .rec-summary__control .seg button { flex: 1; min-width: 0; }
   .member-picker__btns .btn { flex: 1 1 auto; }
   /* 推荐卡内的课次小表折成卡片式：表头视觉隐藏，各单元格带列名独占一行 */
@@ -582,6 +583,6 @@ svg { display: block; }
   .rec-card__sessions td { height: auto; padding: 0; border: 0; }
   .rec-card__sessions td.rec-card__time { grid-column: 1; grid-row: 1; }
   .rec-card__sessions td.rec-card__action { grid-column: 2; grid-row: 1; justify-self: end; }
-  .rec-card__sessions td[data-label="教练"], .rec-card__sessions td.rec-card__seats { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
-  .rec-card__sessions td[data-label="教练"]::before, .rec-card__sessions td.rec-card__seats::before { content: attr(data-label) " "; color: var(--text-3); }
+  .rec-card__sessions td[data-label="教练"], .rec-card__sessions td.rec-card__room, .rec-card__sessions td.rec-card__seats { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .rec-card__sessions td[data-label="教练"]::before, .rec-card__sessions td.rec-card__room::before, .rec-card__sessions td.rec-card__seats::before { content: attr(data-label) " "; color: var(--text-3); }
 }

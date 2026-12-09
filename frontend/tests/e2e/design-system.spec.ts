@@ -1569,6 +1569,9 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
         await expect(page.getByRole('columnheader', { name: col, exact: true })).toHaveCount(1)
       }
       for (const value of await heights(page, '.rec-card__sessions tbody tr')) expect(value).toBeGreaterThanOrEqual(44)
+      // 摘要行「显示」标签一行放下：竖排成两行时标签盒高度会翻倍到 40 以上。
+      const label = (await page.locator('.rec-summary__label').boundingBox())!
+      expect(label.height).toBeLessThan(24)
     }
     // 「查看课次」链接补足了 44px 触控目标。
     for (const value of await heights(page, '.rec-card__view')) expect(value).toBeGreaterThanOrEqual(44)
@@ -1633,6 +1636,9 @@ test('推荐卡：课程名与分数两端对齐，课次小表在 390 宽折成
   const coachBefore = await page.locator('.rec-card__sessions td[data-label="教练"]').first()
     .evaluate(element => getComputedStyle(element, '::before').content)
   expect(coachBefore).toContain('教练')
+  const roomBefore = await page.locator('.rec-card__sessions td.rec-card__room').first()
+    .evaluate(element => getComputedStyle(element, '::before').content)
+  expect(roomBefore).toContain('场地')
   const seatsBefore = await page.locator('.rec-card__seats').first()
     .evaluate(element => getComputedStyle(element, '::before').content)
   expect(seatsBefore).toContain('余位')

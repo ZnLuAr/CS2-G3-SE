@@ -22,7 +22,7 @@
             <small>{{ parts.time }}</small>
           </td>
           <td data-label="教练">{{ session.coach.name }}</td>
-          <td data-label="场地">{{ session.room.name }}</td>
+          <td class="rec-card__room" data-label="场地">{{ session.room.name }}</td>
           <td class="rec-card__seats" data-label="余位">
             <span v-if="session.status === 'scheduled' && session.availableCount > 0" class="num">{{ availabilityText(session.status, session.availableCount) }}</span>
             <span v-else-if="session.status === 'scheduled'" class="badge badge-muted">已满</span>
