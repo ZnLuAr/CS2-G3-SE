@@ -1562,6 +1562,9 @@ class LessonPackageProductView:
     created_at: datetime
     updated_at: datetime
 
+# 赠卡规则奖励数量的业务上限：创建与替换规则时校验，销售时在锁定的规则上复核。
+MAX_GIFT_REWARD_QUANTITY = 100
+
 @dataclass(frozen=True, kw_only=True)
 class LessonPackageGiftRuleInput:
     trigger_product_id: int
@@ -2024,14 +2027,14 @@ class LessonPackageProductService:
 - 赠卡规则引用的两个产品必须存在；启用规则时课包产品必须可销售，奖励产品必须为允许赠送的期限卡产品。替换启用中的版本同样要求课包产品可销售，否则抛 `InvalidState`；原版本已停用时替换不受此限。
 - `create_gift_rule` 为输入的触发产品创建版本 1。`replace_gift_rule` 的输入不含触发产品，始终沿原规则的 `trigger_product_id` 创建 `version=原版本+1` 并停用原版本；历史版本不可原地修改。
 - 同一 `trigger_product_id` 同时最多一个启用版本。`set_gift_rule_active(True)` 会锁定该触发产品全部规则，并拒绝与另一启用版本并存。
-- `activation_policy="immediate"` 要求 `reward_quantity=1`；`append` 要求 `reward_quantity>=1`，同一销售内按 `sequence=1..reward_quantity` 顺序接续。
+- `activation_policy="immediate"` 要求 `reward_quantity=1`；`append` 要求 `reward_quantity` 为 1 到 100 的整数（业务上限 `MAX_GIFT_REWARD_QUANTITY`），同一销售内按 `sequence=1..reward_quantity` 顺序接续。销售时在锁定的规则上复核这一上限，上限实行前存下的规则超过上限时抛 `InvalidState`，不写任何数据。
 - 停售产品不改变已售课包、已发卡和历史 GiftGrant。
 - 销售时只读取启用的赠卡规则；规则与销售并发修改时，以销售事务锁内看到的规则为准。
 - `get` 返回固定 View，`list` 返回 `Page[LessonPackageGiftRuleView]`；不存在或越权抛项目异常，不返回 `None`。
 
 课包产品的创建、修改、详情、列表和销售启停与健身房卡产品保持相同返回类型、分页和异常合同。规则详情输入正整数编号；规则列表按 `trigger_product_id ASC, version DESC, id DESC` 稳定分页。`replace_gift_rule` 返回新版本 View，`set_gift_rule_active` 返回目标版本的最新 View。规则写操作在一个事务内按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁，创建新版本与停用旧版本一起提交；任何校验失败均无数据变更。操作日志按 11.1 在写事务提交成功后写入，不与规则变更同一事务：进程在两步之间退出时，规则变更已经提交，对应的成功日志可能缺失。
 
-实现状态：产品的五个方法（创建、修改、详情、列表与销售启停）已按本节实现，写事务提交成功后由产品用例层（`ProductLogic`）按 11.1 记操作日志，操作名与 12.3.2 相同，提交结果未知时同样带上产品编号。赠卡的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）已按本节合同实现，查询方法仅管理员可用；写方法由 `ProductLogic` 同名入口在一个事务内调用，`IntegrityError` 的唯一键冲突（1062）映射为 `ConflictError`，其余数据库异常映射为 `StorageError`。`replace_gift_rule` 的新版本继承原版本的启用状态，启用状态与版本号比较取锁定当前读集合中的目标规则行，并要求原规则是最新版本（否则抛 `ConflictError`），原版本处于启用状态而触发课包已停售时抛 `InvalidState`（替换出启用的版本视同启用规则）；`set_gift_rule_active` 的幂等判断、返回视图与启用检查的奖励产品编号都取锁定当前读集合中的目标规则行，对重复停用和重复启用都幂等返回当前 View。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`；赠卡规则的命令行管理菜单已接入，产品的 CLI 与 Web 入口未接入；与销售侧的联调随私教课包销售功能验收。
+实现状态：产品的五个方法（创建、修改、详情、列表与销售启停）已按本节实现，写事务提交成功后由产品用例层（`ProductLogic`）按 11.1 记操作日志，操作名与 12.3.2 相同，提交结果未知时同样带上产品编号。赠卡的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）已按本节合同实现，查询方法仅管理员可用；写方法由 `ProductLogic` 同名入口在一个事务内调用，`IntegrityError` 的唯一键冲突（1062）映射为 `ConflictError`，其余数据库异常映射为 `StorageError`，创建与替换规则时奖励数量按业务上限校验。`replace_gift_rule` 的新版本继承原版本的启用状态，启用状态与版本号比较取锁定当前读集合中的目标规则行，并要求原规则是最新版本（否则抛 `ConflictError`），原版本处于启用状态而触发课包已停售时抛 `InvalidState`（替换出启用的版本视同启用规则）；`set_gift_rule_active` 的幂等判断、返回视图与启用检查的奖励产品编号都取锁定当前读集合中的目标规则行，对重复停用和重复启用都幂等返回当前 View。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`；赠卡规则的命令行管理菜单已接入，产品的 CLI 与 Web 入口未接入；与销售侧的联调随私教课包销售功能验收。
 
 #### 12.3.4 EntitlementQueryService
 
@@ -2160,7 +2163,7 @@ class SalesService:
 2. 锁定会员档案。
 3. 锁定私教课包产品。
 4. 按 gift_rule.id 升序锁定该产品当前启用的赠卡规则；每个触发产品最多命中一个版本。
-5. 锁定规则引用的期限卡产品根记录和期限子表，复核 `is_gift_enabled=True`。
+5. 锁定规则引用的期限卡产品根记录和期限子表，复核 `is_gift_enabled=True`，并复核规则的奖励数量不超过上限。
 6. 规则使用 `append` 时，按 gym_card.id 升序锁定该会员相关健身房卡并读取最新最大 valid_until。
 7. 全部锁取得后生成唯一 now_utc 和门店 business_date。
 8. 创建 SaleOrder、私教课 SaleItem 和 LessonPackage。
@@ -2174,7 +2177,7 @@ class SalesService:
 
 异常除 sell_gym_card 所列类型外，还包括：
 
-- InvalidState：课包产品不可销售，或启用的赠卡规则引用了不允许赠送的健身房卡产品。
+- InvalidState：课包产品不可销售，或启用的赠卡规则引用了不允许赠送的健身房卡产品，或启用的赠卡规则奖励数量超过上限。
 - ConflictError：赠卡规则重复或 request_id 冲突。
 
 #### 按请求核实结果
@@ -2184,7 +2187,7 @@ class SalesService:
 - 不存在或不可见抛 NotFoundError；查不到不证明原提交一定失败。
 - 查询不写数据，不再次收款、发卡或发课包。
 
-实现状态：`SalesService` 六个方法、`SalesLogic` 同名入口与命令行的「销售产品」「按请求编号核实销售」入口已按本节实现（`src/services/sales_service.py`、`src/logic/sales_logic.py`）。售卡与售课包在同一事务写入订单、付费项目、卡或课包、付款与操作记录；接续销售先锁定影响接续的期限卡再读最大到期日，全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，唯一约束冲突换新事务重试一次；锁定复核在未命中时于 `operation_records` 留间隙锁，空表或共享间隙上不同编号的并发销售可能互等成环、被 MySQL 以 1213 回滚其一，两个写入口对 1213 用同一编号的新事务重试一次（与报修、评价创建同款）；提交结果未知的错误携带请求编号与订单编号；赠卡不产生第二笔付款，锁内复核奖励产品只要求允许赠送，不要求可销售。查询入口不记成功日志。订单列表与详情等其余命令行入口未接入，Web 入口未接入。MySQL 集成用例见 `tests/integration/test_sales.py`。
+实现状态：`SalesService` 六个方法、`SalesLogic` 同名入口与命令行的「销售产品」「按请求编号核实销售」入口已按本节实现（`src/services/sales_service.py`、`src/logic/sales_logic.py`）。售卡与售课包在同一事务写入订单、付费项目、卡或课包、付款与操作记录；接续销售先锁定影响接续的期限卡再读最大到期日，全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，唯一约束冲突换新事务重试一次；锁定复核在未命中时于 `operation_records` 留间隙锁，空表或共享间隙上不同编号的并发销售可能互等成环、被 MySQL 以 1213 回滚其一，两个写入口对 1213 用同一编号的新事务重试一次（与报修、评价创建同款），仓储层包成 `StorageError` 的 1213 同样沿异常原因链识别并重试；提交结果未知的错误携带请求编号与订单编号；产品有效期天数使到期日超出可表示的日期范围时抛 `StorageError`，按存储故障处理（事务回滚）；赠卡不产生第二笔付款，锁内复核奖励产品只要求允许赠送，不要求可销售。查询入口不记成功日志。订单列表与详情等其余命令行入口未接入，Web 入口未接入。MySQL 集成用例见 `tests/integration/test_sales.py`。
 
 #### 12.3.6 BookingService 和 AttendanceService 对接
 

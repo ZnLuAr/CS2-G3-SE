@@ -908,6 +908,22 @@ class SellLessonPackageServiceTests(SalesServiceTestBase):
             self._sell()
         self.assertEqual(_FakeSaleOrderRepo.created, [])
 
+    def test_gift_rule_quantity_over_limit_rejected_without_writes(self):
+        """启用规则的奖励数量超过业务上限 100：锁内复核拒绝整笔销售，不写任何行。"""
+        self._with_gift_rule(_gift_rule(activation_policy="append", reward_quantity=101))
+
+        with self.assertRaises(InvalidState) as ctx:
+            self._sell()
+
+        self.assertEqual(ctx.exception.message, "启用的赠卡规则奖励数量超过上限，不能用于销售")
+        self.assertEqual(_FakeSaleOrderRepo.created, [])
+        self.assertEqual(_FakeSaleItemRepo.created, [])
+        self.assertEqual(_FakeLessonPackageRepo.created, [])
+        self.assertEqual(_FakePaymentRepo.created, [])
+        self.assertEqual(_FakeGiftGrantRepo.created, [])
+        self.assertEqual(_FakeGymCardRepo.created, [])
+        self.assertEqual(_FakeOperationRepo.created, [])
+
     def test_no_active_rule_no_gift_rows(self):
         _FakeLessonPackageGiftRuleRepo.rule = None
         view = self._sell()

@@ -49,6 +49,7 @@ from src.models.contracts import (
     LessonPackageSaleItemProductSnapshot,
     LessonPackageSaleResultView,
     LessonPackageView,
+    MAX_GIFT_REWARD_QUANTITY,
     Page,
     PageRequest,
     PaymentView,
@@ -227,10 +228,10 @@ class SalesService:
         赠卡不产生第二笔收款；append 规则的多张赠卡在订单内逐张接续、不重叠。
         返回：LessonPackageSaleResultView。数据变更由调用方 Logic 提交。
         异常：InvalidInputError 输入不合法；PermissionDenied 角色不允许；
-        NotFoundError 会员或产品不存在；InvalidState 会员已归档、产品停售或
-        启用规则引用了不允许赠送的产品；ConflictError 请求编号已被其他内容
-        使用；StorageError 原记录或赠卡规则引用的产品不完整，或产品有效期
-        天数超出可表示的日期范围。
+        NotFoundError 会员或产品不存在；InvalidState 会员已归档、产品停售、
+        启用规则引用了不允许赠送的产品，或启用规则的奖励数量超过上限；
+        ConflictError 请求编号已被其他内容使用；StorageError 原记录或赠卡规则
+        引用的产品不完整，或产品有效期天数超出可表示的日期范围。
         """
         current = self._auth.verify_actor(session, actor)
         if current.role not in _SALE_ROLES:
@@ -265,6 +266,10 @@ class SalesService:
         reward_root = None
         reward_duration = None
         if rule is not None:
+            # 上限实行前存下的规则可能超过奖励数量上限（合同 12.3.3 的取值范围）：
+            # 按锁内看到的规则拒绝，不写任何数据。
+            if rule.reward_quantity > MAX_GIFT_REWARD_QUANTITY:
+                raise InvalidState("启用的赠卡规则奖励数量超过上限，不能用于销售")
             # 锁内复核奖励产品仍允许赠送：这是「赠送停用先普通查询再锁定复核」
             # 留下的并发窗口的兜底（合同 12.3.2）。奖励产品的两个启用状态互相
             # 独立（合同 12.3.2）：is_sale_enabled=False 只阻止直接销售，这里

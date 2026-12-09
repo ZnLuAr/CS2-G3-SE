@@ -223,17 +223,17 @@ def test_set_gift_rule_active_activate(monkeypatch):
     assert logic.set_gift_rule_active.call_args.args[2] is True
 
 
-def test_create_gift_rule_rejects_quantity_over_int_range_at_prompt(monkeypatch, capsys):
-    """奖励数量超过有符号 INT 上限：提示处要求重输，不会等到确认后才被服务层拒绝。"""
+def test_create_gift_rule_rejects_quantity_over_business_limit_at_prompt(monkeypatch, capsys):
+    """奖励数量超过业务上限 100：提示处要求重输，不会等到确认后才被服务层拒绝。"""
     logic = Mock(create_gift_rule=Mock(return_value=_view(activation_policy="append")))
     handler = _handler(logic, _actor())
-    _input(monkeypatch, ["3", "7", "2", "2147483648", "3", "y"])
+    _input(monkeypatch, ["3", "7", "2", "101", "3", "y"])
 
     handler.create_gift_rule()
 
     data = logic.create_gift_rule.call_args.args[1]
     assert data.reward_quantity == 3
-    assert "请输入有效整数（最小 1）（最大 2147483647）。" in capsys.readouterr().out
+    assert "请输入有效整数（最小 1）（最大 100）。" in capsys.readouterr().out
 
 
 def test_replace_gift_rule_rejects_rule_id_over_bigint_range_at_prompt(monkeypatch):

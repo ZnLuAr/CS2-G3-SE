@@ -700,6 +700,27 @@ class CreateGiftRuleTest(GiftServiceTestBase):
                     )
                 )
 
+    def test_accepts_quantity_at_business_limit(self):
+        """append 规则的奖励数量取业务上限 100：创建通过。"""
+        self.gift_rules.rules = []
+        view = self.service.create_gift_rule(
+            None, _actor(), _rule_input(activation_policy="append", reward_quantity=100)
+        )
+
+        self.assertEqual(view.reward_quantity, 100)
+        self.assertEqual(view.activation_policy, "append")
+
+    def test_rejects_quantity_over_business_limit(self):
+        """append 规则的奖励数量超过业务上限（101）：按输入不合法拒绝，不写新版本。"""
+        self.gift_rules.rules = []
+        with self.assertRaises(InvalidInputError) as ctx:
+            self.service.create_gift_rule(
+                None, _actor(), _rule_input(activation_policy="append", reward_quantity=101)
+            )
+
+        self.assertEqual(ctx.exception.message, "奖励数量必须是 1 到 100 的整数")
+        self.assertNotIn("create_version", [call[0] for call in self.gift_rules.calls])
+
     def test_rejects_bad_policy(self):
         with self.assertRaises(InvalidInputError):
             self.service.create_gift_rule(
@@ -764,6 +785,27 @@ class ReplaceGiftRuleTest(GiftServiceTestBase):
 
         self.assertEqual(view.version, 2)
         self.assertTrue(view.is_active)
+
+    def test_accepts_quantity_at_business_limit(self):
+        """append 规则的奖励数量取业务上限 100：替换出新版本。"""
+        view = self.service.replace_gift_rule(
+            None, _actor(), 11, _revision(activation_policy="append", reward_quantity=100)
+        )
+
+        self.assertEqual(view.version, 2)
+        self.assertEqual(view.reward_quantity, 100)
+
+    def test_rejects_quantity_over_business_limit(self):
+        """append 规则的奖励数量超过业务上限（101）：按输入不合法拒绝，原版本不变。"""
+        with self.assertRaises(InvalidInputError) as ctx:
+            self.service.replace_gift_rule(
+                None, _actor(), 11, _revision(activation_policy="append", reward_quantity=101)
+            )
+
+        self.assertEqual(ctx.exception.message, "奖励数量必须是 1 到 100 的整数")
+        ops = [call[0] for call in self.gift_rules.calls]
+        self.assertNotIn("set_active", ops)
+        self.assertNotIn("create_version", ops)
 
     def test_rejects_when_later_version_exists(self):
         self.gift_rules.rules = [

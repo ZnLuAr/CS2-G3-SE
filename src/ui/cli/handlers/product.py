@@ -13,13 +13,14 @@ from src.models.contracts import (
     LessonPackageGiftRuleInput,
     LessonPackageGiftRuleQuery,
     LessonPackageSaleInput,
+    MAX_GIFT_REWARD_QUANTITY,
     Role,
 )
 from src.ui.cli import formatters, prompts
 
-# 赠卡规则输入的上限与服务层校验相同：奖励数量列是有符号 INT，编号列是有符号 BIGINT。
+# 赠卡规则输入的上限与服务层校验相同：奖励数量用合同模型里 MAX_GIFT_REWARD_QUANTITY
+# 定的业务上限，编号列是有符号 BIGINT。
 # 在提示处就拦下越界值，不会等到确认之后才被服务层拒绝、整张表单重填。
-_GIFT_QUANTITY_MAX = 2**31 - 1
 _GIFT_ID_MAX = 2**63 - 1
 
 if TYPE_CHECKING:
@@ -211,7 +212,7 @@ class ProductHandler:
         else:
             activation_policy = "append"
             quantity = prompts.prompt_int(
-                "奖励数量（q 取消）：", minimum=1, maximum=_GIFT_QUANTITY_MAX
+                "奖励数量（q 取消）：", minimum=1, maximum=MAX_GIFT_REWARD_QUANTITY
             )
             policy_label = "顺序接续"
         print(
@@ -252,7 +253,7 @@ class ProductHandler:
         else:
             activation_policy = "append"
             quantity = prompts.prompt_int(
-                "奖励数量（q 取消）：", minimum=1, maximum=_GIFT_QUANTITY_MAX
+                "奖励数量（q 取消）：", minimum=1, maximum=MAX_GIFT_REWARD_QUANTITY
             )
         if not prompts.prompt_confirm(
             f"原版本 {current.version} 将停用，新版本 {current.version + 1} "
