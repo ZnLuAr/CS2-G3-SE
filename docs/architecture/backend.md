@@ -2781,9 +2781,9 @@ class GymCardRepository(Protocol):
     ) -> GymCard: ...
 ```
 
-详情和分页列表返回完整的 `GymCardAggregate`，包含卡根记录及对应的期限卡或次卡详情；服务可据此构造固定的 `GymCardView`，并通过批量查询避免逐卡读取子表。`latest_term_end_locked` 只扫描未作废期限卡，包括尚未生效的期限卡，以锁定当前读返回最大 `valid_until`。`decrement_visit_entry` 要求已持有次卡行锁，并以 `remaining_entries > 0` 为条件原子减一；未命中时映射为 `GymCardNotEligible`。
+详情和分页列表返回完整的 `GymCardAggregate`，包含卡根记录及对应的期限卡或次卡详情；服务可据此构造固定的 `GymCardView`，并通过批量查询避免逐卡读取子表。`latest_term_end_locked` 只计入未作废期限卡，包括尚未生效的期限卡，以锁定当前读返回最大 `valid_until`。`decrement_visit_entry` 要求已持有次卡行锁，并以 `remaining_entries > 0` 为条件原子减一；未命中时映射为 `GymCardNotEligible`。
 
-实现状态：本节 14 个方法已实现。三个创建方法在同一事务内先写根表再写子表，`kind` 与来源互斥的另一列在 SQL 中写字面量（购买卡 `gift_grant_id` 为 `NULL`，赠送卡 `purchase_sale_item_id` 为 `NULL`），写入后按详情的装配路径回读；`get` 与 `list` 用固定的六表 `LEFT JOIN`（根表、两个类型子表、购买销售项目、赠送记录及其触发销售项目）一次装载 `card`、`duration`、`visit` 与 `origin`，子表或来源列缺失抛 `StorageError`。锁定读只在名字带 `lock` 的方法与 `latest_term_end_locked`：`lock` 锁根表单行，`lock_duration`、`lock_visit` 锁子表行（调用方先锁根表），`lock_member_duration_cards_affecting_start` 锁会员全部未作废期限卡并按卡编号升序加锁，`latest_term_end_locked` 以 `ORDER BY valid_until DESC LIMIT 1 FOR UPDATE` 只锁失效日最大的行。`decrement_visit_entry` 以 `remaining_entries > 0` 为条件更新后锁定回读，未命中抛 `GymCardNotEligible`。`list` 的筛选只引用持久列，派生状态由服务计算；计数与分页同条件，排序 `id ASC`。`list_eligible_ids` 用两段 `UNION` 返回去重升序的卡编号，不扣次、不分页。`set_status` 不带当前状态条件，更新后锁定回读，行不存在抛 `StorageError`。单元用例在 `tests/unit/db/test_gym_card_repo.py`，MySQL 用例在 `tests/integration/test_gym_card_repo.py`。
+实现状态：本节 14 个方法已实现。三个创建方法在同一事务内先写根表再写子表，`kind` 与来源互斥的另一列在 SQL 中写字面量（购买卡 `gift_grant_id` 为 `NULL`，赠送卡 `purchase_sale_item_id` 为 `NULL`），写入后按详情的装配路径回读；`get` 与 `list` 用固定的六表 `LEFT JOIN`（根表、两个类型子表、购买销售项目、赠送记录及其触发销售项目）一次装载 `card`、`duration`、`visit` 与 `origin`，子表或来源列缺失抛 `StorageError`。锁定读只在名字带 `lock` 的方法与 `latest_term_end_locked`：`lock` 锁根表单行，`lock_duration`、`lock_visit` 锁子表行（调用方先锁根表），`lock_member_duration_cards_affecting_start` 锁会员全部未作废期限卡并按卡编号升序加锁，`latest_term_end_locked` 以 `ORDER BY valid_until DESC LIMIT 1 FOR UPDATE` 返回失效日最大的行；`LIMIT 1` 只限制返回行数，扫描到的其他期限卡行在语句执行期间也会被加锁；调用方先持有会员行锁，并发接续在会员行上串行，不依赖这里只锁一行。`decrement_visit_entry` 以 `remaining_entries > 0` 为条件更新后锁定回读，未命中抛 `GymCardNotEligible`。`list` 的筛选只引用持久列，派生状态由服务计算；计数与分页同条件，排序 `id ASC`。`list_eligible_ids` 用两段 `UNION` 返回去重升序的卡编号，不扣次、不分页。`set_status` 不带当前状态条件，更新后锁定回读，行不存在抛 `StorageError`。单元用例在 `tests/unit/db/test_gym_card_repo.py`，MySQL 用例在 `tests/integration/test_gym_card_repo.py`。
 
 #### 12.5.6 LessonPackageProductRepository
 
@@ -3024,7 +3024,7 @@ class GiftGrantRepository(Protocol):
     ) -> GiftGrantAggregate | None: ...
 ```
 
-实现状态：本节方法已按合同实现（`src/db/gift_grant_repo.py`）。`create` 写入规则版本、激活策略与奖励产品快照，时间列由数据库维护；`list_for_sale_item` 按 sequence 与主键升序返回；`get_with_card` 复用健身卡聚合装载，赠送记录缺少对应赠卡抛 `StorageError`。方法实现与 MySQL 集成用例见 `tests/integration/test_sales.py`。
+实现状态：本节方法已按合同实现（`src/db/gift_grant_repo.py`）。`create` 写入规则版本、激活策略与奖励产品快照：`granted_at` 取调用方传入的赠送时刻（带时区，写入前换算成 UTC），`created_at` 不在插入列里、由数据库默认值生成；`list_for_sale_item` 按 sequence 与主键升序返回；`get_with_card` 复用健身卡聚合装载，赠送记录缺少对应赠卡抛 `StorageError`。方法实现与 MySQL 集成用例见 `tests/integration/test_sales.py`。
 
 #### 12.5.12 GymEntryRepository
 

@@ -297,11 +297,12 @@ class GymCardRepository:
         return [_duration(row) for row in rows]
 
     def latest_term_end_locked(self, member_id: int) -> date | None:
-        """扫描未作废期限卡并返回最大 valid_until；用于接续计算。
+        """计入未作废期限卡并返回最大 valid_until；用于接续计算。
 
-        只锁 valid_until 最大的那一行（ORDER BY DESC + LIMIT 1 FOR UPDATE），
+        只返回 valid_until 最大的那一行（ORDER BY DESC + LIMIT 1 FOR UPDATE），
         包括尚未生效的期限卡，作废卡忽略；无卡返回 None。
-        调用方先持有会员行锁，两个并发接续至少在最大到期卡上串行。
+        LIMIT 1 只限制返回行数：语句执行期间扫描到的其他期限卡行同样被加锁。
+        调用方先持有会员行锁，并发的接续在会员行上串行，不依赖这里只锁一行。
 
         返回：date | None。
         """
