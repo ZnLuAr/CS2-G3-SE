@@ -166,6 +166,29 @@ describe('课包详情页（模拟响应）', () => {
     expect(getPackage).toHaveBeenCalledTimes(2)
   })
 
+  it('作废结果未知时提示旁提供重新核实：只重读详情、不再发作废请求，核实完成换已作废', async () => {
+    const getPackage = vi.fn()
+      .mockResolvedValueOnce(OPEN_ENDED)
+      .mockResolvedValueOnce(OPEN_ENDED)
+      .mockResolvedValueOnce(VOIDED)
+    const { wrapper, voidPackage } = await mountDetail('41', ADMIN, getPackage,
+      vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')))
+    await wrapper.get('.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认作废')!.trigger('click')
+    await flushPromises()
+    // 与健身卡详情页同一口径：说明仍是生效中，并讲清「重新核实」只查询、不再提交作废。
+    expect(wrapper.get('.notice--warn p').text()).toBe('作废结果未知：这个课包仍是生效中。重新核实只查询状态，不会再提交作废。')
+    expect(wrapper.get('.notice__actions button').text()).toBe('重新核实')
+    await wrapper.get('.notice__actions button').trigger('click')
+    await flushPromises()
+    // 重读拿到已作废后提示换结论；整个过程中作废请求只在最初发出一次。
+    expect(getPackage).toHaveBeenCalledTimes(3)
+    expect(voidPackage).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.notice--ok').text()).toBe('已作废。')
+    expect(wrapper.find('.notice__actions').exists()).toBe(false)
+  })
+
   it('作废结果未知且重读也失败：重试加载成功发现已作废后，不再出现互相矛盾的提示', async () => {
     const getPackage = vi.fn()
       .mockResolvedValueOnce(OPEN_ENDED)
