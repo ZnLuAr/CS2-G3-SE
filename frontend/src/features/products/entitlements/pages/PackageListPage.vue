@@ -2,7 +2,7 @@
   <div class="page">
     <!-- 员工视角未定位会员：左栏选会员，右栏提示；member 视角直接查本人 -->
     <div v-if="isStaff && !list.memberId" class="entitlements-layout">
-      <div class="sheet entitlements-picker">
+      <div class="entitlements-picker">
         <h2 class="entitlements-picker__title">选择会员</h2>
         <p class="entitlements-picker__hint">按编号直接查询，或按姓名关键字搜索后选择；也可以从会员详情页进入。</p>
         <MemberPicker :search-members="searchMembers" submit-label="查询该会员" @select="selectMember" />
@@ -72,7 +72,6 @@
                         <th class="c-balance" scope="col">余额</th>
                         <th class="c-validity" scope="col">有效期</th>
                         <th class="c-status" scope="col">状态</th>
-                        <th class="c-actions" scope="col">操作</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -92,9 +91,6 @@
                           <template v-else>{{ row.validFrom }} 起，无截止日期</template>
                         </td>
                         <td class="c-status" data-label="状态"><EntitlementStatusBadge :status="row.status" /></td>
-                        <td class="c-actions" data-label="操作">
-                          <RouterLink class="btn btn-quiet" :to="packageDetailPath(row.id)" @click.stop>详情</RouterLink>
-                        </td>
                       </tr>
                     </tbody>
                   </table>
@@ -109,12 +105,12 @@
                 @update:page="changePage"
                 @update:page-size="changePageSize"
               />
+              <p class="footnote">时间按浏览器时区显示。</p>
             </template>
           </template>
         </div>
       </div>
     </template>
-    <p class="footnote">时间按浏览器时区显示。</p>
   </div>
 </template>
 <script setup lang="ts">

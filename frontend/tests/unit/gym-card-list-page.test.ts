@@ -121,6 +121,10 @@ describe('我的健身卡列表页（模拟响应）', () => {
     expect(rows[1]!.text()).toContain('27/30 次')
     expect(rows[0]!.get('.badge').text()).toBe('生效中')
     expect(wrapper.get('tbody .name').attributes('href')).toBe('/entitlements/cards/31')
+    // 没有单独的「操作」列：名称链接与整行点击是仅有的两个详情入口。
+    expect(wrapper.findAll('thead th').map(th => th.text())).toEqual(['名称', '种类', '有效期 / 剩余次数', '来源', '状态'])
+    expect(wrapper.findAll('td.c-actions')).toHaveLength(0)
+    expect(wrapper.findAll('tbody .btn-quiet')).toHaveLength(0)
     expect(wrapper.text()).toContain('共 2 张卡')
     expect(wrapper.text()).toContain('时间按浏览器时区显示。')
   })
@@ -229,13 +233,16 @@ describe('我的健身卡列表页（模拟响应）', () => {
     expect(failed.wrapper.text()).not.toContain('我的健身卡')
   })
 
-  it('空库与筛选无结果区分：筛选空提供清除筛选', async () => {
+  it('空库与筛选无结果区分：筛选空提供清除筛选；没有表格就不显示时区脚注', async () => {
     const { wrapper } = await mountList('/entitlements/cards', MEMBER, vi.fn().mockResolvedValue(reply([], 0)))
     expect(wrapper.text()).toContain('还没有健身卡')
     expect(wrapper.text()).toContain('购买产品后在这里展示。')
+    // 脚注跟着表格走：空库没有表格，不显示。
+    expect(wrapper.find('.footnote').exists()).toBe(false)
 
     const filtered = await mountList('/entitlements/cards?status=void', MEMBER, vi.fn().mockResolvedValue(reply([], 0)))
     expect(filtered.wrapper.text()).toContain('没有符合筛选条件的健身卡')
+    expect(filtered.wrapper.find('.footnote').exists()).toBe(false)
     await filtered.wrapper.get('.state button').trigger('click')
     await flushPromises()
     expect(filtered.router.currentRoute.value.query).toEqual({})
@@ -254,6 +261,8 @@ describe('我的健身卡列表页（模拟响应）', () => {
     // 翻页后的失败没有当前页的结果：表格与记分牌都撤掉。
     expect(wrapper.find('tbody').exists()).toBe(false)
     expect(wrapper.find('.board').exists()).toBe(false)
+    // 整页替换式错误态没有表格，时区脚注也不显示。
+    expect(wrapper.find('.footnote').exists()).toBe(false)
 
     await alert.get('button').trigger('click')
     await flushPromises()
@@ -344,6 +353,10 @@ describe('我的健身卡列表页（模拟响应）', () => {
     const { wrapper, router, getMember } = await mountList('/entitlements/cards', ADMIN, listGymCards)
     expect(wrapper.text()).toContain('先选择会员')
     expect(wrapper.text()).toContain('选择会员后查询该会员的健身卡。')
+    // 选人面板不套外层纸面：MemberPicker 自带的表单纸是唯一一层。
+    expect(wrapper.get('.entitlements-picker').classes()).not.toContain('sheet')
+    // 选人态没有表格，时区脚注不显示。
+    expect(wrapper.find('.footnote').exists()).toBe(false)
     // 未定位会员时请求照发（员工可见全部卡），但页面提示先选择会员。
     expect(listGymCards).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
 

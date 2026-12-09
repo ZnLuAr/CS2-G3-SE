@@ -1630,3 +1630,101 @@ test('权益页面：触控尺寸、行高、一页一个主按钮与黄金比�
     expect(box.right, '键值不超出纸面右边界').toBeLessThanOrEqual(sheetBox.x + sheetBox.width)
   }
 })
+
+// 课包行与选人候选：形状按合同 LessonPackageView 与 MemberView；20 条正好一页。
+const ENT_PACKAGE = {
+  id: '41', memberId: '12', productId: '7', saleOrderId: '91', saleItemId: '104', name: '私教 10 节',
+  totalLessons: 10, remainingLessons: 8, reservedLessons: 2, availableLessons: 6,
+  validFrom: '2026-11-01', validUntil: null, status: 'active', createdAt: ENT_STAMP, updatedAt: ENT_STAMP,
+}
+const ENT_PACKAGE_ROWS = Array.from({ length: 20 }, (_, index) => ({ ...ENT_PACKAGE, id: String(8001 + index), name: `私教 10 节 ${index}` }))
+const ENT_PACKAGES_LIST_URL = /\/api\/lesson-packages(\?|$)/
+const ENT_PICKER_MEMBERS_URL = /\/api\/members\?/
+const ENT_PICKER_MEMBERS = ['棠', '梨', '榆'].map((character, index) => ({
+  id: String(1043 + index), name: `林晓${character}`, phone: '13800000000', status: 'active', archivedAt: null, createdAt: ENT_STAMP, updatedAt: ENT_STAMP,
+}))
+
+test('权益列表（会员）1440 / 1280 / 1024 宽：页面无横向滚动，1440 面板内放得下，1024 折成单列', async ({ page }) => {
+  await signIn(page, ENT_MEMBER)
+  await page.route(ENT_CARDS_LIST_URL, route => route.fulfill({ json: { items: ENT_CARD_ROWS, total: 20, page: 1, pageSize: 20 } }))
+  await page.route(ENT_PACKAGES_LIST_URL, route => route.fulfill({ json: { items: ENT_PACKAGE_ROWS, total: 20, page: 1, pageSize: 20 } }))
+  for (const path of ['/entitlements/cards', '/entitlements/packages']) {
+    for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768]] as const) {
+      await page.setViewportSize({ width, height })
+      await page.goto(path)
+      await expect(page.locator('tbody tr')).toHaveCount(20)
+      const [scrollWidth, clientWidth] = await page.evaluate(() =>
+        [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+      // 三档宽度下页面级都不横向滚动；1280 的右栏比表格最小内容宽窄，超宽部分收进纸面里滚动。
+      expect(scrollWidth, `${path} ${width} 宽无页面级横向滚动`).toBe(clientWidth)
+      if (width === 1440) {
+        // 1440 下列都放得下：表格面板内也不需要横向滚动。
+        const [sheetScroll, sheetClient] = await overflowPair(page, '.table-block .sheet')
+        expect(sheetScroll, `${path} 1440 宽表格面板无横向溢出`).toBe(sheetClient)
+      } else if (width === 1024) {
+        // 1024 折成单列：筛选面板在上、列表在下。
+        const [sideBottom, mainTop] = await page.evaluate(() => {
+          const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+          return [box('.entitlements-side').bottom, box('.table-block').top]
+        })
+        expect(sideBottom, `${path} 1024 宽单列：筛选面板的底边不高于表格面板的顶边`).toBeLessThanOrEqual(mainTop)
+      }
+    }
+  }
+})
+
+test('权益选人面板（前台）1280 / 1024 宽：按姓名搜索后每行的「选择」按钮完整可见且可命中', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  await page.route(ENT_PICKER_MEMBERS_URL, route => route.fulfill({ json: { items: ENT_PICKER_MEMBERS, total: 3, page: 1, pageSize: 10 } }))
+  for (const [width, height] of [[1280, 800], [1024, 768]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/entitlements/cards')
+    await page.getByLabel('姓名关键字').fill('林')
+    await page.getByRole('button', { name: '搜索会员' }).click()
+    const buttons = page.locator('.member-picker__results tbody button')
+    await expect(buttons).toHaveCount(3)
+    for (const button of await buttons.all()) {
+      const box = (await button.boundingBox())!
+      expect(box.x, `${width} 宽选择按钮左端在视口内`).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width, `${width} 宽选择按钮右端在视口内`).toBeLessThanOrEqual(width)
+      // 按钮中心点上命中的就是它自己：没有被容器裁掉，也没有被别的层盖住。
+      const hit = await button.evaluate((element, [x, y]) => {
+        const found = document.elementFromPoint(x, y)
+        return found ? found === element || Boolean(found.contains(element) || element.contains(found)) : false
+      }, [box.x + box.width / 2, box.y + box.height / 2] as [number, number])
+      expect(hit, `${width} 宽选择按钮中心点可命中`).toBe(true)
+    }
+  }
+})
+
+test('权益课包卡片 390 宽：总课节与余额格显示列名，页面无横向滚动', async ({ page }) => {
+  await signIn(page, ENT_MEMBER)
+  await page.route(ENT_PACKAGES_LIST_URL, route => route.fulfill({ json: { items: ENT_PACKAGE_ROWS, total: 20, page: 1, pageSize: 20 } }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/entitlements/packages')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  const row = page.locator('tbody tr').first()
+  // 卡片里总课节与余额格用共享的 ::before 写法带列名，右上角不再是裸数字。
+  const lessonsLabel = await row.locator('td.c-lessons').evaluate(element => getComputedStyle(element, '::before').content)
+  expect(lessonsLabel).toBe('"总课节 "')
+  const balanceLabel = await row.locator('td.c-balance').evaluate(element => getComputedStyle(element, '::before').content)
+  expect(balanceLabel).toBe('"余额 "')
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+  expect(scrollWidth).toBe(clientWidth)
+})
+
+test('权益详情（管理员，已作废卡）1440 宽：作废按钮与已作废说明纵向相邻且左缘对齐', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(ENT_CARD_DETAIL_URL, route => route.fulfill({ json: { ...ENT_DURATION_CARD, status: 'void' } }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/entitlements/cards/31')
+  await expect(page.getByText('这张卡已作废，不能再作废。')).toBeVisible()
+  const [buttonBox, noteBox] = await page.evaluate(() => {
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+    return [box('.sheet.detail--entitlement .btn-danger'), box('.sheet.detail--entitlement .footnote')] as const
+  })
+  // 说明紧跟在按钮下方（顶边不低于按钮底边），且两者左缘对齐，读起来是同一组动作与解释。
+  expect(noteBox.y, '已作废说明的顶边不低于按钮的底边').toBeGreaterThanOrEqual(buttonBox.y + buttonBox.height - 1)
+  expect(Math.abs(noteBox.x - buttonBox.x), '已作废说明与按钮左缘对齐').toBeLessThanOrEqual(1)
+})

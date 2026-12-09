@@ -2,7 +2,7 @@
   <div class="page">
     <!-- 员工视角未定位会员：左栏选会员，右栏提示；member 视角直接查本人 -->
     <div v-if="isStaff && !list.memberId" class="entitlements-layout">
-      <div class="sheet entitlements-picker">
+      <div class="entitlements-picker">
         <h2 class="entitlements-picker__title">选择会员</h2>
         <p class="entitlements-picker__hint">按编号直接查询，或按姓名关键字搜索后选择；也可以从会员详情页进入。</p>
         <MemberPicker :search-members="searchMembers" submit-label="查询该会员" @select="selectMember" />
@@ -81,12 +81,12 @@
                 @update:page="changePage"
                 @update:page-size="changePageSize"
               />
+              <p class="footnote">时间按浏览器时区显示。</p>
             </template>
           </template>
         </div>
       </div>
     </template>
-    <p class="footnote">时间按浏览器时区显示。</p>
   </div>
 </template>
 <script setup lang="ts">
