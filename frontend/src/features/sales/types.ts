@@ -87,14 +87,14 @@ export interface DurationGymCard {
   updatedAt: string
 }
 
-/** 次卡：总次数与剩余次数由服务端维护。 */
+/** 次卡：总次数与剩余次数由服务端维护；来源只有购买形，赠送只出现在期限卡上。 */
 export interface VisitGymCard {
   kind: 'visit'
   id: EntityId
   memberId: EntityId
   productId: EntityId
   name: string
-  origin: GymCardOrigin
+  origin: PurchasedGymCardOrigin
   status: GymCardStatus
   totalEntries: number
   remainingEntries: number

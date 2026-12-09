@@ -26,18 +26,18 @@ const DETAIL = {
   order: { id: '301', memberId: '12', kind: 'lesson_package', totalAmount: '4480.00', soldAt: SOLD_AT, operatorId: '3' },
   items: [
     { id: '351', saleOrderId: '301', kind: 'lesson_package', productId: '21', productName: '体态改善 10 节私教课包', quantity: 1, unitPrice: '3200.00', lineAmount: '3200.00' },
-    { id: '352', saleOrderId: '301', kind: 'gym_card', productId: '11', productName: '单月健身卡', quantity: 1, unitPrice: '1280.00', lineAmount: '1280.00' },
+    { id: '352', saleOrderId: '301', kind: 'gym_card', productId: '11', productName: '十次入场卡', quantity: 1, unitPrice: '1280.00', lineAmount: '1280.00' },
   ],
   payment: { id: '401', saleOrderId: '301', memberId: '12', amount: '4480.00', method: 'transfer', paidAt: SOLD_AT, operatorId: '3' },
   gymCards: [
     {
-      kind: 'duration', id: '501', memberId: '12', productId: '11', name: '单月健身卡',
-      validDays: 30, startPolicy: 'append', validFrom: '2026-12-06', validUntil: '2027-01-05', status: 'active',
+      kind: 'visit', id: '501', memberId: '12', productId: '11', name: '十次入场卡',
+      totalEntries: 10, remainingEntries: 10, status: 'active',
       origin: { originKind: 'purchase', saleOrderId: '301', saleItemId: '352' }, createdAt: SOLD_AT, updatedAt: SOLD_AT,
     },
     {
-      kind: 'visit', id: '502', memberId: '12', productId: '12', name: '十次入场卡（赠）',
-      totalEntries: 10, remainingEntries: 10, status: 'active',
+      kind: 'duration', id: '502', memberId: '12', productId: '12', name: '单月健身卡',
+      validDays: 30, startPolicy: 'append', validFrom: '2026-12-06', validUntil: '2027-01-05', status: 'active',
       origin: { originKind: 'gift', giftGrantId: '601', triggerSaleOrderId: '301', triggerSaleItemId: '351', giftRuleId: '71' },
       createdAt: SOLD_AT, updatedAt: SOLD_AT,
     },
@@ -115,15 +115,15 @@ test('mock：订单详情串联付款、销售项目、产生的卡、课包与�
 
   const cards = page.locator('table.order-cards tbody tr')
   await expect(cards).toHaveCount(2)
-  await expect(cards.nth(0)).toContainText('2026-12-06 至 2027-01-05（并入现有有效期）')
+  await expect(cards.nth(0)).toContainText('共 10 次，剩余 10 次')
   await expect(cards.nth(0)).toContainText('购买自本订单')
-  await expect(cards.nth(1)).toContainText('共 10 次，剩余 10 次')
+  await expect(cards.nth(1)).toContainText('2026-12-06 至 2027-01-05（并入现有有效期）')
   await expect(cards.nth(1)).toContainText('赠送')
 
   await expect(page.locator('table.order-packages tbody tr')).toContainText('长期（自 2026-12-06 起）')
 
   await expect(page.locator('table.order-grants tbody tr')).toContainText('502')
-  await expect(page.locator('table.order-grants tbody tr')).toContainText('十次入场卡（赠）')
+  await expect(page.locator('table.order-grants tbody tr')).toContainText('单月健身卡')
 
   // 前台可以顺着订单查会员档案；权益只显示摘要，不做跳转链接。
   await expect(page.getByRole('link', { name: '查看会员档案' })).toHaveAttribute('href', '/front/members/12')

@@ -1516,18 +1516,18 @@ const SALE_DETAIL = {
   order: { id: '301', memberId: '12', kind: 'lesson_package', totalAmount: '4480.00', soldAt: SALE_SOLD_AT, operatorId: '3' },
   items: [
     { id: '351', saleOrderId: '301', kind: 'lesson_package', productId: '21', productName: '体态改善 10 节私教课包', quantity: 1, unitPrice: '3200.00', lineAmount: '3200.00' },
-    { id: '352', saleOrderId: '301', kind: 'gym_card', productId: '11', productName: '单月健身卡', quantity: 1, unitPrice: '1280.00', lineAmount: '1280.00' },
+    { id: '352', saleOrderId: '301', kind: 'gym_card', productId: '11', productName: '十次入场卡', quantity: 1, unitPrice: '1280.00', lineAmount: '1280.00' },
   ],
   payment: { id: '401', saleOrderId: '301', memberId: '12', amount: '4480.00', method: 'transfer', paidAt: SALE_SOLD_AT, operatorId: '3' },
   gymCards: [
     {
-      kind: 'duration', id: '501', memberId: '12', productId: '11', name: '单月健身卡',
-      validDays: 30, startPolicy: 'append', validFrom: '2026-12-06', validUntil: '2027-01-05', status: 'active',
+      kind: 'visit', id: '501', memberId: '12', productId: '11', name: '十次入场卡',
+      totalEntries: 10, remainingEntries: 10, status: 'active',
       origin: { originKind: 'purchase', saleOrderId: '301', saleItemId: '352' }, createdAt: SALE_SOLD_AT, updatedAt: SALE_SOLD_AT,
     },
     {
-      kind: 'visit', id: '502', memberId: '12', productId: '12', name: '十次入场卡（赠）',
-      totalEntries: 10, remainingEntries: 10, status: 'active',
+      kind: 'duration', id: '502', memberId: '12', productId: '12', name: '单月健身卡',
+      validDays: 30, startPolicy: 'append', validFrom: '2026-12-06', validUntil: '2027-01-05', status: 'active',
       origin: { originKind: 'gift', giftGrantId: '601', triggerSaleOrderId: '301', triggerSaleItemId: '351', giftRuleId: '71' },
       createdAt: SALE_SOLD_AT, updatedAt: SALE_SOLD_AT,
     },
@@ -1560,7 +1560,7 @@ async function openOrderDetail(page: Page, path = '/front/orders/301'): Promise<
   await expect(page.locator('dl.kv').first()).toBeVisible()
 }
 
-test('订单列表页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1、没有主按钮、控件不低于 44px、表格行 48px', async ({ page }) => {
+test('订单列表页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1、没有主按钮、按钮与输入不低于 44px、分段项不低于 42px、表格行 48px', async ({ page }) => {
   await openOrderList(page)
   for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 })

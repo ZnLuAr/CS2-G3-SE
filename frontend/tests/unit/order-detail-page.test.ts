@@ -12,27 +12,28 @@ import type { Actor } from '../../src/shared/api/types'
 
 // 单元测试固定在 UTC+8 运行（vitest.config.ts 的 test.env.TZ）；2026-12-01T02:30:00Z 显示为 2026-12-01 10:30。
 const SOLD_AT = '2026-12-01T02:30:00Z'
+const ADMIN: Actor = { accountId: '1', role: 'admin', memberId: null, coachId: null }
 const RECEPTIONIST: Actor = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
 const MEMBER: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
 const CREATED = '2026-12-01T02:30:05Z'
 
-/** 一笔售课包订单：一个项目、一笔付款、两张卡（期限卡购买、次卡赠送）、一个长期课包与两条赠送记录。 */
+/** 一笔售课包订单：一个项目、一笔付款、两张卡（次卡购买、期限卡赠送）、一个长期课包与两条赠送记录。 */
 const DETAIL: SaleOrderDetail = {
   order: { id: '301', memberId: '12', kind: 'lesson_package', totalAmount: '4480.00', soldAt: SOLD_AT, operatorId: '3' },
   items: [
     { id: '351', saleOrderId: '301', kind: 'lesson_package', productId: '21', productName: '体态改善 10 节私教课包', quantity: 1, unitPrice: '3200.00', lineAmount: '3200.00' },
-    { id: '352', saleOrderId: '301', kind: 'gym_card', productId: '11', productName: '单月健身卡', quantity: 1, unitPrice: '1280.00', lineAmount: '1280.00' },
+    { id: '352', saleOrderId: '301', kind: 'gym_card', productId: '11', productName: '十次入场卡', quantity: 1, unitPrice: '1280.00', lineAmount: '1280.00' },
   ],
   payment: { id: '401', saleOrderId: '301', memberId: '12', amount: '4480.00', method: 'transfer', paidAt: SOLD_AT, operatorId: '3' },
   gymCards: [
     {
-      kind: 'duration', id: '501', memberId: '12', productId: '11', name: '单月健身卡',
-      validDays: 30, startPolicy: 'append', validFrom: '2026-12-06', validUntil: '2027-01-05', status: 'active',
+      kind: 'visit', id: '501', memberId: '12', productId: '11', name: '十次入场卡',
+      totalEntries: 10, remainingEntries: 10, status: 'active',
       origin: { originKind: 'purchase', saleOrderId: '301', saleItemId: '352' }, createdAt: CREATED, updatedAt: CREATED,
     },
     {
-      kind: 'visit', id: '502', memberId: '12', productId: '12', name: '十次入场卡（赠）',
-      totalEntries: 10, remainingEntries: 10, status: 'active',
+      kind: 'duration', id: '502', memberId: '12', productId: '12', name: '单月健身卡',
+      validDays: 30, startPolicy: 'append', validFrom: '2026-12-06', validUntil: '2027-01-05', status: 'active',
       origin: { originKind: 'gift', giftGrantId: '601', triggerSaleOrderId: '301', triggerSaleItemId: '351', giftRuleId: '71' },
       createdAt: CREATED, updatedAt: CREATED,
     },
@@ -122,33 +123,33 @@ describe('订单详情页（模拟响应）', () => {
   it('产生的卡区分期限卡与次卡：期限卡显示服务端生效期与策略，次卡显示次数，来源区分购买与赠送', async () => {
     const { wrapper } = await mountDetail('/front/orders/301', RECEPTIONIST)
     const rows = wrapper.get('table.order-cards tbody').findAll('tr')
-    const duration = rows[0]!.text()
+    const visit = rows[0]!.text()
+    expect(visit).toContain('十次入场卡')
+    expect(visit).toContain('次卡')
+    expect(visit).toContain('共 10 次，剩余 10 次')
+    expect(visit).toContain('购买自本订单')
+    const duration = rows[1]!.text()
     expect(duration).toContain('单月健身卡')
     expect(duration).toContain('期限卡')
     expect(duration).toContain('2026-12-06 至 2027-01-05（并入现有有效期）')
-    expect(duration).toContain('购买自本订单')
-    const visit = rows[1]!.text()
-    expect(visit).toContain('十次入场卡（赠）')
-    expect(visit).toContain('次卡')
-    expect(visit).toContain('共 10 次，剩余 10 次')
-    expect(visit).toContain('赠送')
+    expect(duration).toContain('赠送')
   })
 
   it('私教课包显示课节数与有效期，不设期限的显示「长期」', async () => {
     const { wrapper } = await mountDetail('/front/orders/301', RECEPTIONIST)
-    const row = wrapper.get('table.order-packages tbody tr').text()
-    expect(row).toContain('体态改善 10 节私教课包')
-    expect(row).toContain('10')
-    expect(row).toContain('长期（自 2026-12-06 起）')
+    const row = wrapper.get('table.order-packages tbody tr')
+    expect(row.text()).toContain('体态改善 10 节私教课包')
+    expect(row.findAll('td.c-count').map(cell => cell.text())).toEqual(['10', '10'])
+    expect(row.text()).toContain('长期（自 2026-12-06 起）')
   })
 
   it('赠送记录按序号列出赠卡编号与对应卡名称；编号对不上卡时留占位', async () => {
     const { wrapper } = await mountDetail('/front/orders/301', RECEPTIONIST)
     const rows = wrapper.get('table.order-grants tbody').findAll('tr')
     expect(rows).toHaveLength(2)
-    expect(rows[0]!.text()).toContain('1')
+    expect(rows[0]!.get('td.c-seq').text()).toBe('1')
     expect(rows[0]!.text()).toContain('502')
-    expect(rows[0]!.text()).toContain('十次入场卡（赠）')
+    expect(rows[0]!.text()).toContain('单月健身卡')
     // 第二条记录指向的卡不在本单的卡列表里，显示占位符而不是空白。
     expect(rows[1]!.text()).toContain('503')
     expect(rows[1]!.text()).toContain('—')
@@ -160,6 +161,9 @@ describe('订单详情页（模拟响应）', () => {
     expect(memberLink.text()).toBe('查看会员档案')
     expect(memberLink.attributes('href')).toBe('/front/members/12')
     expect(front.wrapper.get('.back').attributes('href')).toBe('/front/orders')
+
+    const admin = await mountDetail('/front/orders/301', ADMIN)
+    expect(admin.wrapper.get('.sheet.detail .btn-secondary').text()).toBe('查看会员档案')
 
     const own = await mountDetail('/orders/301', MEMBER)
     const buttons = own.wrapper.findAll('.sheet.detail .btn-secondary')
@@ -175,7 +179,17 @@ describe('订单详情页（模拟响应）', () => {
 
     const invalid = await mountDetail('/front/orders/0abc', MEMBER)
     expect(invalid.wrapper.text()).toContain('订单编号应是不以 0 开头的正整数')
+    expect(invalid.wrapper.text()).toContain('订单不存在')
+    expect(invalid.wrapper.get('.state a').attributes('href')).toBe('/orders')
     expect(invalid.getSaleOrder).not.toHaveBeenCalled()
+  })
+
+  it('会员账号没有会员档案时接口返回 403：详情走通用读取失败态，不误报「订单不存在」', async () => {
+    const denied = await mountDetail('/orders/301', MEMBER, vi.fn().mockRejectedValue(failure(403, '当前登录身份缺少会员档案', 'PermissionDenied')))
+    const alert = denied.wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('订单详情加载失败')
+    expect(alert.text()).toContain('当前登录身份缺少会员档案')
+    expect(denied.wrapper.text()).not.toContain('订单不存在')
   })
 
   it('首次加载失败用替换式错误态并可重试；已有结果后刷新失败保留各节', async () => {

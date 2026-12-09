@@ -166,7 +166,7 @@ import { isEntityId } from '../../../shared/api/types'
 import { formatDateTime } from '../../../shared/format'
 import { useSalesApi } from '../api'
 import {
-  PAGE_SIZES, addOneDay, hasSaleOrderFilters, isCalendarDate, orderDetailPath,
+  PAGE_SIZES, hasSaleOrderFilters, isCalendarDate, orderDetailPath,
   parseSaleOrderListQuery, saleOrderListKey, saleOrderListPlaceholder,
   toSaleOrderListParams, toSaleOrderLocationQuery, toSaleOrderRequestParams,
   type OrderKindView, type SaleOrderListMode, type SaleOrderListParams, type SaleOrderListQuery,
@@ -267,12 +267,15 @@ const activeFilters = computed(() => {
 })
 
 /** 空状态标题与说明：筛选无结果、越界空页与空库（员工与会员）各有各的说法；列表没有「订单不存在」这样的状态。 */
+const emptyBeyondRange = computed(() => settled.value && !filtered.value && (data.value?.total ?? 0) > 0)
 const emptyTitle = computed(() => {
   if (filtered.value) return '没有找到匹配的订单'
+  if (emptyBeyondRange.value) return '这一页没有订单记录'
   return props.mode === 'member' ? '还没有订单' : '还没有销售订单'
 })
 const emptyMessage = computed(() => {
   if (filtered.value) return '换个条件再查，或清除筛选查看全部。'
+  if (emptyBeyondRange.value) return '页码超出了范围，正在回到第 1 页。'
   return props.mode === 'member' ? '购买产品后，订单会显示在这里。' : '办理第一笔销售后，订单会显示在这里。'
 })
 

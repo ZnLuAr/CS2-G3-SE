@@ -167,6 +167,21 @@ describe('订单查询页（员工，模拟响应）', () => {
     expect((wrapper.get('#order-filter-start').element as HTMLInputElement).value).toBe('')
   })
 
+  it('越界空页在守卫跳回第 1 页前显示越界文案，不显示空库说法', async () => {
+    let resolve!: (value: ReturnType<typeof reply>) => void
+    const pending = new Promise<ReturnType<typeof reply>>(done => { resolve = done })
+    const { wrapper, router } = await mountEmployee('/front/orders?page=99', vi.fn().mockReturnValue(pending))
+    // 把越界守卫的跳转换成不跳转的替身，页面停在越界空页上：这一刻的空状态说法与空库不同。
+    const replace = vi.spyOn(router, 'replace').mockResolvedValue(undefined)
+    resolve(reply([], 128, 99, 20))
+    await flushPromises()
+    expect(replace).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.board__big').text()).toBe('128')
+    const empty = wrapper.get('.state--empty')
+    expect(empty.get('h2').text()).toBe('这一页没有订单记录')
+    expect(empty.get('p').text()).toBe('页码超出了范围，正在回到第 1 页。')
+  })
+
   it('地址栏页码超出范围时回到第 1 页，按第 1 页的结果渲染', async () => {
     // 第 99 页是空页，回第 1 页后有数据；列表对空页与空库分开说话。
     const listSaleOrders = vi.fn((query: { page: number }) =>
@@ -185,11 +200,12 @@ describe('订单查询页（员工，模拟响应）', () => {
     expect(member.router.currentRoute.value.query).toEqual({ page: '9' })
   })
 
-  it('首次加载失败用替换式错误态；已有结果后刷新失败保留表格并在上方提示', async () => {
+  it('翻页后的失败用替换式错误态；已有结果后刷新失败保留表格并在上方提示', async () => {
     const listSaleOrders = vi.fn()
       .mockResolvedValueOnce(reply([CARD_ORDER]))
       .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
-      .mockRejectedValueOnce(failure(503, '服务暂不可用，请稍后重试。', 'ServiceUnavailable'))
+      // 意外异常按合同映射是 500、动作 exit。
+      .mockRejectedValueOnce(failure(500, '服务暂时不可用，请联系维护人员检查。', 'ValueError', 'exit'))
     const { wrapper, queryClient } = await mountEmployee('/front/orders', listSaleOrders)
     await queryClient.refetchQueries({ queryKey: ['saleOrders'] })
     await flushPromises()
@@ -216,6 +232,12 @@ describe('订单查询页（员工，模拟响应）', () => {
     await flushPromises()
     expect(router.currentRoute.value.query).toEqual({ page: '2', pageSize: '50' })
     expect(listSaleOrders).toHaveBeenLastCalledWith({ page: 2, pageSize: 50 }, expect.any(AbortSignal))
+
+    // 每页条数切换写回地址栏并回到第 1 页（写法照会员列表页的用例）。
+    await wrapper.get('select').setValue('100')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ pageSize: '100' })
+    expect(listSaleOrders).toHaveBeenLastCalledWith({ page: 1, pageSize: 100 }, expect.any(AbortSignal))
 
     expect(wrapper.get('tbody tr .c-action a').attributes('href')).toBe('/front/orders/301')
   })
@@ -259,5 +281,12 @@ describe('我的订单页（会员，模拟响应）', () => {
   it('行尾「详情」进入会员的订单详情路由', async () => {
     const { wrapper } = await mountMember('/orders')
     expect(wrapper.get('tbody tr .c-action a').attributes('href')).toBe('/orders/301')
+  })
+
+  it('会员账号没有会员档案时接口返回 403：列表走通用读取失败态', async () => {
+    const { wrapper } = await mountMember('/orders', vi.fn().mockRejectedValue(failure(403, '当前登录身份缺少会员档案', 'PermissionDenied')))
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('订单列表加载失败')
+    expect(alert.text()).toContain('当前登录身份缺少会员档案')
   })
 })
