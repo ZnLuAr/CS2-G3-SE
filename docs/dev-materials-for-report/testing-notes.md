@@ -7,6 +7,11 @@
 
 ## 测试思路与策略
 
+### [2026-12-09] 提交结果未知日志的实际输出核对
+- **发现**：评审意见指出这条日志的诊断字段没有输出。本地探测：用 `logging.config.dictConfig` 载入 Uvicorn 的默认日志配置后，在 `src.web.errors` 日志器上以 `extra` 带四个字段记一条 ERROR，标准错误只出现「提交结果未知」一行——应用只为操作日志器配置了文件处理器，这个日志器没有处理器，记录一路传到根日志器，由 Python 的兜底处理器输出，而兜底只输出消息。原用例断言的是 `caplog.records` 上的属性，属性在格式化之前就在记录上，所以用例通过而输出里没有这些字段。
+- **处理**：把请求编号、记录编号与异常自带的消息写进日志消息本身（见开发日志与设计决策同日条目）；HTTP 响应不变。
+- **验证**：`test_create_reports_unknown_outcome_with_identifiers` 给 `src.web.errors` 临时挂一个输出到内存流的 `StreamHandler`（不设格式器，输出与兜底处理器相同，只有消息），断言写出的文本恰是 `提交结果未知 request_id=<用例的请求编号> record_id=12 detail=提交结果未知` 加一个换行；仍用 `caplog` 断言恰有一条该日志器的 ERROR 记录。变异自查：把三个占位符参数去掉、消息改回固定文案「提交结果未知」，该文件只有这一条失败，失败在写出文本的断言；还原后通过。`pytest tests/contracts tests/api` 104 项通过，契约 `unittest` 9 项 OK。
+
 ### [2026-12-09] 赠卡规则第四轮评审修正后提交的专用测试环境结果（含替换启用版本时在售复核的变异核对）
 - **环境**：专用测试环境（真实 MySQL），被测提交 `1c7e123`；相对上次整文件运行的 `cd32efa`，本分支改动的源码文件是 `src/services/lesson_package_product_service.py`（替换启用中的规则前复核触发课包在售；文档字符串）与 `src/ui/cli/handlers/product.py`（提示上限与停用确认文案），都在赠卡规则模块里。
 - **命令**：与 `tests/README.md` 的专用 MySQL 入口是同一条命令，在专用测试环境检出被测提交后的仓库根目录执行：设置 `PYTEST_ADDOPTS="tests/integration/test_gift_rules.py -q -p no:cacheprovider"`，运行 `python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`。

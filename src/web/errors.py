@@ -66,14 +66,12 @@ async def gym_error_handler(_: Request, error: GymError) -> JSONResponse:
         status, action = 500, "exit"
     if isinstance(error, OutcomeUnknownError):
         # 结果未知的细节只进服务端日志，响应按合同输出固定消息，帮助客户端凭编号核实原请求。
+        # 编号与原因写进消息本身：这个日志器没有配置处理器，默认的兜底输出只输出消息，不输出 extra。
         logging.getLogger("src.web.errors").error(
-            "提交结果未知",
-            extra={
-                "error_type": type(error).__name__,
-                "request_id": error.request_id,
-                "record_id": error.record_id,
-                "detail": error.message,
-            },
+            "提交结果未知 request_id=%s record_id=%s detail=%s",
+            error.request_id,
+            error.record_id,
+            error.message,
         )
         message = _OUTCOME_UNKNOWN_MESSAGE
     elif status < 500:
