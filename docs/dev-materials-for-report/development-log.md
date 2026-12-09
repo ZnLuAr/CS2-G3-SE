@@ -920,3 +920,11 @@
 - **推送前数据库测试**：提交 `822c8d4` 经 labs 以 `all` 模式运行全套（推送到临时 ref `labs-run-20261201` 触发）：1036 项中 1035 项通过、1 项失败，用时 414.59 秒，唯一失败为已知基线 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，报告 `20261201-084425-labs-run-20261201-822c8d4.log`。
 - **评审修正（CodeRabbit #36）**：仓储 `_to_product` 把 MySQL 的 `is_sale_enabled`（TINYINT）归一为 `bool`；服务 `_normalize_query` 在读取分页字段前校验 `PageRequest` 实例，`paging=None` 改抛 `InvalidInputError`；两个测试模块改用共用的 `tests/support/sqlalchemy_stub.py`，不再互相覆盖替身（同进程两种导入顺序均通过，38 项）。
 - **待办**：赠卡规则的 5 个服务方法仍为占位，属 GIFT-01/02/03；CLI 与 Web 入口未接入。
+
+### [2026-12-09] 销售办理与订单查询的 Web 路由
+
+- **背景**：销售的用例层、服务层与仓储在功能分支上实现，尚未合入 dev；dev 上的 `SalesLogic` 只有六个占位方法，签名与实现分支一致。本轮按后端分册第 17 章接入六条 Web 路由并用替身 Logic 验证，不改销售 Logic、Service、Repository、数据库与命令行；页面另做。
+- **变更**：新增 `src/web/routers/sales.py`（售卡、售课包、两条按请求编号核实、订单列表与详情）；`src/web/schemas.py` 文末追加请求与响应模型（金额两位小数的字符串、时间转 UTC、卡来源带 `originKind` 判别字段）；`src/web/main.py` 注册路由；`tests/api/test_sales.py` 用替身 Logic 覆盖参数映射、序列化形状与各失败状态，共 73 项。
+- **验证**：`pytest tests/api` 164 项通过（dev 91 项加本分支 73 项）。
+- **遗留问题**：真实 Logic 合入 dev 之后做联调；销售页面未做。
+- **遗留问题**：日期窗口不合法的 422 只带说明消息、不带 `fields`（Logic 的输入错误不携带字段列表）；页面需要按字段标错时再让这类错误带上字段。
