@@ -39,27 +39,30 @@
     <div v-if="searching" class="member-picker__search-state loading" role="status">正在搜索会员…</div>
     <ErrorState v-else-if="searchError" title="搜索会员失败" :message="loadFailureMessage(searchError)" retryable retry-label="重新搜索" @retry="search" />
     <p v-else-if="searched && results.length === 0" class="member-picker__search-state">没有找到匹配的会员，换个关键字再搜。</p>
-    <div v-else-if="results.length > 0" class="sheet">
-      <table class="data member-picker__results">
-        <thead>
-          <tr>
-            <th scope="col">会员编号</th>
-            <th scope="col">姓名</th>
-            <th scope="col">状态</th>
-            <th scope="col">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="member in results" :key="member.id">
-            <td class="c-id" data-label="会员编号"><span class="plate num">{{ member.id }}</span></td>
-            <td class="c-name" data-label="姓名">{{ member.name }}</td>
-            <td class="c-status" data-label="状态"><StatusBadge :status="member.status" /></td>
-            <td class="member-picker__action" data-label="操作">
-              <button type="button" class="btn btn-secondary" @click="emit('select', member.id)">选择</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <!-- 外层 table-block 与内层 sheet 是数据表的既有滚动结构：列超宽时候选表在纸面内横向滚动 -->
+    <div v-else-if="results.length > 0" class="table-block">
+      <div class="sheet">
+        <table class="data member-picker__results">
+          <thead>
+            <tr>
+              <th scope="col">会员编号</th>
+              <th scope="col">姓名</th>
+              <th scope="col">状态</th>
+              <th scope="col">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="member in results" :key="member.id">
+              <td class="c-id" data-label="会员编号"><span class="plate num">{{ member.id }}</span></td>
+              <td class="c-name" data-label="姓名">{{ member.name }}</td>
+              <td class="c-status" data-label="状态"><StatusBadge :status="member.status" /></td>
+              <td class="member-picker__action" data-label="操作">
+                <button type="button" class="btn btn-secondary" @click="emit('select', member.id)">选择</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 </template>
