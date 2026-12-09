@@ -241,14 +241,14 @@ async function changeActive(active: boolean): Promise<void> {
   phase.value = 'acting'
   try {
     const result = await api.setGiftRuleActive(id, active)
-    // 请求在途时编号已变：不在这条规则的页面上开面板，迟到结果由 verify 按编号落缓存。
-    if (ruleId.value !== id) return
     if (!isGiftRuleView(result)) {
-      // 2xx 但形状不对：结果按未知处理，自动按编号重读核对一次。
+      // 2xx 但形状不对：结果按未知处理，自动按编号重读核对一次；编号已变时不在新规则的页面上开面板。
+      if (ruleId.value !== id) return
       enterPanel()
       await verify()
       return
     }
+    // 成功结果先落缓存并失效规则查询（对发起时的那条规则生效）；提示与按钮状态只在仍显示这条规则时写。
     succeeded(current, result)
   } catch (error) {
     // 接口适配之外抛出的异常同样按结果未知处理；401 与 action=exit 已交给全局处理。
@@ -305,10 +305,10 @@ async function verify(): Promise<void> {
       return
     }
     if (view.isActive !== current.active) {
-      // 状态与目标不一致：不写缓存，退出面板显示现状，用警示条说明上一次变更没有确认生效，由用户决定是否再操作。
-      phase.value = 'idle'
-      panel.value = false
       if (onOrigin()) {
+        // 状态与目标不一致：不写缓存，退出面板显示现状，用警示条说明上一次变更没有确认生效，由用户决定是否再操作。
+        phase.value = 'idle'
+        panel.value = false
         statusNotice.value = {
           variant: 'warn',
           title: '启用状态待确认',
@@ -318,7 +318,7 @@ async function verify(): Promise<void> {
       return
     }
     succeeded(current, view)
-    panel.value = false
+    if (onOrigin()) panel.value = false
   } catch {
     if (ruleId.value === current.ruleId) verifyFailed()
   }
