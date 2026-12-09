@@ -241,7 +241,7 @@ def test_report_fault_other_integrity_error_maps_to_storage(logic_parts):
 
 def test_report_fault_unknown_commit_carries_request_and_record_id(logic_parts):
     """提交结果未知：异常保留请求编号，并回填服务返回的维修记录编号。"""
-    logic, _, service, session, logged, _ = logic_parts
+    logic, _, service, session, logged, request_logged = logic_parts
     session.commit.side_effect = SQLAlchemyError("connection lost")
     service.report_fault.return_value = MAINTENANCE_VIEW
     with pytest.raises(OutcomeUnknownError) as error:
@@ -249,6 +249,7 @@ def test_report_fault_unknown_commit_carries_request_and_record_id(logic_parts):
     assert error.value.request_id == REQUEST_ID
     assert error.value.record_id == MAINTENANCE_VIEW.id
     assert logged == []
+    assert request_logged == []
 
 
 @pytest.mark.parametrize("request_id", [REQUEST_ID.upper(), "not-a-uuid", "", 123, None])
