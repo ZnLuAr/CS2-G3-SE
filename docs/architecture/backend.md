@@ -1906,6 +1906,7 @@ class MemberService:
 #### list_members
 
 - 权限：会员只能得到自己的档案；前台、管理员可按条件分页。
+- 输入：`keyword` 去首尾空白后不超过 100 字（与姓名长度上限一致），超出抛 `InvalidInputError`，不静默截断。
 - 返回：按 id 升序稳定分页；空结果返回空 Page。
 - 异常：PermissionDenied 教练或缺少关联档案的会员身份；InvalidInputError 筛选或分页参数不合法；数据库读取失败抛 `StorageError`。
 - 数据变更：无。
@@ -1965,6 +1966,7 @@ class GymCardProductService:
 
 - 创建、修改、销售启停和赠送启停仅管理员。
 - 名称 1 至 100 字；价格 0.01 至 99999999.99，最多两位小数；期限卡 `valid_days` 为正整数，次卡 `total_entries` 为正整数。
+- 列表 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。
 - `update` 只影响后续销售和赠送；已发卡使用发放时快照。
 - 前台只能查看 `is_sale_enabled=True` 的产品；管理员可查询全部产品及两个启用状态。
 - `is_sale_enabled=False` 只阻止直接销售。`is_gift_enabled` 只属于期限卡并控制赠送；次卡不能作为赠品。启停不作废已发卡。
@@ -2031,6 +2033,7 @@ class LessonPackageProductService:
 
 - 产品和赠卡规则管理仅管理员。
 - lesson_credits 为正整数；valid_days 为 None 或正整数。
+- 列表 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。
 - 课包产品的 `is_sale_enabled` 只控制后续销售，不改变已售课包。
 - 赠卡规则引用的两个产品必须存在；启用规则时课包产品必须可销售，奖励产品必须为允许赠送的期限卡产品。替换启用中的版本同样要求课包产品可销售，否则抛 `InvalidState`；原版本已停用时替换不受此限。
 - `create_gift_rule` 为输入的触发产品创建版本 1。`replace_gift_rule` 的输入不含触发产品，始终沿原规则的 `trigger_product_id` 创建 `version=原版本+1` 并停用原版本；历史版本不可原地修改。
@@ -4106,7 +4109,7 @@ class RoomService:
 
 创建、修改和启停仅管理员执行；管理员查询全部资源，其他允许浏览课次的角色只能查询启用资源。创建和修改返回写入后的固定 View，列表返回 `Page[View]`；不存在或对象级越权抛异常，不返回 `None`。同目标状态重复启停以锁定行构造 View 返回，不再另行回读。停用教练或场地时，先锁定目标资源，再以锁定当前读检查其 `scheduled` 课次；存在尚未结束的课次时抛 `InvalidState`。停用后的资源保留历史课次和快照。
 
-教练名称为 1～100 字，电话为 `None` 或 1～32 字；课程名称为 1～100 字、说明为 `None` 或 1～1000 字、类型固定为 `private`、时长为 1～150 分钟；场地名称为 1～100 字、位置为 `None` 或 1～200 字。写方法由对应 Logic 开启事务，修改和启停锁定目标行并记录脱敏审计。异常覆盖 `PermissionDenied`、`InvalidInputError`、`NotFoundError`、`InvalidState`、`StorageError` 和 `OutcomeUnknownError`；其中 `InvalidState` 在 Web 层对应 409（见 17.5）。
+教练名称为 1～100 字，电话为 `None` 或 1～32 字；课程名称为 1～100 字、说明为 `None` 或 1～1000 字、类型固定为 `private`、时长为 1～150 分钟；场地名称为 1～100 字、位置为 `None` 或 1～200 字。三个列表的 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。写方法由对应 Logic 开启事务，修改和启停锁定目标行并记录脱敏审计。异常覆盖 `PermissionDenied`、`InvalidInputError`、`NotFoundError`、`InvalidState`、`StorageError` 和 `OutcomeUnknownError`；其中 `InvalidState` 在 Web 层对应 409（见 17.5）。
 
 实现状态：三个服务与 `CoachRepository`、`CourseRepository`、`RoomRepository` 及 `SessionRepository` 的停用前课次检查已按本节实现；写入口带死锁重试一次与提交未知上报（创建的未知结果携带新记录编号，修改与启停把目标编号传入事务），CLI 课程菜单对管理员提供全部维护入口、对其他角色提供查询入口。MySQL 集成用例见 `tests/integration/test_course_catalog.py`，运行结果记入测试笔记。
 
@@ -4812,7 +4815,7 @@ class EquipmentService:
     ) -> Page[MaintenanceView]: ...
 ```
 
-创建、修改、完成维修、报废和查看维修明细仅管理员执行。所有已登录角色可查询器械并提交报修。`asset_code` 为 1～50 字且区分大小写；名称和位置为 1～100 字；故障描述为 1～1000 字。
+创建、修改、完成维修、报废和查看维修明细仅管理员执行。所有已登录角色可查询器械并提交报修。`asset_code` 为 1～50 字且区分大小写；名称和位置为 1～100 字；故障描述为 1～1000 字。列表 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。
 
 报修锁定器械，要求状态为 `available` 且不存在未完成维修，然后在同一事务创建维修记录并改为 `maintenance`。未完成维修检查用锁定当前读：器械行锁之前的普通读（身份复核读关联）已建立事务快照，持锁后的普通一致性读看不到锁前提交的未解决记录，因此不能改用普通读。该锁定读在未命中时于 `maintenance_records` 留间隙锁，取得器械行锁后对 `operation_records` 的锁定复核同样在唯一索引上留间隙锁；空表或共享间隙上不同器械的并发报修可能互等成环、被 MySQL 以 1213 回滚其一；报修用例对 1213 用新会话重试一次（与评价创建同款）。完成维修先解析器械编号，再按器械、维修记录顺序锁定，同一事务填写完成字段并改为 `available`。报废要求没有未完成维修，将状态永久改为 `retired`。详情不存在抛 `NotFoundError`，重复资产编号或重复未完成维修抛 `ConflictError`，状态不允许时抛 `InvalidState`。
 

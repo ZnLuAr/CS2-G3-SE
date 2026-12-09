@@ -17,6 +17,11 @@
 
 ## 日志
 
+### [2026-12-10] 给带关键词参数的各列表补上关键词长度上限的合同说明
+- **变更内容**：`docs/architecture/backend.md` 在 13.2.1（教练、课程模板、场地）、14.2（器械）、12.3.2（健身房卡产品）、12.3.3（私教课包产品）与 12.3.1（`list_members`）各补一句：关键词去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。账号列表在 Web 小节已有的 50 字符说明不动。
+- **原因**：服务层早已对这七类列表的关键词设了上限，合同只在账号列表的 Web 小节写了上限，其余列表没有写。会员列表那一句以会员列表关键词上限的修正合入开发分支为前提，两处插入的是同一行、同一位置。
+- **测试**：纯文档提交，未改代码与用例。合同测试读取这份文档：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过，`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 177 项通过。
+
 ### [2026-12-10] 取消课次一节的代码块分列用例入口与服务层两个签名
 - **变更内容**：`docs/architecture/backend.md` 13.2.5 的代码块原来只有一段 `def cancel_session(self, session, actor, session_id, request_id)`，是服务层的签名；现在分列 `ReservationLogic.cancel_session(self, actor, session_id, request_id)` 与 `CourseService.cancel_session(self, session, actor, session_id, request_id)` 两个签名，各标出来源文件。标题与正文不动。
 - **原因**：标题列了两个方法，代码块只给了服务层的签名。用例入口不接收会话参数（会话由用例层自己创建），照代码块给用例入口写调用会多传一个参数。
