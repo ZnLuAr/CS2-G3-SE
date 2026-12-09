@@ -1,5 +1,6 @@
 import { keepPreviousData } from '@tanstack/vue-query'
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
+import type { MaybeRefOrGetter } from 'vue'
 import { isEntityId, type EntityId } from '../../shared/api/types'
 import type { SaleOrderQuery } from './api'
 
@@ -121,8 +122,8 @@ export function saleOrderListKey(owner: string, params: SaleOrderListParams): un
   return ['saleOrders', owner, params]
 }
 
-/** 详情查询键：账号 + 订单编号。 */
-export function saleOrderDetailKey(owner: string, orderId: EntityId): unknown[] {
+/** 详情查询键：账号 + 订单编号；编号以响应式值传入时由查询库自行解包，路由参数变化会触发重新查询。 */
+export function saleOrderDetailKey(owner: string, orderId: MaybeRefOrGetter<EntityId | undefined>): unknown[] {
   return ['saleOrder', owner, orderId]
 }
 
