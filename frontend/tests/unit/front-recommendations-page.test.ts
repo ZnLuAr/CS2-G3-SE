@@ -184,11 +184,35 @@ describe('前台课程推荐页（模拟响应）', () => {
     const alert = wrapper.get('[role="alert"]')
     expect(alert.get('h2').text()).toBe('没有找到这名会员')
     expect(alert.text()).toContain('会员编号对应的档案不存在，或当前账号无法查看。')
+    // 会员不存在时上下文行只报编号：换会员的出口只留状态卡里的「重新选择会员」。
+    expect(wrapper.find('.rec-member button').exists()).toBe(false)
+    expect(wrapper.get('.rec-member .num').text()).toBe('99')
+    expect(wrapper.find('.rec-summary').exists()).toBe(false)
+    expect(wrapper.find('.footnote').exists()).toBe(false)
     await alert.get('button').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query.memberId).toBeUndefined()
     expect(wrapper.get('.member-picker').isVisible()).toBe(true)
     expect(wrapper.findComponent(RecommendationsView).exists()).toBe(false)
+    // 回面板后再查同一个不存在的会员：404 结论再次下给页面，按钮再次让位。
+    await wrapper.get('#picker-member-id').setValue('99')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.get('.rec-member .num').text()).toBe('99')
+    expect(wrapper.find('.rec-member button').exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').get('h2').text()).toBe('没有找到这名会员')
+  })
+
+  it('目标会员的推荐为空显示前台口吻的空状态：不给动作，不显示摘要行与脚注', async () => {
+    const { wrapper } = await mountPage('/front/recommendations?memberId=12', vi.fn().mockResolvedValue(replyRecommendations([])))
+    const empty = wrapper.get('.state--empty')
+    expect(empty.get('h2').text()).toBe('这名会员现在没有可推荐的课程')
+    expect(empty.text()).toContain('推荐由系统根据上课记录定期刷新，刚启动或暂无可约课时会显示为空。')
+    expect(empty.find('a').exists()).toBe(false)
+    expect(empty.find('button').exists()).toBe(false)
+    expect(wrapper.find('.rec-summary').exists()).toBe(false)
+    expect(wrapper.find('.footnote').exists()).toBe(false)
   })
 
   it('地址栏已选会员时直接加载该会员的推荐，显示数量沿用地址栏', async () => {

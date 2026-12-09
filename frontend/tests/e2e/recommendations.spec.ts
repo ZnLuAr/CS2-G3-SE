@@ -108,9 +108,13 @@ test('mock：推荐为空显示空状态与定期刷新说明', async ({ page })
   const empty = page.locator('.state--empty')
   await expect(empty.getByRole('heading', { level: 2, name: '现在没有可推荐的课程' })).toBeVisible()
   await expect(empty).toContainText('推荐由系统根据上课记录定期刷新，刚启动或暂无可约课时会显示为空，稍后再来看看。')
-  // 空态没有重试按钮，也没有推荐卡。
+  // 会员角色的空态给「去看课程安排」的次要链接。
+  await expect(empty.getByRole('link', { name: '去看课程安排' })).toHaveAttribute('href', '/sessions')
+  // 空态没有重试按钮，也没有推荐卡；没有卡片就不显示摘要行与脚注。
   await expect(empty.getByRole('button')).toHaveCount(0)
   await expect(page.locator('.rec-card')).toHaveCount(0)
+  await expect(page.locator('.rec-summary')).toHaveCount(0)
+  await expect(page.locator('.footnote')).toHaveCount(0)
 })
 
 test('mock：课程推荐加载失败显示替换式错误并可重试，换显示数量后的失败也是替换式（卡片消失）', async ({ page }) => {
@@ -126,11 +130,13 @@ test('mock：课程推荐加载失败显示替换式错误并可重试，换显�
     }
   })
   await page.goto('/recommendations')
-  // 首载失败：整页替换成加载失败错误态，没有卡片。
+  // 首载失败：整页替换成加载失败错误态，没有卡片，也没有摘要行与脚注。
   const alert = page.getByRole('alert')
   await expect(alert.getByRole('heading', { name: '课程推荐加载失败' })).toBeVisible()
   await expect(alert).toContainText('数据库暂时不可用。')
   await expect(page.locator('.rec-card')).toHaveCount(0)
+  await expect(page.locator('.rec-summary')).toHaveCount(0)
+  await expect(page.locator('.footnote')).toHaveCount(0)
   await alert.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('.rec-card')).toHaveCount(1)
 
@@ -221,6 +227,9 @@ test('mock：前台输入不存在的会员编号显示没有找到这名会员�
   const alert = page.getByRole('alert')
   await expect(alert.getByRole('heading', { name: '没有找到这名会员' })).toBeVisible()
   await expect(alert).toContainText('会员编号对应的档案不存在，或当前账号无法查看。')
+  // 会员不存在时换会员的出口只留状态卡里的「重新选择会员」，上下文行只报编号。
+  await expect(page.locator('.rec-member')).toContainText('99')
+  await expect(page.locator('.rec-member button')).toHaveCount(0)
   // 404 没有重试按钮（同键重试必然再 404），出路是重新选择会员。
   await expect(alert.getByRole('button', { name: '重试' })).toHaveCount(0)
   await alert.getByRole('button', { name: '重新选择会员' }).click()
@@ -228,6 +237,20 @@ test('mock：前台输入不存在的会员编号显示没有找到这名会员�
   await expect(page).toHaveURL(/\/front\/recommendations$/)
   await expect(page.locator('.member-picker')).toBeVisible()
   await expect(page.locator('.rec')).toHaveCount(0)
+})
+
+test('mock：前台查询的会员推荐为空显示前台口吻的空状态，不给动作', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  await page.route(RECO_URL, route => route.fulfill({ json: pageOf([], 0) }))
+  await page.goto('/front/recommendations?memberId=12')
+  const empty = page.locator('.state--empty')
+  await expect(empty.getByRole('heading', { level: 2, name: '这名会员现在没有可推荐的课程' })).toBeVisible()
+  await expect(empty).toContainText('推荐由系统根据上课记录定期刷新，刚启动或暂无可约课时会显示为空。')
+  // 前台角色的空态不给动作链接，也没有摘要行与脚注。
+  await expect(empty.getByRole('link')).toHaveCount(0)
+  await expect(empty.getByRole('button')).toHaveCount(0)
+  await expect(page.locator('.rec-summary')).toHaveCount(0)
+  await expect(page.locator('.footnote')).toHaveCount(0)
 })
 
 test('mock：前台从推荐卡进入课次详情并返回课程推荐', async ({ page }) => {
@@ -250,7 +273,7 @@ test('mock：前台从推荐卡进入课次详情并返回课程推荐', async (
   await expect(page.locator('.member-picker')).toBeVisible()
 })
 
-test('mock：会员账号无关联档案时不发请求并显示说明', async ({ page }) => {
+test('mock：会员账号无关联档案时不发请求，显示不带错误样式的说明状态卡', async ({ page }) => {
   await signIn(page, MEMBER_WITHOUT_PROFILE)
   let recoRequests = 0
   await page.route(RECO_URL, async route => {
@@ -258,10 +281,12 @@ test('mock：会员账号无关联档案时不发请求并显示说明', async (
     await route.fulfill({ json: pageOf([], 0) })
   })
   await page.goto('/recommendations')
-  const alert = page.getByRole('alert')
-  await expect(alert.getByRole('heading', { name: '当前账号没有关联会员档案' })).toBeVisible()
-  await expect(alert).toContainText('这个登录账号没有关联会员档案，无法查询课程推荐；请联系前台处理。')
-  await expect(alert.getByRole('button')).toHaveCount(0)
+  // 预期中的状态而不是故障：状态卡不带 role=alert，也不上错误色。
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  const state = page.locator('.state')
+  await expect(state.getByRole('heading', { level: 2, name: '当前账号没有关联会员档案' })).toBeVisible()
+  await expect(state).toContainText('无法查询课程推荐，请联系前台处理。')
+  await expect(state.getByRole('button')).toHaveCount(0)
   // 没有编号就无处发起查询：推荐接口没有收到过请求。
   expect(recoRequests).toBe(0)
   await expect(page.locator('.rec')).toHaveCount(0)

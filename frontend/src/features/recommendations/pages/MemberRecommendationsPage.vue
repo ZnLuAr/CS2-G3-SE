@@ -1,7 +1,11 @@
 <template>
   <div class="page">
-    <!-- 账号没有关联会员档案时不发请求：推荐查询按会员编号判定归属，没有编号就无处发起 -->
-    <ErrorState v-if="memberId === null" title="当前账号没有关联会员档案" message="这个登录账号没有关联会员档案，无法查询课程推荐；请联系前台处理。" />
+    <!-- 账号没有关联会员档案时不发请求：推荐查询按会员编号判定归属，没有编号就无处发起。
+         这是预期中的状态而不是故障，用不带错误色的状态卡说明出路。 -->
+    <section v-if="memberId === null" class="state">
+      <h2>当前账号没有关联会员档案</h2>
+      <p>无法查询课程推荐，请联系前台处理。</p>
+    </section>
     <RecommendationsView v-else :member-id="memberId" :top-n="topN" variant="member" />
   </div>
 </template>
@@ -9,7 +13,6 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppContext } from '../../../app/context'
-import ErrorState from '../../../shared/components/ErrorState.vue'
 import type { EntityId } from '../../../shared/api/types'
 import { parseTopN } from '../listQuery'
 import RecommendationsView from '../components/RecommendationsView.vue'

@@ -117,11 +117,17 @@ describe('会员课程推荐页（模拟响应）', () => {
     expect(wrapper.get('.rec-summary__total').text()).toBe('共 7 门可推荐课程，按推荐顺序显示前 1 门')
   })
 
-  it('空结果显示空状态：标题与说明句可区分（不互为子串）', async () => {
+  it('空结果显示空状态：标题与说明句可区分（不互为子串），提供去看课程安排的次要链接', async () => {
     const { wrapper } = await mountPage('/recommendations', MEMBER, vi.fn().mockResolvedValue(reply([], 0)))
     const empty = wrapper.get('.state--empty')
     expect(empty.get('h2').text()).toBe('现在没有可推荐的课程')
     expect(empty.text()).toContain('推荐由系统根据上课记录定期刷新，刚启动或暂无可约课时会显示为空，稍后再来看看。')
+    const link = empty.get('a.btn-secondary')
+    expect(link.text()).toBe('去看课程安排')
+    expect(link.attributes('href')).toBe('/sessions')
+    // 没有推荐卡时不显示摘要行与脚注：分段控件与分数说明对空结果没有意义。
+    expect(wrapper.find('.rec-summary').exists()).toBe(false)
+    expect(wrapper.find('.footnote').exists()).toBe(false)
   })
 
   it('首次加载失败显示替换式错误态并可重试', async () => {
@@ -133,6 +139,8 @@ describe('会员课程推荐页（模拟响应）', () => {
     expect(alert.text()).toContain('课程推荐加载失败')
     expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
     expect(wrapper.find('.rec-card').exists()).toBe(false)
+    expect(wrapper.find('.rec-summary').exists()).toBe(false)
+    expect(wrapper.find('.footnote').exists()).toBe(false)
     await alert.get('button').trigger('click')
     await flushPromises()
     expect(wrapper.find('.rec-card').exists()).toBe(true)
@@ -158,15 +166,20 @@ describe('会员课程推荐页（模拟响应）', () => {
     expect(alert.get('h2').text()).toBe('没有找到本人会员档案')
     expect(alert.text()).toContain('当前账号关联的会员档案不存在或不可见，请联系前台处理。')
     expect(alert.find('button').exists()).toBe(false)
+    expect(wrapper.find('.rec-summary').exists()).toBe(false)
+    expect(wrapper.find('.footnote').exists()).toBe(false)
   })
 
-  it('账号没有关联会员档案时不发请求并显示说明', async () => {
+  it('账号没有关联会员档案时不发请求，用不带错误样式的状态卡说明', async () => {
     const { wrapper, listRecommendations } = await mountPage('/recommendations', MEMBER_WITHOUT_PROFILE)
     expect(listRecommendations).not.toHaveBeenCalled()
-    const alert = wrapper.get('[role="alert"]')
-    expect(alert.get('h2').text()).toBe('当前账号没有关联会员档案')
-    expect(alert.text()).toContain('这个登录账号没有关联会员档案，无法查询课程推荐；请联系前台处理。')
-    expect(alert.find('button').exists()).toBe(false)
+    // 预期中的状态而不是故障：状态卡不带 role=alert，也不上错误色。
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    const state = wrapper.get('.state')
+    expect(state.classes()).toEqual(['state'])
+    expect(state.get('h2').text()).toBe('当前账号没有关联会员档案')
+    expect(state.get('p').text()).toBe('无法查询课程推荐，请联系前台处理。')
+    expect(state.find('button').exists()).toBe(false)
   })
 
   it('分段点选把显示数量写进地址栏并按新条数重新请求', async () => {
@@ -178,6 +191,26 @@ describe('会员课程推荐页（模拟响应）', () => {
     await flushPromises()
     expect(router.currentRoute.value.query.topN).toBe('5')
     expect(listRecommendations).toHaveBeenCalledWith({ memberId: '12', topN: 5 }, expect.anything())
+  })
+
+  it('改显示数量的读取期间分段控件保留：上一查询的结果作占位，不闪空态', async () => {
+    let resolveSecond: (value: Page<RecommendedCourseView>) => void = () => {}
+    const listRecommendations = vi.fn()
+      .mockResolvedValueOnce(reply([recommendation()]))
+      .mockImplementation(() => new Promise<Page<RecommendedCourseView>>(resolve => { resolveSecond = resolve }))
+    const { wrapper } = await mountPage('/recommendations', MEMBER, listRecommendations)
+    expect(wrapper.get('.rec-summary__total').text()).toBe('共 1 门可推荐课程')
+    await wrapper.get('.rec-summary__control .seg').findAll('button')[1].trigger('click')
+    await flushPromises()
+    await flushPromises()
+    // 新查询键还在读取：data 是上一查询的占位，摘要行与分段控件、推荐卡都保留。
+    expect(wrapper.find('.rec-summary__control .seg').exists()).toBe(true)
+    expect(wrapper.find('.rec-card').exists()).toBe(true)
+    expect(wrapper.find('.state--empty').exists()).toBe(false)
+    resolveSecond(reply([recommendation()]))
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.get('.rec-summary__total').text()).toBe('共 1 门可推荐课程')
   })
 
   it('地址栏里的其他 1～20 值被接受（快捷档之外不回落 3）', async () => {
