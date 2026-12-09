@@ -12,10 +12,13 @@ from src.errors.base import ErrorAction
 from src.models.contracts import (
     AccountView,
     Actor,
+    BookingEntryAuthorization,
     CoachView,
     CourseKind,
     CourseView,
+    DurationGymCardEntryAuthorization,
     DurationGymCardView,
+    EntryView,
     GiftedGymCardOriginView,
     GymCardOriginView,
     GymCardStartPolicy,
@@ -32,6 +35,7 @@ from src.models.contracts import (
     RoomView,
     SessionStatus,
     SessionView,
+    VisitGymCardEntryAuthorization,
     VisitGymCardView,
 )
 
@@ -593,4 +597,130 @@ class GymMembershipResponse(ApiModel):
             business_date=view.business_date,
             is_member=view.is_member,
             eligible_card_ids=tuple(str(card_id) for card_id in view.eligible_card_ids),
+        )
+
+
+# 小写、带短横线的标准 UUID：入场命令的请求编号格式（合同 12.7.1，与前端 requests.ts 同一口径）。
+REQUEST_ID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+RequestId = Annotated[str, StringConstraints(strict=True, pattern=REQUEST_ID_PATTERN)]
+
+
+class DurationGymCardSourceRequest(ApiModel):
+    """入场来源的期限卡形：按 `kind` 判别，带健身卡编号。"""
+
+    kind: Literal["duration_gym_card"]
+    gym_card_id: BusinessId
+
+
+class VisitGymCardSourceRequest(ApiModel):
+    """入场来源的次卡形：按 `kind` 判别，带健身卡编号。"""
+
+    kind: Literal["visit_gym_card"]
+    gym_card_id: BusinessId
+
+
+class BookingSourceRequest(ApiModel):
+    """入场来源的当日预约形：按 `kind` 判别，带预约编号。"""
+
+    kind: Literal["booking"]
+    booking_id: BusinessId
+
+
+EntrySourceRequest = Annotated[
+    DurationGymCardSourceRequest | VisitGymCardSourceRequest | BookingSourceRequest,
+    Field(discriminator="kind"),
+]
+
+
+class EntryRegisterRequest(ApiModel):
+    """入场登记请求；来源三形按 `kind` 判别，字段顺序 `memberId, source`（合同 12.7.1）。"""
+
+    request_id: RequestId
+    member_id: BusinessId
+    source: EntrySourceRequest
+
+
+class DurationGymCardAuthorizationResponse(ApiModel):
+    """期限卡来源的入场授权：首次入场时刻与授权业务日期。"""
+
+    kind: Literal["duration_gym_card"]
+    entry_id: BusinessId
+    member_id: BusinessId
+    business_date: date
+    gym_card_id: BusinessId
+    authorized_at: datetime
+
+
+class VisitGymCardAuthorizationResponse(ApiModel):
+    """次卡来源的入场授权：另带扣减 1 次后的剩余入场次数。"""
+
+    kind: Literal["visit_gym_card"]
+    entry_id: BusinessId
+    member_id: BusinessId
+    business_date: date
+    gym_card_id: BusinessId
+    remaining_entries: int
+    authorized_at: datetime
+
+
+class BookingAuthorizationResponse(ApiModel):
+    """当日预约来源的入场授权：不扣课节，只记预约编号。"""
+
+    kind: Literal["booking"]
+    entry_id: BusinessId
+    member_id: BusinessId
+    business_date: date
+    booking_id: BusinessId
+    authorized_at: datetime
+
+
+EntryAuthorizationResponse = Annotated[
+    DurationGymCardAuthorizationResponse
+    | VisitGymCardAuthorizationResponse
+    | BookingAuthorizationResponse,
+    Field(discriminator="kind"),
+]
+
+
+class EntryResponse(ApiModel):
+    """入场记录：会员、授权来源、业务日期、入场时刻与操作者。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    authorization: EntryAuthorizationResponse
+    business_date: date
+    entered_at: datetime
+    operator_id: BusinessId
+
+    @classmethod
+    def from_view(cls, view: EntryView) -> EntryResponse:
+        """authorization 三形按 View 类型分派；共有的授权字段在下面统一转换。"""
+        authorization = view.authorization
+        common = {
+            "entry_id": str(authorization.entry_id),
+            "member_id": str(authorization.member_id),
+            "business_date": authorization.business_date,
+            "authorized_at": to_utc(authorization.authorized_at),
+        }
+        if isinstance(authorization, BookingEntryAuthorization):
+            authorization_model = BookingAuthorizationResponse(
+                kind="booking", booking_id=str(authorization.booking_id), **common,
+            )
+        elif isinstance(authorization, VisitGymCardEntryAuthorization):
+            authorization_model = VisitGymCardAuthorizationResponse(
+                kind="visit_gym_card", gym_card_id=str(authorization.gym_card_id),
+                remaining_entries=authorization.remaining_entries, **common,
+            )
+        else:
+            authorization_model = DurationGymCardAuthorizationResponse(
+                kind="duration_gym_card", gym_card_id=str(authorization.gym_card_id), **common,
+            )
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            authorization=authorization_model,
+            business_date=view.business_date,
+            entered_at=to_utc(view.entered_at),
+            operator_id=str(view.operator_id),
         )

@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException
 from src.errors.base import ErrorAction, GymError
 from src.errors.business import (
     AuthenticationError,
+    BookingEntryNotEligible,
     CapacityExceeded,
     CardNotEligible,
     ConflictError,
@@ -58,8 +59,8 @@ async def gym_error_handler(_: Request, error: GymError) -> JSONResponse:
         status, action = 503, "exit"
     elif isinstance(
         error,
-        (ConflictError, InvalidState, CapacityExceeded, CardNotEligible,
-         InsufficientCredits, ScheduleConflict),
+        (BookingEntryNotEligible, ConflictError, InvalidState, CapacityExceeded,
+         CardNotEligible, InsufficientCredits, ScheduleConflict),
     ):
         status, action = 409, "continue"
     else:
