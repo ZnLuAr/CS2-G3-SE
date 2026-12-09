@@ -18,6 +18,7 @@ from src.models.contracts import (
     CourseView,
     DurationGymCardProductView,
     GymCardProductView,
+    LessonPackageGiftRuleView,
     LessonPackageProductView,
     MemberStatus,
     MemberView,
@@ -534,3 +535,71 @@ class LessonPackageProductResponse(ApiModel):
 
 
 LessonPackageProductPageResponse = PageResponse[LessonPackageProductResponse]
+
+
+# ---- 赠卡规则路由族（合同 17.4）----
+
+GiftRulePolicy = Literal["immediate", "append"]
+GiftRuleCount = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+
+
+class GiftRuleCreateRequest(ApiModel):
+    """创建赠卡规则版本 1 的请求；immediate 策略的数量约束在路由里判断。"""
+
+    trigger_product_id: BusinessId
+    reward_gym_card_product_id: BusinessId
+    reward_quantity: GiftRuleCount
+    activation_policy: GiftRulePolicy
+
+
+class GiftRuleRevisionRequest(ApiModel):
+    """替换赠卡规则为新版本的请求；触发产品沿原规则，不在请求内。"""
+
+    reward_gym_card_product_id: BusinessId
+    reward_quantity: GiftRuleCount
+    activation_policy: GiftRulePolicy
+
+
+class GiftRuleActiveRequest(ApiModel):
+    """启停赠卡规则的请求。"""
+
+    active: StrictBool
+
+
+class GiftRuleResponse(ApiModel):
+    """赠卡规则版本的公共字段（合同 12.2.4 LessonPackageGiftRuleView）。"""
+
+    id: BusinessId
+    trigger_product_id: BusinessId
+    reward_gym_card_product_id: BusinessId
+    reward_quantity: int
+    activation_policy: GiftRulePolicy
+    version: int
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: LessonPackageGiftRuleView) -> "GiftRuleResponse":
+        return cls(
+            id=str(view.id),
+            trigger_product_id=str(view.trigger_product_id),
+            reward_gym_card_product_id=str(view.reward_gym_card_product_id),
+            reward_quantity=view.reward_quantity,
+            activation_policy=view.activation_policy,
+            version=view.version,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+GiftRulePageResponse = PageResponse[GiftRuleResponse]
+
+
+def gift_rule_page(page: Page[LessonPackageGiftRuleView]) -> "GiftRulePageResponse":
+    """把领域分页转成 HTTP 分页响应。"""
+    return GiftRulePageResponse(
+        items=[GiftRuleResponse.from_view(item) for item in page.items],
+        total=page.total, page=page.page, page_size=page.page_size,
+    )
