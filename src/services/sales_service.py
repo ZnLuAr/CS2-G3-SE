@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
@@ -36,6 +36,7 @@ from src.errors.business import (
 from src.errors.storage import StorageError
 from src.models.contracts import (
     Actor,
+    DateWindow,
     DurationGymCardView,
     GiftedDurationGymCardCreate,
     GiftGrantView,
@@ -48,6 +49,7 @@ from src.models.contracts import (
     LessonPackageSaleItemProductSnapshot,
     LessonPackageSaleResultView,
     LessonPackageView,
+    MAX_GIFT_REWARD_QUANTITY,
     Page,
     PageRequest,
     PaymentView,
@@ -113,7 +115,8 @@ class SalesService:
         返回：GymCardSaleResultView。数据变更由调用方 Logic 提交。
         异常：InvalidInputError 输入不合法；PermissionDenied 角色不允许；
         NotFoundError 会员或产品不存在；InvalidState 会员已归档或产品停售；
-        ConflictError 请求编号已被其他内容使用；StorageError 原记录不完整。
+        ConflictError 请求编号已被其他内容使用；StorageError 原记录不完整，
+        或产品有效期天数超出可表示的日期范围。
         """
         current = self._auth.verify_actor(session, actor)
         if current.role not in _SALE_ROLES:
@@ -172,7 +175,7 @@ class SalesService:
             )
             # 有效期不含开始当天：从 valid_from 起第 valid_days 天过期
             # （合同 12.2.3）。
-            valid_until = valid_from + timedelta(days=duration.valid_days)
+            valid_until = _add_valid_days(valid_from, duration.valid_days)
             card = GymCardRepository(session).create_purchased_duration(
                 PurchasedDurationGymCardCreate(
                     member_id=data.member_id, product_id=root.id,
@@ -225,9 +228,10 @@ class SalesService:
         赠卡不产生第二笔收款；append 规则的多张赠卡在订单内逐张接续、不重叠。
         返回：LessonPackageSaleResultView。数据变更由调用方 Logic 提交。
         异常：InvalidInputError 输入不合法；PermissionDenied 角色不允许；
-        NotFoundError 会员或产品不存在；InvalidState 会员已归档、产品停售或
-        启用规则引用了不允许赠送的产品；ConflictError 请求编号已被其他内容
-        使用；StorageError 原记录或赠卡规则引用的产品不完整。
+        NotFoundError 会员或产品不存在；InvalidState 会员已归档、产品停售、
+        启用规则引用了不允许赠送的产品，或启用规则的奖励数量超过上限；
+        ConflictError 请求编号已被其他内容使用；StorageError 原记录或赠卡规则
+        引用的产品不完整，或产品有效期天数超出可表示的日期范围。
         """
         current = self._auth.verify_actor(session, actor)
         if current.role not in _SALE_ROLES:
@@ -262,6 +266,10 @@ class SalesService:
         reward_root = None
         reward_duration = None
         if rule is not None:
+            # 上限实行前存下的规则可能超过奖励数量上限（合同 12.3.3 的取值范围）：
+            # 按锁内看到的规则拒绝，不写任何数据。
+            if rule.reward_quantity > MAX_GIFT_REWARD_QUANTITY:
+                raise InvalidState("启用的赠卡规则奖励数量超过上限，不能用于销售")
             # 锁内复核奖励产品仍允许赠送：这是「赠送停用先普通查询再锁定复核」
             # 留下的并发窗口的兜底（合同 12.3.2）。奖励产品的两个启用状态互相
             # 独立（合同 12.3.2）：is_sale_enabled=False 只阻止直接销售，这里
@@ -310,7 +318,7 @@ class SalesService:
                 reserved_lessons=0, status="active",
                 valid_from=business_date,
                 valid_until=(
-                    business_date + timedelta(days=product.valid_days)
+                    _add_valid_days(business_date, product.valid_days)
                     if product.valid_days is not None else None
                 ),
             ),
@@ -349,7 +357,7 @@ class SalesService:
                     sequence=sequence, granted_at=now_utc,
                 )
                 valid_from = cursor
-                valid_until = cursor + timedelta(days=reward_duration.valid_days)
+                valid_until = _add_valid_days(cursor, reward_duration.valid_days)
                 card = gym_cards.create_gifted_duration(
                     GiftedDurationGymCardCreate(
                         member_id=data.member_id, product_id=reward_root.id,
@@ -392,19 +400,28 @@ class SalesService:
         """查询销售订单详情（合同 12.3.5）。
 
         会员只能查本人订单；前台与管理员可查全部；教练无权查询。
+        会员先按编号读订单主行判断归属，越权的订单与不存在的一样
+        按不存在处理，不装载付款与权益。
         返回：SaleOrderDetailView。不修改业务数据。
         异常：InvalidInputError 订单编号不合法；PermissionDenied 角色不允许；
-        NotFoundError 订单不存在或对会员不可见（同一消息，不泄露存在性）。
+        NotFoundError 订单不存在或对会员不可见（同一消息，不泄露存在性）；
+        StorageError 订单存在但持久化不完整（例如缺少收款记录、
+        赠送记录缺少对应的赠卡）。
         """
         current = self._auth.verify_actor(session, actor)
         if current.role == "coach":
             raise PermissionDenied("当前角色无权查询销售订单")
         require_positive_id(sale_order_id, "订单编号")
 
-        aggregate = SaleOrderRepository(session).get_detail(sale_order_id)
+        repo = SaleOrderRepository(session)
+        if current.role == "member":
+            # 会员先只读订单主行判断归属：别人的订单与不存在的一样按不存在处理，
+            # 不在判断归属之前装载付款与权益。
+            order = repo.get(sale_order_id)
+            if order is None or order.member_id != current.member_id:
+                raise NotFoundError("订单不存在")
+        aggregate = repo.get_detail(sale_order_id)
         if aggregate is None:
-            raise NotFoundError("订单不存在")
-        if current.role == "member" and aggregate.order.member_id != current.member_id:
             raise NotFoundError("订单不存在")
         return self._detail_view(aggregate)
 
@@ -452,12 +469,14 @@ class SalesService:
         只对创建该请求的操作者可见：非创建者一律按查无结果处理，不泄露
         请求的存在性。返回：GymCardSaleResultView。不修改业务数据。
         异常：InvalidInputError 编号格式不合法；NotFoundError 没有该编号的
-        结果或结果对当前身份不可见；ConflictError 该编号对应其他操作；
-        StorageError 原订单不完整。
+        结果或结果对当前身份不可见；ConflictError 该编号对应其他操作
+        （包括售课包的编号，需换售课包核实）；StorageError 原订单不完整。
         """
         current = self._auth.verify_actor(session, actor)
         canonical = normalize_request_id(request_id)
-        record = self._visible_sale_record(session, current, canonical)
+        record = self._visible_sale_record(
+            session, current, canonical, "sell_gym_card",
+        )
         aggregate = self._aggregate_for_request(session, record, "gym_card")
         return self._gym_card_result_from_aggregate(aggregate)
 
@@ -467,7 +486,9 @@ class SalesService:
         """按请求编号核实售课包结果；可见性与异常口径同售卡核实。"""
         current = self._auth.verify_actor(session, actor)
         canonical = normalize_request_id(request_id)
-        record = self._visible_sale_record(session, current, canonical)
+        record = self._visible_sale_record(
+            session, current, canonical, "sell_lesson_package",
+        )
         aggregate = self._aggregate_for_request(session, record, "lesson_package")
         return self._lesson_package_result_from_aggregate(aggregate)
 
@@ -516,14 +537,20 @@ class SalesService:
 
     def _visible_sale_record(
         self, session: Session, current: Actor, canonical: str,
+        expected_operation: str,
     ) -> OperationRecord:
-        """读取请求记录并要求它是当前操作者创建的销售；否则按查无结果处理。"""
+        """读取请求记录并要求它由当前操作者创建且操作名与核实入口一致。
+
+        非创建者一律按查无结果处理，不泄露请求的存在性；操作名与入口
+        不一致（例如用售卡核实查售课包的编号）抛冲突，调用方按提示换
+        对应的核实类型即可。
+        """
         record = OperationRepository(session).get_by_request(canonical)
         if record is None:
             raise NotFoundError("该请求编号没有对应的销售结果")
         if record.actor_id != current.account_id:
             raise NotFoundError("该请求编号没有对应的销售结果")
-        if record.operation not in ("sell_gym_card", "sell_lesson_package"):
+        if record.operation != expected_operation:
             raise ConflictError("该请求编号对应其他操作")
         return record
 
@@ -591,12 +618,21 @@ class SalesService:
     def _gym_card_result_from_aggregate(
         self, aggregate: SaleOrderAggregate,
     ) -> GymCardSaleResultView:
-        """从订单聚合组装售卡结果视图：项目取首行，卡取购买来源那张。"""
+        """从订单聚合组装售卡结果视图：项目取首行，卡取购买来源那张。
+
+        订单没有销售项目、或项目没有购买来源的卡，是存储不完整的订单，
+        抛 StorageError。
+        """
+        if not aggregate.items:
+            raise StorageError("销售订单不完整：没有销售项目")
         item = aggregate.items[0]
         card = next(
-            card for card in aggregate.gym_cards
-            if card.card.purchase_sale_item_id == item.id
+            (card for card in aggregate.gym_cards
+             if card.card.purchase_sale_item_id == item.id),
+            None,
         )
+        if card is None:
+            raise StorageError("销售订单不完整：销售项目缺少对应的产品来源")
         return GymCardSaleResultView(
             order=_order_view(aggregate.order),
             item=_item_view(item, card.card.product_id),
@@ -607,16 +643,27 @@ class SalesService:
     def _lesson_package_result_from_aggregate(
         self, aggregate: SaleOrderAggregate,
     ) -> LessonPackageSaleResultView:
-        """从订单聚合组装售课包结果视图：赠送记录与赠卡按规则输出。"""
+        """从订单聚合组装售课包结果视图：赠送记录与赠卡按规则输出。
+
+        订单没有销售项目、项目没有购买来源的课包、赠送记录没有对应的
+        赠卡，都是存储不完整的订单，抛 StorageError。
+        """
+        if not aggregate.items:
+            raise StorageError("销售订单不完整：没有销售项目")
         item = aggregate.items[0]
         package = next(
-            package for package in aggregate.lesson_packages
-            if package.purchase_sale_item_id == item.id
+            (package for package in aggregate.lesson_packages
+             if package.purchase_sale_item_id == item.id),
+            None,
         )
+        if package is None:
+            raise StorageError("销售订单不完整：销售项目缺少对应的产品来源")
         grants = sorted(aggregate.gift_grants, key=lambda grant: grant.id)
         cards_by_grant = {
             card.card.gift_grant_id: card for card in aggregate.gym_cards
         }
+        if any(grant.id not in cards_by_grant for grant in grants):
+            raise StorageError("赠送记录缺少对应的赠卡")
         return LessonPackageSaleResultView(
             order=_order_view(aggregate.order),
             item=_item_view(item, package.product_id),
@@ -633,10 +680,16 @@ class SalesService:
         )
 
     def _detail_view(self, aggregate: SaleOrderAggregate) -> SaleOrderDetailView:
-        """把订单聚合组装成详情视图；空集合用空元组（合同 12.2.5）。"""
+        """把订单聚合组装成详情视图；空集合用空元组（合同 12.2.5）。
+
+        赠送记录没有对应的赠卡是存储不完整的订单，抛 StorageError；
+        没有销售项目的订单保持返回空元组。
+        """
         cards_by_grant = {
             card.card.gift_grant_id: card for card in aggregate.gym_cards
         }
+        if any(grant.id not in cards_by_grant for grant in aggregate.gift_grants):
+            raise StorageError("赠送记录缺少对应的赠卡")
         item_product_ids = _item_product_ids(aggregate)
         return SaleOrderDetailView(
             order=_order_view(aggregate.order),
@@ -660,6 +713,19 @@ class SalesService:
 
 
 # ---------- 校验与转换 ----------
+
+def _add_valid_days(valid_from: date, valid_days: int) -> date:
+    """计算期限的到期日：有效期不含开始当天，从 valid_from 起第 valid_days 天过期。
+
+    产品校验允许的有效天数上限超出日期可表示的范围时，加法溢出；这是
+    存下来的产品配置不可用，抛 StorageError，异常留在事务内由调用方
+    整体回滚。
+    """
+    try:
+        return valid_from + timedelta(days=valid_days)
+    except OverflowError as exc:
+        raise StorageError("产品的有效期天数超出可表示的日期范围") from exc
+
 
 def normalize_request_id(request_id: str) -> str:
     """请求编号必须是标准小写 UUID 字符串（36 位、带短横线）。
@@ -705,9 +771,13 @@ def _validate_sale_order_query(query: SaleOrderQuery) -> SaleOrderQuery:
     if query.kind is not None and query.kind not in _SALE_KINDS:
         raise InvalidInputError("订单类型无效")
     if query.window is not None:
-        require_timestamp(query.window.start)
-        require_timestamp(query.window.end)
-        if query.window.start >= query.window.end:
+        if not isinstance(query.window, DateWindow):
+            raise InvalidInputError("时间范围不合法")
+        # 两端是同一个带夏令时的时区对象时，直接比较得到的是墙上时间的先后；
+        # 这里比较校验函数换算到 UTC 的时刻。
+        window_start = require_timestamp(query.window.start)
+        window_end = require_timestamp(query.window.end)
+        if window_start >= window_end:
             raise InvalidInputError("时间范围的开始必须早于结束")
     paging = _normalize_paging(query.paging)
     return SaleOrderQuery(

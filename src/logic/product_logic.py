@@ -200,10 +200,18 @@ class ProductLogic:
             raise StorageError("查询赠卡规则失败") from exc
 
     def create_gift_rule(self, actor: Actor, data: LessonPackageGiftRuleInput) -> LessonPackageGiftRuleView:
-        """管理员创建赠卡规则版本 1。单事务提交；唯一约束冲突转 ConflictError。"""
+        """管理员创建赠卡规则版本 1。单事务提交；唯一约束冲突转 ConflictError；
+        提交结果未知时带上新建规则的编号供核实。
+        """
+        result = None
         try:
             with self._session_factory() as session, transaction(session):
                 result = self._lesson_package_product_service.create_gift_rule(session, actor, data)
+        except OutcomeUnknownError as exc:
+            # 新规则编号在服务返回后才知道，回填到异常供核实。
+            if result is not None:
+                exc.record_id = result.id
+            raise
         except IntegrityError as exc:
             if is_duplicate_key(exc):
                 raise ConflictError("赠卡规则版本冲突，请刷新后重试") from exc
@@ -214,10 +222,18 @@ class ProductLogic:
         return result
 
     def replace_gift_rule(self, actor: Actor, rule_id: int, data: GiftRuleRevisionInput) -> LessonPackageGiftRuleView:
-        """管理员替换赠卡规则为新版本。单事务提交；唯一约束冲突转 ConflictError。"""
+        """管理员替换赠卡规则为新版本。单事务提交；唯一约束冲突转 ConflictError；
+        提交结果未知时带上新版本规则的编号供核实。
+        """
+        result = None
         try:
             with self._session_factory() as session, transaction(session):
                 result = self._lesson_package_product_service.replace_gift_rule(session, actor, rule_id, data)
+        except OutcomeUnknownError as exc:
+            # 新版本编号在服务返回后才知道，回填到异常供核实。
+            if result is not None:
+                exc.record_id = result.id
+            raise
         except IntegrityError as exc:
             if is_duplicate_key(exc):
                 raise ConflictError("赠卡规则版本冲突，请刷新后重试") from exc
@@ -228,9 +244,11 @@ class ProductLogic:
         return result
 
     def set_gift_rule_active(self, actor: Actor, rule_id: int, active: bool) -> LessonPackageGiftRuleView:
-        """管理员启用或停用赠卡规则。单事务提交；唯一约束冲突转 ConflictError。"""
+        """管理员启用或停用赠卡规则。单事务提交；唯一约束冲突转 ConflictError；
+        提交结果未知时带上目标规则的编号供核实。
+        """
         try:
-            with self._session_factory() as session, transaction(session):
+            with self._session_factory() as session, transaction(session, record_id=rule_id):
                 result = self._lesson_package_product_service.set_gift_rule_active(session, actor, rule_id, active)
         except IntegrityError as exc:
             if is_duplicate_key(exc):
