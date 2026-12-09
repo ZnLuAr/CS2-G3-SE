@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 销售订单页面复核修正的验证（含越界空页文案的变异核对）
+- **环境**：Windows 11，独立工作树（分支 `feat/web-sale-orders`）；前端依赖已安装，单元与浏览器测试固定在 UTC+8。
+- **处理**：复核发现的修正——次卡来源类型与三处测试样例按合同收窄为购买形（赠送只出现在期限卡上，样例对调成「次卡购买、期限卡赠送」的组合）、订单列表空状态补越界空页文案（照会员列表页的三分支写法）、两个订单单元测试文件各补一条 403 用例与越界空页文案、每页条数切换等断言，并把 503 样例与几处用例标题改成与合同、断言一致的写法。
+- **命令与结果**：在 `frontend/` 执行 `npx vitest run`，全量 27 个文件 379 项通过（`sales-api.test.ts` 8、`order-list-page.test.ts` 14、`order-detail-page.test.ts` 8）；`npm run build`（类型检查与生产构建）通过，来源类型收窄未引发编译错误；`npx playwright test` 全量 95 项通过、0 失败（`sale-orders.spec.ts` 4、`design-system.spec.ts` 45）；替身路由 `pytest tests/api` 164 项通过（仓库根目录）。以上全量数字在代码提交 `8f341bd` 上运行确认；修正期间的单元与浏览器过滤集（`sale-orders.spec`、`design-system.spec -g "订单"` 2 项）在提交前运行通过。
+- **变异核对**：把 `OrderListPanel.vue` 空状态的越界空页分支临时去掉后运行 `order-list-page.test.ts`，越界空页用例失败在标题断言（期望「这一页没有订单记录」，实际显示空库文案「还没有销售订单」）；恢复分支后该文件 14 项全部通过，改动与本次修正一致。
+
 ### [2026-12-10] 销售订单查询与详情页的本地验证
 - **环境**：Windows 11，独立工作树（分支 `feat/web-sale-orders`，已并入销售路由分支 `feat/web-sales`）；前端依赖已安装，单元与浏览器测试固定在 UTC+8。
 - **命令与结果**：在 `frontend/` 执行 `npm test`，全量 Vitest 376 项通过（27 个文件；较合并基线新增 27 项——`sales-api.test.ts` 8、`order-list-page.test.ts` 12、`order-detail-page.test.ts` 7，`navigation.test.ts` 的已实现入口清单断言随之更新）；`npm run build`（类型检查与生产构建）通过；Playwright 过滤集（`sale-orders.spec.ts` 与 `design-system.spec.ts`）49 项通过（本机浏览器测试脚本、Chromium 通道、单 worker，约 1 分钟；`sale-orders.spec.ts` 4 项、`design-system.spec.ts` 含追加的订单列表与详情页核对项）。以上在代码提交 `9b601f7` 的工作树上运行。替身路由 `pytest tests/api` 164 项通过（仓库根目录、专用虚拟环境解释器，合并提交与文档提交各跑一次）。
