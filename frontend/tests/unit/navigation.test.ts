@@ -26,6 +26,10 @@ describe('侧栏导航分组', () => {
     const admin = navigationFor('admin', featureRoutes).flatMap(group => group.entries)
     expect(admin.filter(entry => entry.implemented).map(entry => entry.path).sort())
       .toEqual(['/admin/accounts', '/admin/members', '/front/entries', '/front/members'])
+    // 前台分组的已实现入口：会员管理与入场登记。
+    const receptionist = navigationFor('receptionist', featureRoutes).flatMap(group => group.entries)
+    expect(receptionist.filter(entry => entry.implemented).map(entry => entry.path).sort())
+      .toEqual(['/front/entries', '/front/members'])
     // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；健身卡与课包列表已挂上页面。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
     expect(member.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/profile', '/entitlements/cards', '/entitlements/packages', '/sessions'])

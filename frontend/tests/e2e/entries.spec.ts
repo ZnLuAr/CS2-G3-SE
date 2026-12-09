@@ -153,7 +153,7 @@ test('mock：无可用来源时显示空态', async ({ page }) => {
   await expect(page.locator('input[name="entry-source"]')).toHaveCount(0)
 })
 
-test('mock：横幅在其他页面提示待核实并跳转处理页', async ({ page }) => {
+test('mock：横幅在其他页面提示待核实，跳转处理页后对准记录里的会员并显示核实结果', async ({ page }) => {
   await signIn(page, RECEPTIONIST)
   // 刷新场景：进入前就有一条本账号的待核实记录（提交后结果未知时离开页面）。
   const record = {
@@ -165,6 +165,8 @@ test('mock：横幅在其他页面提示待核实并跳转处理页', async ({ p
     sessionStorage.setItem(`gym.pending.3.register_entry.${value.requestId}`, JSON.stringify(value))
   }, record)
   await page.route(/\/api\/members(\?|$)/, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }))
+  // 处理页对准记录里的会员后要加载该会员的初始数据；核实成功走 by-request。
+  await mockEntryPage(page, { todayStatus: 404 })
   const verified: string[] = []
   await page.route(BY_REQUEST_URL, async route => {
     verified.push(route.request().method())
@@ -174,9 +176,10 @@ test('mock：横幅在其他页面提示待核实并跳转处理页', async ({ p
   const banner = page.locator('.notice--warn')
   await expect(banner).toContainText('入场登记结果待核实：会员 12')
   await banner.getByRole('link', { name: '去处理' }).click()
-  await expect(page).toHaveURL(/\/front\/entries$/)
-  // 进入处理页自动核实一次并查到记录：定论后横幅消失，页面回到选择会员。
+  // 进入处理页：地址栏带上记录里的会员编号，自动核实一次并查到记录，横幅随之消失。
+  await expect(page).toHaveURL(/\/front\/entries\?memberId=12$/)
   await expect(verified).toEqual(['GET'])
+  await expect(page.locator('.entry-outcome__title')).toHaveText('找到入场记录')
+  await expect(page.getByText('顾清言（编号 12）')).toBeVisible()
   await expect(banner).toHaveCount(0)
-  await expect(page.getByText('先选择会员')).toBeVisible()
 })

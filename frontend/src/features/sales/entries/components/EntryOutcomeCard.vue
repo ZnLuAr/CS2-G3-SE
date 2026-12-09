@@ -2,9 +2,6 @@
   <div class="sheet entry-outcome">
     <p class="entry-outcome__title">{{ title }}</p>
     <dl class="kv">
-      <template v-if="heading">
-        <dt>{{ headingLabel }}</dt><dd>{{ heading }}</dd>
-      </template>
       <dt>会员</dt><dd class="num">{{ view.memberId }}</dd>
       <dt>来源</dt><dd>{{ sourceLabel }}</dd>
       <template v-if="view.authorization.kind === 'visit_gym_card'">
@@ -27,9 +24,6 @@ const props = defineProps<{
   view: EntryView
   /** 匹配到的来源名称（卡名）；预约来源或匹配不到时留空，显示编号。 */
   sourceName?: string
-  /** 标题上方的一行说明（如待核实面板里的提示）；不需要时不传。 */
-  heading?: string
-  headingLabel?: string
 }>()
 
 const sourceKindLabels: Record<string, string> = {

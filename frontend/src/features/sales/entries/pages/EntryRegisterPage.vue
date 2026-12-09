@@ -14,7 +14,16 @@
         <span>会员：<strong>{{ memberLabel }}</strong></span>
         <button type="button" class="btn btn-quiet" @click="changeMember">更换会员</button>
       </div>
-      <div class="entitlements-layout">
+      <!-- 会员详情查询失败：资格、今日记录与候选来源先不渲染，处理完加载失败再继续。 -->
+      <ErrorState
+        v-if="memberFailed"
+        :title="memberNotFound ? '没有找到这名会员' : '会员资料加载失败'"
+        :message="memberNotFound ? '这名会员的档案不存在，或当前账号无法查看。' : loadFailureMessage(memberError)"
+        :retryable="!memberNotFound"
+        retry-label="重试"
+        @retry="memberRefetch()"
+      />
+      <div v-else class="entitlements-layout">
         <!-- 左（0.618）：会员与资格；右（1）：今日记录与来源登记 -->
         <div class="sheet entry-side">
           <h2 class="entry-side__title">会员与资格</h2>
@@ -60,7 +69,7 @@
               </button>
             </div>
             <EntryOutcomeCard v-else-if="result" :title="resultTitle" :view="result" :source-name="sourceNameFor(result)">
-              <p class="entry-outcome__hint">{{ resultTitle === '找到入场记录' ? '这条记录来自按请求编号的核实结果。' : '同日重复登记返回这条首次记录，不再扣次。' }}</p>
+              <p class="entry-outcome__hint">{{ resultTitle === '找到入场记录' ? '这条记录来自按请求编号的核实结果。' : '本次登记已按这张卡建立；同日再次登记返回这条记录，不再扣次。' }}</p>
             </EntryOutcomeCard>
             <EntryOutcomeCard v-else-if="today !== null" title="今日已入场" :view="today" :source-name="sourceNameFor(today)">
               <p class="entry-outcome__hint">同日重复登记返回这条首次记录，不再扣次。</p>
@@ -91,7 +100,7 @@
                   message="该会员没有可作为入场来源的生效健身卡。"
                 />
                 <template v-else>
-                  <EntrySourcePicker v-model="selectedKey" :options="options" />
+                  <EntrySourcePicker v-model="selectedKey" :options="options" :disabled="busy" />
                   <!-- 一页至多一个可见的主按钮：选好来源前「登记入场」保持禁用。 -->
                   <button
                     type="button"
@@ -152,7 +161,7 @@ import EntryOutcomeCard from '../components/EntryOutcomeCard.vue'
 const STORAGE_ERROR = '浏览器存储不可用，无法记录本次登记的请求编号。请允许本站使用站点存储后刷新页面再试。'
 const REQUEST_ID_CONFLICT = '请求编号已被其他操作使用，请重新提交。'
 
-/** 页面阶段：idle 就绪；submitting 正在发 POST；verifying 正在按编号核实（待核实面板期间含两者）。 */
+/** 页面阶段：idle 就绪；submitting 正在发 POST；verifying 正在按编号核实。submitting 与 verifying 期间右栏都处于待核实状态。 */
 type Phase = 'idle' | 'submitting' | 'verifying'
 
 /**
@@ -179,7 +188,9 @@ const memberId = computed<EntityId | ''>(() => {
 })
 
 // 员工视角的会员名称：上下文条用；查不到时回落「会员 编号」。
-const { data: memberData } = useQuery({
+const {
+  data: memberData, isError: memberFailed, error: memberError, refetch: memberRefetch,
+} = useQuery({
   queryKey: ['member', owner, memberId],
   queryFn: async ({ queryKey, signal }) => {
     const id = queryKey[2] as string
@@ -189,6 +200,8 @@ const { data: memberData } = useQuery({
   enabled: computed(() => memberId.value !== ''),
 })
 const memberLabel = computed(() => (memberData.value ? `${memberData.value.name}（编号 ${memberId.value}）` : `会员 ${memberId.value}`))
+// 会员详情 404：与会员详情页一样显示「没有找到这名会员」（员工按编号定位，404 即档案不存在）。
+const memberNotFound = computed(() => memberError.value instanceof ApiError && memberError.value.status === 404)
 
 /** 会员健身资格：`businessDate` 不带按门店时区当天（后端默认），本页不提供日期选择。 */
 const {
@@ -287,6 +300,14 @@ const formNotice = ref<string | null>(null)
 /** 待核实的命令记录；发送前写入，定论（成功或未建立）后移除。 */
 const record = ref<PendingCommand<EntryInput> | null>(null)
 
+// 换会员后清掉上一位会员的结果与提示；record、panel、note 是账号级的待核实命令，不随会员重置。
+watch(memberId, () => {
+  result.value = null
+  resultTitle.value = '找到入场记录'
+  formNotice.value = null
+  selectedKey.value = ''
+})
+
 const busy = computed(() => phase.value === 'submitting' || phase.value === 'verifying')
 
 /** 待核实面板的说明文字：写明会员与冻结的来源（候选里的名称匹配不到时回落编号）。 */
@@ -311,7 +332,12 @@ const existing = pendingCommands.listFor(owner.value).find(item => item.operatio
 if (existing && isEntryInput(existing.input)) {
   record.value = { ...existing, input: existing.input }
   panel.value = true
-  void verify()
+  // 地址栏对准记录里的会员（从横幅进入时没有编号、或停在别的会员页面）：右栏立即显示待核实内容。
+  // 核实等地址栏对准后再开始：换会员会重置结果与提示，先对准可以保住核实的定论不被清掉。
+  const aligning = memberId.value === existing.input.memberId
+    ? null
+    : router.replace({ query: { ...route.query, memberId: existing.input.memberId } })
+  void (aligning ?? Promise.resolve()).then(() => verify())
 }
 
 /** 组装并提交一次登记：发送前写入待核实记录，结果未知后只读核实。 */
@@ -371,11 +397,15 @@ async function send(command: PendingCommand<EntryInput>): Promise<void> {
     panel.value = false
     phase.value = 'idle'
     formNotice.value = error.payload.message
+    // 候选与资格的缓存一并失效：卡作废或资格变化导致的拒绝，重试前能看到新的候选。
+    void queryClient.invalidateQueries({ queryKey: ['gym-cards', owner.value] })
+    void queryClient.invalidateQueries({ queryKey: ['gym-membership', owner.value] })
   }
 }
 
-/** 进入待核实面板：停留在这里等用户核实，期间没有「登记入场」按钮。 */
+/** 进入待核实面板：复位阶段并停留在这里等用户核实，期间没有「登记入场」按钮。 */
 function enterPanel(): void {
+  phase.value = 'idle'
   panel.value = true
   note.value = 'unchecked'
 }
@@ -384,6 +414,8 @@ function enterPanel(): void {
 async function verify(): Promise<void> {
   const command = record.value
   if (!command || phase.value === 'verifying') return
+  // 先进面板再核实：自动核实失败时页面也停在待核实面板，而不是落回登记表单。
+  panel.value = true
   phase.value = 'verifying'
   note.value = 'unchecked'
   try {
@@ -418,11 +450,14 @@ async function verify(): Promise<void> {
 }
 
 function confirmed(view: EntryView, title: string): void {
-  // 让今日记录、资格与候选来源缓存失效，回到页面时看到已入场状态与扣次后的余额。
+  // 定论即回到就绪：提交与核实阶段都结束，之后页面不再有在途操作。
+  phase.value = 'idle'
+  // 让今日记录、资格、候选来源与卡详情缓存失效，回到页面时看到已入场状态与扣次后的余额。
   // invalidateQueries 的键不解包响应式引用，这里传当前值。
   void queryClient.invalidateQueries({ queryKey: ['entry-today', owner.value] })
   void queryClient.invalidateQueries({ queryKey: ['gym-membership', owner.value] })
   void queryClient.invalidateQueries({ queryKey: ['gym-cards', owner.value] })
+  void queryClient.invalidateQueries({ queryKey: ['gym-card', owner.value] })
   // 提交在途时离开了页面，请求在卸载后才成功：记录留给下次进入（沿建档页的定案）。
   if (unmounted) return
   forgetRecord()

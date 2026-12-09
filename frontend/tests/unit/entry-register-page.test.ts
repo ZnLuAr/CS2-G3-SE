@@ -112,6 +112,8 @@ interface MountOptions {
   seed?: PendingCommand[]
   /** 默认用 jsdom 的 sessionStorage；要模拟存储写入失败时换成自己的实现。 */
   storage?: Storage
+  /** 挂载前的初始地址（默认不带会员编号）；要测地址栏直进的路径时传入。 */
+  initialPath?: string
 }
 
 const STORED_ENTRY: PendingCommand = {
@@ -128,7 +130,7 @@ async function mountEntry(options: MountOptions = {}): Promise<Harness> {
       { path: '/front/members', component: { template: '<div>会员列表</div>' } },
     ],
   })
-  const initial = router.resolve('/front/entries').href
+  const initial = router.resolve(options.initialPath ?? '/front/entries').href
   router.push(initial)
   await router.isReady()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -240,26 +242,99 @@ describe('入场登记页（模拟响应）', () => {
     expect(failed.page.text()).toContain('重试')
   })
 
-  it('提交成功：显示「登记成功」结果卡与扣减后余额，待核实记录清除，今日记录与候选缓存失效', async () => {
+  it('今日记录读取失败：显示「今日入场查询失败」，点「重试」后重新查询并恢复表单', async () => {
+    const getTodayEntry = vi.fn()
+      .mockRejectedValueOnce(failure(500, '服务暂时不可用'))
+      .mockResolvedValueOnce(null)
+    const { page } = await mountEntry({ getTodayEntry })
+    await locate(page)
+    expect(page.text()).toContain('今日入场查询失败')
+    expect(page.text()).toContain('服务暂时不可用')
+    expect(page.find('input[name="entry-source"]').exists()).toBe(false)
+
+    await page.findAll('button').find(button => button.text() === '重试')!.trigger('click')
+    await flushPromises()
+    expect(getTodayEntry).toHaveBeenCalledTimes(2)
+    expect(page.text()).not.toContain('今日入场查询失败')
+    expect(page.findAll('input[name="entry-source"]')).toHaveLength(2)
+  })
+
+  it('候选来源读取失败：显示「可用来源加载失败」，点「重试」后恢复候选', async () => {
+    const listGymCards = vi.fn()
+      .mockRejectedValueOnce(failure(500, '服务暂时不可用'))
+      .mockResolvedValueOnce(CARDS)
+    const { page } = await mountEntry({ listGymCards })
+    await locate(page)
+    expect(page.text()).toContain('可用来源加载失败')
+    expect(page.text()).toContain('服务暂时不可用')
+    expect(page.find('input[name="entry-source"]').exists()).toBe(false)
+
+    await page.findAll('button').find(button => button.text() === '重试')!.trigger('click')
+    await flushPromises()
+    expect(listGymCards).toHaveBeenCalledTimes(2)
+    expect(page.findAll('input[name="entry-source"]')).toHaveLength(2)
+  })
+
+  it('提交被 404 拒绝：显示后端原句并恢复表单，记录清除', async () => {
+    const registerEntry = vi.fn().mockRejectedValue(failure(404, '会员不存在或已归档'))
+    const { page } = await mountEntry({ registerEntry })
+    await locate(page)
+    await pickSource(page, 'visit_gym_card:32')
+    await submit(page)
+    expect(page.get('.notice--err').text()).toBe('会员不存在或已归档')
+    expect(storedKeys()).toEqual([])
+    expect(page.findAll('button').some(button => button.text() === '登记入场')).toBe(true)
+  })
+
+  it('会员详情 404：显示「没有找到这名会员」，不渲染资格与来源', async () => {
+    const { page } = await mountEntry({ getMember: vi.fn().mockRejectedValue(failure(404, '会员不存在')) })
+    await locate(page)
+    expect(page.text()).toContain('没有找到这名会员')
+    expect(page.text()).toContain('这名会员的档案不存在，或当前账号无法查看。')
+    expect(page.text()).not.toContain('健身资格')
+    expect(page.find('input[name="entry-source"]').exists()).toBe(false)
+  })
+
+  it('会员详情 500：显示错误与重试，点「重试」后恢复', async () => {
+    const getMember = vi.fn()
+      .mockRejectedValueOnce(failure(500, '服务暂时不可用'))
+      .mockResolvedValueOnce(MEMBER)
+    const { page } = await mountEntry({ getMember })
+    await locate(page)
+    expect(page.text()).toContain('会员资料加载失败')
+    expect(page.text()).toContain('服务暂时不可用')
+    expect(page.find('input[name="entry-source"]').exists()).toBe(false)
+
+    await page.findAll('button').find(button => button.text() === '重试')!.trigger('click')
+    await flushPromises()
+    expect(getMember).toHaveBeenCalledTimes(2)
+    expect(page.text()).toContain('顾清言（编号 12）')
+    expect(page.findAll('input[name="entry-source"]')).toHaveLength(2)
+  })
+
+  it('提交成功：显示「登记成功」结果卡与扣减后余额，待核实记录清除，今日记录、候选与卡详情缓存失效', async () => {
     const { page, queryClient } = await mountEntry()
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     await locate(page)
     await pickSource(page, 'visit_gym_card:32')
     await submit(page)
     expect(page.get('.entry-outcome__title').text()).toBe('登记成功')
+    expect(page.get('.entry-outcome__hint').text()).toContain('本次登记已按这张卡建立')
     expect(page.get('.kv').text()).toContain('26 次')
     expect(storedKeys()).toEqual([])
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['entry-today', '3'] })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['gym-cards', '3'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['gym-card', '3'] })
     // 一页至多一个可见主按钮；成功后表单区消失。
     expect(page.findAll('button').some(button => button.text() === '登记入场')).toBe(false)
   })
 
-  it('409 明确拒绝：显示后端原句并恢复表单；改选来源后重试用新请求编号', async () => {
+  it('409 明确拒绝：显示后端原句并恢复表单，候选与资格缓存失效；改选来源后重试用新请求编号', async () => {
     const registerEntry = vi.fn()
       .mockRejectedValueOnce(failure(409, '次卡余额不足'))
       .mockResolvedValueOnce(visitEntry())
-    const { page } = await mountEntry({ registerEntry })
+    const { page, queryClient } = await mountEntry({ registerEntry })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     await locate(page)
     await pickSource(page, 'visit_gym_card:32')
     await submit(page)
@@ -267,6 +342,9 @@ describe('入场登记页（模拟响应）', () => {
     expect(page.get('.notice--err').text()).toBe('次卡余额不足')
     expect(storedKeys()).toEqual([])
     expect(page.findAll('button').some(button => button.text() === '登记入场')).toBe(true)
+    // 拒绝后候选与资格的缓存一并失效，下一次读取能看到作废或余额变化后的状态。
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['gym-cards', '3'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['gym-membership', '3'] })
 
     // 换一张卡重试：新的提交、新的请求编号。
     await pickSource(page, 'duration_gym_card:31')
@@ -278,20 +356,48 @@ describe('入场登记页（模拟响应）', () => {
     expect(storedKeys()).toEqual([])
   })
 
-  it('结果未知（503 verify）：记录保留并进入待核实面板，自动按同一编号核实；查到后显示「找到入场记录」并清记录', async () => {
+  it('结果未知（503 verify）：进入待核实面板并自动按同一编号核实，核实期间按钮禁用；查到后显示「找到入场记录」并清记录', async () => {
     const registerEntry = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify'))
-    const getEntryByRequest = vi.fn().mockResolvedValue(visitEntry())
+    let resolveVerify!: (value: EntryView) => void
+    const getEntryByRequest = vi.fn().mockReturnValue(new Promise<EntryView>(resolve => { resolveVerify = resolve }))
     const { page } = await mountEntry({ registerEntry, getEntryByRequest })
     await locate(page)
     await pickSource(page, 'visit_gym_card:32')
     await submit(page)
-    // 发送时记录已写入存储，随后自动核实用同一编号。
+    // 发送时记录已写入存储，随后自动核实用同一编号；核实挂起期间停在待核实面板，按钮显示核实中并禁用。
     expect(registerEntry).toHaveBeenCalledTimes(1)
     const requestId = registerEntry.mock.calls[0]![1] as string
     expect(getEntryByRequest).toHaveBeenCalledWith(requestId)
-    expect(page.find('.entry-pending__title').exists()).toBe(false)
+    expect(page.get('.entry-pending__title').text()).toBe('入场登记结果待核实')
+    const verifyingButton = page.findAll('button').find(button => button.text() === '正在核实…')
+    expect(verifyingButton).toBeDefined()
+    expect(verifyingButton!.attributes('disabled')).toBeDefined()
+    resolveVerify(visitEntry())
+    await flushPromises()
     expect(page.get('.entry-outcome__title').text()).toBe('找到入场记录')
     expect(page.get('.entry-outcome__hint').text()).toContain('核实结果')
+    expect(storedKeys()).toEqual([])
+  })
+
+  it('结果未知且自动核实也失败：停在待核实面板提示暂时无法核实，记录保留；稍后核实成功显示「找到入场记录」且不重发登记', async () => {
+    const registerEntry = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const getEntryByRequest = vi.fn()
+      .mockRejectedValueOnce(failure(500, '服务暂时不可用'))
+      .mockResolvedValueOnce(visitEntry())
+    const { page } = await mountEntry({ registerEntry, getEntryByRequest })
+    await locate(page)
+    await pickSource(page, 'visit_gym_card:32')
+    await submit(page)
+    expect(page.get('.entry-pending__title').text()).toBe('入场登记结果待核实')
+    expect(page.get('.entry-pending__message').text()).toContain('会员 12')
+    expect(page.get('.notice--err').text()).toContain('暂时无法核实，请稍后再查')
+    expect(storedKeys()).toHaveLength(1)
+    expect(page.findAll('button').some(button => button.text() === '登记入场')).toBe(false)
+    // 稍后再点核实：查到记录显示「找到入场记录」，登记接口自始至终只调用过一次。
+    await page.findAll('button').find(button => button.text() === '按请求编号核实')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.entry-outcome__title').text()).toBe('找到入场记录')
+    expect(registerEntry).toHaveBeenCalledTimes(1)
     expect(storedKeys()).toEqual([])
   })
 
@@ -318,7 +424,6 @@ describe('入场登记页（模拟响应）', () => {
   it('刷新恢复：进入页面时已有本账号的待核实记录，直接进待核实面板并自动核实一次；期间没有「登记入场」按钮', async () => {
     const getEntryByRequest = vi.fn().mockRejectedValue(failure(500, '服务暂时不可用'))
     const { page } = await mountEntry({ seed: [STORED_ENTRY], getEntryByRequest })
-    await locate(page)
     expect(page.get('.entry-pending__title').text()).toBe('入场登记结果待核实')
     expect(page.get('.entry-pending__message').text()).toContain('会员 12')
     expect(page.get('.entry-pending__message').text()).toContain('次卡')
@@ -334,12 +439,46 @@ describe('入场登记页（模拟响应）', () => {
     expect(storedKeys()).toEqual([pendingKey('3', STORED_ENTRY)])
   })
 
+  it('不带会员编号进入且已有本账号的待核实记录：地址栏带上记录里的会员编号，显示待核实面板', async () => {
+    const getEntryByRequest = vi.fn().mockResolvedValue(visitEntry())
+    const { page, router } = await mountEntry({ seed: [STORED_ENTRY], getEntryByRequest })
+    expect(router.currentRoute.value.query.memberId).toBe('12')
+    expect(page.get('.entry-outcome__title').text()).toBe('找到入场记录')
+    expect(page.text()).toContain('顾清言（编号 12）')
+    expect(storedKeys()).toEqual([])
+  })
+
+  it('地址栏是别的会员而记录属于会员 12：进入时地址栏改对准记录里的会员，待核实内容随会员 12 显示', async () => {
+    const getEntryByRequest = vi.fn().mockRejectedValue(failure(500, '服务暂时不可用'))
+    const { page, router } = await mountEntry({ seed: [STORED_ENTRY], getEntryByRequest, initialPath: '/front/entries?memberId=15' })
+    expect(router.currentRoute.value.query.memberId).toBe('12')
+    expect(page.get('.entry-pending__title').text()).toBe('入场登记结果待核实')
+    expect(page.get('.entry-pending__message').text()).toContain('会员 12')
+  })
+
+  it('登记成功后更换会员：新会员的页面不显示上一位会员的结果卡与表单提示，显示登记表单', async () => {
+    const { page } = await mountEntry()
+    await locate(page)
+    await pickSource(page, 'visit_gym_card:32')
+    await submit(page)
+    expect(page.get('.entry-outcome__title').text()).toBe('登记成功')
+
+    // 更换会员再定位另一位：结果卡与提示不跨会员保留，右栏回到登记表单。
+    await page.findAll('button').find(button => button.text() === '更换会员')!.trigger('click')
+    await flushPromises()
+    await locate(page, '15')
+    expect(page.text()).toContain('编号 15')
+    expect(page.find('.entry-outcome').exists()).toBe(false)
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect(page.findAll('input[name="entry-source"]').length).toBeGreaterThan(0)
+    expect(page.findAll('button').some(button => button.text() === '登记入场')).toBe(true)
+  })
+
   it('核实面板点「按请求编号核实」：查到后清记录；409 提示编号被占用并恢复表单', async () => {
     const getEntryByRequest = vi.fn()
       .mockRejectedValueOnce(failure(500, '服务暂时不可用'))
       .mockResolvedValueOnce(durationEntry())
     const { page } = await mountEntry({ seed: [STORED_ENTRY], getEntryByRequest })
-    await locate(page)
     // 恢复时的自动核实失败（5xx）：面板保留，期间不能登记，用户可再点核实。
     expect(page.get('.notice--err').text()).toContain('暂时无法核实')
     expect(page.findAll('button').some(button => button.text() === '登记入场')).toBe(false)
@@ -352,14 +491,13 @@ describe('入场登记页（模拟响应）', () => {
     expect(storedKeys()).toEqual([])
 
     const conflict = await mountEntry({ seed: [STORED_ENTRY], getEntryByRequest: vi.fn().mockRejectedValue(failure(409, '该请求编号已用于其他内容，请使用新的请求编号')) })
-    await locate(conflict.page)
     expect(conflict.page.get('.notice--err').text()).toBe('请求编号已被其他操作使用，请重新提交。')
     expect(storedKeys()).toEqual([])
     expect(conflict.page.findAll('button').some(button => button.text() === '登记入场')).toBe(true)
   })
 
   it('浏览器存储不可用：不生成记录也不发请求，表单提示恢复存储', async () => {
-    // 只实现 Storage 接口，setItem 抛错模拟配额耗尽。
+    // 只实现 Storage 接口，本地存储写满时 setItem 抛错。
     const map = new Map<string, string>()
     const throwingStorage: Storage = {
       get length() { return map.size },
@@ -414,6 +552,9 @@ describe('入场登记页（模拟响应）', () => {
     await pickSource(page, 'visit_gym_card:32')
     await submit(page)
     const requestId = registerEntry.mock.calls[0]![1] as string
+    // 提交在途：来源单选不可改，已经冻结的提交内容不会被换掉。
+    const frozenRadio = page.find('input[name="entry-source"][value="visit_gym_card:32"]')
+    expect((frozenRadio.element as HTMLInputElement).disabled).toBe(true)
 
     // 提交中直接离开（不弹确认），页面卸载。
     await router.push('/front/members')
