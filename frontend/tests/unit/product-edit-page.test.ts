@@ -97,7 +97,7 @@ function valueOf(page: VueWrapper, id: string): string {
 describe('产品修改页（模拟响应）', () => {
   it('回填当前条款，种类与编号只读展示并说明种类不可改', async () => {
     const { page } = await mountEdit()
-    expect(page.get('form').attributes('aria-label')).toBe('修改产品')
+    expect(page.get('form').attributes('aria-label')).toBe('修改条款')
     expect(valueOf(page, 'product-name')).toBe('30 天期限卡')
     expect(valueOf(page, 'product-price')).toBe('399.00')
     expect(valueOf(page, 'product-valid-days')).toBe('30')
@@ -107,7 +107,7 @@ describe('产品修改页（模拟响应）', () => {
     expect(page.get('.footnote').text()).toContain('产品种类创建后不能修改')
     expect(page.get('a.back').attributes('href')).toBe('/admin/products/gym-card/12')
     expect(page.get('a.btn-secondary').text()).toBe('取消')
-    expect(page.get('.btn-primary').text()).toBe('保存')
+    expect(page.get('.btn-primary').text()).toBe('保存修改')
   })
 
   it('保存成功：PUT 请求体价格补足两位，结果块展示保存后的条款并失效产品查询，只有一次 PUT', async () => {
@@ -230,7 +230,7 @@ describe('产品修改页（模拟响应）', () => {
     expect(page.get('.notice--err').text()).toContain('产品名称已被他人改为「30 天期限卡」，您改成了「30 天期限卡（新）」。')
     expect(page.get('.notice--err').text()).toContain('价格已被他人改为「399.00」，您改成了「500.00」。')
     // 有未处理冲突：保存禁用并降为次按钮样式。
-    const save = page.findAll('button').find(button => button.text() === '保存')!
+    const save = page.findAll('button').find(button => button.text() === '保存修改')!
     expect(save.attributes('disabled')).toBeDefined()
     expect(save.classes()).toContain('btn-secondary')
 
@@ -239,7 +239,7 @@ describe('产品修改页（模拟响应）', () => {
     expect(page.find('.notice--err').exists()).toBe(false)
     expect(valueOf(page, 'product-name')).toBe('30 天期限卡')
     expect(valueOf(page, 'product-price')).toBe('399.00')
-    expect(page.findAll('button').find(button => button.text() === '保存')!.classes()).toContain('btn-primary')
+    expect(page.findAll('button').find(button => button.text() === '保存修改')!.classes()).toContain('btn-primary')
   })
 
   it('后台刷新的字段级回填：没改过的字段跟随服务端值，改过的字段记冲突并拦下保存', async () => {
@@ -253,7 +253,7 @@ describe('产品修改页（模拟响应）', () => {
     expect(valueOf(page, 'product-valid-days')).toBe('90')
     expect((page.get('#product-start-policy').element as HTMLSelectElement).value).toBe('append')
     expect(page.get('.notice--err').text()).toContain('价格已被他人改为「499.00」，您改成了「500.00」。')
-    expect(page.findAll('button').find(button => button.text() === '保存')!.attributes('disabled')).toBeDefined()
+    expect(page.findAll('button').find(button => button.text() === '保存修改')!.attributes('disabled')).toBeDefined()
 
     // 放弃我的修改后冲突清掉，保存恢复可用并成功进结果块。
     await page.findAll('button').find(button => button.text() === '放弃我的修改')!.trigger('click')

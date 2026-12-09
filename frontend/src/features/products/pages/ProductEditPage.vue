@@ -56,7 +56,7 @@
         retry-label="重试"
         @retry="refetch()"
       />
-      <form class="sheet form" novalidate aria-label="修改产品" @submit.prevent="submit">
+      <form class="sheet form" novalidate aria-label="修改条款" @submit.prevent="submit">
         <NoticeBar v-if="panel" variant="warn" title="保存结果待核实">
           <p>上次保存没有收到明确结果。核对只查询这个产品的详情，不会重复提交。</p>
           <p v-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
@@ -134,7 +134,7 @@
             <button
               type="submit" class="btn" :class="conflictEntries.length > 0 ? 'btn-secondary' : 'btn-primary'"
               :disabled="busy || conflictEntries.length > 0"
-            >{{ submitting ? '正在保存…' : verifying ? '正在核对…' : '保存' }}</button>
+            >{{ submitting ? '正在保存…' : verifying ? '正在核对…' : '保存修改' }}</button>
           </template>
         </div>
         <p v-if="panel" class="footnote">返回修改后再次保存，会按表单当前内容覆盖服务端条款。</p>

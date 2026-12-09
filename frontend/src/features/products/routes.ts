@@ -20,11 +20,11 @@ export const productRoutes: FeatureRoute[] = [
     page: () => import('./pages/ProductDetailPage.vue'),
   },
   {
-    path: '/admin/products/gym-card/:productId/edit', title: '修改产品', description: '修改健身卡产品条款。', roles: ['admin'], navigation: false,
+    path: '/admin/products/gym-card/:productId/edit', title: '修改条款', description: '修改健身卡产品条款。', roles: ['admin'], navigation: false,
     page: () => import('./pages/ProductEditPage.vue'),
   },
   {
-    path: '/admin/products/lesson-package/:productId/edit', title: '修改产品', description: '修改私教课包产品条款。', roles: ['admin'], navigation: false,
+    path: '/admin/products/lesson-package/:productId/edit', title: '修改条款', description: '修改私教课包产品条款。', roles: ['admin'], navigation: false,
     page: () => import('./pages/ProductEditPage.vue'),
   },
   { path: '/admin/gift-rules', title: '赠卡规则', description: '查询与管理赠卡规则版本。', roles: ['admin'] },
