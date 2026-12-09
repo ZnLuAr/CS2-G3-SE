@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 候补单元的验证：浏览器两轮、单元类型修复与路由注册顺序
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-waitlist`）；单元与构建命令在 `frontend/` 串行运行，浏览器测试 Edge 通道、`--workers=1`，开发服务器由测试脚本按工作树起停、运行前核对端口归属。
+- **替身路由测试**：提交 `3007ec1` 上 `pytest tests/api` 全量 355 项通过（基线 289，候补路由新增 66）：加入（请求体带请求编号）、按请求编号核实、列表（参数顺序 page、pageSize、status、memberId、sessionId）、详情、退出（无请求体）与人数汇总（无参数），以及权限、分页与错误分支。
+- **单元测试**：提交 `d78831d` 上全量 Vitest 555 项通过（43 个文件），覆盖三页交互、退出与加入两个结果未知路径（断言整个流程只发一次写请求、核实只发查询）、待核实记录跨页恢复与满员切换。`npm run build`（含 `vue-tsc --noEmit`）首跑暴露三个测试文件的类型错误（Vitest 不做类型检查，此前未被发现）：`pending-commands` 测试的本地规格表缺 `join_waitlist` 一项；`front-waitlist-page` 测试的错误工厂调用把 `errorType` 错放在 `action` 参数位（运行时行为等价：页面只对 `login`、`exit`、`verify` 有特殊分支）、表单存在性断言在 `get()` 的返回类型上调 `exists()`（应改 `find()`）；`book-dialog` 测试直接调 `wrapper.vm.switchMode`（`defineExpose` 成员不在包装器的静态类型上，改经类型断言的辅助函数调用）。修复后 Vitest 555 项与生产构建均通过（提交 `842fd1d`）。
+- **浏览器测试**：提交 `842fd1d` 上两轮运行（运行集覆盖全部 spec 文件 142 项）。第一轮 140 项通过、2 项失败：其一，`bookings.spec.ts` 的满员用例仍在等待「确认预约该课次？」标题，而满员课次打开对话框即候补确认态，用例前提失效，改写为断言直入候补确认且不发预约请求；其二，`waitlist.spec.ts` 的待核实用例里候补创建请求被列表路由以 200 空页应答（多个 `page.route` 匹配同一 URL 时后注册的先匹配，列表的 `/\/api\/waitlist(\?|$)/` 也能匹配裸 POST 路径），2xx 非合同形状被页面按结果未知处理、写请求计数为 0——把列表 route 先注册、创建 route 最后注册。第二轮 142 项全部通过（约 3.4 分钟；按文件：`accounts` 16、`bookings` 9、`design-system` 62（含候补三页 9 项）、`member-create` 8、`member-detail` 6、`member-edit` 9、`members-list` 6、`schedule` 10、`shell` 7、`waitlist` 9）。
+- **教训**：列表与创建共用一个路径时，Playwright 的 route 注册顺序就是用例的一部分，注册顺序要写注释说明；单元测试通过不代表类型检查通过，`npm run build` 里的 `vue-tsc --noEmit` 是前端类型检查的正源，页面类改动合入前必须跑构建。
+
 ### [2026-12-09] 预约分支并入 dev 后的并线核对与首轮独立审计修正的验证
 - **环境**：Windows 11，独立工作树（分支 `feat/web-booking`）；单元与构建命令在 `frontend/` 串行运行，浏览器测试 Edge 通道、`--workers=1`，开发服务器由测试脚本按工作树起停、运行前核对端口归属。
 - **并线核对**：预约分支并入 dev `84db674` 的合并提交 `2ae6f96` 上，全量浏览器测试 124 项通过 / 0 失败、全量 Vitest 502 项通过（39 个文件）、替身路由测试 `pytest tests/api` 289 项通过。
