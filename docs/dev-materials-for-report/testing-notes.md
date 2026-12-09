@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 入场登记在途换会员修正的验证
+- **环境**：Windows 11，同一独立工作树（分支 `feat/web-entry`，基线为首轮修正后的 `33ace2b`）；替身路由测试在工作树根目录用主检出的虚拟环境解释器运行，前端命令在 `frontend/` 目录串行运行，全量浏览器用例在修正提交上统一复跑（Edge 通道）。
+- **处理**：修正提交 `da173cf` 只改前端页面与单元测试（2 个文件，+75/−11）：`confirmed()` 多收命令参数，账号级动作与按会员展示的写入分成两层；`send()` 明确拒绝分支与 `verify()` 的 404、409 分支的表单提示加「页面仍显示这次命令所属会员」的条件。入场页单元用例 22 → 25 条（新增在途换会员三条，一条标题改为与断言一致）。
+- **变异核对**：临时去掉 `confirmed()` 的会员一致条件，单文件运行「提交在途时更换会员」失败在 `.entry-outcome` 不存在的断言上；去掉 `verify()` 404 分支的会员一致条件，「核实在途时更换会员」失败在 `.notice--err` 不存在的断言上；源码还原后单文件与全量都通过。
+- **验证**（均在 `da173cf`）：工作树根目录 `pytest tests/api -q -rs -p no:cacheprovider` 243 项通过；`frontend/` 下 `npx vitest run` 40 个文件 548 项全部通过（`entry-register-page.test.ts` 25 条）；`npm run build` 通过；全量浏览器测试 121 项通过 / 0 失败（约 2.2 分钟，按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 46、`entitlements.spec.ts` 7、`entries.spec.ts` 6、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7，没有新增或改动浏览器用例）。该提交不改 `src/`、`tests/`、`sql/`，依赖 MySQL 的专用测试环境全套沿用起点 `7e73e7f` 的结果。
+
 ### [2026-12-09] 会员权益单元并入 dev 后的核对与首轮独立审计修正的验证
 - **环境**：Windows 11，同一独立工作树（分支 `feat/web-entitlements`）；前端命令在 `frontend/` 目录串行运行，浏览器用例走本机两段式脚本（Edge 通道、`--workers=1`）。
 - **并入后的核对**：分支并入 dev `84db674` 后，在合并提交 `c4d41dd` 上全量浏览器测试 114 项通过 / 0 失败（按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 45、`entitlements.spec.ts` 7、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7），同提交上 Vitest 499 项通过（37 个文件）、生产构建通过，替身路由测试 `pytest tests/api` 213 项通过。
