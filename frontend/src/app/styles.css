@@ -616,3 +616,31 @@ svg { display: block; }
 @media (max-width: 719px) {
   .entitlement-balance { display: flex; }
 }
+
+/* ---------- 入场登记 ---------- */
+/* 左「会员与资格」: 右「来源与登记」取黄金比例（0.618 : 1）；复用权益页的双栏栅格 */
+.entry-side { display: grid; gap: var(--s-2); padding: var(--s-3); align-content: start; }
+.entry-side__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entry-side__summary { margin: 0; font-size: 14px; }
+.entry-side__link { font-size: 14px; justify-self: start; }
+.entry-main { min-width: 0; display: grid; gap: var(--s-3); align-content: start; }
+/* 候选来源的分组与单选行：触控高度 44，名称与说明同行 */
+.entry-source { display: grid; gap: var(--s-2); margin: 0; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg-surface); }
+.entry-source__legend { padding: 0; font-size: 14px; font-weight: 700; }
+.entry-source__group { display: grid; gap: var(--s-1); }
+.entry-source__label { margin: 0; font-size: 13px; color: var(--text-2); }
+.entry-source__option { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); min-height: 44px; padding: var(--s-1) var(--s-2); border: 1px solid var(--line); border-radius: var(--r-s); cursor: pointer; }
+.entry-source__option:has(.entry-source__radio:checked) { border-color: var(--line-control); background: var(--bg); }
+.entry-source__radio { width: 18px; height: 18px; margin: 0; align-self: center; }
+.entry-source__name { font-weight: 600; }
+.entry-source__detail { font-size: 13px; color: var(--text-2); }
+.entry-source__note { font-size: 13px; color: var(--text-3); }
+/* 预约来源占位说明：单独一行小字 */
+.entry-bookings__hint { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 入场结果卡：标题与键值表 */
+.entry-outcome { display: grid; gap: var(--s-2); padding: var(--s-3); }
+.entry-outcome__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entry-outcome__hint { margin: 0; font-size: 13px; color: var(--text-2); }
+@media (max-width: 719px) {
+  .entry-source__option { min-height: var(--ctl-h); }
+}
