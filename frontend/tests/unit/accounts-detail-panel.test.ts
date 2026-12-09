@@ -33,6 +33,7 @@ async function mountPanel(options: {
   account?: AccountView
   getAccount?: ReturnType<typeof vi.fn>
   setAccountActive?: ReturnType<typeof vi.fn>
+  relinkAccountProfile?: ReturnType<typeof vi.fn>
   getMember?: ReturnType<typeof vi.fn>
   actor?: object
 } = {}): Promise<Harness> {
@@ -50,7 +51,8 @@ async function mountPanel(options: {
   const api = {
     getAccount: options.getAccount ?? vi.fn().mockResolvedValue(options.account ?? ALICE),
     setAccountActive: options.setAccountActive ?? vi.fn(),
-    listAccounts: vi.fn(), createAccount: vi.fn(), linkAccountProfile: vi.fn(), relinkAccountProfile: vi.fn(),
+    listAccounts: vi.fn(), createAccount: vi.fn(), linkAccountProfile: vi.fn(),
+    relinkAccountProfile: options.relinkAccountProfile ?? vi.fn(),
   }
   const getMember = options.getMember ?? vi.fn().mockResolvedValue(MEMBER)
   const wrapper = mount(AccountDetailPanel, {
