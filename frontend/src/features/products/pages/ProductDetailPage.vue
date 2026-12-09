@@ -43,7 +43,7 @@
 
       <section class="detail-block" aria-label="产品条款">
         <div class="detail-grid product-detail-grid">
-          <div class="sheet detail">
+          <div class="sheet detail detail--stack">
             <div class="product-identity">
               <h2 class="product-identity__name">{{ data.name }}</h2>
               <p class="product-identity__meta">
@@ -75,7 +75,7 @@
       </section>
 
       <div class="form__actions">
-        <RouterLink class="btn btn-secondary" :to="editPath">修改条款</RouterLink>
+        <RouterLink class="btn" :class="panel ? 'btn-secondary' : 'btn-primary'" :to="editPath">修改条款</RouterLink>
         <button v-if="panel" type="button" class="btn btn-primary" :disabled="busy" @click="verify">
           {{ phase === 'verifying' ? '正在查询…' : '再查一次' }}
         </button>
@@ -171,7 +171,7 @@ const panel = ref(false)
 let pendingToggle: PendingToggle | null = null
 
 const busy = computed(() => phase.value === 'acting' || phase.value === 'verifying')
-/** 详情页正常态没有主按钮；待核实面板出现时「再查一次」成为本页主按钮。 */
+/** 详情页正常态「修改条款」是本页主按钮；待核实面板出现时它降为次按钮，「再查一次」成为本页主按钮。 */
 const editPath = computed(() => (productId.value ? productEditPath(productType.value, productId.value) : ADMIN_PRODUCTS_PATH))
 
 /** 启停动作后的提示条：成功句式按动作取一，409 保留原状态并显示后端原句；核对不一致给警示条。 */

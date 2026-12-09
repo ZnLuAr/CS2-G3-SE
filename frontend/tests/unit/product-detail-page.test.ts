@@ -104,6 +104,9 @@ describe('产品详情页（模拟响应）', () => {
     expect(kv).toContain('可赠送')
     expect(page.get('a.back').attributes('href')).toBe('/admin/products')
     expect(page.get('a[href="/admin/products/gym-card/12/edit"]').text()).toBe('修改条款')
+    // 正常态「修改条款」是本页唯一的主按钮。
+    expect(page.get('a[href="/admin/products/gym-card/12/edit"]').classes()).toContain('btn-primary')
+    expect(page.findAll('.form__actions .btn-primary').length).toBe(1)
     expect(page.findAll('.product-action').length).toBe(2)
     expect(page.text()).toContain('时间按浏览器时区显示。')
   })
@@ -185,9 +188,10 @@ describe('产品详情页（模拟响应）', () => {
 
     expect(page.get('.notice--warn').text()).toContain('销售状态待核实')
     expect(page.get('.notice--warn').text()).toContain('不会重复提交')
-    // 面板期间启停按钮禁用。
+    // 面板期间启停按钮禁用；「修改条款」降为次按钮，「再查一次」是唯一的主按钮。
     expect(page.findAll('.product-action button').every(button => button.attributes('disabled') !== undefined)).toBe(true)
-    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['再查一次'])
+    expect(page.get('a[href="/admin/products/gym-card/12/edit"]').classes()).toContain('btn-secondary')
+    expect(page.findAll('.form__actions .btn-primary').map(button => button.text())).toEqual(['再查一次'])
 
     await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
     await flushPromises()
@@ -216,12 +220,12 @@ describe('产品详情页（模拟响应）', () => {
     await flushPromises()
     // 网络中断没有服务端的核对信号：停在未核对面板，核对由「再查一次」触发。
     expect(page.get('.notice--warn').text()).toContain('待核实')
-    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['再查一次'])
+    expect(page.findAll('.form__actions .btn-primary').map(button => button.text())).toEqual(['再查一次'])
 
     await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
     await flushPromises()
     expect(page.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再试。')
-    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['再查一次'])
+    expect(page.findAll('.form__actions .btn-primary').map(button => button.text())).toEqual(['再查一次'])
   })
 
   it('详情 404：整页替换为「没有找到这个产品」，提供返回产品列表', async () => {

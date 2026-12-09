@@ -559,12 +559,16 @@ svg { display: block; }
 .product-identity__name { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
 .product-identity__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; font-size: 16px; }
 .product-identity__id { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 产品详情的左纸面放标识区与键值表两个块，覆盖共享规则的两列拆分，改回单列堆叠 */
+.sheet.detail--stack { grid-template-columns: minmax(0, 1fr); }
 /* 详情页右侧动作面板：标题、说明与两组开关纵向排列，整块作为单列布局（覆盖 .sheet.detail 的两列默认） */
-.product-actions-panel { grid-template-columns: minmax(0, 1fr); align-content: start; }
+.sheet.detail.product-actions-panel { grid-template-columns: minmax(0, 1fr); align-content: start; }
 .product-actions { display: grid; gap: var(--s-3); }
 .product-action { display: grid; gap: var(--s-1); }
+.product-action .btn { justify-self: start; }
 .product-action__label { margin: 0; font-weight: 600; }
-@media (max-width: 1023px) { .detail-grid.product-detail-grid { grid-template-columns: minmax(0, 1fr); } }
+/* 产品详情两栏在 1024～1199 值列不足 70px，先折成单栏；0.618 : 1 从 1200 起 */
+@media (max-width: 1199px) { .detail-grid.product-detail-grid { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 719px) {
   .product-filters .search { flex: 1 1 auto; width: 100%; }
