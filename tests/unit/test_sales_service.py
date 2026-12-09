@@ -204,6 +204,9 @@ class _FakeMemberRepo:
 class _FakeSaleOrderRepo:
     instances = []
     detail: SaleOrderAggregate | None = None
+    detail_error: Exception | None = None
+    detail_calls: list[int] = []
+    order: SaleOrder | None = None
     list_result: tuple[list[SaleOrder], int] = ([], 0)
     last_query = None
 
@@ -215,7 +218,13 @@ class _FakeSaleOrderRepo:
         _FakeSaleOrderRepo.created.append(kwargs)
         return _order(kind=kwargs["kind"], total_amount=kwargs["total_amount"])
 
+    def get(self, order_id):
+        return _FakeSaleOrderRepo.order
+
     def get_detail(self, order_id):
+        _FakeSaleOrderRepo.detail_calls.append(order_id)
+        if _FakeSaleOrderRepo.detail_error is not None:
+            raise _FakeSaleOrderRepo.detail_error
         return _FakeSaleOrderRepo.detail
 
     def list(self, query):
@@ -382,6 +391,9 @@ class SalesServiceTestBase(unittest.TestCase):
         _FakeMemberRepo.rows.clear()
         _FakeSaleOrderRepo.instances.clear()
         _FakeSaleOrderRepo.detail = None
+        _FakeSaleOrderRepo.detail_error = None
+        _FakeSaleOrderRepo.detail_calls.clear()
+        _FakeSaleOrderRepo.order = None
         _FakeSaleOrderRepo.list_result = ([], 0)
         _FakeSaleOrderRepo.last_query = None
         _FakeSaleOrderRepo.created.clear()
@@ -1011,16 +1023,54 @@ class GetSaleOrderServiceTests(SalesServiceTestBase):
             self._service().get_sale_order(None, _actor(), 900)
 
     def test_member_views_own_order_only(self):
+        _FakeSaleOrderRepo.order = _order(member_id=7)
         _FakeSaleOrderRepo.detail = self._detail()
         view = self._service().get_sale_order(None, _actor(role="member", member_id=7), 900)
         self.assertEqual(view.order.id, 900)
 
+        _FakeSaleOrderRepo.order = _order(member_id=8)
         _FakeSaleOrderRepo.detail = SaleOrderAggregate(
             order=_order(member_id=8), items=(_item(),), payment=_payment(),
             gym_cards=(), lesson_packages=(), gift_grants=(),
         )
         with self.assertRaises(NotFoundError):
             self._service().get_sale_order(None, _actor(role="member", member_id=7), 900)
+
+    def test_other_members_incomplete_order_is_not_found(self):
+        """别的会员查持久化不完整的订单：与不存在同样按订单不存在处理，不装载明细。"""
+        _FakeSaleOrderRepo.order = _order(member_id=8)
+        _FakeSaleOrderRepo.detail_error = StorageError("订单缺少收款记录")
+
+        with self.assertRaises(NotFoundError) as ctx:
+            self._service().get_sale_order(None, _actor(role="member", member_id=7), 900)
+
+        self.assertEqual(ctx.exception.message, "订单不存在")
+        self.assertEqual(_FakeSaleOrderRepo.detail_calls, [])
+
+    def test_incomplete_order_raises_storage_error_for_authorized_viewers(self):
+        """本人、前台与管理员查持久化不完整的订单：装载明细后得到存储错误。"""
+        _FakeSaleOrderRepo.order = _order(member_id=7)
+        _FakeSaleOrderRepo.detail_error = StorageError("订单缺少收款记录")
+
+        for actor in (
+            _actor(role="member", member_id=7), _actor(), _actor(role="admin"),
+        ):
+            with self.subTest(role=actor.role), self.assertRaises(StorageError) as ctx:
+                self._service().get_sale_order(None, actor, 900)
+            self.assertEqual(ctx.exception.message, "订单缺少收款记录")
+
+        self.assertEqual(_FakeSaleOrderRepo.detail_calls, [900, 900, 900])
+
+    def test_member_missing_order_skips_detail(self):
+        """会员查不存在的订单：主行就是 None，同样不装载明细。"""
+        _FakeSaleOrderRepo.order = None
+        _FakeSaleOrderRepo.detail_error = StorageError("订单缺少收款记录")
+
+        with self.assertRaises(NotFoundError) as ctx:
+            self._service().get_sale_order(None, _actor(role="member", member_id=7), 900)
+
+        self.assertEqual(ctx.exception.message, "订单不存在")
+        self.assertEqual(_FakeSaleOrderRepo.detail_calls, [])
 
     def test_coach_cannot_get_order(self):
         with self.assertRaises(PermissionDenied):

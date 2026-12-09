@@ -400,19 +400,28 @@ class SalesService:
         """查询销售订单详情（合同 12.3.5）。
 
         会员只能查本人订单；前台与管理员可查全部；教练无权查询。
+        会员先按编号读订单主行判断归属，越权的订单与不存在的一样
+        按不存在处理，不装载付款与权益。
         返回：SaleOrderDetailView。不修改业务数据。
         异常：InvalidInputError 订单编号不合法；PermissionDenied 角色不允许；
-        NotFoundError 订单不存在或对会员不可见（同一消息，不泄露存在性）。
+        NotFoundError 订单不存在或对会员不可见（同一消息，不泄露存在性）；
+        StorageError 订单存在但持久化不完整（例如缺少收款记录、
+        赠送记录缺少对应的赠卡）。
         """
         current = self._auth.verify_actor(session, actor)
         if current.role == "coach":
             raise PermissionDenied("当前角色无权查询销售订单")
         require_positive_id(sale_order_id, "订单编号")
 
-        aggregate = SaleOrderRepository(session).get_detail(sale_order_id)
+        repo = SaleOrderRepository(session)
+        if current.role == "member":
+            # 会员先只读订单主行判断归属：别人的订单与不存在的一样按不存在处理，
+            # 不在判断归属之前装载付款与权益。
+            order = repo.get(sale_order_id)
+            if order is None or order.member_id != current.member_id:
+                raise NotFoundError("订单不存在")
+        aggregate = repo.get_detail(sale_order_id)
         if aggregate is None:
-            raise NotFoundError("订单不存在")
-        if current.role == "member" and aggregate.order.member_id != current.member_id:
             raise NotFoundError("订单不存在")
         return self._detail_view(aggregate)
 

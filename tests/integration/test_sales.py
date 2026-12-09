@@ -915,3 +915,46 @@ def test_sale_order_detail_and_list(initialized_mysql_database):
         logic.get_sale_order(coach_actor, card_result.order.id)
     with pytest.raises(PermissionDenied):
         logic.list_sale_orders(coach_actor, SaleOrderQuery(paging=PageRequest()))
+
+
+def test_order_without_payment_hidden_from_other_members(initialized_mysql_database):
+    """缺收款记录的订单：别的会员按不存在处理，本人、前台与管理员得到存储错误。
+
+    会员账号及关联的种子列对照 accounts(id, username, password_hash, role)、
+    member_account_links(account_id, member_id, linked_at, linked_by)；
+    订单、付款与卡在同一事务写入，这里直接删掉付款行来模拟持久化不完整的订单。
+    """
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO accounts (id, username, password_hash, role) VALUES "
+            "(3, 'sale_member1', 'unused', 'member'), (4, 'sale_member2', 'unused', 'member'), "
+            "(5, 'sale_admin1', 'unused', 'admin')"
+        ))
+        connection.execute(text(
+            "INSERT INTO member_account_links (account_id, member_id, linked_at, linked_by) "
+            "VALUES (3, 7, '2026-12-01 08:00:00', 1), (4, 8, '2026-12-01 08:00:00', 1)"
+        ))
+    logic = _logic(engine)
+    owner = Actor(account_id=3, role="member", member_id=7, coach_id=None)
+    other = Actor(account_id=4, role="member", member_id=8, coach_id=None)
+    admin = Actor(account_id=5, role="admin", member_id=None, coach_id=None)
+    result = logic.sell_gym_card(
+        ACTOR1, GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"), REQUEST_ID,
+    )
+    with engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM payments WHERE sale_order_id = :order_id"),
+            {"order_id": result.order.id},
+        )
+
+    # 别的会员：与不存在的订单是同一句话，不泄露存在性。
+    with pytest.raises(NotFoundError) as caught:
+        logic.get_sale_order(other, result.order.id)
+    assert caught.value.message == "订单不存在"
+    # 有权查看的调用者：持久化不完整仍是存储错误。
+    for actor in (owner, ACTOR1, admin):
+        with pytest.raises(StorageError) as caught:
+            logic.get_sale_order(actor, result.order.id)
+        assert caught.value.message == "订单缺少收款记录"
