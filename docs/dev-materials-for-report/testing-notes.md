@@ -14,7 +14,7 @@
 - **并发用例的说明**：`test_concurrent_same_request_id_single_commit` 的逻辑不变，只改说明文字（提交 `7dd0f25`）。两个线程的账号与会员都不同，败者读到胜者记录时操作者与内容摘要都不匹配，回放方法对其中任何一个条件都抛同一句冲突；方法说明原来写「按操作者不同回放」、断言前的注释写「按内容不符拒绝」，各只说对了一半，改成同一个准确说法。这个提交与 `d1e2278` 相比只有这个文件的两行文字不同，本地结果沿用 `d1e2278` 上的。
 - **变异核对（修正后）**：四次分别去掉 `_replay_gym_card` 与 `_replay_lesson_package` 里的操作者判断、操作名判断，结果都是 1 failed, 36 passed；失败的依次是 `SellGymCardServiceTests::test_replay_conflict_on_different_actor`、`SellGymCardServiceTests::test_replay_conflict_on_operation_mismatch`、`SellLessonPackageServiceTests::test_replay_conflict_on_different_actor`、`SellLessonPackageServiceTests::test_replay_conflict_on_operation_mismatch`，失败原因都是 `AssertionError: ConflictError not raised`（去掉判断之后按原订单回放），不是别的异常；每次变异后按字节还原源码并核对摘要。
 - **本地结果（`d1e2278`）**：`pytest tests/contracts tests/api tests/unit/test_menu_operations.py -q -p no:cacheprovider` 191 项通过；合同 `unittest` 9 项通过；`tests/unit/db/test_gym_card_repo.py` 30 项通过；`python -B -X utf8 -m src.cmd.test unit` 1734 项通过、222 项未选中（MySQL 标记）。
-- **命令**：专用测试环境的 `mysql` 模式（`python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`），pytest 参数 `tests/integration/test_sales.py tests/integration/test_gym_card_repo.py`，两个整文件一起运行。
+- **命令**：专用测试环境的 `mysql` 模式，子集经环境变量传给 pytest：`PYTEST_ADDOPTS="tests/integration/test_sales.py tests/integration/test_gym_card_repo.py" python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`。测试入口只接受模式与配置路径、不接受用例路径；专用测试环境的运行脚本把子集参数放进这个环境变量，报告文件名带 `-subset`。两个整文件一起运行。
 - **MySQL 结果（子集）**：收集 30 条，30 passed、0 failed、0 skipped，150.67 秒，退出码 0；其中 `tests/integration/test_sales.py` 17 条、`tests/integration/test_gym_card_repo.py` 13 条。服务器报告文件名 `20261209-102812-sales-r4-sub-7dd0f25-subset.log`。
 - **为什么只跑这两个文件**：这是一次子集运行，不是全套；全套仍是合并提交 `c6e2695` 上那一次（见同日「销售分支并入报修请求编号之后的合并提交与全套结果」一条）。`c6e2695` 到 `7dd0f25` 之间只改了两个测试文件、一个仓储的方法说明与文档，`src/` 的可执行代码没有变（`src/db/gym_card_repo.py` 只改了方法说明），所以只复跑这两个集成文件：`tests/integration/test_sales.py` 这段时间改过用例，`tests/integration/test_gym_card_repo.py` 覆盖改了方法说明的仓储。
 
@@ -40,7 +40,7 @@
 - **新增单元用例**（销售服务 5 条）：另一个会员查看缺少收款记录的订单得到「订单不存在」，并且没有装载明细；本人、前台与管理员查看同一订单抛存储错误，三种操作者各装载一次明细；会员查看不存在的订单不装载明细；秋季回拨当天跨过重复时段的窗口（01:45 第一次到 01:15 第二次）被接受，传给仓储的窗口保留原来的时区对象与 `fold`；同一天反向的窗口（01:15 第二次到 01:45 第一次）与春季拨快当天落在被跳过的本地时刻里的窗口（02:30 到 03:15）被拒绝，并且不查询。
 - **本地变异核对**（临时改动工作树里的源码，跑完按字节还原并核对校验和，不入提交；每个变异只跑 `tests/unit/test_sales_service.py`）：会员的归属判断改成只判断订单存在、不比对归属，`test_member_views_own_order_only` 与 `test_other_members_incomplete_order_is_not_found` 两条失败（2 failed / 62 passed）；时间窗口的比较改回直接比较两端，`test_window_on_dst_fall_back_is_accepted` 与 `test_reversed_window_on_dst_days_is_rejected` 两条失败（2 failed / 62 passed）。还原后该文件 64 条全部通过。
 - **新增集成用例**：`test_order_without_payment_hidden_from_other_members`——售卡后删去这笔订单的收款记录，另一个会员查看抛 `NotFoundError("订单不存在")`，本人、前台与管理员查看抛 `StorageError("订单缺少收款记录")`；文件里预置数据的 INSERT 逐列对照建表语句（列名都在、必填列都给出）。
-- **命令**：专用测试环境的 `mysql` 模式（`python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`），两个整文件各运行一次，pytest 参数分别是 `tests/integration/test_sales.py -q -p no:cacheprovider` 与 `tests/integration/test_gift_rules.py -q -p no:cacheprovider`。
+- **命令**：专用测试环境的 `mysql` 模式，子集经环境变量传给 pytest：`PYTEST_ADDOPTS="tests/integration/test_sales.py -q -p no:cacheprovider" python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>` 与 `PYTEST_ADDOPTS="tests/integration/test_gift_rules.py -q -p no:cacheprovider" python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`，两个整文件各运行一次。测试入口只接受模式与配置路径、不接受用例路径。
 - **整文件**：`tests/integration/test_sales.py` 17 passed，77.97 秒，服务器报告文件名 `20261208-235201-sales-r2-6ea3990-subset.log`；`tests/integration/test_gift_rules.py` 19 passed，82.95 秒，服务器报告文件名 `20261209-000142-sales-r2-gift-6ea3990-subset.log`。两个文件全部通过，与上一轮两个文件的结果（16 条加 19 条）相比只多新增的一条。
 - **结果的沿用**：本次修正相对修正前的分支头 `be23751` 只改了一个源码文件 `src/services/sales_service.py`（另有一个单元测试文件、一个集成测试文件与设计决策）。销售服务由 `tests/integration/test_sales.py` 直接覆盖；赠卡规则集成文件经用例层包的初始化（`src.logic` 导入 `LogicBundle`）加载销售服务模块，所以也在本次重跑。其余集成文件没有变化，沿用各自最近一次的结果。
 
@@ -50,7 +50,7 @@
 - **新增单元用例**：用例层 8 条（两个写入口各四条：仓储包成存储错误的 1213 重试一次后成功、连续两次只重试一次、包装后的 1205 不重试、提交结果未知不重试）；销售服务 13 条（两个核实入口交叉核实各一条、不完整订单六条、到期日溢出三条、时间窗口类型一条、销售时规则奖励数量超限一条）；规则服务 4 条（创建与替换各两条：数量 100 通过、101 被拒）；命令行里奖励数量超过上限的一条用例改为按业务上限。
 - **本地变异核对**（临时改动工作树里的源码，跑完按字节还原并核对校验和，不入提交）：去掉「提交结果未知不重试」的判断，用例层的「提交结果未知不重试」一条失败；去掉销售时对规则奖励数量的锁内复核，销售服务的「奖励数量超限被拒且没有写入」一条失败；让死锁识别不走异常原因链，两个入口的「包装后的 1213 重试一次后成功」与「连续两次只重试一次」四条失败。还原后用例层 34 条、销售服务 59 条全部通过。
 - **集成用例的改动**：五处期望营业日期不再取用例开头的采样值，改为从各笔销售返回的 `order.sold_at` 换算到门店时区——服务在取得全部业务锁之后才生成售出时间，门店零点落在采样与提交之间时期望会错一天；并发用例的交错与断言没有改动。
-- **命令**：专用测试环境的 `mysql` 模式（`python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`），pytest 参数 `tests/integration/test_sales.py tests/integration/test_gift_rules.py -q -p no:cacheprovider`，两个整文件一起运行。
+- **命令**：专用测试环境的 `mysql` 模式，子集经环境变量传给 pytest：`PYTEST_ADDOPTS="tests/integration/test_sales.py tests/integration/test_gift_rules.py -q -p no:cacheprovider" python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`。测试入口只接受模式与配置路径、不接受用例路径。两个整文件一起运行。
 - **整文件**：35 passed（`tests/integration/test_sales.py` 16 条、`tests/integration/test_gift_rules.py` 19 条，含销售并发 4 条），173.02 秒，退出码 0；服务器报告文件名 `20261208-201552-sales-r1-8d9e1b0-subset.log`。
 - **全套结果的沿用**：最近一次全套是对 `e181238` 运行的（1785 通过、1 项已知基线失败，见 2026-12-08「销售事务的单元与 MySQL 集成用例」条目）；之后并入 dev 的赠卡规则合并提交，在 `4aaf034` 上复跑五个集成文件 70 项全部通过，`c559bce` 只多文档。本次修正相对 `c559bce`，依赖 MySQL 的测试与命令行入口所用到的模块里改了五个源码文件：`src/logic/sales_logic.py` 与 `src/services/sales_service.py` 由 `test_sales.py` 覆盖，`src/services/lesson_package_product_service.py` 由 `test_gift_rules.py` 覆盖；`src/models/contracts.py` 只新增常量 `MAX_GIFT_REWARD_QUANTITY`，`src/ui/cli/handlers/product.py` 只把赠卡规则两处输入提示的上限换成这个常量，由命令行单元用例覆盖，没有集成用例经过它。其余模块与 `c559bce` 逐字相同，建表语句与测试配置样例没有改。全套结果沿用，不重跑。
 
@@ -334,7 +334,7 @@
 
 
 ### [2026-12-08] 修改页 beforeunload 拦截与待办用例清理的验证（PR #31 合并后的界外小修正）
-- **环境**：Windows 11，同一工作树（分支 `fix/member-edit-followups`）。Node 25.2.1、Vitest 4.1.12（jsdom）、Playwright（msedge channel）。重型命令（Vitest 全量、build、e2e）走 `tmp/push2/tools/heavy_slot.py` 闸串行，浏览器测试用两段式 `e2e_phase_a.sh` + `e2e_run.sh`。
+- **环境**：Windows 11，同一工作树（分支 `fix/member-edit-followups`）。Node 25.2.1、Vitest 4.1.12（jsdom）、Playwright（msedge channel）。重型命令（Vitest 全量、build、e2e）串行运行，浏览器测试先起开发服务器、再全量运行。
 - **前端单元**：`member-edit-page.test.ts` 新增 5 条（124 → 129）：jsdom 没有实现 `beforeunload` 的默认行为、监听器照常触发，`fireBeforeUnload` 助手派发 `cancelable: true` 的 `beforeunload` 事件后断言 `defaultPrevented`。覆盖：表单脏、保存在途（PUT 未返回）、核实未得出结论 → 被拦；表单干净且空闲 → 不拦（同一条里点「返回详情」离开页面后再派发也不拦，核对监听随卸载移除）；已确认离开（`departing`，导航用 `holdNavigation` 扣在 `beforeResolve`）→ 不拦。
 - **变异核对**：先写测试再改实现。改之前 3 条「被拦」用例失败（`defaultPrevented` 收到 false——页面还没有监听 `beforeunload`），2 条「不拦」用例通过（没有监听器时本来就不拦）；加上监听与判定后 5 条全过。判定抽成 `noLeaveGuard()` 供站内两个守卫与 `beforeunload` 复用，守卫合并判定后全量行为不变（129 项全绿）。
 - **待办用例清理**：3 条 `it.todo` 逐条核对均有实测试覆盖，直接删——「未修改时按钮禁用、不发 PUT」（Q1）对应「比较用规范化口径」用例：原值未动时断言按钮禁用、绕过按钮直接提交表单断言 `updateMember` 未被调用（e2e 里另有未修改禁用、改姓名才可点的用例）；「PUT 网络失败后 getMember 也失败」（Q2）对应「PUT 网络失败后核实 GET 也以网络错误失败」用例：未得出结论态的黄条、禁用与只读、再提交不发 PUT、「重新确认」只再调 getMember（文案与待办里拟的「请稍后再试」不同，以实现的「请稍后点“重新确认”」为准）；「保存中点“返回详情”弹同一对话框」（Q4）对应紧邻的「保存中（PUT 未返回）点「返回详情」」用例。
@@ -351,11 +351,11 @@
 
 
 ### [2026-12-08] 会员资料修改页第十三轮审计修正的验证（PR #31，对应 CodeRabbit 第十三轮增量审计）
-- **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在 `f94551c` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom）、Playwright（msedge channel，`tmp/push2/e2e_run.sh` 先起 `npm run dev -- --port 5173 --strictPort` 再全量串行，未遇到开发服务器中途退出）。
+- **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在 `f94551c` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom）、Playwright（msedge channel，先起 `npm run dev -- --port 5173 --strictPort` 再全量串行，未遇到开发服务器中途退出）。
 - **前端单元**：`npx vitest run`，20 个文件 299 项通过、3 项 `it.todo`（基线 298；`member-edit-page` 123 → 124）。新增 1 条：路由表补中间路由 `/front`（`front-home`，自身不会被渲染），新助手 `redirectTwice` 与 `redirectHome` 同款 deferred 扣在全局 `beforeEach`，放行后把 `/` 先改向到 `/front`、`/front` 再改向到会员列表——改向链共两跳，两跳的 `redirectedFrom` 都是最初的 `/` 目标；用例在保存仍在途时 `departHome` 选「放弃」，放行改向后断言链尾导航被扣在 `beforeResolve`（`gateNavigation`）期间没有第二个确认框、输入保持只读，保存返回后绿条「资料已保存。」、仍未弹确认框，放行链尾后页面随导航卸载、路由落在会员列表。先写测试后改代码：守卫还把 `departureTarget` 换成改向后的路由时，新用例在第一跳放行后的 `expect(h.page.find('dialog').exists()).toBe(false)` 失败——第二跳的 `redirectedFrom` 仍是最初目标，对不上换过的 `departureTarget`，落到确认框上；守卫改成只 `return true` 后通过。
 - **from 比较不可达核对**：删掉 `afterEach` 的 `from.fullPath !== departurePath.value` 比较与 `departurePath` / `pendingDeparture` 前后各跑一次全量，结果相同（20 个文件 298 项通过、另 3 条 `it.todo`；`member-edit-page` 123 项）——离开守卫只在去另一条路由记录时才被调用，`from` 不可能等于离开目标；换会员的原地导航完成后 `watch(memberId)` 触发的 `reset()` 已把 `departing` 清掉，轮不到 `afterEach`。该比较是第十一轮按「守卫改向后的离开目标会进入 `from`」的错误前提加的。
 - **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过（`afterEach` 的 `from` 参数改名为 `_from` 后无未使用参数报错）。
-- **浏览器测试**：`tmp/push2/e2e_run.sh`（等 5173 监听后 `PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`），55 项通过（基线 55）；开发服务器由脚本结束时 taskkill（后台任务退出码 1 属预期）。本分支不改 e2e 用例。
+- **浏览器测试**：等 5173 监听后 `PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`，55 项通过（基线 55）；开发服务器由脚本结束时 taskkill（后台任务退出码 1 属预期）。本分支不改 e2e 用例。
 
 
 ### [2026-12-08] 破坏性按钮两档的对比度核对
@@ -366,21 +366,21 @@
 
 
 ### [2026-12-08] 会员资料修改页第十二轮审计修正的验证（PR #31，对应 CodeRabbit 第十二轮增量审计）
-- **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在 `194cd77` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom）、Playwright（msedge channel，`tmp/push2/e2e_run.sh` 先起 `npm run dev -- --port 5173 --strictPort` 再全量串行，未遇到开发服务器中途退出）。
+- **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在 `194cd77` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom）、Playwright（msedge channel，先起 `npm run dev -- --port 5173 --strictPort` 再全量串行，未遇到开发服务器中途退出）。
 - **前端单元**：`npx vitest run`，20 个文件 298 项通过、3 项 `it.todo`（基线 294；`member-edit-page` 119 → 123）。新增 4 条，共用新助手：路由表补 `/`（首页）记录；`redirectHome` 在全局 `beforeEach` 用 deferred 扣住去 `/` 的导航（复现应用的首页改向发生在 `await restoreSession()` 之后的时序），release 时放行并把 `/` 改向到会员列表；`departHome` 直接 `router.push('/')`（测试路由表没有指向 `/` 的链接，rejection 自己吞掉）并在离开确认里选「放弃」——它不能把导航 promise 作为 async 函数的返回值（会被展平，等它就等于等改向闸放行，用例自己锁死自己），包在对象里返回。四条用例：改向后保存已返回、改向后的导航抛错（`crashNavigation` 让 `beforeResolve` reject）→ `router.onError` 凭 `redirectedFrom` 复位，页面留下、只读解除、保存按钮禁用（已保存不脏）、绿条换「没能返回详情页」措辞；同场景但导航以中止结束（`gateNavigation` 放行 false）→ `afterEach` 同样复位；保存还在途时放行改向 → 离开守卫不弹第二个确认框（`dialog` 不存在）、导航扣住期间输入只读、保存返回后页面留在原地等导航结束、中止后只读解除；放行成功 → 页面随改向后的导航卸载、路由落在会员列表。事实核验：修正前跑新用例，沿用用例失败原因是第二个确认框出现（证明改向后的导航重新触发离开守卫）；修正后若改向的 failure 会上报 `afterEach`（`to` 为原目标、直接命中 `isConfirmedDeparture`），`departing` 会被提前清掉、沿用分支失效、第二个确认框仍会出现——沿用用例通过说明改向本身确实不上报 `afterEach`（与 4.6.4 源码 `pushWithRedirect` 改向分支提前递归、跳过 `triggerAfterEach` 一致）。
 - **变异核对**：本轮 2 个变异（临时改页面源码、跑 `member-edit-page` 后还原，最后整文件重跑全绿确认）：`isConfirmedDeparture` 去掉 `redirectedFrom` 比较（只比 `===`）后两条复位用例失败（输入仍只读），沿用用例通过——沿用分支在放行时已把 `departureTarget` 换成改向后的路由，`===` 即可认出，该用例的变异抓手是守卫分支而不是识别函数；去掉两个守卫的沿用分支后沿用用例失败（`dialog` 出现，第二个确认框）。「两个修正都不做」的等价组合在先写测试后改代码的红跑中验证：三条用例全部失败。
 - **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过（`to.redirectedFrom` 与 `departureTarget` 直接 `===` 比较无类型报错，不需要转 `unknown`）。
-- **浏览器测试**：`tmp/push2/e2e_run.sh`（等 5173 监听后 `PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`），55 项通过（基线 55）；开发服务器由脚本结束时 taskkill（后台任务退出码 1 属预期）。本分支不改 e2e 用例。
+- **浏览器测试**：等 5173 监听后 `PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`，55 项通过（基线 55）；开发服务器由脚本结束时 taskkill（后台任务退出码 1 属预期）。本分支不改 e2e 用例。
 - **发现与修正**：
   1. `departHome` 最初把导航 promise 直接作为 async 助手的返回值，`await departHome(h)` 实为等导航结束，而改向闸还没放行——四条新用例全部超时；改为返回 `{ going }` 对象后恢复。这是 jsdom 用例里少见的「await 的对象在等一个由用例后文放行的闸」死锁，后续再造同类助手时同样要避免让 async 助手直接返回会被挂起的 promise。
 
 
 ### [2026-12-08] 会员资料修改页第十一轮审计修正的验证（PR #31，对应 CodeRabbit 第十一轮增量审计）
-- **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在 `181c11c` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom）、Playwright（msedge channel，`tmp/push2/e2e_run.sh` 先起 `npm run dev -- --port 5173 --strictPort` 再全量串行，未遇到开发服务器中途退出）。
+- **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在 `181c11c` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom）、Playwright（msedge channel，先起 `npm run dev -- --port 5173 --strictPort` 再全量串行，未遇到开发服务器中途退出）。
 - **前端单元**：`npx vitest run`，20 个文件 294 项通过、3 项 `it.todo`（基线 290；`member-edit-page` 115 → 119）。新增 4 条：重读在途时详情缓存又被 `setQueryData` 写进与读数对不上的档案（SAVED_B），读数（OTHER）不回填、进「未取回」（只读、保存禁用、黄条、不发第二次 PUT），「重新确认」重做重读（第二次期间没有别的写入）后回填读回值并恢复可编辑；已确认的离开对应的导航抛错——新助手 `crashNavigation` 让 `beforeResolve` 返回 reject 的 promise（相当于目标页代码块加载失败），RouterLink 吞掉 rejection，`router.onError` 复位后页面留下、只读解除、绿条换措辞，再改姓名保存自动回详情；同一路径先后两次确认离开且都未结束——新助手 `gateNavigations` 按调用次数给闸（第 n 次导航用第 n 个），放行较早那次（它以「被取代」失败上报）后表单仍只读、最新这次以中止结束才恢复，以及最新这次放行成功页面随导航卸载（该用例开头先读掉模块内存里遗留的「资料已保存」标记，结尾断言不新留标记）。改写 2 条：「PUT 在途竞争写入重读」的替身改为按「PUT 返回前后」给值——加了竞争守卫后，失效触发的本页重取（带 signal）若仍返回保存前的值，会构成一次与重读对不上的竞争写入，用例会误进「未取回」；真实环境里这次重取在 PUT 之后才发出、不会读到保存前的值，替身让 PUT 之后的带 signal 读取与重读一致，用例仍断言「返回后回填读回的值（不脏、可编辑）」。「重读抛网络错误」的替身由返回 `ApiError` 值改为 `Promise.reject(...)`——原用例实际走的是「响应体不是会员对象」分支，没走 catch，其余断言不动。
 - **变异核对**：本轮 4 个变异（临时改页面源码、按用例名过滤跑 `member-edit-page` 后还原，最后整文件重跑全绿确认），全部被抓：`reloadLatest` 的 `competesWith` 守卫恒为 false，新用例在黄条断言失败（`.notice--warn` 不存在，页面直接回填并显示绿条）；`onError` 监听恒不复位，「导航抛错」用例在绿条措辞断言失败（仍是「资料已保存。」）；`afterEach` 的 to 一侧换回只比路径，「确认去列表两次」两条用例的只读断言失败（较早那次的上报误清了最新一次的 `departing`）；`reloadLatest` 的 catch 分支不调用 `reloadFailed`，「重读抛网络错误」用例在黄条断言失败（证明替身 reject 后确实走到 catch 分支）。
 - **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过。
-- **浏览器测试**：`tmp/push2/e2e_run.sh`（等 5173 监听后 `PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`），55 项通过（基线 55，1.1 分钟）；开发服务器由脚本结束时 taskkill（后台任务退出码 1 属预期）。本分支不改 e2e 用例。
+- **浏览器测试**：等 5173 监听后 `PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`，55 项通过（基线 55，1.1 分钟）；开发服务器由脚本结束时 taskkill（后台任务退出码 1 属预期）。本分支不改 e2e 用例。
 - **发现与修正**：
   1. `savedNotice` 的标记只存在模块内存里、不随用例清理：某条以「第二次保存成功回详情」收尾的既有用例会留下标记，「两次确认离开、最新放行成功」用例开头先 `takeMemberSaved('1043')` 读掉遗留，让结尾的断言只看本用例。
 
@@ -604,11 +604,11 @@
 
 
 ### [2026-12-01] 会员资料修改页第三轮审计修正的验证（PR #31）
-- **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在第四轮的 `09cc6ad` 之上追加本轮修正，主会话复核后再补 4 条单元用例）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道；浏览器测试照旧先起 `npm run dev`、跑完按 PID 停掉并确认 5173 端口释放。
+- **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在第四轮的 `09cc6ad` 之上追加本轮修正，复核后再补 4 条单元用例）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道；浏览器测试照旧先起 `npm run dev`、跑完按 PID 停掉并确认 5173 端口释放。
 - **准备**：挂载夹具把 `reactive({ actor })` 暴露为 `harness.auth`，用例直接改 `actor`（置 `null` 模拟接口适配在登录失效时清掉会话，换成另一个账号模拟换账号），前一种再 `queryClient.clear()` 对齐 `clearPrivateState`；列表缓存先 `setQueryData(['members', '3'], …)` 放一条，失效与否才观察得到（失效只作用于已存在的查询）；“第一次回详情迟迟没结束”用 `vi.spyOn(router, 'push')` 把去详情路径的跳转挂起在 `deferred` 上，其他跳转照常，用例决定各自何时、以成功还是失败结束；“缓存被别的查询写过”用 `queryClient.refetchQueries` 让页面自己的详情查询在 `PUT` 在途或核实时后台刷新，刷新前等 5 毫秒——写入时间按毫秒记，不等的话可能落在同一毫秒里比较相等。
-- **前端单元**：`npx vitest run`，20 个文件 261 项通过、3 项 `it.todo`（基线 244；`member-edit-page` 70 → 86，`member-detail-page` 13 → 14）。`member-edit-page` 新增 16 条：保存中会话被清空、跳转登录页前 `PUT` 成功——详情条目不被重建、列表失效调用照旧、无标记、不跳转；换账号后成功只失效（页面仍挂着时详情查询有订阅者，失效会立刻触发重新载入并清掉失效标记，所以核对 `invalidateQueries` 的调用）；换会员确认挂起时保存成功——确认被收掉、导航中止、自动回详情，回详情被守卫中止时没有残留对话框、表单恢复；第一次回详情迟到以失败结束不清掉第二次保存的标记（两次跳转都挂起，先让第一次失败，再放行第二次，详情页仍能读到标记）；换会员后 `PUT` 网络错误 / 2xx 畸形响应 / 核实请求失败 / 核实畸形响应各让原会员的详情与列表键 `isInvalidated` 为 true，`updateMember` 只调用一次、不再为核实取原会员，新会员页面无提示；核实被拒绝（404）不失效；`PUT` 在途时后台刷新写入别的值，成功后缓存仍是刷新值且详情被失效、照常回详情留标记；核实时后台刷新写入已提交值而核实读到原值，缓存仍是刷新值且被失效；`PUT` 在途时刷新写过、核实取回提交值时以核实发出前的时间为准照常写入（详情不再失效）；主会话复核后补 4 条——`PUT` 以接口适配之外的异常（`updateMember` 替身抛 `TypeError`）结束时同样转入核实：发 `GET`、不重发 `PUT`，核实取回提交值后照常回详情留标记；换会员后 `PUT` 以它结束同样让原会员的详情与列表键 `isInvalidated` 为 true、不核实、新会员页面无提示；核实 `GET` 以它结束时进入“未得出结论”态（保存禁用、输入只读、再提交不发 `PUT`）；换会员后核实 `GET` 以它结束同样让原会员缓存失效。改写 2 条：422 后不失效；核实请求失败后失效。`member-detail-page` 的 `clearMemberSaved` 用例改为凭证口径（自己的凭证清自己的；之后又一次保存留下新标记后旧凭证清不掉；标记被读掉后再留的新标记也不受旧凭证影响），另加 1 条。
+- **前端单元**：`npx vitest run`，20 个文件 261 项通过、3 项 `it.todo`（基线 244；`member-edit-page` 70 → 86，`member-detail-page` 13 → 14）。`member-edit-page` 新增 16 条：保存中会话被清空、跳转登录页前 `PUT` 成功——详情条目不被重建、列表失效调用照旧、无标记、不跳转；换账号后成功只失效（页面仍挂着时详情查询有订阅者，失效会立刻触发重新载入并清掉失效标记，所以核对 `invalidateQueries` 的调用）；换会员确认挂起时保存成功——确认被收掉、导航中止、自动回详情，回详情被守卫中止时没有残留对话框、表单恢复；第一次回详情迟到以失败结束不清掉第二次保存的标记（两次跳转都挂起，先让第一次失败，再放行第二次，详情页仍能读到标记）；换会员后 `PUT` 网络错误 / 2xx 畸形响应 / 核实请求失败 / 核实畸形响应各让原会员的详情与列表键 `isInvalidated` 为 true，`updateMember` 只调用一次、不再为核实取原会员，新会员页面无提示；核实被拒绝（404）不失效；`PUT` 在途时后台刷新写入别的值，成功后缓存仍是刷新值且详情被失效、照常回详情留标记；核实时后台刷新写入已提交值而核实读到原值，缓存仍是刷新值且被失效；`PUT` 在途时刷新写过、核实取回提交值时以核实发出前的时间为准照常写入（详情不再失效）；复核后补 4 条——`PUT` 以接口适配之外的异常（`updateMember` 替身抛 `TypeError`）结束时同样转入核实：发 `GET`、不重发 `PUT`，核实取回提交值后照常回详情留标记；换会员后 `PUT` 以它结束同样让原会员的详情与列表键 `isInvalidated` 为 true、不核实、新会员页面无提示；核实 `GET` 以它结束时进入“未得出结论”态（保存禁用、输入只读、再提交不发 `PUT`）；换会员后核实 `GET` 以它结束同样让原会员缓存失效。改写 2 条：422 后不失效；核实请求失败后失效。`member-detail-page` 的 `clearMemberSaved` 用例改为凭证口径（自己的凭证清自己的；之后又一次保存留下新标记后旧凭证清不掉；标记被读掉后再留的新标记也不受旧凭证影响），另加 1 条。
 - **变异核对**：18 个变异各自改回旧逻辑后跑 `member-edit-page` 与 `member-detail-page`（文件改回后 sha256 核对），全部被抓：`owns` 不看登录账号（2）、只在会话被清理时算不拥有（1）；回详情前不收掉换会员确认（1）；`clearMemberSaved` 不认凭证（3，含详情页 2 条）、`markMemberSaved` 复用旧凭证（2）、不落在详情页时不清标记（5）；`submit` 失败路径未知时不失效（1）、明确拒绝时也失效（1）、`submit` 2xx 畸形不失效（1）、`verify` 失败路径不失效（1）、明确拒绝时也失效（1）、`verify` 2xx 畸形不失效（1）、`expireCache` 不失效列表（4）；`syncCache` 不看缓存写入时间（2）、`verify` 不重新记写入时间（2）、`PUT` 发出前不记写入时间（6）；`submit` 失败路径只看 `isUnknownOutcome`、非 `ApiError` 不算未知（2）、`verify` 失败路径把非 `ApiError` 当作明确拒绝（2）。
-- **主会话复核的变异抽查**：主会话另抽 10 处变异，9 处被用例抓住；存活的 1 处是 `submit` 失败路径里去掉 `|| !(error instanceof ApiError)`（非 `ApiError` 不算未知），96 条用例全过——“接口适配之外抛出的异常按结果未知处理”在仍拥有与换会员后两条路径上都没有用例钉住，补上前两条用例后该变异被抓（两条都失败）。同一规则在 `verify` 失败路径上也没有用例钉住（把非 `ApiError` 当作明确拒绝的变异存活），一并补了后两条。
+- **变异抽查**：另抽 10 处变异，9 处被用例抓住；存活的 1 处是 `submit` 失败路径里去掉 `|| !(error instanceof ApiError)`（非 `ApiError` 不算未知），96 条用例全过——“接口适配之外抛出的异常按结果未知处理”在仍拥有与换会员后两条路径上都没有用例钉住，补上前两条用例后该变异被抓（两条都失败）。同一规则在 `verify` 失败路径上也没有用例钉住（把非 `ApiError` 当作明确拒绝的变异存活），一并补了后两条。
 - **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过。
 - **前端浏览器（模拟响应）**：`PLAYWRIGHT_CHANNEL=msedge npm run test:e2e -- --workers=1`，52 项通过（`npx playwright test --list` 同为 6 个文件 52 项）；本轮没有改动浏览器用例，重跑确认页面改动没有破坏既有流程；复核后只补单元用例与文档（源码未改），没有再跑。
 - **发现与修正**：
@@ -800,7 +800,7 @@
 
 ### [2026-11-28] PR #18 评审修正
 
-- **评审来源**：CodeRabbit 对 PR #18 给出 3 条意见（目标为 `dev` 的 PR 默认跳过，两次均为手动触发），全部成立并修正；改写历史后复审再给 1 条，成立并修正。另按审计技能派两个子代理分别审代码（含 15 个变异）与文档双向一致性。
+- **评审来源**：CodeRabbit 对 PR #18 给出 3 条意见（目标为 `dev` 的 PR 默认跳过，两次均为手动触发），全部成立并修正；改写历史后复审再给 1 条，成立并修正。另按审计技能分别审代码（含 15 个变异）与文档双向一致性。
 - **修正与补测**：
   - 占位哈希原在请求内惰性生成，进程内第一个“账号不存在”的请求多跑一次哈希运算，时间仍可区分。改为 `AuthService` 构造时预热（`prepare_dummy_hash`），请求内只校验；补 2 项用例（构造后请求路径内 `hash_password` 不被调用；未预热时抛 `ResourceError`）。变异“删构造预热”“恢复惰性生成”均被捕获。
   - 轮转用例的期望值 `range(11, 11-len, -1)` 从结果自身推导：变异“快照忽略全部备份”在旧断言下 **7 项全过**（漏抓）。期望值改为直接读三个文件独立推导后，变异“忽略全部备份”“只忽略最旧备份”“排序不反转”均被捕获。
@@ -811,7 +811,7 @@
 
 ### [2026-11-28] PR #15 审计：变异测试与补测
 
-- **方法**：PR #15 合并后按审计技能派 5 个子代理分模块审计（日志、服务与仓储、Logic 与入口、测试、文档）。测试部分在 `git archive HEAD` 的临时副本上做 95 个变异（把实现改错后跑测试，看是否仍通过），存活变异再用独立进程探测真实行为；基线 unit 487 项通过。
+- **方法**：PR #15 合并后按审计技能分模块审计（日志、服务与仓储、Logic 与入口、测试、文档）。测试部分在 `git archive HEAD` 的临时副本上做 95 个变异（把实现改错后跑测试，看是否仍通过），存活变异再用独立进程探测真实行为；基线 unit 487 项通过。
 - **发现**：8 处变异存活，即错误实现仍能通过全部测试——登录的 5 个拒绝分支、`link_*` 的角色匹配、`relink_coach` 的幂等与停用顺序、日志失败不影响主流程、`log_event` 写失败返回 `False`、翻页沿用同一快照、`AuthLogic.query_logs` 透传快照、日志查询的管理员权限。其中 `relink_coach` 是真实缺陷：停用判断在幂等判断之前，对已停用教练重复提交相同关联会抛 `InvalidState`，与合同 9.2「目标关联已是当前关联时返回当前结果」不符；其余是测试缺口。
 - **修复与验证**：修正 `relink_coach` 顺序；补 22 项单元用例。对每处新用例重做变异（共 10 个）确认全部被捕获。本地 `python -m src.cmd.test unit` 509 项通过、33 项 MySQL 用例排除；`python -m pytest tests/contracts -q` 10 项通过；环境 Windows 11，Python 3.13.9，pytest 8.4.2。专用测试环境（labs）结果见 [2026-11-28] PR #18 评审修正条目。
 - **教训**：变异测试暴露的缺口集中在“分支存在但没有用例走到”，而不是断言写错；补测时按分支列表逐条对照，比按功能点补更可靠。
