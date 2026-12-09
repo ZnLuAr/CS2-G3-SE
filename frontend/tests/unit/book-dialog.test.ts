@@ -101,6 +101,19 @@ describe('预约确认对话框（会员态）', () => {
     await wrapper.get('.dialog__actions .btn-primary').trigger('click')
     expect(openEventsOf(wrapper)).toEqual([[false]])
   })
+
+  it('提交在途时 Esc 与遮罩点击的关闭被拦住，「再想想」已禁用', async () => {
+    const wrapper = await mountDialog({ pending: true })
+    // Esc 在原生对话框上先派发 cancel 事件，preventDefault 后浏览器不再关闭。
+    const cancellations: Event[] = []
+    wrapper.get('dialog').element.addEventListener('cancel', event => cancellations.push(event))
+    await wrapper.get('dialog').trigger('cancel')
+    expect(cancellations[0]!.defaultPrevented).toBe(true)
+    // 遮罩点击：点到 <dialog> 本身按落在遮罩上处理，在途时不关闭。
+    await wrapper.get('dialog').trigger('click')
+    expect(openEventsOf(wrapper)).toHaveLength(0)
+    expect(wrapper.get('.dialog__actions .btn-primary').attributes('disabled')).toBeDefined()
+  })
 })
 
 describe('预约确认对话框（前台态）', () => {

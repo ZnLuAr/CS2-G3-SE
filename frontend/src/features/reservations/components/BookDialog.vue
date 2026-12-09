@@ -1,5 +1,5 @@
 <template>
-  <dialog ref="dialogEl" class="dialog" :aria-labelledby="titleId" @close="emit('update:open', false)" @click="onBackdrop">
+  <dialog ref="dialogEl" class="dialog" :aria-labelledby="titleId" @cancel="onCancelRequest" @close="emit('update:open', false)" @click="onBackdrop">
     <div class="dialog__body">
       <h2 :id="titleId" class="dialog__title">{{ title }}</h2>
       <p v-for="(line, index) in summaryLines" :key="index" class="dialog__message">{{ line }}</p>
@@ -51,7 +51,8 @@ import { LESSON_PACKAGE_HINT } from '../validation'
  * 预约确认对话框，课次详情页的会员预约与前台代预约共用，props 区分角色：
  * 会员态在对话框里填课包编号，正文是课次摘要（编号、时间、教练、余位）；
  * 前台态的课次与课包编号已在页面表单里填好，对话框只展示会员、课次与课包的摘要。
- * 提交在途时输入与按钮都禁用；服务端拒绝（满员、重复预约等）的说明显示在正文下方，输入保留。
+ * 提交在途时输入与按钮都禁用，Esc 与遮罩点击也不关闭（迟到拒绝的说明显示在对话框里）；
+ * 服务端拒绝（满员、重复预约等）的说明显示在正文下方，输入保留。
  * 取消是主按钮，避免误点提交。
  */
 const props = withDefaults(defineProps<{
@@ -150,8 +151,14 @@ function close(): void {
   dialogEl.value?.close()
 }
 
+// 提交在途时拦下 Esc 触发的关闭：取消 cancel 事件后浏览器不再关对话框，迟到拒绝的说明仍有处显示。
+function onCancelRequest(event: Event): void {
+  if (props.pending) event.preventDefault()
+}
+
 // 模态对话框自带 padding 为 0、内容在 .dialog__body 里，所以点到 <dialog> 本身只会发生在遮罩上。
 function onBackdrop(event: MouseEvent): void {
-  if (event.target === dialogEl.value) close()
+  if (props.pending || event.target !== dialogEl.value) return
+  close()
 }
 </script>

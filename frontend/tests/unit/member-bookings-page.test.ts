@@ -301,7 +301,7 @@ describe('我的预约页（模拟响应）', () => {
     expect(checkIn).toHaveBeenCalledTimes(1)
     expect(getBooking).toHaveBeenCalledTimes(1)
     expect(getBooking.mock.calls[0]![0]).toBe('501')
-    expect(first.page.get('.notice--ok').text()).toBe('已签到。')
+    expect(first.page.get('.notice--ok').text()).toBe('预约 501 已签到。')
 
     sessionStorage.clear()
     const mismatch = vi.fn().mockResolvedValue(booking({ status: 'reserved' }))
@@ -310,7 +310,7 @@ describe('我的预约页（模拟响应）', () => {
     await second.page.get('dialog[open]').findAll('button').find(button => button.text() === '签到')!.trigger('click')
     await flushPromises()
     await flushPromises()
-    expect(second.page.get('.notice--warn').text()).toContain('该预约当前状态为「已预约」')
+    expect(second.page.get('.notice--warn').text()).toContain('预约 501 当前状态为「已预约」')
     // 比对有了结论就撤掉核实面板：服务端现状就是答案，只陈述、不提供再查入口，也不重发签到。
     expect(second.page.text()).not.toContain('签到结果待核实')
     expect(mismatch).toHaveBeenCalledTimes(1)

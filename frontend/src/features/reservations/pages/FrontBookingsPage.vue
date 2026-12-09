@@ -213,7 +213,7 @@
             />
           </template>
         </template>
-        <p class="footnote">时间按浏览器时区显示。</p>
+        <p class="footnote">时间按浏览器时区显示；日期筛选按门店营业时区计算。</p>
       </section>
     </div>
 
@@ -653,6 +653,8 @@ const cancelLines = computed<readonly string[]>(() => {
 })
 
 function askCancel(row: BookingView): void {
+  // 已有取消请求在途时不再开新对话框：上一个请求的迟到拒绝会落在针对另一行的对话框里。
+  if (cancelPending.value) return
   cancelTarget.value = row
   cancelError.value = null
 }
@@ -762,6 +764,8 @@ async function verifyCheckIn(): Promise<void> {
   state.checking = true
   try {
     const view = await api.getBooking(state.bookingId)
+    // 响应到达时面板可能已换成另一条预约的核实：不是发起查询的那一条就不动当前面板。
+    if (checkInVerify.value !== state) return
     if (!isBookingView(view)) {
       state.note = 'failed'
       return
@@ -769,12 +773,13 @@ async function verifyCheckIn(): Promise<void> {
     checkInVerify.value = null
     if (view.status === 'checked_in') {
       invalidateCheckIn(state.bookingId)
-      notice.value = { variant: 'ok', text: '已签到。' }
+      notice.value = { variant: 'ok', text: `预约 ${state.bookingId} 已签到。` }
     } else {
-      notice.value = { variant: 'warn', text: `服务端记录：该预约当前状态为「${BOOKING_STATUS_LABELS[view.status]}」。` }
+      notice.value = { variant: 'warn', text: `服务端记录：预约 ${state.bookingId} 当前状态为「${BOOKING_STATUS_LABELS[view.status]}」。` }
     }
   } catch (caught) {
     if (handledGlobally(caught)) return
+    if (checkInVerify.value !== state) return
     state.note = 'failed'
   } finally {
     if (checkInVerify.value === state) state.checking = false
@@ -784,7 +789,7 @@ async function verifyCheckIn(): Promise<void> {
 // ===== 离开确认 =====
 
 /**
- * 有没提交完成的代预约内容（已选会员、表单草稿）、提交在途或还有待核实记录时，站内离开先弹确认；
+ * 有没提交完成的代预约内容（已选会员、表单草稿）、提交在途、还有待核实记录或签到的核实面板时，站内离开先弹确认；
  * 刷新或关闭标签页的拦截用同一份判定。
  */
 const dirty = computed(() => (
@@ -794,6 +799,7 @@ const dirty = computed(() => (
   || bookPending.value
   || cancelPending.value
   || checkInPending.value
+  || checkInVerify.value !== null
   || pendingEntries.value.length > 0
 ))
 
@@ -801,7 +807,7 @@ const {
   confirming: leaveConfirming,
   resolveLeave,
   message: leaveMessage,
-} = useLeaveGuard(dirty, '返回后未提交的代预约内容会丢失。')
+} = useLeaveGuard(dirty, '返回后未提交的代预约内容与待核实的记录会丢失。')
 
 /** 刷新或关闭标签页（beforeunload）的监听：需要拦时取消事件并给 returnValue 赋值，确认框由浏览器自己显示。 */
 function handleBeforeUnload(event: BeforeUnloadEvent): void {

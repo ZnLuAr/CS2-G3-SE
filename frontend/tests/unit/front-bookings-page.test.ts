@@ -60,6 +60,12 @@ function pageOf(items: BookingView[]) {
   return { items, total: items.length, page: 1, pageSize: 20 }
 }
 
+/** 已开课未下课的课次：开始在一小时前、结束在半小时后，动作列出现「代签到」。 */
+function ongoing(): BookingView {
+  const now = Date.now()
+  return booking({ session: session({ startsAt: new Date(now - 3_600_000).toISOString(), endsAt: new Date(now + 1_800_000).toISOString() }) })
+}
+
 function failure(status: number | null, message: string, errorType = 'HttpError') {
   return new ApiError({ message, action: 'continue', errorType, requestId: null, recordId: null }, status)
 }
@@ -73,6 +79,8 @@ interface Harness {
   book: ReturnType<typeof vi.fn>
   cancelBooking: ReturnType<typeof vi.fn>
   getBookingByRequest: ReturnType<typeof vi.fn>
+  getBooking: ReturnType<typeof vi.fn>
+  checkIn: ReturnType<typeof vi.fn>
   queryClient: QueryClient
 }
 
@@ -88,6 +96,8 @@ async function mountFront(options: {
   book?: ReturnType<typeof vi.fn>
   cancelBooking?: ReturnType<typeof vi.fn>
   getBookingByRequest?: ReturnType<typeof vi.fn>
+  getBooking?: ReturnType<typeof vi.fn>
+  checkIn?: ReturnType<typeof vi.fn>
   query?: Record<string, string>
 } = {}): Promise<Harness> {
   const router = createRouter({
@@ -110,8 +120,8 @@ async function mountFront(options: {
     book: options.book ?? vi.fn().mockResolvedValue(booking()),
     cancelBooking: options.cancelBooking ?? vi.fn().mockResolvedValue(booking({ status: 'cancelled', closedAt: '2026-12-01T11:00:00Z' })),
     getBookingByRequest: options.getBookingByRequest ?? vi.fn().mockRejectedValue(failure(404, '未找到', 'NotFound')),
-    getBooking: vi.fn().mockResolvedValue(booking()),
-    checkIn: vi.fn().mockResolvedValue(booking({ status: 'checked_in', checkedInAt: '2026-12-01T10:30:00Z' })),
+    getBooking: options.getBooking ?? vi.fn().mockResolvedValue(booking()),
+    checkIn: options.checkIn ?? vi.fn().mockResolvedValue(booking({ status: 'checked_in', checkedInAt: '2026-12-01T10:30:00Z' })),
   }
   const wrapper = mount({ template: '<RouterView />' }, {
     global: {
@@ -131,7 +141,8 @@ async function mountFront(options: {
     page: wrapper.findComponent(FrontBookingsPage), router,
     listMembers: api.listMembers, getMember: api.getMember,
     listBookings: api.listBookings, book: api.book, cancelBooking: api.cancelBooking,
-    getBookingByRequest: api.getBookingByRequest, queryClient,
+    getBookingByRequest: api.getBookingByRequest, getBooking: api.getBooking, checkIn: api.checkIn,
+    queryClient,
   }
 }
 
@@ -270,6 +281,52 @@ describe('前台预约办理页（模拟响应）', () => {
     expect(page.get('.notice--ok').text()).toBe('预约已取消。')
   })
 
+  it('代签到入口只出现在已开课未下课的已预约行；确认框含会员、课程与时间，成功后提示并失效缓存', async () => {
+    const { page, checkIn, queryClient } = await mountFront({
+      listBookings: vi.fn().mockResolvedValue(pageOf([ongoing(), booking({ status: 'completed', closedAt: '2026-01-05T04:00:00Z' })])),
+    })
+    const rows = page.findAll('.booking-table tbody tr')
+    expect(rows[0]!.findAll('button').map(button => button.text())).toEqual(['代签到'])
+    expect(rows[1]!.find('button').exists()).toBe(false)
+    expect(rows[1]!.text()).toContain('—')
+
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await rows[0]!.get('button').trigger('click')
+    const dialog = page.get('dialog[open]')
+    expect(dialog.get('.dialog__title').text()).toBe('确认到场签到？')
+    expect(dialog.get('.dialog__message').text()).toContain('会员 顾清言')
+    expect(dialog.get('.dialog__message').text()).toContain('课程《体态评估体验课》')
+    await dialog.findAll('button').find(button => button.text() === '签到')!.trigger('click')
+    await flushPromises()
+    expect(checkIn).toHaveBeenCalledTimes(1)
+    expect(checkIn.mock.calls[0]![0]).toBe('501')
+    expect(page.get('.notice--ok').text()).toBe('已签到。')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['booking', '3', '501'] })
+  })
+
+  it('代签到结果未知：不重发签到，面板出现，「再查一次」只发详情查询', async () => {
+    const checkIn = vi.fn().mockRejectedValue(new ApiError({ message: '服务暂时不可用', action: 'verify', errorType: 'HttpError', requestId: null, recordId: null }, 503))
+    const getBooking = vi.fn().mockRejectedValue(failure(404, '未找到', 'NotFound'))
+    const { page } = await mountFront({ listBookings: vi.fn().mockResolvedValue(pageOf([ongoing()])), checkIn, getBooking })
+    await page.get('.booking-table tbody tr').get('button').trigger('click')
+    await page.get('dialog[open]').findAll('button').find(button => button.text() === '签到')!.trigger('click')
+    // 核实链路里查询通知要等一个宏任务：连刷两次确保面板状态落定。
+    await flushPromises()
+    await flushPromises()
+    expect(checkIn).toHaveBeenCalledTimes(1)
+    expect(getBooking).toHaveBeenCalledTimes(1)
+    expect(getBooking.mock.calls[0]![0]).toBe('501')
+    const panel = page.get('.notice--warn')
+    expect(panel.text()).toContain('签到结果待核实')
+    // 详情查询失败（404 也按查询失败处理）：面板停在「暂时无法确认」。
+    expect(panel.text()).toContain('暂时无法确认签到结果')
+
+    await panel.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(getBooking).toHaveBeenCalledTimes(2)
+    expect(checkIn).toHaveBeenCalledTimes(1)
+  })
+
   it('筛选编号格式不合法时在字段下提示且不发查询；合法的会员编号提交后按 memberId 查询', async () => {
     const { page, router, listBookings } = await mountFront()
     await page.get('#booking-filter-member').setValue('abc')
@@ -324,7 +381,7 @@ describe('前台预约办理页（模拟响应）', () => {
     expect(dirty.router.currentRoute.value.path).toBe('/front/bookings')
     const dialog = dirty.page.get('dialog[open]')
     expect(dialog.get('.dialog__title').text()).toBe('放弃已填写的内容？')
-    expect(dialog.get('.dialog__message').text()).toBe('返回后未提交的代预约内容会丢失。')
+    expect(dialog.get('.dialog__message').text()).toBe('返回后未提交的代预约内容与待核实的记录会丢失。')
     await dialogButton(dirty.page, '继续填写').trigger('click')
     await staying
     expect(dirty.router.currentRoute.value.path).toBe('/front/bookings')
@@ -339,6 +396,26 @@ describe('前台预约办理页（模拟响应）', () => {
     const clean = await mountFront()
     await clean.router.push('/front/members')
     expect(clean.router.currentRoute.value.path).toBe('/front/members')
+  })
+
+  it('代签到结果未知后站内跳转被离开确认拦下（不选会员也拦，待核实的签到也算没办完的事）', async () => {
+    const checkIn = vi.fn().mockRejectedValue(new ApiError({ message: '服务暂时不可用', action: 'verify', errorType: 'HttpError', requestId: null, recordId: null }, 503))
+    const getBooking = vi.fn().mockRejectedValue(failure(404, '未找到', 'NotFound'))
+    const dirty = await mountFront({ listBookings: vi.fn().mockResolvedValue(pageOf([ongoing()])), checkIn, getBooking })
+    await dirty.page.get('.booking-table tbody tr').get('button').trigger('click')
+    await dirty.page.get('dialog[open]').findAll('button').find(button => button.text() === '签到')!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(dirty.page.find('.notice--warn').exists()).toBe(true)
+    const leaving = dirty.router.push('/front/members')
+    await flushPromises()
+    expect(dirty.router.currentRoute.value.path).toBe('/front/bookings')
+    const dialog = dirty.page.get('dialog[open]')
+    expect(dialog.get('.dialog__title').text()).toBe('放弃已填写的内容？')
+    expect(dialog.get('.dialog__message').text()).toBe('返回后未提交的代预约内容与待核实的记录会丢失。')
+    await dialogButton(dirty.page, '继续填写').trigger('click')
+    await leaving
+    expect(dirty.router.currentRoute.value.path).toBe('/front/bookings')
   })
 
   it('全局跳转不弹离开确认：已选会员时 push 到 login / unavailable 直接放行', async () => {
