@@ -41,6 +41,7 @@
 
 - **发现**：jsdom 27.4.0 里给 `window.sessionStorage.setItem` 赋值不会替换方法（写进的是一个名为 `setItem` 的存储项），原先「密码不进会话存储」的断言恒真；监视要挂在 `Object.getPrototypeOf(window.sessionStorage)` 上，挂在全局 `Storage.prototype` 上监视不到。Vitest 的 `vi.fn()` 类型不带调用签名，测试的宿主组件里直接调用它会让 `vue-tsc --noEmit` 报 TS2348，按测试目录既有的写法先断言成带签名的函数再调用（`2d067af`）。
 - **未覆盖**：核实取回的账号编号与核实用的编号不符的分支没有用例（详情面板与关联面板各一处）；账号管理的真实联调（真实后端与数据库）待执行。
+- **并入 dev 后的复跑**：并入 dev `58ae3b1`（合并提交 `2a66be8`，冲突只在三份开发记录、两边条目都保留）后，全量浏览器测试 102 项通过 / 0 失败（按文件：`accounts.spec.ts` 12、`design-system.spec.ts` 44、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7；Edge 通道、`--workers=1`，约 1.8 分钟），Vitest 全量 425 项（29 个文件）、`npm run build` 与 `pytest tests/api` 162 项（并入前 161 项，多出的 1 项来自 dev 带来的用例）通过。
 
 ### [2026-12-09] 提交结果未知日志的实际输出核对
 - **发现**：评审意见指出这条日志的诊断字段没有输出。本地探测：用 `logging.config.dictConfig` 载入 Uvicorn 的默认日志配置后，在 `src.web.errors` 日志器上以 `extra` 带四个字段记一条 ERROR，标准错误只出现「提交结果未知」一行——应用只为操作日志器配置了文件处理器，这个日志器没有处理器，记录一路传到根日志器，由 Python 的兜底处理器输出，而兜底只输出消息。原用例断言的是 `caplog.records` 上的属性，属性在格式化之前就在记录上，所以用例通过而输出里没有这些字段。
