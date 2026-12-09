@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 建档页刷新拦截分支并入 dev 的销售功能后端后的验证
+- **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）；本机无 MySQL。
+- **处理**：分支在首轮自动审计的修正提交之上并入 dev `94f5134`，冲突只有开发日志与测试笔记，两边条目都保留。合并提交对两个父提交各核对一次：对 dev 的差异只有本分支的条目与建档页相关的文件，两份记录都只有插入、没有删改；对本分支的差异只有 dev 带来的内容。并入后 `frontend/` 目录与并入前的 `a1a5746` 逐字相同，`src`、`tests`、`sql` 三个目录与 dev 逐字相同。
+- **验证（合并提交 `2eadc29`）**：`npx vitest run` 443 项通过（29 个文件）；生产构建（含 `vue-tsc --noEmit`）通过；替身路由测试 `pytest tests/api` 162 项通过；全量浏览器测试 107 项通过 / 0 失败的结果沿用提交 `07b928e` 上的（按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 44、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7；Edge 通道），`frontend/` 目录在 `07b928e`、`a1a5746` 与 `2eadc29` 三个提交上逐字相同。
+- **MySQL（真实 MySQL）**：本分支不改 `src`、`tests`、`sql`，并入后三个目录与 dev `94f5134` 逐字相同；依赖 MySQL 的测试所导入的模块与 dev 逐个相同（148 个），沿用 dev 自身的结果，没有重跑。
+
 ### [2026-12-10] 建档页离开标记只认已确认导航的用例与变异核对
 - **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）。
 - **处理**：建档页已确认离开的标记复位此前不认目标：`router.afterEach` 与 `router.onError` 收到任何一次导航的失败都复位。独立审计指出，两次都已确认的导航在途时，旧的那次被取代后的失败上报会误清最新一次，新导航在途期间刷新又弹确认框。修正照修改页的设计按目标路由对象识别（离开守卫发问记 `pendingTarget`、确认「放弃」时记 `departureTarget`，失败上报只认直接目标，或被守卫改向后的那次——改向链每一跳的 `redirectedFrom` 都指向最初目标）。单元用例的替身路由加了按路径替换组件的入口：目标页组件换成返回挂起 promise 的懒加载，promise 不落定导航就停在组件加载上（相当于目标页代码块迟迟没加载完），放行时 `resolve` 出组件、加载失败时 `reject`；直接调用 `router.push` 而导航会抛错的地方马上接 `catch`，不留未处理的 rejection。
