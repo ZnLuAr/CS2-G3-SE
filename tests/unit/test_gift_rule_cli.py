@@ -206,7 +206,8 @@ def test_set_gift_rule_active_confirms(monkeypatch):
 
     logic.set_gift_rule_active.assert_called_once()
     assert logic.set_gift_rule_active.call_args.args[2] is False
-    assert confirms and "历史赠送保持不变" in confirms[0]
+    assert confirms and "已有的赠送不变" in confirms[0]
+    assert "销售" not in confirms[0]
 
 
 def test_set_gift_rule_active_activate(monkeypatch):
@@ -220,6 +221,46 @@ def test_set_gift_rule_active_activate(monkeypatch):
     handler.set_gift_rule_active()
 
     assert logic.set_gift_rule_active.call_args.args[2] is True
+
+
+def test_create_gift_rule_rejects_quantity_over_business_limit_at_prompt(monkeypatch, capsys):
+    """奖励数量超过业务上限 100：提示处要求重输，不会等到确认后才被服务层拒绝。"""
+    logic = Mock(create_gift_rule=Mock(return_value=_view(activation_policy="append")))
+    handler = _handler(logic, _actor())
+    _input(monkeypatch, ["3", "7", "2", "101", "3", "y"])
+
+    handler.create_gift_rule()
+
+    data = logic.create_gift_rule.call_args.args[1]
+    assert data.reward_quantity == 3
+    assert "请输入有效整数（最小 1）（最大 100）。" in capsys.readouterr().out
+
+
+def test_replace_gift_rule_rejects_rule_id_over_bigint_range_at_prompt(monkeypatch):
+    """规则编号超过有符号 BIGINT 上限：提示处要求重输。"""
+    logic = Mock(
+        get_gift_rule=Mock(return_value=_view()),
+        replace_gift_rule=Mock(return_value=_view(version=2)),
+    )
+    handler = _handler(logic, _actor())
+    _input(monkeypatch, ["9223372036854775808", "11", "9", "1", "y"])
+
+    handler.replace_gift_rule()
+
+    assert logic.replace_gift_rule.call_args.args[1] == 11
+
+
+def test_list_gift_rules_keeps_zero_as_no_filter(monkeypatch):
+    """列表的触发课包编号加编号上限后，0 仍表示全部。"""
+    page = Page(items=[], total=0, page=1, page_size=20)
+    logic = Mock(list_gift_rules=Mock(return_value=page))
+    handler = _handler(logic, _actor())
+    _input(monkeypatch, ["9223372036854775808", "0", "0"])
+
+    handler.list_gift_rules()
+
+    query = logic.list_gift_rules.call_args.args[1]
+    assert query.trigger_product_id is None
 
 
 @pytest.mark.parametrize(

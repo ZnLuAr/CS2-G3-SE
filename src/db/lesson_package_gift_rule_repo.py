@@ -175,6 +175,8 @@ class LessonPackageGiftRuleRepository:
         """设置规则启用状态；不自行提交，更新后回读整行。
 
         只更新 is_active 一列；updated_at 由数据库 ON UPDATE 维护。
+        回读用主键锁定当前读：并发事务已把行改成相同值时，同值 UPDATE 不产生
+        可见变更，普通一致性读会带回本事务快照里的旧状态。
 
         返回：LessonPackageGiftRule。
         """
@@ -183,7 +185,7 @@ class LessonPackageGiftRuleRepository:
             "WHERE id = :rule_id",
             {"rule_id": rule_id, "active": active},
         )
-        updated = self.get(rule_id)
+        updated = self.lock(rule_id)
         if updated is None:
             raise StorageError("更新赠卡规则启用状态失败")
         return updated

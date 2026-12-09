@@ -685,6 +685,34 @@ class GiftDisableTest(ServiceTestBase):
         self.assertEqual(query.reward_gym_card_product_id, 7)
         self.assertTrue(query.is_active)
 
+    def test_disable_reference_pagination_ends_by_cumulative_count(self):
+        """引用规则超过单页（101 条）时按累计已读条数结束翻页，停用返回引用拒绝。"""
+        self.gift_rules.rules = [
+            _rule(id=product_id, trigger_product_id=product_id,
+                  active_trigger_product_id=product_id)
+            for product_id in range(1001, 1102)
+        ]
+        original_list = self.gift_rules.list
+        list_calls = []
+
+        def list_with_hang_guard(query):
+            # 防挂保护：修正前的结束条件对 101 条永不成立，第 4 次调用起直接失败，
+            # 让用例失败于这条断言而不是无限翻空页。
+            list_calls.append(query)
+            if len(list_calls) > 3:
+                raise AssertionError("引用规则的翻页没有结束")
+            return original_list(query)
+
+        self.gift_rules.list = list_with_hang_guard
+
+        with self.assertRaises(InvalidState) as ctx:
+            self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIn("101 条", str(ctx.exception))
+        # 第 1 页读 100 条、第 2 页读 1 条即读完（total 恒为 101）。
+        self.assertEqual(len(list_calls), 2)
+        self.assertEqual(self.gift_rules.locked_for_reward, [7])
+
 
 class GiftViewRootRecordTest(ServiceTestBase):
     """赠送启停返回视图的根记录取锁定行：等锁期间提交的改写不回退到锁前快照。

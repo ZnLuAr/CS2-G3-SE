@@ -55,7 +55,8 @@ class SalesLogic:
         服务据此回放结果；若操作者或内容摘要不一致则抛 `ConflictError`。
         其他完整性错误不重试，和其他数据库错误一样转成 `StorageError`。
         数据库死锁（1213）由 `_sell_gym_card_once` 在内部用同一编号重试一次，
-        不经过本层。
+        不经过本层；仓储包成 `StorageError` 的 1213 沿异常原因链识别，同样
+        在那里重试。
         """
         canonical_request_id = normalize_request_id(request_id)
         try:
@@ -84,7 +85,8 @@ class SalesLogic:
         的唯一索引间隙上留间隙锁，两个并发销售事务各自插入操作记录时互为
         死锁环，被数据库回滚其一；1213 表示本事务已整体回滚，重试不换编号
         才能命中幂等记录并重走全部校验与锁。`OperationalError` 是
-        `SQLAlchemyError` 的子类，必须先于宽分支单独拦截。
+        `SQLAlchemyError` 的子类，必须先于宽分支单独拦截；仓储包成
+        `StorageError` 的死锁沿异常原因链识别。
         """
         result = None
         retry_deadlock = True
@@ -105,9 +107,15 @@ class SalesLogic:
                 if is_duplicate_key(exc):
                     raise
                 raise StorageError("保存销售订单失败") from exc
-            except OperationalError as exc:
-                if not (retry_deadlock and exc.orig.args and exc.orig.args[0] == 1213):
-                    raise StorageError("保存销售订单失败") from exc
+            except (OperationalError, StorageError) as exc:
+                if isinstance(exc, OutcomeUnknownError):
+                    # 提交结果未知不能重试：提交可能已经成功。
+                    raise
+                if not (retry_deadlock and _is_deadlock(exc)):
+                    if isinstance(exc, OperationalError):
+                        raise StorageError("保存销售订单失败") from exc
+                    # 仓储给的说明原样带出。
+                    raise
                 retry_deadlock = False
             except SQLAlchemyError as exc:
                 raise StorageError("保存销售订单失败") from exc
@@ -121,7 +129,8 @@ class SalesLogic:
         """提交一次售课包；幂等口径与售卡相同（合同 12.7.3）。
 
         数据库死锁（1213）由 `_sell_lesson_package_once` 在内部用同一编号
-        重试一次，不经过本层。
+        重试一次，不经过本层；仓储包成 `StorageError` 的 1213 沿异常原因链
+        识别，同样在那里重试。
         """
         canonical_request_id = normalize_request_id(request_id)
         try:
@@ -146,7 +155,8 @@ class SalesLogic:
         死锁（MySQL 1213）在原请求编号上用新事务重试一次，理由与售卡相同：
         锁定复核留下的间隙锁与并发事务的操作记录插入互成死锁环，1213 表示
         本事务已被数据库整体回滚。`OperationalError` 是 `SQLAlchemyError`
-        的子类，必须先于宽分支单独拦截。
+        的子类，必须先于宽分支单独拦截；仓储包成 `StorageError` 的死锁沿
+        异常原因链识别。
         """
         result = None
         retry_deadlock = True
@@ -166,9 +176,15 @@ class SalesLogic:
                 if is_duplicate_key(exc):
                     raise
                 raise StorageError("保存销售订单失败") from exc
-            except OperationalError as exc:
-                if not (retry_deadlock and exc.orig.args and exc.orig.args[0] == 1213):
-                    raise StorageError("保存销售订单失败") from exc
+            except (OperationalError, StorageError) as exc:
+                if isinstance(exc, OutcomeUnknownError):
+                    # 提交结果未知不能重试：提交可能已经成功。
+                    raise
+                if not (retry_deadlock and _is_deadlock(exc)):
+                    if isinstance(exc, OperationalError):
+                        raise StorageError("保存销售订单失败") from exc
+                    # 仓储给的说明原样带出。
+                    raise
                 retry_deadlock = False
             except SQLAlchemyError as exc:
                 raise StorageError("保存销售订单失败") from exc
@@ -217,6 +233,25 @@ class SalesLogic:
                 )
         except SQLAlchemyError as exc:
             raise StorageError("核实销售结果失败") from exc
+
+
+def _is_deadlock(exc: BaseException) -> bool:
+    """判断异常是否为 MySQL 1213 死锁：沿异常原因链找 OperationalError。
+
+    仓储层把数据库异常包成 StorageError(...) from exc，原始的
+    OperationalError 在原因链上；异常自己就是 OperationalError 时链长为 1。
+    原因链上出现环时，走到已经看过的异常就停止。
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OperationalError):
+            args = getattr(current.orig, "args", ())
+            if args and args[0] == 1213:
+                return True
+        current = current.__cause__
+    return False
 
 
 def _log_sale(

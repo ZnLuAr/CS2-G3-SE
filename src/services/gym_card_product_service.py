@@ -285,10 +285,13 @@ def _find_active_reference_triggers(session: Session, reward_product_id: int) ->
     """普通一致性读解析仍以该产品为奖励的启用规则，返回去重升序的触发产品编号。
 
     用仓储既有 list 方法按奖励产品 + 启用筛选查询，读完全部引用：
-    page_size 取上限 100，total 大于已读条数时继续读下一页直到读完。
+    page_size 取上限 100，total 大于累计已读条数时继续读下一页直到读完。
+    结束条件按累计已读条数判断：当页条数只在总条数整除页长时才等于 total，
+    不能当结束依据；空页作为防御一并停止。
     """
     rules_repo = LessonPackageGiftRuleRepository(session)
     trigger_ids: set[int] = set()
+    seen = 0
     page = 1
     while True:
         query = LessonPackageGiftRuleQuery(
@@ -298,7 +301,8 @@ def _find_active_reference_triggers(session: Session, reward_product_id: int) ->
         )
         rows, total = rules_repo.list(query)
         trigger_ids.update(row.trigger_product_id for row in rows)
-        if len(rows) >= total:
+        seen += len(rows)
+        if seen >= total or not rows:
             break
         page += 1
     return sorted(trigger_ids)

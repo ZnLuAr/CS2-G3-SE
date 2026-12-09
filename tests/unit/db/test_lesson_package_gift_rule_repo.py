@@ -278,7 +278,7 @@ class CreateVersionTest(unittest.TestCase):
 
 
 class SetActiveTest(unittest.TestCase):
-    def test_updates_single_column_and_reads_back(self):
+    def test_updates_single_column_and_reads_back_with_lock(self):
         session = _FakeSession([_Result(), _Result(rows=[_row(is_active=0)])])
         rule = LessonPackageGiftRuleRepository(session).set_active(7, False)
 
@@ -286,6 +286,11 @@ class SetActiveTest(unittest.TestCase):
         sql, params = session.calls[0]
         self.assertIn("SET is_active = :active", sql)
         self.assertEqual(params, {"rule_id": 7, "active": False})
+        # 回读用主键锁定读：同值 UPDATE 后普通一致性读会带回事务快照里的旧状态。
+        readback_sql = session.calls[1][0]
+        self.assertIn("SELECT", readback_sql)
+        self.assertIn("WHERE id = :rule_id", readback_sql)
+        self.assertIn("FOR UPDATE", readback_sql)
 
     def test_raises_when_row_missing(self):
         session = _FakeSession([_Result(), _Result()])
