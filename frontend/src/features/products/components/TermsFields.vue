@@ -1,5 +1,5 @@
 <template>
-  <FormField id="product-name" label="产品名称" required :hint="hintFor('产品名称 1～100 个字符，例如「30 天期限卡」。')" :error="errors.name">
+  <FormField id="product-name" label="产品名称" required :hint="hintFor(`产品名称 1～100 个字符，例如「${NAME_EXAMPLES[shape]}」。`)" :error="errors.name">
     <template #default="{ id, invalid, required, describedby }">
       <input
         :id="id"
@@ -152,6 +152,13 @@ import type { ProductFormErrors } from '../validation'
 
 /** 条款形状：期限卡 / 次卡 / 私教课包，各渲染自己的字段组。 */
 type Shape = 'duration' | 'visit' | 'lesson-package'
+
+/** 名称帮助的示例随条款形状取值：期限卡、次卡与私教课包各给一个同形状的名称。 */
+const NAME_EXAMPLES: Record<Shape, string> = {
+  duration: '30 天期限卡',
+  visit: '30 次入场卡',
+  'lesson-package': '10 节私教课包',
+}
 
 const props = defineProps<{
   shape: Shape

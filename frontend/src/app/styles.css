@@ -541,6 +541,8 @@ svg { display: block; }
 /* 类别分段沿用 .seg 按钮组；建档页的两级分段之间留一行间距 */
 .product-type-seg { display: flex; flex-direction: column; gap: var(--s-2); align-items: stretch; }
 .product-type-seg .seg { justify-content: flex-start; }
+/* ≥720 时分段组贴合内容宽度，不再右侧留一整段空描边；≤719 仍等分拉伸维持触控目标 */
+@media (min-width: 720px) { .product-type-seg .seg { width: fit-content; } }
 /* 产品筛选行：分段、搜索框与按钮组沿 .filters 排布，搜索框限宽 */
 .product-filters .search { flex: 0 1 320px; }
 /* 产品列表的列宽：名称可折行，条款列给足空间 */

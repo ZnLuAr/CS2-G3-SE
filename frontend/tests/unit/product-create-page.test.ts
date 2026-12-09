@@ -122,6 +122,17 @@ describe('产品建档页（模拟响应）', () => {
     expect(page.get('#product-price-hint').text()).toContain('0.01～99999999.99')
   })
 
+  it('名称帮助的示例随条款形状切换：期限卡、次卡与私教课包各给一个同形状的名称', async () => {
+    const { page } = await mountCreate()
+    expect(page.get('#product-name-hint').text()).toBe('产品名称 1～100 个字符，例如「30 天期限卡」。')
+    await page.findAll('.product-type-seg .seg button').find(button => button.text() === '次卡')!.trigger('click')
+    await flushPromises()
+    expect(page.get('#product-name-hint').text()).toBe('产品名称 1～100 个字符，例如「30 次入场卡」。')
+    await page.findAll('.product-type-seg .seg button').find(button => button.text() === '私教课包')!.trigger('click')
+    await flushPromises()
+    expect(page.get('#product-name-hint').text()).toBe('产品名称 1～100 个字符，例如「10 节私教课包」。')
+  })
+
   it('前端校验不通过：字段下提示、不发请求；改动字段后错误说明消失', async () => {
     const { page, createGymCardProduct } = await mountCreate()
     await page.get('form').trigger('submit')
@@ -193,6 +204,8 @@ describe('产品建档页（模拟响应）', () => {
     expect(page.get('#product-name').attributes('readonly')).toBeDefined()
     expect(page.get('#product-name-hint').text()).toBe('核实期间这些字段不能修改。')
     expect(list).not.toHaveBeenCalled()
+    // 带「返回修改」的面板态：脚注保留说明再次提交行为的第二句。
+    expect(page.text()).toContain('返回修改后，再次点击「创建产品」会提交一条新的产品记录，不会复用上一次提交。')
 
     await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
     await flushPromises()
@@ -202,6 +215,9 @@ describe('产品建档页（模拟响应）', () => {
     expect(page.get('.notice--warn').text()).toContain('查到一条名称与条款都一致的产品')
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查看该产品'])
     expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['返回产品列表'])
+    // found 面板没有「返回修改」：脚注第二句说的是这个按钮的行为，不再显示。
+    expect(page.text()).not.toContain('返回修改后，再次点击「创建产品」会提交一条新的产品记录')
+    expect(page.text()).toContain('创建后产品默认为销售中；期限卡同时默认可赠送。')
 
     await page.findAll('button').find(button => button.text() === '查看该产品')!.trigger('click')
     await flushPromises()
@@ -346,6 +362,8 @@ describe('产品建档页（模拟响应）', () => {
     expect(page.get('.notice--ok').text()).toContain('34')
     expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['查看该产品'])
     expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['返回产品列表'])
+    // created 面板同样没有「返回修改」：脚注只留第一句。
+    expect(page.text()).not.toContain('返回修改后，再次点击「创建产品」会提交一条新的产品记录')
 
     await page.findAll('button').find(button => button.text() === '查看该产品')!.trigger('click')
     await flushPromises()

@@ -102,7 +102,7 @@
         </template>
       </div>
       <p class="footnote">
-        创建后产品默认为销售中；期限卡同时默认可赠送。<template v-if="panel">返回修改后，再次点击「创建产品」会提交一条新的产品记录，不会复用上一次提交。</template>
+        创建后产品默认为销售中；期限卡同时默认可赠送。<template v-if="panel && note !== 'found' && note !== 'created'">返回修改后，再次点击「创建产品」会提交一条新的产品记录，不会复用上一次提交。</template>
       </p>
     </form>
 
