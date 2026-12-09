@@ -892,6 +892,17 @@ def test_sale_order_detail_and_list(initialized_mysql_database):
     assert package_detail.lesson_packages[0].total_lessons == 10
     assert package_detail.gym_cards == ()
 
+    # 列表按 sold_at DESC, id DESC 排序。两次销售的 sold_at 取自时钟，时钟回拨时
+    # 先后会被颠倒；先把两张订单的 sold_at 改成同一个已知时刻，顺序只由 id DESC 决定。
+    with engine.begin() as connection:
+        connection.execute(text(
+            "UPDATE sale_orders SET sold_at = '2026-12-01 09:00:00' "
+            "WHERE id IN (:card_order_id, :package_order_id)"
+        ), {
+            "card_order_id": card_result.order.id,
+            "package_order_id": package_result.order.id,
+        })
+
     page = logic.list_sale_orders(ACTOR1, SaleOrderQuery(paging=PageRequest(page=1, page_size=20)))
     assert page.total == 2
     assert [item.id for item in page.items] == [

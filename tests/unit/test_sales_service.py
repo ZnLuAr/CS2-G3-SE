@@ -513,6 +513,13 @@ class SellGymCardServiceTests(SalesServiceTestBase):
             request_id,
         )
 
+    def _stub_replayable_order(self):
+        # 可回放的完整售卡订单：回放核对通过后按它组装结果，不再写任何行。
+        _FakeSaleOrderRepo.detail = SaleOrderAggregate(
+            order=_order(), items=(_item(),), payment=_payment(),
+            gym_cards=(_purchased_card(),), lesson_packages=(), gift_grants=(),
+        )
+
     def test_sell_gym_card_creates_single_order_item_payment_and_card(self):
         view = self._sell()
 
@@ -731,16 +738,29 @@ class SellGymCardServiceTests(SalesServiceTestBase):
         self.assertEqual(_FakeSaleOrderRepo.created, [])
 
     def test_replay_conflict_on_different_actor(self):
+        # 摘要与原请求相同，只换操作者，并备好可回放的完整订单：
+        # 去掉操作者判断时会回放原订单而不是抛冲突，用例在这里失败。
         _FakeMemberRepo.rows[7] = _member()
-        _FakeOperationRepo.existing = _record(actor_id=99)
+        self._stub_replayable_order()
+        _FakeOperationRepo.existing = _record(
+            actor_id=99,
+            payload_hash=_hash_of({"member_id": 7, "gym_card_product_id": 1, "method": "cash"}),
+        )
         with self.assertRaises(ConflictError):
             self._sell()
+        self.assertEqual(_FakeSaleOrderRepo.created, [])
 
     def test_replay_conflict_on_operation_mismatch(self):
+        # 摘要与原请求相同，只换操作名：去掉操作名判断时会回放原订单而不是抛冲突。
         _FakeMemberRepo.rows[7] = _member()
-        _FakeOperationRepo.existing = _record(operation="sell_lesson_package")
+        self._stub_replayable_order()
+        _FakeOperationRepo.existing = _record(
+            operation="sell_lesson_package",
+            payload_hash=_hash_of({"member_id": 7, "gym_card_product_id": 1, "method": "cash"}),
+        )
         with self.assertRaises(ConflictError):
             self._sell()
+        self.assertEqual(_FakeSaleOrderRepo.created, [])
 
     def test_replay_missing_order_raises_storage_error(self):
         _FakeMemberRepo.rows[7] = _member()
@@ -766,6 +786,15 @@ class SellLessonPackageServiceTests(SalesServiceTestBase):
                 member_id=7, lesson_package_product_id=4, method="card",
             ),
             request_id,
+        )
+
+    def _stub_replayable_order(self):
+        # 可回放的完整售课包订单：一张购买项、一条赠送记录与一张赠卡。
+        _FakeSaleOrderRepo.detail = SaleOrderAggregate(
+            order=_order(kind="lesson_package"),
+            items=(_item(item_id=501, kind="lesson_package"),),
+            payment=_payment(), gym_cards=(_gifted_card(),),
+            lesson_packages=(_package(),), gift_grants=(_grant(),),
         )
 
     def _with_gift_rule(self, rule):
@@ -945,6 +974,41 @@ class SellLessonPackageServiceTests(SalesServiceTestBase):
         self.assertEqual(view.gifted_cards, ())
         self.assertEqual(_FakeGiftGrantRepo.created, [])
         self.assertEqual(_FakeGymCardRepo.created, [])
+
+    def test_replay_conflict_on_different_payload(self):
+        _FakeOperationRepo.existing = _record(
+            operation="sell_lesson_package", payload_hash="b" * 64,
+        )
+        with self.assertRaises(ConflictError):
+            self._sell()
+        self.assertEqual(_FakeSaleOrderRepo.created, [])
+
+    def test_replay_conflict_on_different_actor(self):
+        # 摘要与原请求相同，只换操作者，并备好可回放的完整订单：
+        # 去掉操作者判断时会回放原订单而不是抛冲突，用例在这里失败。
+        self._stub_replayable_order()
+        _FakeOperationRepo.existing = _record(
+            operation="sell_lesson_package", actor_id=99,
+            payload_hash=_hash_of(
+                {"member_id": 7, "lesson_package_product_id": 4, "method": "card"},
+            ),
+        )
+        with self.assertRaises(ConflictError):
+            self._sell()
+        self.assertEqual(_FakeSaleOrderRepo.created, [])
+
+    def test_replay_conflict_on_operation_mismatch(self):
+        # 摘要与原请求相同，只换操作名：去掉操作名判断时会回放原订单而不是抛冲突。
+        self._stub_replayable_order()
+        _FakeOperationRepo.existing = _record(
+            operation="sell_gym_card",
+            payload_hash=_hash_of(
+                {"member_id": 7, "lesson_package_product_id": 4, "method": "card"},
+            ),
+        )
+        with self.assertRaises(ConflictError):
+            self._sell()
+        self.assertEqual(_FakeSaleOrderRepo.created, [])
 
     def test_replay_hits_detail_without_writes(self):
         card = _gifted_card()
