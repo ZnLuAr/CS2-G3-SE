@@ -287,12 +287,13 @@ async function submit(): Promise<void> {
     }
     if (isUnknownOutcome(error)) {
       enterPanel()
-      // 503 verify 且服务端回填了新产品编号：按编号重读详情，与冻结输入逐字段比对，自动核对一次。
+      // 503 verify 且服务端回填了新产品编号：回填后走已有的 verify() 自动核对一次；它自带失败处理，
+      // 读取失败落到面板的 failed 说明，异常不会从 submit() 抛出把页面困在「正在查询…」。
       // 其他未知结果（网络错误、无编号的 5xx）停面板等用户点「再查一次」按名称核对。
       // 401 与 action=exit 已由全局处理器接手跳转，不再发核对请求。
       if (error.payload.action === 'verify' && error.status !== 401 && error.payload.recordId !== null) {
         current.recordId = error.payload.recordId
-        await verifyByRecordId(current)
+        await verify()
       }
       return
     }

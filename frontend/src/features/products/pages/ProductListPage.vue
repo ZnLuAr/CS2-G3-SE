@@ -146,6 +146,15 @@ const { data, isPending, isError, error, isFetching, isPlaceholderData, refetch 
 const settled = computed(() => data.value !== undefined && !isPlaceholderData.value)
 const forbidden = computed(() => isError.value && error.value instanceof ApiError && error.value.status === 403)
 
+/**
+ * 地址栏里的页码超出范围（收藏的链接在数据变少后打开、手改地址栏）时回到第 1 页，不停在一张空页上。
+ * 只 watch data：筛选与类别变化不会触发它，页码从 list 读；只对当前查询的完整结果生效，占位的空结果不算。
+ * immediate：挂载就可能直接命中缓存的空结果，之后数据引用不变，不立即检查一次就一直停在空页上。
+ */
+watch(data, (value) => {
+  if (value && settled.value && value.items.length === 0 && list.value.page > 1) writeQuery({ page: 1 })
+}, { immediate: true })
+
 /** 记分牌第三格的筛选摘要，只复述地址栏里已有的条件。 */
 const activeFilters = computed(() => {
   const parts: string[] = []

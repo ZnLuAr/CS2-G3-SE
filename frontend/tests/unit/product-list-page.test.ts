@@ -198,4 +198,11 @@ describe('产品列表页（模拟响应）', () => {
     const harness = await mountList()
     expect(harness.listGymCardProducts).toHaveBeenCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
   })
+
+  it('地址栏页码越界（第 2 页返回空）：地址栏回到第 1 页，不停在空页上', async () => {
+    const harness = await mountList('/admin/products?page=2', vi.fn().mockResolvedValue(gymPage([], 0)))
+    await flushPromises()
+    expect(harness.router.currentRoute.value.query).toEqual({})
+    expect(harness.listGymCardProducts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
+  })
 })

@@ -421,6 +421,21 @@ describe('产品建档页（模拟响应）', () => {
     expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['返回修改'])
   })
 
+  it('503 verify 带编号但自动核对读取失败：面板说明暂时无法查询，再查一次与返回修改可点，不停在「正在查询…」', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请核实。', 'verify', undefined, '34'))
+    const getGymCardProduct = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用'))
+    const { page, getGymCardProduct: get } = await mountCreate({ createGymCardProduct, getGymCardProduct })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+
+    // 自动核对的读取失败被接住并落到面板的 failed 说明，异常不从 submit() 抛出。
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(page.get('.notice--warn').text()).toContain('创建结果待核实')
+    expect(page.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再试。')
+    expect(page.findAll('button').some(button => button.text() === '正在查询…')).toBe(false)
+    expect(page.findAll('button').find(button => button.text() === '再查一次')!.attributes('disabled')).toBeUndefined()
+    expect(page.findAll('button').find(button => button.text() === '返回修改')!.attributes('disabled')).toBeUndefined()
+  })
+
   it('私教课包建档：初始分段来自地址参数，请求体带 null 天数，成功后进课包详情', async () => {
     const { page, router, createLessonPackageProduct } = await mountCreate({ url: '/admin/products/new?type=lesson-package' })
     await page.get('#product-name').setValue('10 节私教课包')
