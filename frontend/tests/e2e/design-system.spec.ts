@@ -1630,3 +1630,61 @@ test('权益页面：触控尺寸、行高、一页一个主按钮与黄金比�
     expect(box.right, '键值不超出纸面右边界').toBeLessThanOrEqual(sheetBox.x + sheetBox.width)
   }
 })
+
+// —— 入场登记页（员工视角）——
+// 会员 12 有期限卡与次卡各一张，今日尚无入场记录；核对来源单选与两栏布局。
+const ENTRY_RECEPTIONIST = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
+const ENTRY_STAMP = '2026-12-10T01:30:00Z'
+const ENTRY_MEMBER = { id: '12', name: '顾清言', phone: '13800000001', status: 'active', archivedAt: null, createdAt: ENTRY_STAMP, updatedAt: ENTRY_STAMP }
+const ENTRY_MEMBERSHIP = { memberId: '12', businessDate: '2026-12-10', isMember: true, eligibleCardIds: ['31', '32'] }
+const ENTRY_CARDS = {
+  items: [
+    {
+      kind: 'duration', id: '31', memberId: '12', productId: '5', name: '标准年卡',
+      validDays: 365, startPolicy: 'immediate', validFrom: '2026-11-01', validUntil: '2027-10-31', status: 'active',
+      origin: { kind: 'purchase', saleOrderId: '88', saleItemId: '101' }, createdAt: ENTRY_STAMP, updatedAt: ENTRY_STAMP,
+    },
+    {
+      kind: 'visit', id: '32', memberId: '12', productId: '6', name: '30 次卡',
+      totalEntries: 30, remainingEntries: 27, status: 'active',
+      origin: { kind: 'purchase', saleOrderId: '89', saleItemId: '102' }, createdAt: ENTRY_STAMP, updatedAt: ENTRY_STAMP,
+    },
+  ],
+  total: 2, page: 1, pageSize: 100,
+}
+const ENTRY_MEMBER_URL = /\/api\/members\/\d+$/
+const ENTRY_MEMBERSHIP_URL = /\/api\/members\/\d+\/gym-membership$/
+const ENTRY_CARDS_URL = /\/api\/gym-cards(\?|$)/
+const ENTRY_TODAY_URL = /\/api\/entries\/today/
+
+test('入场登记页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主按钮、来源单选行 ≥ 44px、左栏与主栏 0.618 : 1', async ({ page }) => {
+  await signIn(page, ENTRY_RECEPTIONIST)
+  await page.route(ENTRY_MEMBER_URL, route => route.fulfill({ json: ENTRY_MEMBER }))
+  await page.route(ENTRY_MEMBERSHIP_URL, route => route.fulfill({ json: ENTRY_MEMBERSHIP }))
+  await page.route(ENTRY_CARDS_URL, route => route.fulfill({ json: ENTRY_CARDS }))
+  await page.route(ENTRY_TODAY_URL, route => route.fulfill({
+    status: 404,
+    json: { message: '该会员今日尚无入场记录', action: 'continue', errorType: 'NotFoundError', requestId: null, recordId: null },
+  }))
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/front/entries?memberId=12')
+    await expect(page.locator('input[name="entry-source"]')).toHaveCount(2)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽无横向滚动`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 未选来源时「登记入场」禁用，但仍是本页唯一可见的主按钮。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    // 来源单选行是触控目标，桌面与手机都不低于 44px。
+    for (const value of await heights(page, '.entry-source__option')) expect(value, `${width} 宽来源单选行`).toBeGreaterThanOrEqual(44)
+    // 桌面档左「会员与资格」与主栏按黄金比例分栏。
+    if (width >= 1024) {
+      const [side, main] = await page.evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+        return [box('.entry-side').width, box('.entry-main').width]
+      })
+      expect(side / main, `${width} 宽分栏比例`).toBeCloseTo(0.618, 1)
+    }
+  }
+})

@@ -59,10 +59,10 @@
                 {{ phase === 'verifying' ? '正在核实…' : '按请求编号核实' }}
               </button>
             </div>
-            <EntryOutcomeCard v-else-if="result" :title="resultTitle" :view="result">
+            <EntryOutcomeCard v-else-if="result" :title="resultTitle" :view="result" :source-name="sourceNameFor(result)">
               <p class="entry-outcome__hint">{{ resultTitle === '找到入场记录' ? '这条记录来自按请求编号的核实结果。' : '同日重复登记返回这条首次记录，不再扣次。' }}</p>
             </EntryOutcomeCard>
-            <EntryOutcomeCard v-else-if="today !== null" title="今日已入场" :view="today">
+            <EntryOutcomeCard v-else-if="today !== null" title="今日已入场" :view="today" :source-name="sourceNameFor(today)">
               <p class="entry-outcome__hint">同日重复登记返回这条首次记录，不再扣次。</p>
             </EntryOutcomeCard>
             <template v-else>
@@ -419,9 +419,10 @@ async function verify(): Promise<void> {
 
 function confirmed(view: EntryView, title: string): void {
   // 让今日记录、资格与候选来源缓存失效，回到页面时看到已入场状态与扣次后的余额。
-  void queryClient.invalidateQueries({ queryKey: ['entry-today', owner] })
-  void queryClient.invalidateQueries({ queryKey: ['gym-membership', owner] })
-  void queryClient.invalidateQueries({ queryKey: ['gym-cards', owner] })
+  // invalidateQueries 的键不解包响应式引用，这里传当前值。
+  void queryClient.invalidateQueries({ queryKey: ['entry-today', owner.value] })
+  void queryClient.invalidateQueries({ queryKey: ['gym-membership', owner.value] })
+  void queryClient.invalidateQueries({ queryKey: ['gym-cards', owner.value] })
   // 提交在途时离开了页面，请求在卸载后才成功：记录留给下次进入（沿建档页的定案）。
   if (unmounted) return
   forgetRecord()
@@ -436,6 +437,13 @@ function forgetRecord(): void {
   const current = record.value
   if (current) pendingCommands.remove(owner.value, { operation: current.operation, requestId: current.requestId })
   record.value = null
+}
+
+/** 结果卡里来源显示的卡名：在候选里按卡编号匹配（期限卡、次卡）；预约来源或匹配不到时不带名。 */
+function sourceNameFor(view: EntryView): string | undefined {
+  const authorization = view.authorization
+  if (authorization.kind === 'booking') return undefined
+  return options.value.find(item => item.kind === authorization.kind && item.id === authorization.gymCardId)?.name
 }
 
 onBeforeUnmount(() => { unmounted = true })
