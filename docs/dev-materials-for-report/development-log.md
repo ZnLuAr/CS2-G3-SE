@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-10] 课次尚有余位时加入候补改抛 SessionNotFull
+- **变更内容**：`src/errors/business.py` 新增 `SessionNotFull`（课次尚有余位，不需要候补），继承 `InvalidState`，提示文案不变；`src/errors/__init__.py` 一并导出；`join_waitlist` 在课次尚有余位时改抛它。合同三处同步：第 10 节异常表加一行、16.3.2 入队条件补该异常的说明、17.5 补 `errorType` 按异常类名区分同一状态码下情形的说明。用例：单元用例 `test_join_rejects_when_session_has_vacancy` 改断言 `SessionNotFull` 并新增子类关系用例 `test_session_not_full_is_an_invalid_state`、接口映射新增 `test_session_not_full_maps_to_409_with_its_own_error_type`、集成用例 `test_join_requires_full_session` 改断言类型。
+- **原因**：浏览器端在预约失败后转入加入候补的流程，遇到「课次其实有空位」要把流程切回预约，此前只能按异常文案匹配来判别这一情形，按异常类型判别更稳定；接口错误体的 `errorType` 取异常类名，子类化后自然成为 `SessionNotFull`。继承 `InvalidState`，现有按 `InvalidState` 捕获的调用方与 Web 层的 409 映射都不用改。
+- **测试**：`pytest tests/unit/test_waitlist_service.py tests/unit/test_reservation_logic.py tests/api tests/contracts -q -p no:cacheprovider` 216 项通过（修正前 214，服务单元与接口各新增 1 项）；`pytest tests/unit/test_booking_cli.py` 48 项通过；合同 unittest 9 项通过。变异核对与还原后的复跑见测试笔记同日条目。
+- **遗留问题**：候补的 MySQL 集成用例随候补分支并入预约分支后统一取结果，本轮只收集未运行（22 项）；Web 路由随候补页面接入。
+
 ### [2026-12-08] 预约的课包不适用业务错误在 Web 入口映射为 409
 - **变更内容**：`src/web/errors.py` 的 `gym_error_handler` 把 `LessonPackageNotEligible`（已确认归属的课包状态或课次日期不满足预约）加进 409 分支，与冲突类业务异常同档返回 `409` 与 `action = continue`；导入按字母序插入。新增接口用例 `test_lesson_package_not_eligible_maps_to_409`。
 - **原因**：预约服务在课包已作废、课包在上课日期不适用时抛 `LessonPackageNotEligible`，此前这个类不在 409 分支里，落到兜底分支按 `500 + exit` 返回；合同 §17.5 的映射表把它归入「状态不允许」一档，应为 409。

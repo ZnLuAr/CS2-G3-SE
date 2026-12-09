@@ -19,6 +19,13 @@
 
 ## 决策记录
 
+### [2026-12-10] 课次尚有余位时加入候补抛 InvalidState 的子类 SessionNotFull
+- **背景**：浏览器端在预约失败后转入加入候补的流程，遇到「课次其实有空位」要把流程切回预约。此前 `join_waitlist` 对这一情形抛通用的 `InvalidState`，接口错误体同一状态码下只有 `message` 可区分，调用方只能按文案匹配判别，文案一变判别就失效。
+- **选项**：(a) 保持通用 `InvalidState`，调用方按文案判别；(b) 新增 `InvalidState` 的子类 `SessionNotFull`，提示文案不变；(c) 新增直接继承 `GymError` 的独立异常并在 Web 层单独映射。
+- **决定**：(b)。
+- **理由**：接口错误体的 `errorType` 取异常类名，子类化后调用方按异常类型判别，比按文案匹配稳定；继承 `InvalidState` 使现有按 `InvalidState` 捕获的调用方与 Web 层 `isinstance` 归类的 409 映射不用改。(c) 需要为它单独加映射，且既有按 `InvalidState` 的捕获会漏掉这一情形；(a) 把判别建立在文案上，不稳定。
+- **影响**：`src/errors/business.py`、`src/errors/__init__.py`、`src/services/waitlist_service.py`（抛出点与文档字符串）；合同第 10 节异常表、16.3.2、17.5 同步；单元用例补子类关系断言、接口映射用例补 409 与 `errorType` 断言。
+
 ### [2026-12-08] 表格行手形光标按表格启用
 - **背景**：共享规则 `.data tbody tr` 对所有表格把行光标设为 `cursor: pointer`，不走整行点击的表格（体测列表等）也显示手形光标，误导读者以为行可点。
 - **选项**：一是不走整行点击的表格各自在组件里覆盖回普通光标；二是把 `cursor: pointer` 从共享规则挪到启用修饰类，整行点击的表格显式加它。
