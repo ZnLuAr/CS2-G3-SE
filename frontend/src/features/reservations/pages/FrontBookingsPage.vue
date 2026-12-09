@@ -20,8 +20,9 @@
       </template>
     </NoticeBar>
 
-    <!-- 签到没有请求编号，结果未知按预约编号重读详情比对状态 -->
+    <!-- 签到没有请求编号，结果未知按预约编号重读详情比对状态；对象在发起时从点击的行记下，不另发请求 -->
     <NoticeBar v-if="checkInVerify" variant="warn" title="签到结果待核实">
+      <p>{{ checkInVerify.subject }}的签到，提交结果还没有核实。再查一次只做查询，不会重复签到。</p>
       <p v-if="checkInVerify.note === 'failed'">暂时无法确认签到结果，请稍后再查。</p>
       <p v-else>刚刚查询过，还没有查到已签到的记录。</p>
       <template #actions>
@@ -42,6 +43,7 @@
         />
         <p v-else-if="memberLoading" class="loading" role="status">正在查询会员资料…</p>
         <form v-else class="sheet form booking-form" novalidate aria-label="代预约" @submit.prevent="openBookDialog">
+          <p class="form__legend">带 * 的为必填项</p>
           <div class="booking-context">
             <span class="num">{{ selectedMember.id }}</span>
             <span>{{ selectedMember.name }}</span>
@@ -245,7 +247,7 @@
       v-model:open="checkInOpen"
       title="确认到场签到？"
       :message="checkInMessage"
-      confirm-label="签到"
+      confirm-label="代签到"
       @confirm="confirmCheckIn"
     />
 
@@ -355,7 +357,7 @@ const activeFilters = computed(() => {
 const emptyTitle = computed(() => (filtered.value ? '这个筛选条件下没有预约记录' : '还没有预约记录'))
 const emptyMessage = computed(() => (filtered.value
   ? '换个条件再查，或清除筛选查看全部。'
-  : '从左栏选一名会员办理预约，办好的记录会显示在这里。'))
+  : '先选一名会员，再办理预约；办好的记录会显示在这里。'))
 
 function writeQuery(next: Partial<BookingListQuery>): void {
   void router.replace({ query: toBookingLocationQuery({ ...list.value, ...next }, 'front') })
@@ -731,7 +733,7 @@ async function confirmCheckIn(): Promise<void> {
     if (handledGlobally(caught)) return
     if (isUnknownOutcome(caught) || !(caught instanceof ApiError)) {
       // 结果未知：按预约编号重读详情比对状态，不重发签到。
-      startCheckInVerify(row.id)
+      startCheckInVerify(row)
       return
     }
     notice.value = { variant: 'err', text: bookingErrorText(caught) }
@@ -743,18 +745,24 @@ async function confirmCheckIn(): Promise<void> {
   checkInOpen.value = false
   // 2xx 但响应体不是合同形状的预约对象：结果按未知处理。
   if (!isBookingView(view)) {
-    startCheckInVerify(row.id)
+    startCheckInVerify(row)
     return
   }
   invalidateCheckIn(row.id)
   notice.value = { variant: 'ok', text: '已签到。' }
 }
 
-/** 签到没有请求编号，结果未知按预约编号重读详情比对 status === 'checked_in'。 */
-const checkInVerify = ref<{ bookingId: string; note: 'unchecked' | 'failed'; checking: boolean } | null>(null)
+/** 签到没有请求编号，结果未知按预约编号重读详情比对 status === 'checked_in'；subject 是发起时记下的对象描述。 */
+const checkInVerify = ref<{ bookingId: string; subject: string; note: 'unchecked' | 'failed'; checking: boolean } | null>(null)
 
-function startCheckInVerify(bookingId: string): void {
-  checkInVerify.value = { bookingId, note: 'unchecked', checking: false }
+function startCheckInVerify(row: BookingView): void {
+  const time = sessionTimeParts(row.session.startsAt, row.session.endsAt)
+  checkInVerify.value = {
+    bookingId: row.id,
+    subject: `会员 ${row.memberName}，课程《${row.session.courseName}》，时间 ${time.date} ${time.time}`,
+    note: 'unchecked',
+    checking: false,
+  }
   void verifyCheckIn()
 }
 

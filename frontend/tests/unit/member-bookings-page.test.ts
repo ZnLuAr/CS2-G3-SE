@@ -155,6 +155,8 @@ describe('我的预约页（模拟响应）', () => {
     const empty = await mountBookings({ listBookings: vi.fn().mockResolvedValue(pageOf([])) })
     expect(empty.page.text()).toContain('还没有预约记录')
     expect(empty.page.get('a.btn-primary').attributes('href')).toBe('/sessions')
+    // 没有待核实记录时不提醒核实。
+    expect(empty.page.text()).not.toContain('核实后再决定是否重新预约')
 
     const filtered = await mountBookings({
       listBookings: vi.fn().mockResolvedValue(pageOf([])),
@@ -163,6 +165,18 @@ describe('我的预约页（模拟响应）', () => {
     expect(filtered.page.text()).toContain('这个筛选条件下没有预约记录')
     expect(filtered.page.find('a.btn-primary').exists()).toBe(false)
     expect(filtered.page.findAll('button').map(button => button.text())).toContain('清除筛选')
+
+    // 空列表但还有预约的待核实记录：空态补一句先核实再决定是否重新预约。
+    sessionStorage.clear()
+    const seed: PendingCommand = { requestId: REQUEST_ID, operation: 'book', input: { memberId: '12', sessionId: '9001', lessonPackageId: '77' }, savedAt: '2026-11-27T06:32:00.000Z' }
+    const pending = await mountBookings({
+      listBookings: vi.fn().mockResolvedValue(pageOf([])),
+      getBookingByRequest: vi.fn().mockRejectedValue(failure(404, '未找到')),
+      seed: [seed],
+    })
+    await flushPromises()
+    expect(pending.page.text()).toContain('还没有预约记录')
+    expect(pending.page.text()).toContain('刚提交的预约还没有核实，核实后再决定是否重新预约。')
   })
 
   it('状态分段点击立即写地址栏并按新条件重查；「查询」提交日期窗口；清除筛选恢复默认', async () => {
@@ -316,5 +330,21 @@ describe('我的预约页（模拟响应）', () => {
     expect(mismatch).toHaveBeenCalledTimes(1)
     // checkIn 这个 mock 被上下两段挂载共用：上一段签到一次、这一段一次，累计 2。
     expect(checkIn).toHaveBeenCalledTimes(2)
+  })
+
+  it('签到结果未知且查不到详情：面板写明哪节课的签到，并说明再查一次不会重复签到', async () => {
+    const checkIn = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify'))
+    const getBooking = vi.fn().mockRejectedValue(failure(404, '未找到'))
+    const { page } = await mountBookings({ listBookings: vi.fn().mockResolvedValue(pageOf([ongoing()])), checkIn, getBooking })
+    await page.get('.booking-table tbody tr').get('button').trigger('click')
+    await page.get('dialog[open]').findAll('button').find(button => button.text() === '签到')!.trigger('click')
+    // 核实链路里查询通知要等一个宏任务：连刷两次确保面板状态落定。
+    await flushPromises()
+    await flushPromises()
+    const panel = page.get('.notice--warn')
+    expect(panel.text()).toContain('签到结果待核实')
+    // 对象只写课名与时间（本页都是自己账号的预约，不用再写会员）。
+    expect(panel.text()).toContain('课程《体态评估体验课》')
+    expect(panel.text()).toContain('的签到，提交结果还没有核实。再查一次只做查询，不会重复签到。')
   })
 })

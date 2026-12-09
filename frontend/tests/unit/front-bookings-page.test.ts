@@ -169,6 +169,13 @@ describe('前台预约办理页（模拟响应）', () => {
     expect(row.findAll('button').map(button => button.text())).toEqual(['代取消'])
   })
 
+  it('未选会员且列表为空时，右栏空态写明先选会员再办理预约', async () => {
+    const { page } = await mountFront({ listBookings: vi.fn().mockResolvedValue(pageOf([])) })
+    const empty = page.get('.state--empty')
+    expect(empty.text()).toContain('还没有预约记录')
+    expect(empty.text()).toContain('先选一名会员，再办理预约；办好的记录会显示在这里。')
+  })
+
   it('编号选中会员后显示上下文行与代预约表单；404 提示档案不存在并留在选人面板', async () => {
     const ok = await mountFront()
     await selectMember(ok)
@@ -178,6 +185,7 @@ describe('前台预约办理页（模拟响应）', () => {
     expect(context.get('.badge').text()).toBe('有效')
     expect(context.get('button').text()).toBe('更换会员')
     expect(ok.page.get('form.booking-form').attributes('aria-label')).toBe('代预约')
+    expect(ok.page.get('form.booking-form .form__legend').text()).toBe('带 * 的为必填项')
     expect(ok.getMember.mock.calls[0]![0]).toBe('12')
 
     sessionStorage.clear()
@@ -296,7 +304,7 @@ describe('前台预约办理页（模拟响应）', () => {
     expect(dialog.get('.dialog__title').text()).toBe('确认到场签到？')
     expect(dialog.get('.dialog__message').text()).toContain('会员 顾清言')
     expect(dialog.get('.dialog__message').text()).toContain('课程《体态评估体验课》')
-    await dialog.findAll('button').find(button => button.text() === '签到')!.trigger('click')
+    await dialog.findAll('button').find(button => button.text() === '代签到')!.trigger('click')
     await flushPromises()
     expect(checkIn).toHaveBeenCalledTimes(1)
     expect(checkIn.mock.calls[0]![0]).toBe('501')
@@ -309,7 +317,7 @@ describe('前台预约办理页（模拟响应）', () => {
     const getBooking = vi.fn().mockRejectedValue(failure(404, '未找到', 'NotFound'))
     const { page } = await mountFront({ listBookings: vi.fn().mockResolvedValue(pageOf([ongoing()])), checkIn, getBooking })
     await page.get('.booking-table tbody tr').get('button').trigger('click')
-    await page.get('dialog[open]').findAll('button').find(button => button.text() === '签到')!.trigger('click')
+    await page.get('dialog[open]').findAll('button').find(button => button.text() === '代签到')!.trigger('click')
     // 核实链路里查询通知要等一个宏任务：连刷两次确保面板状态落定。
     await flushPromises()
     await flushPromises()
@@ -318,6 +326,9 @@ describe('前台预约办理页（模拟响应）', () => {
     expect(getBooking.mock.calls[0]![0]).toBe('501')
     const panel = page.get('.notice--warn')
     expect(panel.text()).toContain('签到结果待核实')
+    // 面板写明是哪位会员哪节课的签到，以及再查一次不会重复签到。
+    expect(panel.text()).toContain('会员 顾清言，课程《体态评估体验课》')
+    expect(panel.text()).toContain('的签到，提交结果还没有核实。再查一次只做查询，不会重复签到。')
     // 详情查询失败（404 也按查询失败处理）：面板停在「暂时无法确认」。
     expect(panel.text()).toContain('暂时无法确认签到结果')
 
@@ -403,7 +414,7 @@ describe('前台预约办理页（模拟响应）', () => {
     const getBooking = vi.fn().mockRejectedValue(failure(404, '未找到', 'NotFound'))
     const dirty = await mountFront({ listBookings: vi.fn().mockResolvedValue(pageOf([ongoing()])), checkIn, getBooking })
     await dirty.page.get('.booking-table tbody tr').get('button').trigger('click')
-    await dirty.page.get('dialog[open]').findAll('button').find(button => button.text() === '签到')!.trigger('click')
+    await dirty.page.get('dialog[open]').findAll('button').find(button => button.text() === '代签到')!.trigger('click')
     await flushPromises()
     await flushPromises()
     expect(dirty.page.find('.notice--warn').exists()).toBe(true)
