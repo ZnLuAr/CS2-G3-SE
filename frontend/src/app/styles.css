@@ -640,14 +640,14 @@ svg { display: block; }
 .gift-filters .search { flex: 0 1 220px; }
 /* 编号草稿不合法时的提示行：对齐筛选行下方，红字带警示图标（图标在组件里） */
 .gift-filter-error { margin: calc(-1 * var(--s-1)) 0 0; }
-/* 规则列表的列宽：两个产品名列可折行，奖励条款给足空间 */
+/* 规则列表的列宽：两个产品名列可折行，奖励条款给足空间；六列合计约 688px，1024 宽工作面内放下 */
 .data.gift-table th, .data.gift-table td { padding: 0 var(--s-2); }
-.gift-table .c-trigger, .gift-table .c-reward { min-width: 160px; }
+.gift-table .c-trigger, .gift-table .c-reward { min-width: 136px; }
 .gift-table td.c-trigger, .gift-table td.c-reward { white-space: normal; overflow-wrap: anywhere; }
-.gift-table .c-terms { width: 200px; }
-.gift-table .c-version { width: 72px; }
-.gift-table .c-active { width: 96px; }
-.gift-table .c-actions { width: 96px; }
+.gift-table .c-terms { width: 176px; }
+.gift-table .c-version { width: 64px; }
+.gift-table .c-active { width: 88px; }
+.gift-table .c-actions { width: 88px; }
 /* 规则详情页：左条款纸面与右动作面板按黄金比例分栏（1200 起，窄屏折单栏，与产品详情同档） */
 .detail-grid.gift-detail-grid { grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); column-gap: var(--s-6); }
 @media (max-width: 1199px) { .detail-grid.gift-detail-grid { grid-template-columns: minmax(0, 1fr); } }

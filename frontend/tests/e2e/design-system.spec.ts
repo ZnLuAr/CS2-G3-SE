@@ -1696,3 +1696,161 @@ test('产品建档页：主按钮唯一，必填标记与行内错误可读，�
   expect(await contrast(page, '.form__legend', '.sheet')).toBeGreaterThanOrEqual(4.5)
   expect(await contrast(page, '#product-price-error', '.sheet')).toBeGreaterThanOrEqual(4.5)
 })
+
+// ── 赠卡规则（列表 / 详情 / 新建）：页面渲染在真实样式上的核对。数据仍是拦截返回的固定形状。──
+const GIFT_STAMP = '2026-12-01T02:00:00Z'
+const GIFT_DURATION = {
+  kind: 'duration', id: '12', name: '30 天期限卡', price: '399.00', validDays: 30,
+  startPolicy: 'immediate', isSaleEnabled: true, isGiftEnabled: true, createdAt: GIFT_STAMP, updatedAt: GIFT_STAMP,
+}
+const GIFT_PACKAGE = {
+  id: '21', name: '10 节私教课包', price: '2999.00', lessonCredits: 10, validDays: null,
+  isSaleEnabled: true, createdAt: GIFT_STAMP, updatedAt: GIFT_STAMP,
+}
+const GIFT_RULES_LIST_URL = /\/api\/gift-rules(\?|$)/
+const GIFT_RULE_DETAIL_URL = /\/api\/gift-rules\/\d+$/
+
+/** 拦截两类产品列表（名称聚合与候选选择共用），一页内返回全部。 */
+async function routeGiftDirectory(page: Page): Promise<void> {
+  await page.route(/\/api\/gym-card-products(\?|$)/, route =>
+    route.fulfill({ json: { items: [GIFT_DURATION], total: 1, page: 1, pageSize: 100 } }))
+  await page.route(/\/api\/lesson-package-products(\?|$)/, route =>
+    route.fulfill({ json: { items: [GIFT_PACKAGE], total: 1, page: 1, pageSize: 100 } }))
+}
+
+test('赠卡规则列表页：一个 h1 与一个主按钮，筛选控件与分页按钮 44px，表头与徽标对比度浅深两主题达标', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, ADMIN)
+  // 25 条两页，让分页条出现；第一条停用，让两种状态徽标都在表格里。
+  const first = { id: '31', triggerProductId: '21', rewardGymCardProductId: '12', rewardQuantity: 1, activationPolicy: 'immediate', version: 2, isActive: true, createdAt: GIFT_STAMP, updatedAt: GIFT_STAMP }
+  const second = { ...first, id: '30', version: 1, isActive: false }
+  const items = Array.from({ length: 20 }, (_, index) => (index === 0 ? first : index === 1 ? second : { ...first, id: String(50 + index), version: index } ))
+  await page.route(GIFT_RULES_LIST_URL, route => route.fulfill({ json: { items, total: 25, page: 1, pageSize: 20 } }))
+  await routeGiftDirectory(page)
+  await page.goto('/admin/gift-rules')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  await expect(page.locator('.gift-filters .btn-primary')).toHaveText('新建规则')
+  const controls = [
+    ...await heights(page, '.gift-filters .input'),
+    ...await heights(page, '.gift-filters .select'),
+    ...await heights(page, '.gift-filters .btn:not(.btn-quiet)'),
+    ...await heights(page, '.pager button'),
+    ...await heights(page, '.pager .select'),
+  ]
+  for (const [index, height] of controls.entries()) {
+    expect(height, `控件 ${index} 高度 ${height}`).toBeGreaterThanOrEqual(44)
+  }
+
+  // 1024 宽页面不出现横向滚动；表格若超宽按共享规则收在面板内滚动。
+  await page.setViewportSize({ width: 1024, height: 900 })
+  const [docScroll, docClient, sheetOverflowX] = await page.evaluate(() => {
+    const sheet = document.querySelector('.table-block .sheet') as HTMLElement | null
+    return [
+      document.scrollingElement!.scrollWidth,
+      document.scrollingElement!.clientWidth,
+      sheet ? getComputedStyle(sheet).overflowX : '',
+    ] as [number, number, string]
+  })
+  expect(docScroll, '1024 宽页面无横向滚动').toBe(docClient)
+  expect(sheetOverflowX, '1024 宽表格面板滚动方式').toBe('auto')
+
+  const pairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['thead th', '.sheet'],
+    ['tbody td', '.sheet'],
+    ['tbody .badge-ok', '.sheet'],
+    ['tbody .badge-off', '.sheet'],
+    ['.footnote', 'body'],
+  ]
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `规则列表浅色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `规则列表深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('赠卡规则详情页：停用为红字次按钮，编号与版本用数字窄体，两栏 0.618 : 1（1440）且窄屏单列，对比度浅深两主题达标', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, ADMIN)
+  const rule = { id: '31', triggerProductId: '21', rewardGymCardProductId: '12', rewardQuantity: 1, activationPolicy: 'immediate', version: 2, isActive: true, createdAt: GIFT_STAMP, updatedAt: GIFT_STAMP }
+  await page.route(GIFT_RULE_DETAIL_URL, route => route.fulfill({ json: rule }))
+  await page.route(GIFT_RULES_LIST_URL, route => route.fulfill({ json: { items: [rule, { ...rule, id: '30', version: 1, isActive: false }], total: 2, page: 1, pageSize: 20 } }))
+  await routeGiftDirectory(page)
+  await page.goto('/admin/gift-rules/31')
+  await expect(page.locator('dl.kv')).toBeVisible()
+
+  // 停用是红字次按钮（实色红只在确认对话框）；正常态「替换出新版本」是本页唯一的主按钮。
+  const stopButton = page.locator('.gift-actions button', { hasText: '停用' })
+  await expect(stopButton).toHaveClass(/btn-danger/)
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('替换出新版本')
+
+  // 编号与版本用随包分发的窄体数字字体。
+  const idFont = await page.locator('.product-identity__id .num').first().evaluate(element => getComputedStyle(element).fontFamily)
+  expect(idFont).toContain('Barlow Condensed')
+
+  for (const width of [1440, 900]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽无横向滚动`).toBe(clientWidth)
+    const [left, right] = await page.locator('.gift-detail-grid > .sheet').evaluateAll(elements =>
+      elements.map(element => (element as HTMLElement).getBoundingClientRect().width))
+    if (width === 1440) {
+      // 条款纸面与操作面板按 0.618 : 1 分栏，容差约 1%。
+      expect(left / right, '1440 宽两栏比例').toBeCloseTo(0.618, 2)
+    } else {
+      // 1200 以下折成单列：操作面板在条款纸面下方。
+      const [leftBottom, rightTop] = await page.locator('.gift-detail-grid > .sheet').evaluateAll(elements =>
+        elements.map(element => (element as HTMLElement).getBoundingClientRect().bottom))
+      expect(leftBottom, '900 宽单列且操作面板在下方').toBeLessThanOrEqual(rightTop)
+    }
+  }
+
+  const pairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['.product-identity__name', '.sheet'],
+    ['.product-identity__meta .badge-ok', '.sheet'],
+    ['.product-identity__id', '.sheet'],
+    ['dl.kv dt', '.sheet'],
+    ['dl.kv dd', '.sheet'],
+    ['.gift-actions .product-action__label', '.sheet'],
+    ['.gift-history__title', 'body'],
+    ['.gift-history__here', '.sheet'],
+    ['.footnote', 'body'],
+  ]
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `规则详情浅色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `规则详情深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('赠卡规则新建页：主按钮唯一，必填标记与行内错误可读，候选行与策略项 44px', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, ADMIN)
+  await page.route(GIFT_RULES_LIST_URL, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }))
+  await routeGiftDirectory(page)
+  await page.goto('/admin/gift-rules/new')
+  await expect(page.getByRole('heading', { level: 1, name: '新建赠卡规则' })).toBeVisible()
+
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  // 候选行与激活策略选项都是可点控件：不低于 44px。
+  for (const value of await heights(page, '.gift-picker__row')) expect(value, '候选行').toBeGreaterThanOrEqual(44)
+  for (const value of await heights(page, '.gift-policy__option')) expect(value, '策略选项').toBeGreaterThanOrEqual(44)
+  for (const value of await heights(page, '.gift-picker__search .input')) expect(value, '候选搜索框').toBeGreaterThanOrEqual(44)
+
+  // 空表单提交出行内错误：两个选择器的错误行与必填说明对表单纸面可读。
+  await page.getByRole('button', { name: '创建规则' }).click()
+  await expect(page.locator('#gift-trigger-error')).toBeVisible()
+  await expect(page.locator('#gift-reward-error')).toBeVisible()
+  for (const selector of ['#gift-trigger-error', '#gift-reward-error', '.form__legend']) {
+    expect(await contrast(page, selector, '.sheet'), `${selector} 对表单纸面`).toBeGreaterThanOrEqual(4.5)
+  }
+})
