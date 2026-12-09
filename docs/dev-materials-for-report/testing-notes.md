@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 共用离开确认第四轮自动审计修正的验证
+- **环境**：Windows 11，独立工作树（分支 `refactor/web-shared-components`）；本机无 MySQL。
+- **处理**：`shared-leave-guard.test.ts` 新增 1 条用例：`dirty` 为真时发起参数导航（换到同一路由的另一条记录），导航挂起、确认对话框打开后把 `dirty` 置假，再发起只改 query 的更新，断言对话框已关（`confirming` 为假、确认框不在页面上）、第一次导航按「继续填写」了结（没有切到另一条记录）、query 更新已到达（地址栏带上新的 query 且路由参数仍是原记录）。变异核对（临时改源码，跑完立刻还原）：把路由更新守卫临时改回原来的一行写法（只改 query 的更新直接放行、不收场）后，仅新用例失败，失败在「`confirming` 为假」的断言（对话框没收场）；还原后全量通过。
+- **验证（提交 `eea5b13`，`frontend/` 目录）**：`npx vitest run` 468 项通过（31 个文件；修正前 467，新增 1 条：`shared-leave-guard.test.ts` 由 13 项变 14 项）；生产构建（`npm run build`，含 `vue-tsc --noEmit`）通过；全量浏览器测试 `npx playwright test` 107 项通过 / 0 失败（按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 44、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7，与修正前相同，本分支没有浏览器用例改动）。替身路由测试 `pytest tests/api` 162 项通过（本分支不改 `src`、`tests`，与 dev 相同）。
+- **MySQL（真实 MySQL）**：本分支不改 `src`、`tests`、`sql`，依赖 MySQL 的测试所导入的模块与合并提交 `53e5679` 时相同，沿用 dev 自身在专用测试环境的结果，没有重跑。
+
 ### [2026-12-10] 共用组件第三轮自动审计修正的验证
 - **环境**：Windows 11，独立工作树（分支 `refactor/web-shared-components`）；本机无 MySQL。
 - **处理**：三条代码意见各配守护用例。候选表结构断言改为钉住 `.member-picker > .table-block > .sheet > table.data.member-picker__results` 嵌套：去掉结构修正后页面里没有 `.table-block`，两条结构断言失败。干净放行收尾用例把第一次导航设为同一条路由的参数更新（组件不卸载），确认框打开后把 `dirty` 置假再发起第二次更新：修正前 `confirming` 仍为真、对话框留在新记录上，断言（第二次到达目标、对话框已关、第一次导航的 promise 已了结）失败。重复参数用例在测试内现造 `/repeat/:chunks*` 路由：`/repeat/a%2Fb` 的参数解码后是 `['a/b']`（一段），`/repeat/a/b` 是 `['a', 'b']`（两段），旧写法拼成字符串比较会判成相同而直接放行、路由已变，断言（导航挂起、对话框打开、路由没变）失败。
