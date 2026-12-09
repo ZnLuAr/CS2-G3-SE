@@ -124,9 +124,13 @@ test('mock：新建会员账号成功，结果面板可去关联档案；密码�
   const result = page.locator('[aria-label="创建账号结果"]')
   await expect(result).toContainText('已创建账号')
   await expect(result).toContainText('new_user')
-  // 密码只进请求体，不落 sessionStorage。
+  // 密码只进请求体，sessionStorage 与 localStorage 的全部条目里都没有。
   expect(bodies).toEqual([{ username: 'new_user', password: 'pw1234', role: 'member' }])
-  expect(await page.evaluate(() => sessionStorage.getItem('gym.session'))).not.toContain('pw1234')
+  const stored = await page.evaluate(() => [
+    ...Array.from({ length: sessionStorage.length }, (_, index) => sessionStorage.getItem(sessionStorage.key(index)!) ?? ''),
+    ...Array.from({ length: localStorage.length }, (_, index) => localStorage.getItem(localStorage.key(index)!) ?? ''),
+  ])
+  expect(stored.some(value => value.includes('pw1234'))).toBe(false)
   await result.getByRole('button', { name: '去关联档案' }).click()
   await expect(page.locator('[aria-label="账号详情"]')).toContainText('new_user')
 })
@@ -321,4 +325,86 @@ test('mock：停用 A 的请求在途时切到 B，B 的面板不带上一个账
   await expect(detail).toContainText('bob_coach')
   await expect(detail).not.toContainText('结果待核实')
   await expect(detail).not.toContainText('重新提交')
+})
+
+test('mock：新建结果经核实查回时，结果面板显示核实返回的账号状态', async ({ page }) => {
+  await openList(page)
+  await page.route('**/api/accounts', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知', 'verify', 'OutcomeUnknownError', { recordId: '99' }) })
+  })
+  // 核实取回的账号已被另一位管理员停用：结果面板的状态随核实返回显示，不写死「启用」。
+  await page.route(/\/api\/accounts\/99$/, route => route.fulfill({ json: account('99', 'new_user', 'member', { isActive: false }) }))
+  await page.getByRole('button', { name: '新建账号' }).first().click()
+  const form = page.locator('form[aria-label="新建账号"]')
+  await form.getByLabel('用户名').fill('new_user')
+  await form.getByLabel('密码').fill('pw1234')
+  await form.getByRole('button', { name: '创建账号' }).click()
+  const result = page.locator('[aria-label="创建账号结果"]')
+  await expect(result).toContainText('已创建账号')
+  await expect(result.locator('.badge')).toHaveText('停用')
+})
+
+test('mock：关联面板新一次搜索失败时不保留上一次的结果', async ({ page }) => {
+  await openList(page)
+  await page.route(/\/api\/accounts\/12$/, route => route.fulfill({ json: ALICE }))
+  await page.route(/\/api\/members\/34$/, route => route.fulfill({ json: MEMBER }))
+  let failSearch = false
+  await page.route(/\/api\/members\?/, async route => {
+    if (failSearch) return route.abort()
+    return route.fulfill({ json: { items: [MEMBER], total: 1, page: 1, pageSize: 10 } })
+  })
+  await page.locator('tbody tr').nth(0).click()
+  const detail = page.locator('[aria-label="账号详情"]')
+  await detail.getByRole('button', { name: '移交档案' }).click()
+  const panel = page.locator('[aria-label="关联档案"]')
+  await panel.getByLabel('会员姓名').fill('林')
+  await panel.getByRole('button', { name: '搜索' }).click()
+  await expect(panel.locator('.account-link__results li')).toHaveCount(1)
+
+  // 选中「林」的结果后新一次搜索「沈」失败：旧行与「选择」按钮不在，错误说明在，已选档案不受影响。
+  await panel.locator('.account-link__results button').first().click()
+  failSearch = true
+  await panel.getByLabel('会员姓名').fill('沈')
+  await panel.getByRole('button', { name: '搜索' }).click()
+  await expect(panel.locator('.account-link__results')).toHaveCount(0)
+  await expect(panel.locator('.field__error')).toContainText('暂时无法连接服务')
+  await expect(panel.getByRole('button', { name: '确认移交' })).toBeEnabled()
+})
+
+test('mock：输入关键字未提交时点状态分段，地址栏只有状态参数', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(LIST_URL, route => route.fulfill({ json: PAGE }))
+  await page.goto('/admin/accounts')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await page.getByLabel('用户名', { exact: true }).fill('alice')
+  await page.getByRole('button', { name: '停用', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/accounts\?isActive=false$/)
+  // 草稿保留在输入框里，点「搜索」才写进地址栏。
+  await expect(page.getByLabel('用户名', { exact: true })).toHaveValue('alice')
+  await page.getByRole('button', { name: '搜索' }).click()
+  await expect(page).toHaveURL(/keyword=alice&isActive=false/)
+})
+
+test('mock：筛选无结果后收起详情面板，焦点回到「新建账号」', async ({ page }) => {
+  await signIn(page, ADMIN)
+  let filtered = false
+  await page.route(LIST_URL, route => route.fulfill({ json: filtered ? { items: [], total: 0, page: 1, pageSize: 20 } : PAGE }))
+  await page.route(/\/api\/accounts\/12$/, route => route.fulfill({ json: ALICE }))
+  await page.route(/\/api\/members\/34$/, route => route.fulfill({ json: MEMBER }))
+  await page.goto('/admin/accounts')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await page.locator('tbody tr').nth(0).click()
+  const detail = page.locator('[aria-label="账号详情"]')
+  await expect(detail).toBeVisible()
+
+  // 打开详情后把列表筛到无结果：表格被空状态替换，收起面板时焦点回到「新建账号」。
+  filtered = true
+  await page.getByLabel('用户名', { exact: true }).fill('zzz')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('没有找到匹配的账号')).toBeVisible()
+  await expect(page.locator('tbody')).toHaveCount(0)
+  await detail.getByRole('button', { name: '收起' }).click()
+  await expect(detail).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '新建账号' }).first()).toBeFocused()
 })
