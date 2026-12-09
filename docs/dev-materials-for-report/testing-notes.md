@@ -7,6 +7,24 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 共用离开确认第四轮自动审计修正的验证
+- **环境**：Windows 11，独立工作树（分支 `refactor/web-shared-components`）；本机无 MySQL。
+- **处理**：`shared-leave-guard.test.ts` 新增 1 条用例：`dirty` 为真时发起参数导航（换到同一路由的另一条记录），导航挂起、确认对话框打开后把 `dirty` 置假，再发起只改 query 的更新，断言对话框已关（`confirming` 为假、确认框不在页面上）、第一次导航按「继续填写」了结（没有切到另一条记录）、query 更新已到达（地址栏带上新的 query 且路由参数仍是原记录）。变异核对（临时改源码，跑完立刻还原）：把路由更新守卫临时改回原来的一行写法（只改 query 的更新直接放行、不收场）后，仅新用例失败，失败在「`confirming` 为假」的断言（对话框没收场）；还原后全量通过。
+- **验证（提交 `eea5b13`，`frontend/` 目录）**：`npx vitest run` 468 项通过（31 个文件；修正前 467，新增 1 条：`shared-leave-guard.test.ts` 由 13 项变 14 项）；生产构建（`npm run build`，含 `vue-tsc --noEmit`）通过；全量浏览器测试 `npx playwright test` 107 项通过 / 0 失败（按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 44、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7，与修正前相同，本分支没有浏览器用例改动）。替身路由测试 `pytest tests/api` 162 项通过（本分支不改 `src`、`tests`，与 dev 相同）。
+- **MySQL（真实 MySQL）**：本分支不改 `src`、`tests`、`sql`，依赖 MySQL 的测试所导入的模块与合并提交 `53e5679` 时相同，沿用 dev 自身在专用测试环境的结果，没有重跑。
+
+### [2026-12-10] 共用组件第三轮自动审计修正的验证
+- **环境**：Windows 11，独立工作树（分支 `refactor/web-shared-components`）；本机无 MySQL。
+- **处理**：三条代码意见各配守护用例。候选表结构断言改为钉住 `.member-picker > .table-block > .sheet > table.data.member-picker__results` 嵌套：去掉结构修正后页面里没有 `.table-block`，两条结构断言失败。干净放行收尾用例把第一次导航设为同一条路由的参数更新（组件不卸载），确认框打开后把 `dirty` 置假再发起第二次更新：修正前 `confirming` 仍为真、对话框留在新记录上，断言（第二次到达目标、对话框已关、第一次导航的 promise 已了结）失败。重复参数用例在测试内现造 `/repeat/:chunks*` 路由：`/repeat/a%2Fb` 的参数解码后是 `['a/b']`（一段），`/repeat/a/b` 是 `['a', 'b']`（两段），旧写法拼成字符串比较会判成相同而直接放行、路由已变，断言（导航挂起、对话框打开、路由没变）失败。
+- **验证（提交 `95b1aac`）**：`npx vitest run` 467 项通过（31 个文件；修正前 465，新增 2 条：`shared-leave-guard.test.ts` 由 11 项变 13 项）；生产构建（`npm run build`，含 `vue-tsc --noEmit`）通过。替身路由测试与全量浏览器测试的数字来自同一提交上的复核运行：`pytest tests/api` 162 项通过（本分支不改 `src`、`tests`，与 dev 相同）；全量浏览器测试 107 项通过 / 0 失败（Edge 通道、单 worker，约 1.9 分钟；按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 44、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7，与修正前相同，本分支没有浏览器用例改动）。
+- **MySQL（真实 MySQL）**：本分支不改 `src`、`tests`、`sql`，依赖 MySQL 的测试所导入的模块与合并提交 `53e5679` 时相同，沿用 dev 自身在专用测试环境的结果，没有重跑。
+
+### [2026-12-10] 共用组件分支并入 dev 的账号管理、销售功能后端与建档页刷新拦截后的验证
+- **环境**：Windows 11，独立工作树（分支 `refactor/web-shared-components`）；本机无 MySQL。
+- **处理**：并入 dev `47b68d3`，合并提交 `53e5679`；冲突文件 5 个，解法见开发日志同日条目，其余文件自动合并。
+- **验证（合并提交 `53e5679`）**：全量浏览器测试 107 项通过 / 0 失败（约 2.2 分钟；按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 44、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7），项数与按文件分布和 dev `47b68d3` 相同（两个共用件目前没有页面使用）；`npx vitest run` 465 项通过（31 个文件，比 dev 多 21 项、2 个文件：`shared-leave-guard.test.ts` 与 `shared-member-picker.test.ts`）；生产构建（`npm run build`，含 `vue-tsc --noEmit`）通过；替身路由测试 `pytest tests/api` 162 项通过，与 dev `47b68d3` 相同。
+- **MySQL（真实 MySQL）**：本分支不改 `src`、`tests`、`sql`，合并提交相对 dev 只改前端与文档；依赖 MySQL 的测试所导入的模块与 dev `47b68d3` 逐个相同（148 个），沿用 dev 自身在专用测试环境的结果，没有重跑。
+
 ### [2026-12-10] 建档页改向后不重复确认的回归用例
 - **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）；本机无 MySQL。
 - **处理**：建档页离开守卫补上提前放行（已确认的离开被全局守卫改向后的那次导航直接放行、不问第二遍）后，`member-create-page.test.ts` 新增 1 条回归用例：去前台会员列表的导航在 `beforeResolve` 被改向到管理员会员列表并扣在自己的 gate 上，确认「放弃」后断言不出现第二个确认框且刷新拦截不拦；在途期间另起一次去会员详情的独立导航（`redirectedFrom` 不是最初确认的目标），断言照旧弹出确认框、刷新拦截恢复。
@@ -25,6 +43,12 @@
 - **新增用例**：`member-create-page.test.ts` 4 条——两次都已确认的导航在途、旧的那次被取代后才结束（`afterEach` 上报失败）不复位最新一次，新导航在途期间刷新不拦、放行后页面卸载；同样的先后但旧的那次加载抛错（`router.onError` 上报）同样不复位；已确认的导航自己的加载抛错而页面还在时恢复拦截（上报的目标就是记下的那个）；已确认的导航被 `beforeResolve` 改向到 `unavailable`、改向后的导航被 `beforeEach` 中止而页面还在时靠 `redirectedFrom` 认出并恢复拦截（改向本身不上报 `afterEach`，中止的这次才上报，测试守卫用后移除）。另把「只填姓名与只填联系方式各验证一次」拆成两条独立用例：拆分前第一个页面没有卸载、监听还在，去掉只填联系方式一侧的防护原用例仍通过。
 - **变异核对**（临时改源码，每项跑完立刻还原，还原后本文件 27 项全过）：识别函数改成恒为真（不认目标）时，两条「两次都已确认」用例失败；去掉 `redirectedFrom` 那一半（只认直接目标）时，仅「守卫改向后失败」用例失败，说明该判断有效；`dirty` 改成只看姓名时，仅「只填联系方式」失败、「只填姓名」通过。
 - **验证**：`npx vitest run tests/unit/member-create-page.test.ts` 27 项通过（原 22 项）；全量 `npx vitest run` 443 项通过（29 个文件）；生产构建（含 `vue-tsc --noEmit`）通过；全量浏览器测试 107 项通过 / 0 失败（约 2.2 分钟，用例文件本次未改，按文件：accounts 16、design-system 44、member-create 9、member-detail 6、member-edit 9、members-list 6、schedule 10、shell 7）；`pytest tests/api` 本分支不改 `src`、`tests`、`sql`，与 dev 逐字相同，沿用 dev 的 162 项通过。
+
+### [2026-12-09] 共用离开确认与会员选择器的单元用例、两处修正与全量核对
+- **环境**：Windows 11，独立工作树（分支 `refactor/web-shared-components`，基线 dev `21db7a5`）；前端命令在 `frontend/` 目录串行运行。
+- **新增用例**：`shared-leave-guard.test.ts` 11 项。在真实的路由实例里经 `RouterView` 挂一个使用 `useLeaveGuard` 的表单页替身，覆盖 `dirty` 为假时直接放行；为真时导航挂起、对话框打开，点“放弃”才离开；调 `resolveLeave(false)`、点“继续填写”、按 Esc 关闭对话框三种都留在原页并复位 `confirming`；`dirty` 为真时离开到登录页（登录失效的全局跳转）与服务不可用页直接放行、`confirming` 保持假；只改 query 的更新直接放行；路径参数变了要走确认；组件卸载时未回答的离开请求按放行结束（另挂一个只注册同一路由的空应用作锚：路由器随最后一个应用卸载会整体重置，把挂起的导航一并取消）；上一次未回答的请求被新请求取代时按“继续填写”收场、只保留最新的一次。`shared-member-picker.test.ts` 10 项。挂载 `MemberPicker`，覆盖提交按钮文字默认“查询”与经 `submitLabel` 改名；编号输入只保留数字；编号非法时显示错误文案且提交按钮禁用，合法后提交发出 `select`；点“搜索会员”调用 `searchMembers`（关键字先去首尾空白，超过 100 个码点按码点截到 100）；搜索期间显示进行状态并禁用搜索按钮；搜索失败显示可重试的错误态，点“重新搜索”再调用一次；没有匹配结果时显示提示语；表单按工作面排布（外层容器、必填图例、编号输入框不带占位符、姓名关键字输入框经 `aria-describedby` 关联帮助文字）；有结果时候选表显示号牌编号、姓名与状态徽标，四个单元格各带列类，点“选择”发出 `select`。两个文件合计 21 项：加入时 18 项，全局跳转放行补 2 项，面板排布补 1 项。
+- **两处修正**：全局跳转放行——共用离开确认原先不看目标路由，登录失效时全局处理跳回登录页（`router.replace({ name: 'login' })`）、服务不可用时跳服务不可用页（`{ name: 'unavailable' }`），这两类跳转被守卫挂起，用户点“继续填写”后目标页出不来；代码核对发现（会员资料修改页自己的守卫对这两个路由名直接放行，共用版本没有），改为按目标路由名直接放行并补两条用例。面板排布——面板与既有表单工作面规格不一致（自带内边距与间距、不限宽、没有必填图例），候选表的会员编号是裸数字，窄屏下“选择”按钮落到第二行左对齐，编号输入框的占位符与标签重复；按课程推荐页视觉评审给出的口径修正，结构断言随之改写并新增一条排布用例。
+- **验证**：在 `14d5571` 上两个文件单独运行 21 项通过；全量 `npx vitest run` 370 项通过（26 个文件；新增的两个文件共 21 项，其余 24 个文件 349 项）；`npm run build`（`vue-tsc --noEmit` 加生产构建）通过。构建此前失败在 `shared-member-picker.test.ts` 的一处写法：候选表结构断言用 `wrapper.get(...).exists()`，`get` 的返回类型上没有 `exists`，改为 `find(...).exists()` 后通过（提交 `14d5571`）。实现阶段未运行浏览器用例（两个共享件目前还没有页面使用）；本轮不含 Python 改动，实现阶段未运行 `pytest`。复核修正后的新头上全量 370 项通过、构建通过。最终提交 `7712854` 上补跑全量浏览器用例 89 项通过 / 0 失败（Edge 通道、`--workers=1`；两个共享件目前还没有页面使用，这一轮核对的是既有页面不受影响），工作树根目录 `pytest tests/api` 91 项通过。
 
 ### [2026-12-09] 建档页刷新拦截分支三次并入 dev 后的全量验证
 - **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）；本机无 MySQL。
