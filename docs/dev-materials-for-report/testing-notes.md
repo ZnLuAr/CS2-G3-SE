@@ -7,6 +7,13 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 建档页离开标记只认已确认导航的用例与变异核对
+- **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）。
+- **处理**：建档页已确认离开的标记复位此前不认目标：`router.afterEach` 与 `router.onError` 收到任何一次导航的失败都复位。独立审计指出，两次都已确认的导航在途时，旧的那次被取代后的失败上报会误清最新一次，新导航在途期间刷新又弹确认框。修正照修改页的设计按目标路由对象识别（离开守卫发问记 `pendingTarget`、确认「放弃」时记 `departureTarget`，失败上报只认直接目标，或被守卫改向后的那次——改向链每一跳的 `redirectedFrom` 都指向最初目标）。单元用例的替身路由加了按路径替换组件的入口：目标页组件换成返回挂起 promise 的懒加载，promise 不落定导航就停在组件加载上（相当于目标页代码块迟迟没加载完），放行时 `resolve` 出组件、加载失败时 `reject`；直接调用 `router.push` 而导航会抛错的地方马上接 `catch`，不留未处理的 rejection。
+- **新增用例**：`member-create-page.test.ts` 4 条——两次都已确认的导航在途、旧的那次被取代后才结束（`afterEach` 上报失败）不复位最新一次，新导航在途期间刷新不拦、放行后页面卸载；同样的先后但旧的那次加载抛错（`router.onError` 上报）同样不复位；已确认的导航自己的加载抛错而页面还在时恢复拦截（上报的目标就是记下的那个）；已确认的导航被 `beforeResolve` 改向到 `unavailable`、改向后的导航被 `beforeEach` 中止而页面还在时靠 `redirectedFrom` 认出并恢复拦截（改向本身不上报 `afterEach`，中止的这次才上报，测试守卫用后移除）。另把「只填姓名与只填联系方式各验证一次」拆成两条独立用例：拆分前第一个页面没有卸载、监听还在，去掉只填联系方式一侧的防护原用例仍通过。
+- **变异核对**（临时改源码，每项跑完立刻还原，还原后本文件 27 项全过）：识别函数改成恒为真（不认目标）时，两条「两次都已确认」用例失败；去掉 `redirectedFrom` 那一半（只认直接目标）时，仅「守卫改向后失败」用例失败，说明该判断有效；`dirty` 改成只看姓名时，仅「只填联系方式」失败、「只填姓名」通过。
+- **验证**：`npx vitest run tests/unit/member-create-page.test.ts` 27 项通过（原 22 项）；全量 `npx vitest run` 443 项通过（29 个文件）；生产构建（含 `vue-tsc --noEmit`）通过；全量浏览器测试 107 项通过 / 0 失败（约 2.2 分钟，用例文件本次未改，按文件：accounts 16、design-system 44、member-create 9、member-detail 6、member-edit 9、members-list 6、schedule 10、shell 7）；`pytest tests/api` 本分支不改 `src`、`tests`、`sql`，与 dev 逐字相同，沿用 dev 的 162 项通过。
+
 ### [2026-12-09] 建档页刷新拦截分支三次并入 dev 后的全量验证
 - **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）；本机无 MySQL。
 - **处理**：分支先后并入 dev `9c7af33`、dev `84db674` 与 dev `7d0c26d`，每次并入后都在合并提交上重新运行全量检查；三次并线的冲突都只有开发日志与测试笔记，两边条目都保留。每次合并提交都用字符级差异对两个父提交各复核一次：两份记录的条目数等于两个父提交的并集，只有插入、没有删除；最后一次并入后 `src`、`tests`、`sql` 三个目录相对 dev 没有变化。
