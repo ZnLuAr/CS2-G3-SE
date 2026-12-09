@@ -50,7 +50,7 @@ describe('待核实记录的键名', () => {
   it.each([
     'gym.session.3',
     'gym.pending.03.create_member.' + ID_A,
-    'gym.pending.3.sell_gym_card.' + ID_A,
+    'gym.pending.3.register_entry.' + ID_A,
     'gym.pending.3.create_member.' + ID_A.toUpperCase(),
     'gym.pending.3.create_member.{' + ID_A + '}',
     'gym.pending.3.create_member.' + ID_A + '.extra',

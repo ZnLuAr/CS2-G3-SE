@@ -2,6 +2,7 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { OperationSpecs } from '../shared/pendingCommands'
 import { CREATE_MEMBER_PATH } from '../features/members/listQuery'
 import { isMemberInput } from '../features/members/validation'
+import { isGymCardSaleInput, isLessonPackageSaleInput } from '../features/sales/validation'
 
 /**
  * 可核实操作在前端的登记：读回记录时校验输入形状，横幅据此说明是哪笔业务并给出处理页。
@@ -13,6 +14,18 @@ export const pendingSpecs: OperationSpecs = {
     label: '建档结果待核实',
     describe: input => (isMemberInput(input) ? input.name : ''),
     path: CREATE_MEMBER_PATH,
+  },
+  sell_gym_card: {
+    validate: isGymCardSaleInput,
+    label: '售卡结果待核实',
+    describe: input => (isGymCardSaleInput(input) ? `会员 ${input.memberId} 的健身房卡` : ''),
+    path: '/front/sales',
+  },
+  sell_lesson_package: {
+    validate: isLessonPackageSaleInput,
+    label: '售课包结果待核实',
+    describe: input => (isLessonPackageSaleInput(input) ? `会员 ${input.memberId} 的私教课包` : ''),
+    path: '/front/sales',
   },
 }
 

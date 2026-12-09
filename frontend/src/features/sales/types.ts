@@ -145,3 +145,76 @@ export interface SaleOrderDetail {
   lessonPackages: LessonPackage[]
   giftGrants: GiftGrant[]
 }
+
+/** 售卡命令的冻结输入（待核实记录里存的载荷）：金额与生效期只在服务端计算，这里不携带。 */
+export interface GymCardSaleInput {
+  memberId: EntityId
+  gymCardProductId: EntityId
+  method: PaymentMethod
+}
+
+/** 售课包命令的冻结输入：同售卡，只带会员、产品与付款方式。 */
+export interface LessonPackageSaleInput {
+  memberId: EntityId
+  lessonPackageProductId: EntityId
+  method: PaymentMethod
+}
+
+/** 合同 `GymCardSaleResultView` 的 HTTP 表示：售卡的订单、项目、付款与所办的卡。 */
+export interface GymCardSaleResult {
+  order: SaleOrder
+  item: SaleItem
+  payment: SalePayment
+  card: GymCard
+}
+
+/** 合同 `LessonPackageSaleResultView` 的 HTTP 表示：售课包的结果附赠送记录与赠卡。 */
+export interface LessonPackageSaleResult {
+  order: SaleOrder
+  item: SaleItem
+  payment: SalePayment
+  package: LessonPackage
+  giftGrants: GiftGrant[]
+  giftedCards: GymCard[]
+}
+
+/** 候选的期限卡产品：办理页单选列表的条目之一，条款摘要用天数与生效策略。 */
+export interface DurationGymCardProduct {
+  kind: 'duration'
+  id: EntityId
+  name: string
+  price: string
+  validDays: number
+  startPolicy: GymCardStartPolicy
+  isSaleEnabled: boolean
+  isGiftEnabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+/** 候选的次卡产品：没有生效策略与赠送状态。 */
+export interface VisitGymCardProduct {
+  kind: 'visit'
+  id: EntityId
+  name: string
+  price: string
+  totalEntries: number
+  isSaleEnabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+/** 按 kind 收窄的健身房卡产品候选。 */
+export type GymCardProduct = DurationGymCardProduct | VisitGymCardProduct
+
+/** 候选的私教课包产品：有效期不设时 `validDays` 为 null，列表显示「长期」。 */
+export interface LessonPackageProduct {
+  id: EntityId
+  name: string
+  price: string
+  lessonCredits: number
+  validDays: number | null
+  isSaleEnabled: boolean
+  createdAt: string
+  updatedAt: string
+}
