@@ -608,9 +608,11 @@ svg { display: block; }
 /* 详情纸面单列：键值表、作废按钮与已作废说明从上到下纵向排列 */
 .sheet.detail--entitlement { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); padding: var(--s-3); }
 .sheet.detail--entitlement .btn-danger { justify-self: start; }
-/* 会员详情页的资格摘要条：一行数据摘要，失败时降级为小字提示 */
-.entitlement-summary { padding: var(--s-2) var(--s-3); margin-bottom: var(--s-2); }
+/* 会员详情页的资格摘要条：一行数据摘要，失败时降级为小字提示；与下方列表的间距交给分组的网格 */
+.entitlement-summary { padding: var(--s-2) var(--s-3); }
 .entitlement-summary p { margin: 0; font-size: 14px; }
+/* 状态词只强调到 500 字重：摘要行里它是数据的一部分，不与页面小节标题同级 */
+.entitlement-summary strong { font-weight: 500; }
 /* 「关联业务」行的右侧入口：已实现的权益行是链接，未实现的仍是占位说明 */
 .related__link { font-size: 14px; }
 /* 选人态的左栏给足最小宽：搜索结果表宽 358 加纸面内边距与边框约 408，比例仍取黄金比；只在两栏档生效，单列档不受影响 */

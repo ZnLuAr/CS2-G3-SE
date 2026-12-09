@@ -65,6 +65,7 @@ async function mountDetail(
     history: createMemoryHistory(),
     routes: [
       { path: '/entitlements/cards/:cardId', component: GymCardDetailPage },
+      { path: '/entitlements/cards', component: { template: '<div>健身卡列表</div>' } },
       { path: '/profile', component: { template: '<div>我的资料</div>' } },
       { path: '/front/members/:memberId', component: { template: '<div>会员详情 {{ $route.params.memberId }}</div>' } },
     ],
@@ -114,6 +115,9 @@ describe('健身卡详情页（模拟响应）', () => {
     expect(values[9]).toBe('购买')
     expect(values[10]).toBe('88（明细 101）')
     expect(wrapper.get('dl.kv a').attributes('href')).toBe('/profile')
+    // 返回入口：会员视角回自己的列表，不带会员参数。
+    expect(wrapper.get('.back').attributes('href')).toBe('/entitlements/cards')
+    expect(wrapper.get('.back').text()).toBe('返回我的健身卡')
     // 会员不作废：纸面里没有作废按钮（对话框常驻 DOM，里面的确认按钮不算）。
     expect(wrapper.find('.sheet .btn-danger').exists()).toBe(false)
   })
@@ -137,9 +141,15 @@ describe('健身卡详情页（模拟响应）', () => {
   })
 
   it('员工视角持卡人链接到会员详情页', async () => {
-    const { wrapper } = await mountDetail('31', RECEPTIONIST)
+    const { wrapper, router } = await mountDetail('31', RECEPTIONIST)
     expect(wrapper.get('dl.kv a').attributes('href')).toBe('/front/members/12')
     expect(wrapper.find('.sheet .btn-danger').exists()).toBe(false)
+    // 返回入口：员工视角带定位的会员编号回同一会员的列表。
+    expect(wrapper.get('.back').attributes('href')).toBe('/entitlements/cards?memberId=12')
+    expect(wrapper.get('.back').text()).toBe('返回健身卡')
+    await wrapper.get('.back').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/entitlements/cards?memberId=12')
   })
 
   it('管理员确认作废：对话框写明目标与影响，确认后失效列表与资格缓存并显示已作废', async () => {
@@ -169,11 +179,13 @@ describe('健身卡详情页（模拟响应）', () => {
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['lesson-packages', '1'] })
   })
 
-  it('作废被拒绝（409）时提示 Service 原句，状态保持生效中', async () => {
+  it('作废被拒绝（409）时提示 Service 原句并补齐句号，状态保持生效中', async () => {
     const { wrapper } = await mountDetail('31', ADMIN, vi.fn().mockResolvedValue(DURATION),
       vi.fn().mockRejectedValue(failure(409, '健身房卡已作废', 'InvalidState')))
     await confirmVoid(wrapper)
-    expect(wrapper.get('.notice--err').text()).toContain('健身房卡已作废')
+    expect(wrapper.get('.notice--err').text()).toBe('作废没有完成：健身房卡已作废。')
+    // 被拒是确定的结论：提示旁没有「重新核实」按钮。
+    expect(wrapper.find('.notice__actions').exists()).toBe(false)
     expect(wrapper.get('.badge').text()).toBe('生效中')
   })
 
@@ -200,6 +212,25 @@ describe('健身卡详情页（模拟响应）', () => {
     await confirmVoid(wrapper)
     expect(wrapper.get('.notice--ok').text()).toBe('已作废。')
     expect(wrapper.get('.badge').text()).toBe('已作废')
+  })
+
+  it('结果未知时提示旁提供「重新核实」：只重读详情，读到已作废就按成功呈现', async () => {
+    const getGymCard = vi.fn()
+      .mockResolvedValueOnce(DURATION)
+      .mockResolvedValueOnce(DURATION)
+      .mockResolvedValueOnce(VOIDED)
+    const { wrapper, voidGymCard } = await mountDetail('31', ADMIN, getGymCard,
+      vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')))
+    await confirmVoid(wrapper)
+    const notice = wrapper.get('.notice--warn')
+    expect(notice.text()).toContain('这张卡仍是生效中。重新核实只查询状态，不会再提交作废。')
+    // 重新核实只读：点按钮重读详情，作废命令不再发。
+    await notice.get('button').trigger('click')
+    await flushPromises()
+    expect(getGymCard).toHaveBeenCalledTimes(3)
+    expect(voidGymCard).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.notice--ok').text()).toBe('已作废。')
+    expect(wrapper.find('.notice__actions').exists()).toBe(false)
   })
 
   it('作废结果未知且重读也失败：重试加载成功发现已作废后，不再出现互相矛盾的提示', async () => {

@@ -7,6 +7,8 @@ export type PageLoader = () => Promise<RouteComponent>
 export interface FeatureRoute {
   path: string
   title: string
+  /** 员工视角的页面标题（如「健身卡」）：顶栏在账号角色不是会员时优先取它；没有声明时仍取 title。 */
+  staffTitle?: string
   description: string
   roles: Role[]
   navigation?: boolean

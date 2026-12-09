@@ -1,5 +1,6 @@
 <template>
   <div class="page">
+    <RouterLink class="back" :to="backPath">{{ backLabel }}</RouterLink>
     <!-- 作废提示放在详情状态分支之外：结果未知后的重读也可能失败，替换式错误态不能把待核实的说明一起遮掉 -->
     <NoticeBar v-if="voidOutcomeNotice" :variant="voidOutcomeNotice.variant"><p>{{ voidOutcomeNotice.text }}</p></NoticeBar>
     <LoadingState v-if="isPending" message="正在加载课包详情…" />
@@ -24,7 +25,7 @@
             <dt>总课节</dt><dd class="num">{{ pkg.totalLessons }} 节</dd>
             <!-- 三分类互斥：可用由服务端算好，已消耗是总数减剩余 -->
             <dt>课节余额</dt>
-            <dd class="num">{{ pkg.availableLessons }} 可用 · {{ pkg.reservedLessons }} 占用 · {{ pkg.totalLessons - pkg.remainingLessons }} 已消耗</dd>
+            <dd class="num">{{ pkg.availableLessons }} 可用、{{ pkg.reservedLessons }} 占用、{{ pkg.totalLessons - pkg.remainingLessons }} 已消耗</dd>
             <dt>有效期</dt>
             <dd class="num">
               <template v-if="pkg.validUntil">{{ pkg.validFrom }} ～ {{ pkg.validUntil }}</template>
@@ -67,6 +68,7 @@ import NoticeBar from '../../../../shared/components/NoticeBar.vue'
 import { isUnknownOutcome, loadFailureMessage } from '../../../../shared/api/errors'
 import { formatDateTime } from '../../../../shared/format'
 import { memberDetailPath } from '../../../members/listQuery'
+import { packageListPath } from '../listQuery'
 import { invalidEntitlementResponse, isLessonPackageView, useEntitlementApi } from '../api'
 import type { LessonPackageView } from '../api'
 import EntitlementStatusBadge from '../components/EntitlementStatusBadge.vue'
@@ -96,6 +98,15 @@ const pkg = computed(() => data.value)
 /** 持课会员的入口：员工视角链接会员详情，会员视角就是自己的资料页。 */
 const memberPath = computed(() => (actor?.role === 'member' ? '/profile' : memberDetailPath(pkg.value?.memberId ?? '')))
 const memberLabel = computed(() => `会员 ${pkg.value?.memberId ?? ''}`)
+
+/** 返回入口：会员视角回自己的课包列表，员工视角带定位的会员编号回同一会员的列表。 */
+const backPath = computed(() => (actor?.role === 'member' ? packageListPath() : packageListPath(pkg.value?.memberId ?? '')))
+const backLabel = actor?.role === 'member' ? '返回我的课包' : '返回课包'
+
+/** 后端 409 的拒绝原因句末不一定带句号，提示条里补齐再显示。 */
+function withPeriod(text: string): string {
+  return /[。．.!！?？]$/.test(text) ? text : `${text}。`
+}
 
 const voiding = ref(false)
 /** 作废请求在途：确认后到响应回来之前按钮禁用，防止同一条破坏性请求被重复发出。 */
@@ -139,7 +150,7 @@ async function submitVoid(): Promise<void> {
     }
   } catch (submitError) {
     if (isUnknownOutcome(submitError)) await verifyByReread()
-    else voidNotice.value = { variant: 'err', text: `作废没有完成：${loadFailureMessage(submitError)}` }
+    else voidNotice.value = { variant: 'err', text: withPeriod(`作废没有完成：${loadFailureMessage(submitError)}`) }
   } finally {
     voidInFlight.value = false
   }

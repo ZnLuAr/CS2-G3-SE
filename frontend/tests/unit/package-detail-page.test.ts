@@ -20,6 +20,7 @@ beforeAll(() => {
 
 const STAMP = '2026-11-01T02:00:00Z'
 const MEMBER: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+const RECEPTIONIST: Actor = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
 const ADMIN: Actor = { accountId: '1', role: 'admin', memberId: null, coachId: null }
 
 const OPEN_ENDED: LessonPackageView = {
@@ -36,6 +37,7 @@ function failure(status: number | null, message: string, errorType = 'NetworkErr
 
 interface Harness {
   wrapper: VueWrapper
+  router: ReturnType<typeof createRouter>
   queryClient: QueryClient
   getPackage: ReturnType<typeof vi.fn>
   voidPackage: ReturnType<typeof vi.fn>
@@ -51,6 +53,7 @@ async function mountDetail(
     history: createMemoryHistory(),
     routes: [
       { path: '/entitlements/packages/:packageId', component: PackageDetailPage },
+      { path: '/entitlements/packages', component: { template: '<div>课包列表</div>' } },
       { path: '/profile', component: { template: '<div>我的资料</div>' } },
       { path: '/front/members/:memberId', component: { template: '<div>会员详情 {{ $route.params.memberId }}</div>' } },
     ],
@@ -72,7 +75,7 @@ async function mountDetail(
     },
   })
   await flushPromises()
-  return { wrapper, queryClient, getPackage, voidPackage }
+  return { wrapper, router, queryClient, getPackage, voidPackage }
 }
 
 describe('课包详情页（模拟响应）', () => {
@@ -87,10 +90,13 @@ describe('课包详情页（模拟响应）', () => {
     expect(values[2]).toBe('会员 12')
     expect(values[4]).toBe('91（明细 104）')
     expect(values[5]).toBe('10 节')
-    expect(values[6]).toBe('6 可用 · 2 占用 · 2 已消耗')
+    expect(values[6]).toBe('6 可用、2 占用、2 已消耗')
     expect(values[7]).toBe('2026-11-01 起，无截止日期')
     expect(wrapper.get('.badge').text()).toBe('生效中')
     expect(wrapper.get('dl.kv a').attributes('href')).toBe('/profile')
+    // 返回入口：会员视角回自己的列表，不带会员参数。
+    expect(wrapper.get('.back').attributes('href')).toBe('/entitlements/packages')
+    expect(wrapper.get('.back').text()).toBe('返回我的课包')
     // 会员不作废：纸面里没有作废按钮（对话框常驻 DOM，里面的确认按钮不算）。
     expect(wrapper.find('.sheet .btn-danger').exists()).toBe(false)
   })
@@ -131,8 +137,17 @@ describe('课包详情页（模拟响应）', () => {
     await flushPromises()
     await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认作废')!.trigger('click')
     await flushPromises()
-    expect(wrapper.get('.notice--err').text()).toContain('课包尚有预约占用的课节，不能作废')
+    expect(wrapper.get('.notice--err').text()).toBe('作废没有完成：课包尚有预约占用的课节，不能作废。')
     expect(wrapper.get('.badge').text()).toBe('生效中')
+  })
+
+  it('员工视角返回入口带定位的会员编号回同一会员的课包列表', async () => {
+    const { wrapper, router } = await mountDetail('41', RECEPTIONIST)
+    expect(wrapper.get('.back').attributes('href')).toBe('/entitlements/packages?memberId=12')
+    expect(wrapper.get('.back').text()).toBe('返回课包')
+    await wrapper.get('.back').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/entitlements/packages?memberId=12')
   })
 
   it('作废结果未知时重读详情核实，仍是生效中就提示待核实', async () => {

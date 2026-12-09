@@ -106,6 +106,8 @@ describe('我的健身卡列表页（模拟响应）', () => {
     // 会员视角不带 memberId：Service 按登录账号收敛到本人。
     expect(listGymCards).toHaveBeenCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
     expect(wrapper.get('[role="status"]').text()).toBe('正在加载我的健身卡…')
+    // 筛选面板的称谓跟视角走：会员是「我的健身卡」。
+    expect(wrapper.get('form.filters').attributes('aria-label')).toBe('筛选我的健身卡')
 
     resolve(reply([DURATION, VISIT]))
     await flushPromises()
@@ -224,6 +226,8 @@ describe('我的健身卡列表页（模拟响应）', () => {
     const loading = await mountList('/entitlements/cards?memberId=12', ADMIN, vi.fn().mockReturnValue(pending))
     expect(loading.wrapper.get('[role="status"]').text()).toBe('正在加载健身卡…')
     expect(loading.wrapper.text()).not.toContain('我的健身卡…')
+    // 筛选面板的称谓跟视角走：员工替会员查，不带「我的」。
+    expect(loading.wrapper.get('form.filters').attributes('aria-label')).toBe('筛选健身卡')
     resolve(reply([DURATION]))
     await flushPromises()
 

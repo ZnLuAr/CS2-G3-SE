@@ -1,7 +1,13 @@
 <template>
   <div class="page">
+    <RouterLink class="back" :to="backPath">{{ backLabel }}</RouterLink>
     <!-- 作废提示放在详情状态分支之外：结果未知后的重读也可能失败，替换式错误态不能把待核实的说明一起遮掉 -->
-    <NoticeBar v-if="voidOutcomeNotice" :variant="voidOutcomeNotice.variant"><p>{{ voidOutcomeNotice.text }}</p></NoticeBar>
+    <NoticeBar v-if="voidOutcomeNotice" :variant="voidOutcomeNotice.variant">
+      <p>{{ voidOutcomeNotice.text }}</p>
+      <template v-if="canReread" #actions>
+        <button type="button" class="btn btn-quiet" @click="verifyByReread">重新核实</button>
+      </template>
+    </NoticeBar>
     <LoadingState v-if="isPending" message="正在加载健身卡详情…" />
     <ErrorState
       v-else-if="isError"
@@ -76,6 +82,7 @@ import NoticeBar from '../../../../shared/components/NoticeBar.vue'
 import { isUnknownOutcome, loadFailureMessage } from '../../../../shared/api/errors'
 import { formatDateTime } from '../../../../shared/format'
 import { memberDetailPath } from '../../../members/listQuery'
+import { gymCardListPath } from '../listQuery'
 import { invalidEntitlementResponse, isGymCardView, useEntitlementApi } from '../api'
 import type { GymCardView } from '../api'
 import EntitlementStatusBadge from '../components/EntitlementStatusBadge.vue'
@@ -106,6 +113,10 @@ const card = computed(() => data.value)
 const memberPath = computed(() => (actor?.role === 'member' ? '/profile' : memberDetailPath(card.value?.memberId ?? '')))
 const memberLabel = computed(() => `会员 ${card.value?.memberId ?? ''}`)
 
+/** 返回入口：会员视角回自己的健身卡列表，员工视角带定位的会员编号回同一会员的列表。 */
+const backPath = computed(() => (actor?.role === 'member' ? gymCardListPath() : gymCardListPath(card.value?.memberId ?? '')))
+const backLabel = actor?.role === 'member' ? '返回我的健身卡' : '返回健身卡'
+
 const voiding = ref(false)
 /** 作废请求在途：确认后到响应回来之前按钮禁用，防止同一条破坏性请求被重复发出。 */
 const voidInFlight = ref(false)
@@ -119,8 +130,17 @@ const voidOutcomeNotice = computed<{ variant: 'ok' | 'warn' | 'err'; text: strin
   if (!voidUncertain.value) return null
   if (card.value?.status === 'void') return { variant: 'ok', text: '已作废。' }
   if (isError.value) return { variant: 'warn', text: '作废结果未知：暂时读不到这张卡的状态，请重试或稍后重新打开本页核实。' }
-  return { variant: 'warn', text: '作废结果未知：这张卡仍是生效中，请稍后重新打开本页核实。' }
+  return { variant: 'warn', text: '作废结果未知：这张卡仍是生效中。重新核实只查询状态，不会再提交作废。' }
 })
+
+/** 提示旁放「重新核实」按钮的时机：结果未知、详情读得到、卡仍生效中；已作废（核实完成）、读不到状态（错误态自带重试）与被拒时都不放。 */
+const canReread = computed(() =>
+  voidUncertain.value && !voidNotice.value && !isError.value && card.value !== undefined && card.value.status !== 'void')
+
+/** 后端 409 的拒绝原因句末不一定带句号，提示条里补齐再显示。 */
+function withPeriod(text: string): string {
+  return /[。．.!！?？]$/.test(text) ? text : `${text}。`
+}
 
 /** 确认对话框的正文：写明会员、卡名、编号、有效期或剩余次数与影响。 */
 const voidMessage = computed(() => {
@@ -150,7 +170,7 @@ async function submitVoid(): Promise<void> {
     }
   } catch (submitError) {
     if (isUnknownOutcome(submitError)) await verifyByReread()
-    else voidNotice.value = { variant: 'err', text: `作废没有完成：${loadFailureMessage(submitError)}` }
+    else voidNotice.value = { variant: 'err', text: withPeriod(`作废没有完成：${loadFailureMessage(submitError)}`) }
   } finally {
     voidInFlight.value = false
   }

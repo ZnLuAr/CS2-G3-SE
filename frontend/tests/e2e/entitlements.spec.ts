@@ -223,9 +223,29 @@ test('mock：会员详情显示资格摘要与权益入口，进入后按会员�
 
   await relatedLinks.first().click()
   await expect(page).toHaveURL(/\/entitlements\/cards\?memberId=1043$/)
-  await expect(page.getByRole('heading', { level: 1, name: '我的健身卡' })).toBeVisible()
+  // 员工视角的顶栏标题取路由声明的员工词，不带「我的」（exact 排除「我的健身卡」误匹配）。
+  await expect(page.getByRole('heading', { level: 1, name: '健身卡', exact: true })).toBeVisible()
   // 员工视角的上下文条写明定位的会员；接口请求带 memberId。
   await expect(page.locator('.entitlements-context')).toContainText('林晓棠（编号 1043）')
   expect(searches.at(-1)).toBe('?page=1&pageSize=20&memberId=1043')
   await expect(page.locator('tbody tr')).toHaveCount(2)
+})
+
+test('mock：员工视角的课包标题不带「我的」，卡详情返回仍定位同一会员', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  // 卡与课包的 mock 数据都挂在会员 12 名下：员工按同一会员定位，返回链接取详情数据里的会员编号。
+  await page.route(MEMBER_DETAIL_URL, route => route.fulfill({ json: { ...DETAIL_MEMBER, id: '12' } }))
+  await page.route(CARDS_LIST_URL, route => route.fulfill({ json: { items: [DURATION_PURCHASE], total: 1, page: 1, pageSize: 20 } }))
+  await page.route(CARD_DETAIL_URL, route => route.fulfill({ json: DURATION_PURCHASE }))
+  await page.route(PACKAGES_LIST_URL, route => route.fulfill({ json: { items: [PACKAGE], total: 1, page: 1, pageSize: 20 } }))
+
+  await page.goto('/entitlements/packages?memberId=12')
+  await expect(page.getByRole('heading', { level: 1, name: '课包', exact: true })).toBeVisible()
+
+  // 从列表进详情，返回入口带定位的会员编号回同一会员的列表，不用重新选人。
+  await page.goto('/entitlements/cards?memberId=12')
+  await page.locator('tbody .name').click()
+  await expect(page).toHaveURL(/\/entitlements\/cards\/31$/)
+  await page.getByRole('link', { name: '返回健身卡' }).click()
+  await expect(page).toHaveURL(/\/entitlements\/cards\?memberId=12$/)
 })

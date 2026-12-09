@@ -28,7 +28,7 @@
         <EntitlementFilters
           ref="filters"
           class="entitlements-side"
-          noun="我的课包"
+          :noun="stateNoun"
           :status="list.status"
           :valid-on="list.validOn"
           :expires-before="list.expiresBefore"

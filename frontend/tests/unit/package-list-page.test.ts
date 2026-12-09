@@ -85,6 +85,8 @@ describe('我的课包列表页（模拟响应）', () => {
   it('首次加载渲染课节余额三分类、无截止日期与详情链接', async () => {
     const { wrapper, listPackages } = await mountList()
     expect(listPackages).toHaveBeenCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
+    // 筛选面板的称谓跟视角走：会员是「我的课包」。
+    expect(wrapper.get('form.filters').attributes('aria-label')).toBe('筛选我的课包')
     const rows = wrapper.findAll('tbody tr')
     expect(rows).toHaveLength(2)
     // 三分类互斥：可用、占用、已消耗各算各的，可用用服务端的 availableLessons，已消耗是总数减剩余。
@@ -161,6 +163,8 @@ describe('我的课包列表页（模拟响应）', () => {
     const pending = new Promise<Page<LessonPackageView>>(done => { resolve = done })
     const loading = await mountList('/entitlements/packages?memberId=12', ADMIN, vi.fn().mockReturnValue(pending))
     expect(loading.wrapper.get('[role="status"]').text()).toBe('正在加载课包…')
+    // 筛选面板的称谓跟视角走：员工替会员查，不带「我的」。
+    expect(loading.wrapper.get('form.filters').attributes('aria-label')).toBe('筛选课包')
     expect(loading.wrapper.text()).not.toContain('我的课包…')
     resolve(reply([OPEN_ENDED]))
     await flushPromises()

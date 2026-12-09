@@ -28,7 +28,7 @@
         <EntitlementFilters
           ref="filters"
           class="entitlements-side"
-          noun="我的健身卡"
+          :noun="stateNoun"
           :kind="list.kind"
           :status="list.status"
           :origin-kind="list.originKind"
