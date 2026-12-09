@@ -5492,6 +5492,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 课次查询路由 `GET /api/sessions`、`GET /api/sessions/{session_id}` 与 `GET /api/coaches/{coach_id}/sessions` 的允许角色是 member、coach、receptionist 与 admin，数据范围由 Service 判定：会员只得到尚未开始的已排课课次，教练传入的教练编号被本人编号覆盖为强制范围，前台与管理员不做范围限制；会员查询不到或越权查看的课次统一按 404 处理。列表路由的查询参数为 `page`、`pageSize`（1～100）、`kind`、`coachId`、`roomId`、`start`、`end` 与 `status`，教练课表路由不声明 `coachId` 查询参数，路径中的教练编号交给 Service 判定归属。响应类型为 `CourseSessionResponse`，内嵌教练只含编号、姓名、启用标记与创建、更新时间，不含联系方式，这是与 `SessionView` 的唯一差异。`start`、`end` 组成前含后不含的日期窗口：前端把用户选择的结束日期加一天后作为 `end` 发送，后端按门店营业时区把两个日期换成当天零点。
 
+权益查询路由 `GET /api/gym-cards`、`GET /api/lesson-packages` 及其详情、作废动作，与 `GET /api/members/{member_id}/gym-membership` 的允许角色是 member、receptionist 与 admin（教练 403），数据范围由 Service 判定：会员查询时 `memberId` 条件被收敛到本人，看别人的权益与不存在的记录一样按 404 处理。健身卡列表的查询参数为 `page`、`pageSize`（1～100）、`memberId`、`kind`、`status`、`originKind`、`validOn` 与 `expiresBefore`，课包列表把种类与来源换成 `availableLessonsAtMost`（可用课节上限，0 以上），两个列表都按编号倒序（最新在前）。作废动作 `POST /api/gym-cards/{gym_card_id}/void` 与 `POST /api/lesson-packages/{lesson_package_id}/void` 仅 admin 可用、无请求体且自然幂等（重复作废返回当前结果）；课包尚有预约占用的课节或存在未结束的预约时作废被 409 拒绝并附原因。资格摘要路由可选 `businessDate` 查询参数，不带时按门店营业时区当天换算。
+
 ### 17.5 请求恢复与错误响应
 
 `requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
