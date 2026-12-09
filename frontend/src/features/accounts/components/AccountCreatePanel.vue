@@ -35,7 +35,7 @@
           {{ phase === 'verifying' ? '正在查询…' : '再查一次' }}
         </button>
         <button v-if="note === 'noRecord'" type="button" class="btn btn-secondary" :disabled="busy" @click="refreshList">刷新列表</button>
-        <button v-if="note === 'notFound'" type="button" class="btn btn-secondary" :disabled="busy" @click="backToForm">返回表单</button>
+        <button v-if="note !== 'unchecked'" type="button" class="btn btn-secondary" :disabled="busy" @click="backToForm">返回表单</button>
       </template>
     </NoticeBar>
     <NoticeBar v-else-if="formError" variant="err" role="alert">{{ formError }}</NoticeBar>
@@ -87,7 +87,8 @@
 
     <div class="form__actions">
       <button type="button" class="btn btn-secondary" :disabled="submitting" @click="emit('close')">取消</button>
-      <button type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在创建…' : '创建账号' }}</button>
+      <!-- 待核实期间不提供提交：上一次提交的结果先经核实，要再次提交须先点「返回表单」。 -->
+      <button v-if="!panel" type="submit" class="btn btn-primary" :disabled="submitting">{{ submitting ? '正在创建…' : '创建账号' }}</button>
     </div>
   </form>
 </template>
@@ -148,8 +149,8 @@ const result = ref<AccountView | null>(null)
 
 const busy = computed(() => phase.value === 'submitting' || phase.value === 'verifying')
 const submitting = computed(() => phase.value === 'submitting')
-/** 提交期间输入冻结为原值，保证重试与首次提交用的是同一份输入。 */
-const frozen = computed(() => submitting.value)
+/** 提交期间与结果待核实期间输入冻结为原值：保证重试与首次提交用的是同一份输入；待核实期间表单只读，要再次提交须先点「返回表单」。 */
+const frozen = computed(() => phase.value === 'submitting' || panel.value)
 
 function linkable(account: AccountView): boolean {
   return account.role === 'member' || account.role === 'coach'
@@ -162,7 +163,8 @@ function clearErrors(): void {
 }
 
 async function submit(): Promise<void> {
-  if (busy.value) return
+  // 待核实期间不受理提交：上一次提交的结果还没有确认，改了用户名再发一次会建出第二个账号。
+  if (busy.value || panel.value) return
   clearErrors()
   formHint.value = null
   const normalized = normalizeAccountInput({ username: username.value, password: password.value, role: role.value })
@@ -277,11 +279,11 @@ async function confirmed(account: AccountView): Promise<void> {
   phase.value = 'success'
 }
 
-/** 从「结果待核实」返回表单：保留已填内容（密码仍在内存里），并预告原样重试可能撞上已存在的用户名。 */
+/** 从「结果待核实」返回表单：保留已填内容（密码仍在内存里），并预告原样重试可能撞上已存在的用户名。查到 404、暂时无法查询、没有编号可查三种说明下都有这个入口。 */
 function backToForm(): void {
   phase.value = 'form'
   panel.value = false
-  formHint.value = '没有查到刚才的提交结果。表单内容已保留；如果刚才的提交其实已成功，再次提交会提示用户名已存在。'
+  formHint.value = '刚才的提交结果还没有确认。表单内容已保留；如果刚才的提交其实已成功，再次提交会提示用户名已存在。'
 }
 
 /** 没有编号可查时按用户要求刷新列表核对。 */

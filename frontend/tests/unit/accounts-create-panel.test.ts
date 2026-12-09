@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { nextTick, ref } from 'vue'
@@ -39,9 +39,15 @@ async function mountWith(
   router.push('/admin/accounts')
   await router.isReady()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  // 监视会话存储真实的写入。直接给 window.sessionStorage.setItem 赋值只会写进一个名为 setItem 的存储项，方法没有被替换。
+  // 监视挂在 sessionStorage 实例实际的原型上：测试环境里的全局 Storage 未必是它的构造函数，不从 Storage.prototype 取。
   const written: string[] = []
-  const original = window.sessionStorage.setItem.bind(window.sessionStorage)
-  window.sessionStorage.setItem = (key: string, value: string) => { written.push(value); original(key, value) }
+  const storageProto = Object.getPrototypeOf(window.sessionStorage) as Storage
+  const originalSetItem = storageProto.setItem
+  vi.spyOn(storageProto, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    written.push(value)
+    originalSetItem.call(this, key, value)
+  })
   const wrapper = mount(AccountListPage, {
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
@@ -73,6 +79,12 @@ async function fill(panel: PanelHarness, username = 'new_user', password = 'pw12
   await form(panel).get('select[name="role"]').setValue(role)
 }
 
+/** 会话存储里当前全部条目的值：密码不进会话存储的断言除了看监视到的写入，还要看存储里实际留下来的内容。 */
+function sessionValues(): string[] {
+  const storage = window.sessionStorage
+  return Array.from({ length: storage.length }, (_, index) => storage.getItem(storage.key(index)!) ?? '')
+}
+
 describe('创建账号面板（模拟响应）', () => {
   beforeAll(() => {
     HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
@@ -86,6 +98,12 @@ describe('创建账号面板（模拟响应）', () => {
 
   beforeEach(() => {
     vi.restoreAllMocks()
+  })
+
+  // 对 setItem 的监视是在用例内挂上的：每条用例结束后再恢复一次原方法，并清空会话存储，存储断言不受别的用例留下的条目影响。
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.sessionStorage.clear()
   })
 
   it('前端校验不通过时不发请求，行内错误在字段下显示；改动字段后错误清除', async () => {
@@ -116,8 +134,9 @@ describe('创建账号面板（模拟响应）', () => {
     expect(result.text()).toContain('new_user')
     expect(result.get('.btn-primary').text()).toBe('去关联档案')
 
-    // 密码只在请求体里存在：不写 sessionStorage，提交后输入框清空。
-    expect(panel.written.join('\n')).not.toContain('pw1234')
+    // 密码只在请求体里存在：不写 sessionStorage（监视到的写入与会话存储里的条目都不含密码），提交后输入框清空。
+    expect(panel.written.some(value => value.includes('pw1234'))).toBe(false)
+    expect(sessionValues().some(value => value.includes('pw1234'))).toBe(false)
     await result.get('.btn-primary').trigger('click')
     await flushPromises()
     // 「去关联档案」切换到详情面板并展开关联面板。
@@ -209,7 +228,50 @@ describe('创建账号面板（模拟响应）', () => {
     expect(panel.wrapper.text()).toContain('已创建账号')
   })
 
-  it('没有 recordId 的结果未知停在「待核实」，提供「刷新列表」而不是重发提交', async () => {
+  it('结果待核实期间不能再次提交', async () => {
+    const createAccount = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+      .mockRejectedValueOnce(failure(409, '用户名已存在'))
+    const getAccount = vi.fn().mockRejectedValue(failure(404, '账号不存在'))
+    const panel = await mountWith(createAccount, getAccount)
+    await fill(panel)
+    await form(panel).trigger('submit')
+    await flushPromises()
+    expect(panel.wrapper.text()).toContain('创建结果待核实')
+
+    // 待核实期间：表单里没有提交按钮，直接对表单触发 submit 也不再发创建请求。
+    expect(form(panel).find('button[type="submit"]').exists()).toBe(false)
+    await form(panel).trigger('submit')
+    await flushPromises()
+    expect(createAccount).toHaveBeenCalledTimes(1)
+
+    // 返回表单后提交按钮回来；再次提交被 409 拒绝时照常提示。
+    await panel.wrapper.get('.notice__actions button.btn-secondary').trigger('click')
+    await flushPromises()
+    expect(form(panel).get('button[type="submit"]').text()).toBe('创建账号')
+    await form(panel).trigger('submit')
+    await flushPromises()
+    expect(createAccount).toHaveBeenCalledTimes(2)
+    expect(form(panel).text()).toContain('用户名已存在，请换一个用户名。')
+  })
+
+  it('暂时无法查询时也提供返回表单', async () => {
+    const createAccount = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+    const getAccount = vi.fn().mockRejectedValue(failure(500, '服务暂时不可用'))
+    const panel = await mountWith(createAccount, getAccount)
+    await fill(panel)
+    await form(panel).trigger('submit')
+    await flushPromises()
+    expect(panel.wrapper.text()).toContain('暂时无法查询，请稍后再试。')
+    const back = panel.wrapper.get('.notice__actions button.btn-secondary')
+    expect(back.text()).toBe('返回表单')
+    await back.trigger('click')
+    await flushPromises()
+    expect(form(panel).get('button[type="submit"]').text()).toBe('创建账号')
+    expect(form(panel).text()).toContain('表单内容已保留')
+  })
+
+  it('没有 recordId 的结果未知停在「待核实」，提供「刷新列表」与「返回表单」，不能再次提交', async () => {
     const createAccount = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: null }))
     const panel = await mountWith(createAccount, vi.fn())
     await fill(panel)
@@ -218,7 +280,12 @@ describe('创建账号面板（模拟响应）', () => {
     expect(panel.wrapper.text()).toContain('创建结果待核实')
     expect(panel.wrapper.text()).toContain('刷新账号列表核对结果')
     expect(createAccount).toHaveBeenCalledTimes(1)
-    // 面板动作是「刷新列表」，不提供重发提交。
+    // 面板动作是「刷新列表」与「返回表单」，不提供重发提交。
+    expect(panel.wrapper.findAll('.notice__actions button').map(button => button.text())).toEqual(['刷新列表', '返回表单'])
+    expect(form(panel).find('button[type="submit"]').exists()).toBe(false)
+    await form(panel).trigger('submit')
+    await flushPromises()
+    expect(createAccount).toHaveBeenCalledTimes(1)
     expect(panel.wrapper.text()).not.toContain('按原内容重试')
   })
 })
