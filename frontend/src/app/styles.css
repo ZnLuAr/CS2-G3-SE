@@ -536,3 +536,29 @@ svg { display: block; }
   .session-table .c-time, .session-table .c-coach, .session-table .c-room, .session-table .c-seats, .data.session-table .c-status { width: auto; }
   .session-table td.c-status .badge { flex-shrink: 0; }
 }
+
+/* ---------- 销售与订单：订单查询的筛选条与订单表格的列 ---------- */
+/* 筛选条里带标签的日期字段与无标签的编号输入、种类分段底对齐；日期输入限宽 176px */
+.order-filters { align-items: end; }
+.order-filters .field { flex: 0 1 176px; }
+/* 金额列右对齐；其余列限宽，售出时间是两段式日期时间所以最宽 */
+.order-table th.c-amount, .order-table td.c-amount { text-align: right; }
+.order-table .c-member { width: 120px; }
+.order-table .c-kind { width: 112px; }
+.order-table .c-amount { width: 120px; }
+.order-table .c-sold { width: 176px; }
+.order-table .c-operator { width: 120px; }
+.order-table .c-action { width: 96px; }
+
+@media (max-width: 719px) {
+  .order-filters { align-items: stretch; }
+  .order-filters .field, .order-filters .field-id, .order-filters .seg { flex: 1 1 auto; width: 100%; }
+  .order-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 卡片第一行：订单编号 + 种类 + 详情；会员编号、金额、售出时间、操作者编号通栏作第二行起的灰色小字，前面带列名 */
+  .order-table td.c-id, .order-table td.c-kind, .order-table td.c-action { grid-row: 1; }
+  .order-table td.c-member, .order-table td.c-amount, .order-table td.c-sold, .order-table td.c-operator {
+    grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); text-align: left;
+  }
+  .order-table td.c-member::before, .order-table td.c-amount::before, .order-table td.c-sold::before, .order-table td.c-operator::before { content: attr(data-label) " "; color: var(--text-3); }
+  .order-table .c-member, .order-table .c-kind, .order-table .c-amount, .order-table .c-sold, .order-table .c-operator, .order-table .c-action { width: auto; }
+}

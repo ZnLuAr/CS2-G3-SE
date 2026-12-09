@@ -82,7 +82,7 @@ export function toSaleOrderLocationQuery(query: SaleOrderListQuery, mode: SaleOr
   if (query.page !== 1) result.page = String(query.page)
   if (query.pageSize !== 20) result.pageSize = String(query.pageSize)
   if (mode === 'employee' && query.memberId) result.memberId = query.memberId
-  if (query.kind !== 'all') result.kind = query.kind
+  if (query.kind === 'gym_card' || query.kind === 'lesson_package') result.kind = query.kind
   if (mode === 'employee' && query.operatorId) result.operatorId = query.operatorId
   if (query.start && query.end) {
     result.start = query.start
