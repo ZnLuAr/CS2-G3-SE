@@ -261,6 +261,31 @@ describe('我的健身卡列表页（模拟响应）', () => {
     expect(listGymCards).toHaveBeenCalledTimes(3)
   })
 
+  it('已有结果后后台刷新失败：表格、分页与记分牌保留，上方出现可重试的错误提示', async () => {
+    const listGymCards = vi.fn()
+      .mockResolvedValueOnce(reply([DURATION, VISIT], 22))
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValueOnce(reply([DURATION, VISIT], 22))
+    const { wrapper, queryClient } = await mountList('/entitlements/cards', MEMBER, listGymCards)
+    // 已有结果后让缓存失效触发同键后台刷新（例如作废健身卡后回到列表页）。
+    await queryClient.invalidateQueries({ queryKey: ['gym-cards', '7'] })
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('我的健身卡刷新失败')
+    expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
+    // 旧结果保留：表格、分页与记分牌都在，不切换成替换式错误态。
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.find('.pages').exists()).toBe(true)
+    expect(wrapper.find('.board').exists()).toBe(true)
+    expect(wrapper.text()).toContain('共 22 张卡')
+
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(listGymCards).toHaveBeenCalledTimes(3)
+  })
+
   it('首次加载成功后翻页保持旧数据，占位期间显示正在更新；新页到达后替换', async () => {
     let resolve!: (value: Page<GymCardView>) => void
     const pending = new Promise<Page<GymCardView>>(done => { resolve = done })

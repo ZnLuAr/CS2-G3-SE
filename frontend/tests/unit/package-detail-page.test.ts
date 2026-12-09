@@ -100,8 +100,9 @@ describe('课包详情页（模拟响应）', () => {
     expect(wrapper.findAll('dl.kv dd').map(dd => dd.text())).toContain('2026-11-01 ～ 2027-05-01')
   })
 
-  it('管理员确认作废：正文写明课节余额与影响，成功后显示已作废', async () => {
+  it('管理员确认作废：正文写明课节余额与影响，成功后失效列表缓存并显示已作废', async () => {
     const { wrapper, voidPackage, queryClient } = await mountDetail('41', ADMIN)
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     await wrapper.get('.btn-danger').trigger('click')
     await flushPromises()
     const dialog = wrapper.get('dialog')
@@ -117,6 +118,10 @@ describe('课包详情页（模拟响应）', () => {
     expect(wrapper.get('.notice--ok').text()).toBe('已作废。')
     expect(wrapper.get('.badge').text()).toBe('已作废')
     expect(queryClient.getQueryData(['lesson-package', '1', '41'])).toMatchObject({ status: 'void' })
+    // 缓存失效范围：只有课包列表的键前缀失效；健身卡列表与会员健身资格不受影响。
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['lesson-packages', '1'] })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['gym-cards', '1'] })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['gym-membership', '1'] })
   })
 
   it('课包尚有预约占用的课节时作废被拒（409）：显示 Service 原句，状态不变', async () => {

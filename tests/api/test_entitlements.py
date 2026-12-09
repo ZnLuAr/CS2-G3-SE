@@ -320,6 +320,15 @@ def test_get_gym_card_not_found_and_bigint_path_id(client):
     assert logic().calls[-1] == ("get_card", RECEPTIONIST, BIG_ID)
 
 
+def test_get_gym_card_coach_forbidden(client):
+    logic().error = PermissionDenied("教练不能查询健身房卡")
+    response = client.get("/api/gym-cards/31", headers=auth(COACH))
+    assert response.status_code == 403
+    body = response.json()
+    assert body["action"] == "continue" and body["errorType"] == "PermissionDenied"
+    assert body["message"] == "教练不能查询健身房卡"
+
+
 @pytest.mark.parametrize("card_id", ["abc", "01", "0", "-1", "1.0", "9223372036854775808"])
 def test_invalid_gym_card_path_id_is_rejected_before_logic(client, card_id):
     for response in (
@@ -346,6 +355,24 @@ def test_void_gym_card_non_admin_forbidden(client, actor):
     response = client.post("/api/gym-cards/32/void", headers=auth(actor))
     assert response.status_code == 403
     assert response.json()["errorType"] == "PermissionDenied"
+
+
+def test_void_gym_card_invalid_state_conflict(client):
+    logic().error = InvalidState("健身房卡当前状态不允许作废")
+    response = client.post("/api/gym-cards/32/void", headers=auth(ADMIN))
+    assert response.status_code == 409
+    body = response.json()
+    assert body["action"] == "continue" and body["errorType"] == "InvalidState"
+    assert body["message"] == "健身房卡当前状态不允许作废"
+
+
+def test_void_gym_card_not_found(client):
+    logic().error = NotFoundError("健身房卡不存在")
+    response = client.post("/api/gym-cards/999/void", headers=auth(ADMIN))
+    assert response.status_code == 404
+    body = response.json()
+    assert body["action"] == "continue" and body["errorType"] == "NotFoundError"
+    assert body["message"] == "健身房卡不存在"
 
 
 def test_void_gym_card_outcome_unknown_verify(client):
@@ -389,6 +416,21 @@ def test_list_lesson_packages_rejects_invalid_query_parameters(client, query, fi
     assert logic().calls == []
 
 
+def test_list_lesson_packages_requires_login(client):
+    response = client.get("/api/lesson-packages")
+    assert response.status_code == 401
+    assert response.json()["action"] == "login"
+
+
+def test_list_lesson_packages_coach_forbidden(client):
+    logic().error = PermissionDenied("教练不能查询课包")
+    response = client.get("/api/lesson-packages", headers=auth(COACH))
+    assert response.status_code == 403
+    body = response.json()
+    assert body["action"] == "continue" and body["errorType"] == "PermissionDenied"
+    assert body["message"] == "教练不能查询课包"
+
+
 def test_get_lesson_package_detail_with_and_without_deadline(client):
     logic().view = PACKAGE
     response = client.get("/api/lesson-packages/41", headers=auth(MEMBER))
@@ -428,6 +470,30 @@ def test_void_lesson_package_admin_ok_and_invalid_state_conflict(client):
     body = conflict.json()
     assert body["action"] == "continue" and body["errorType"] == "InvalidState"
     assert body["message"] == "课包尚有预约占用的课节，不能作废"
+
+
+def test_get_lesson_package_coach_forbidden_and_not_found(client):
+    logic().error = PermissionDenied("教练不能查询课包")
+    denied = client.get("/api/lesson-packages/41", headers=auth(COACH))
+    assert denied.status_code == 403
+    body = denied.json()
+    assert body["action"] == "continue" and body["errorType"] == "PermissionDenied"
+    assert body["message"] == "教练不能查询课包"
+
+    logic().error = NotFoundError("课包不存在")
+    missing = client.get("/api/lesson-packages/999", headers=auth(MEMBER))
+    assert missing.status_code == 404
+    assert missing.json()["action"] == "continue" and missing.json()["errorType"] == "NotFoundError"
+    assert missing.json()["message"] == "课包不存在"
+
+
+def test_void_lesson_package_not_found(client):
+    logic().error = NotFoundError("课包不存在")
+    response = client.post("/api/lesson-packages/999/void", headers=auth(ADMIN))
+    assert response.status_code == 404
+    body = response.json()
+    assert body["action"] == "continue" and body["errorType"] == "NotFoundError"
+    assert body["message"] == "课包不存在"
 
 
 def test_void_lesson_package_non_admin_forbidden(client):

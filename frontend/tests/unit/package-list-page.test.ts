@@ -191,6 +191,31 @@ describe('我的课包列表页（模拟响应）', () => {
     expect(listPackages).toHaveBeenCalledTimes(2)
   })
 
+  it('已有结果后后台刷新失败：表格、分页与记分牌保留，上方出现可重试的错误提示', async () => {
+    const listPackages = vi.fn()
+      .mockResolvedValueOnce(reply([OPEN_ENDED, DATED], 22))
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValueOnce(reply([OPEN_ENDED, DATED], 22))
+    const { wrapper, queryClient } = await mountList('/entitlements/packages', MEMBER, listPackages)
+    // 已有结果后让缓存失效触发同键后台刷新（例如作废课包后回到列表页）。
+    await queryClient.invalidateQueries({ queryKey: ['lesson-packages', '7'] })
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('我的课包刷新失败')
+    expect(alert.text()).toContain('暂时无法连接服务。请检查网络后重试。')
+    // 旧结果保留：表格、分页与记分牌都在，不切换成替换式错误态。
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.find('.pages').exists()).toBe(true)
+    expect(wrapper.find('.board').exists()).toBe(true)
+    expect(wrapper.text()).toContain('共 22 个课包')
+
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(listPackages).toHaveBeenCalledTimes(3)
+  })
+
   it('翻页保持旧数据并写回地址栏；点击行进入课包详情', async () => {
     let resolve!: (value: Page<LessonPackageView>) => void
     const pending = new Promise<Page<LessonPackageView>>(done => { resolve = done })

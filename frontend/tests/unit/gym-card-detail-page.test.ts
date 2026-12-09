@@ -142,8 +142,9 @@ describe('健身卡详情页（模拟响应）', () => {
     expect(wrapper.find('.sheet .btn-danger').exists()).toBe(false)
   })
 
-  it('管理员确认作废：对话框写明目标与影响，确认后失效缓存并显示已作废', async () => {
+  it('管理员确认作废：对话框写明目标与影响，确认后失效列表与资格缓存并显示已作废', async () => {
     const { wrapper, voidGymCard, queryClient } = await mountDetail('31', ADMIN)
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     await wrapper.get('.btn-danger').trigger('click')
     await flushPromises()
     const dialog = wrapper.get('dialog')
@@ -162,6 +163,10 @@ describe('健身卡详情页（模拟响应）', () => {
     expect(wrapper.get('.btn-danger').attributes('disabled')).toBeDefined()
     expect(wrapper.text()).toContain('这张卡已作废，不能再作废。')
     expect(queryClient.getQueryData(['gym-card', '1', '31'])).toMatchObject({ status: 'void' })
+    // 缓存失效范围：健身卡列表与会员健身资格两个键前缀都失效；课包列表不受影响。
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['gym-cards', '1'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['gym-membership', '1'] })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['lesson-packages', '1'] })
   })
 
   it('作废被拒绝（409）时提示 Service 原句，状态保持生效中', async () => {
