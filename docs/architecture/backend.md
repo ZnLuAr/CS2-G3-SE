@@ -5483,7 +5483,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/{id}/retire`；维修完成动作 | EquipmentView、MaintenanceView、Page |
 | 收款 `PAY-01`、`PAY-02` | `GET /payments` 和 `/{id}` | PaymentView、Page；收款写入由销售用例完成 |
 | 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`/export` | 固定报表 View 或 CsvExport |
-| 候补 `WAI-01`～`WAI-03` | `/waitlist` 加入、列表、详情；`POST /waitlist/{id}/leave`；`GET /sessions/{id}/waitlist-summary` | WaitlistView、Page；本课教练的人数查询返回 WaitlistSummaryView |
+| 候补 `WAI-01`～`WAI-03` | `POST /waitlist`（member 本人 / receptionist / admin；请求体 memberId、sessionId、lessonPackageId、requestId）；`GET /waitlist/by-request/{requestId}`；`GET /waitlist` 列表（member 本人 / receptionist / admin，教练 403）；`GET /waitlist/{id}` 详情；`POST /waitlist/{id}/leave`（无请求体，自然幂等）；`GET /sessions/{id}/waitlist-summary`（本课教练 / receptionist / admin） | WaitlistView、Page；教练的人数查询返回 WaitlistSummaryView |
 | 通知 `NOTIFY-01`～`NOTIFY-03` | `GET /notifications`；`POST /notifications/{id}/read`、`/read-all` | NotificationView、NotificationReadResultView、Page |
 | 标签与推荐 `TAG-01`～`TAG-03`、`REC-01` | `GET/POST /courses/{id}/tags` 查询及添加；`POST /courses/{id}/tags/remove`，请求体含 `tag`；`GET /recommendations?memberId=...` | CourseTagView、CourseTagRemovalView、推荐 Page |
 | 日志 `LOG-04` | `POST /log-snapshots`；`GET /log-snapshots/{snapshotId}/entries` | 快照标识与 Page[LogEntry] |
@@ -5534,6 +5534,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 `/sessions/by-request/{requestId}` 查不到记录或编号格式不合法统一返回 `404`，编号对应其他操作返回 `409`，权限沿用原操作者或管理员规则。
 
 预约的核实路由同时接受创建预约与取消预约两类请求编号：原操作者直接可见，其他身份按预约详情的同一可见范围判定；路径中的请求编号格式不合法返回 `422`，格式合法但查不到记录返回 `404`，编号对应其他操作返回 `409`。创建预约的冲突包括课次满员、同会员同课次已有预约、同会员同时段其他预约、课包课节不足与会员、课次状态不允许，取消预约的冲突包括预约已签到或已终结等状态拒绝，均返回 `409` 并携带服务端文案；预约提交结果未知的 `recordId` 为预约编号。
+
+候补的核实路由仅接受加入候补类请求编号：原操作者（member 本人、receptionist、admin）直接可见，非原操作者按 `404` 处理；路径中的请求编号格式不合法返回 `422`，格式合法但查不到记录返回 `404`，编号对应其他操作返回 `409`。加入候补提交结果未知的 `recordId` 为候补记录编号。退出候补没有请求体、不带请求编号，也不写操作记录：`waiting` 退出成功，`cancelled` 与 `closed` 重复调用返回当前视图，`promoted` 返回 `409`；结果未知时由客户端按候补编号重读详情比对状态。课次候补人数汇总没有查询参数，响应只含课次编号与当前等待人数。
 
 签到、结算、已读、标签和启停等操作依照自然主键、状态检查或唯一约束返回当前结果或固定冲突。超时后先刷新目标记录；是否重试由该操作的状态和输入决定。
 

@@ -24,6 +24,9 @@ from src.models.contracts import (
     RoomView,
     SessionStatus,
     SessionView,
+    WaitlistStatus,
+    WaitlistSummaryView,
+    WaitlistView,
 )
 
 
@@ -471,3 +474,67 @@ class BookingResponse(ApiModel):
 
 
 BookingPageResponse = PageResponse[BookingResponse]
+
+
+class WaitlistJoinRequest(ApiModel):
+    """加入候补或代候补请求；三个编号都必填，`requestId` 转为 Python `request_id`。"""
+
+    member_id: BusinessId
+    session_id: BusinessId
+    lesson_package_id: BusinessId
+    request_id: str
+
+
+class WaitlistLeaveRequest(ApiModel):
+    """退出候补没有请求体；任何字段都不接受，空对象也不需要发送。"""
+
+
+class WaitlistResponse(ApiModel):
+    """WaitlistView 的 HTTP 表示；关联预约、关闭时刻与队列位置可空，输出 null。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    session_id: BusinessId
+    lesson_package_id: BusinessId
+    status: WaitlistStatus
+    booking_id: BusinessId | None
+    joined_at: datetime
+    closed_at: datetime | None
+    queue_position: int | None
+
+    @classmethod
+    def from_view(cls, view: WaitlistView) -> WaitlistResponse:
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            session_id=str(view.session_id),
+            lesson_package_id=str(view.lesson_package_id),
+            status=view.status,
+            booking_id=None if view.booking_id is None else str(view.booking_id),
+            joined_at=to_utc(view.joined_at),
+            closed_at=None if view.closed_at is None else to_utc(view.closed_at),
+            queue_position=view.queue_position,
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[WaitlistView]) -> WaitlistPageResponse:
+        return WaitlistPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+WaitlistPageResponse = PageResponse[WaitlistResponse]
+
+
+class WaitlistSummaryResponse(ApiModel):
+    """WaitlistSummaryView 的 HTTP 表示：只含课次编号与当前等待人数。"""
+
+    session_id: BusinessId
+    waiting_count: int
+
+    @classmethod
+    def from_view(cls, view: WaitlistSummaryView) -> WaitlistSummaryResponse:
+        return cls(session_id=str(view.session_id), waiting_count=view.waiting_count)
