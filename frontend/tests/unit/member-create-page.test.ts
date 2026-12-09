@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
-import { reactive, ref } from 'vue'
+import { reactive, ref, type Component } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createPinia } from 'pinia'
 import MemberCreatePage from '../../src/features/members/pages/MemberCreatePage.vue'
@@ -57,6 +57,11 @@ interface MountOptions {
   seed?: PendingCommand[]
   /** 默认用 jsdom 的 sessionStorage；要模拟存储写入失败时换成自己的实现。 */
   storage?: Storage
+  /**
+   * 按路径把会员列表两页的组件换成受控的懒加载：promise 不落定导航就停在组件加载上，
+   * 相当于目标页代码块迟迟没加载完；放行时 resolve 出 { default: 组件 }，加载失败时 reject。
+   */
+  lazyComponents?: { '/front/members'?: () => Promise<{ default: Component }>; '/admin/members'?: () => Promise<{ default: Component }> }
 }
 
 /** 只实现 Storage 接口，setItem 可以按需抛错。 */
@@ -77,8 +82,8 @@ async function mountCreate(options: MountOptions = {}): Promise<Harness> {
     history: createMemoryHistory(),
     routes: [
       { path: '/front/members/new', component: MemberCreatePage },
-      { path: '/front/members', component: { template: '<div>会员列表</div>' } },
-      { path: '/admin/members', component: { template: '<div>会员管理</div>' } },
+      { path: '/front/members', component: options.lazyComponents?.['/front/members'] ?? { template: '<div>会员列表</div>' } },
+      { path: '/admin/members', component: options.lazyComponents?.['/admin/members'] ?? { template: '<div>会员管理</div>' } },
       { path: '/front/members/:memberId', component: { template: '<div>详情 {{ $route.params.memberId }}</div>' } },
       // 全局处理器在登录失效 / 服务不可用时跳去的两页，带路由名，用来核对草稿守卫对它们放行。
       { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
@@ -486,11 +491,13 @@ describe('会员建档页（模拟响应）', () => {
   })
 
   describe('刷新与关闭标签页（beforeunload）', () => {
-    it('表单有内容时刷新或关闭标签页被拦：只填姓名与只填联系方式各验证一次', async () => {
+    it('表单有内容时刷新或关闭标签页被拦：只填姓名', async () => {
       const nameOnly = await mountCreate()
       await nameOnly.page.get('#member-name').setValue('顾清言')
       expect(fireBeforeUnload().defaultPrevented).toBe(true)
+    })
 
+    it('表单有内容时刷新或关闭标签页被拦：只填联系方式', async () => {
       const phoneOnly = await mountCreate()
       await phoneOnly.page.get('#member-phone').setValue('13800000001')
       expect(fireBeforeUnload().defaultPrevented).toBe(true)
@@ -554,6 +561,99 @@ describe('会员建档页（模拟响应）', () => {
       expect(router.currentRoute.value.path).toBe('/front/members/new')
       expect(fireBeforeUnload().defaultPrevented).toBe(true)
       removeGate()
+    })
+
+    it('两次都已确认的导航在途：旧的那次被取代后才结束（afterEach 上报），不复位最新一次的标记，新导航在途期间刷新不拦；放行后页面卸载', async () => {
+      const listGate = deferred<{ default: Component }>()
+      const adminGate = deferred<{ default: Component }>()
+      const { page, router } = await mountCreate({
+        lazyComponents: { '/front/members': () => listGate.promise, '/admin/members': () => adminGate.promise },
+      })
+      await Promise.all(fill(page, '顾清言'))
+      // A：确认「放弃」去前台会员列表，导航扣在自己的代码块加载上。
+      const leavingA = router.push('/front/members')
+      await flushPromises()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      // B：A 还没加载完，又确认了一次去管理员会员列表的离开，导航也扣在自己的加载上；A 从这里起被 B 取代。
+      const leavingB = router.push('/admin/members')
+      await flushPromises()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      // A 的加载这时才结束：以「被取代」的失败上报收场（afterEach）；它是别的导航，不能复位 B 的标记。
+      listGate.resolve({ default: { template: '<div>会员列表</div>' } })
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/front/members/new')
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+      // 放行 B：页面卸载，beforeunload 监听随之移除。
+      adminGate.resolve({ default: { template: '<div>会员管理</div>' } })
+      await Promise.all([leavingA, leavingB])
+      expect(router.currentRoute.value.path).toBe('/admin/members')
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+    })
+
+    it('两次都已确认的导航在途：旧的那次加载抛错（router.onError 上报）不复位最新一次的标记，新导航在途期间刷新不拦；放行后页面卸载', async () => {
+      const listGate = deferred<{ default: Component }>()
+      const adminGate = deferred<{ default: Component }>()
+      const { page, router } = await mountCreate({
+        lazyComponents: { '/front/members': () => listGate.promise, '/admin/members': () => adminGate.promise },
+      })
+      await Promise.all(fill(page, '顾清言'))
+      // A 的加载会抛错，它的导航以异常收场：直接调用 router.push 要马上接 catch，不留未处理的 rejection。
+      const leavingA = router.push('/front/members').catch(() => {})
+      await flushPromises()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      const leavingB = router.push('/admin/members')
+      await flushPromises()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      // A 的加载抛错：router.onError 上报的这次导航不是已确认的那次（B 才是），不复位 B 的标记。
+      listGate.reject(new Error('会员列表页代码块加载失败'))
+      await leavingA
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/front/members/new')
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+      adminGate.resolve({ default: { template: '<div>会员管理</div>' } })
+      await leavingB
+      expect(router.currentRoute.value.path).toBe('/admin/members')
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+    })
+
+    it('已确认的导航自己的加载抛错而页面还在：恢复刷新拦截（onError 按目标认出这次导航）', async () => {
+      const listGate = deferred<{ default: Component }>()
+      const { page, router } = await mountCreate({ lazyComponents: { '/front/members': () => listGate.promise } })
+      await Promise.all(fill(page, '顾清言'))
+      const leaving = router.push('/front/members').catch(() => {})
+      await flushPromises()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await flushPromises()
+      // 已确认的离开在途（导航扣在加载上，页面还没卸载）：刷新与关闭不再拦。
+      expect(fireBeforeUnload().defaultPrevented).toBe(false)
+      // 这次导航自己的加载抛错（onError 收到的目标就是记下的那个）：标记复位，恢复拦截。
+      listGate.reject(new Error('会员列表页代码块加载失败'))
+      await leaving
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/front/members/new')
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+    })
+
+    it('已确认的导航被守卫改向、改向后的导航失败而页面还在：靠 redirectedFrom 认出，恢复刷新拦截', async () => {
+      const { page, router } = await mountCreate()
+      await Promise.all(fill(page, '顾清言'))
+      // 去前台会员列表的导航在 beforeResolve 被改向到 unavailable（离开守卫对这个目标直接放行、不再发问）；
+      // 改向后的导航又被 beforeEach 中止：原导航因改向不产生上报，中止的这次走 afterEach，靠 redirectedFrom 认出。
+      const removeRedirect = router.beforeResolve(to => (to.path === '/front/members' ? { name: 'unavailable' } : true))
+      const removeBlock = router.beforeEach(to => (to.name === 'unavailable' ? false : true))
+      const leaving = router.push('/front/members')
+      await flushPromises()
+      await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+      await leaving
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/front/members/new')
+      expect(fireBeforeUnload().defaultPrevented).toBe(true)
+      removeRedirect()
+      removeBlock()
     })
 
     it('页面卸载后派发 beforeunload 不再被拦（监听已移除）', async () => {

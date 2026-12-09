@@ -89,7 +89,7 @@
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, RouterLink, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, RouterLink, useRouter, type RouteLocationNormalized } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog.vue'
@@ -327,6 +327,13 @@ let leaveResolver: ((leave: boolean) => void) | null = null
 let unmounted = false
 /** 用户已在离开确认里选了「放弃」：这次导航结束（成功离开或失败收场）之前，刷新与关闭标签页不再拦。 */
 const departing = ref(false)
+/** 当前离开确认对应的那次导航的目标路由对象，用户确认「放弃」时记给 departureTarget。 */
+let pendingTarget: RouteLocationNormalized | null = null
+/**
+ * 已确认的那次离开的目标路由对象（离开守卫收到的 to）：失败复位按它认出失败属于哪一次导航——直接目标就是它，
+ * 或被守卫改向后的那次导航（改向链上每一跳的 redirectedFrom 都指向它）。
+ */
+let departureTarget: RouteLocationNormalized | null = null
 
 onBeforeRouteLeave((to) => {
   // 全局的登录失效跳转与服务不可用页直接放行：页面已经把这类错误交给全局处理，草稿守卫不能把跳转拦下来。
@@ -335,6 +342,7 @@ onBeforeRouteLeave((to) => {
   departing.value = false
   // 上一次还没回答的离开请求按「继续填写」处理，只保留最新的一次。
   resolveLeave(false)
+  pendingTarget = to
   confirming.value = true
   return new Promise<boolean>(resolve => { leaveResolver = resolve })
 })
@@ -343,9 +351,12 @@ function resolveLeave(leave: boolean): void {
   confirming.value = false
   const resolve = leaveResolver
   leaveResolver = null
-  // 用户确认的离开（页面还没卸载）置 departing，这次导航结束前刷新与关闭不再拦；
+  // 用户确认的离开（页面还没卸载）置 departing 并记下这次导航的目标，失败复位按它认目标；
   // onBeforeUnmount 里那次 resolveLeave(true) 不是用户确认的离开，不置标记。
-  if (leave && resolve && !unmounted) departing.value = true
+  if (leave && resolve && !unmounted) {
+    departing.value = true
+    departureTarget = pendingTarget
+  }
   resolve?.(leave)
 }
 
@@ -355,20 +366,34 @@ watch(confirming, open => { if (!open) resolveLeave(false) })
 /** 已确认的离开以失败收场而页面还在：结束 departing，之后的离开确认与刷新拦截恢复原判定。 */
 function endDeparture(): void {
   departing.value = false
+  departureTarget = null
+}
+
+/**
+ * 这次导航是不是已确认的那次离开：直接目标就是它，或者它是被守卫改向后的那次——改向后的导航从离开守卫
+ * 重新跑一遍、可能以失败或抛错收场，而它自己的 `redirectedFrom` 指向原目标（Vue Router 4.6.4 的
+ * `pushWithRedirect` 递归时把最初目标一路传给改向链上的每一跳，不是上一跳）。改向本身不上报 afterEach，
+ * 会失败的是改向后的那次，靠 redirectedFrom 认出。
+ * 与会员资料修改页（`MemberEditPage.vue`）的 `isConfirmedDeparture` 是同一设计，改其中一处时一并看另一处。
+ */
+function isConfirmedDeparture(to: RouteLocationNormalized): boolean {
+  return to === departureTarget || to.redirectedFrom === departureTarget
 }
 
 /**
  * 已确认的离开以失败收场而页面还在时的复位：导航被中止、被别的导航取代走 afterEach；导航抛错
- * （守卫或路由组件加载抛出异常）不经过 afterEach，由 router.onError 复位。departing 只在已确认的
- * 那次导航在途期间为真，别的导航会先取代它（失败上报已把标记复位），两处都不必再认目标。
+ * （守卫或路由组件加载抛出异常）不经过 afterEach，由 router.onError 复位。两处的失败复位都只认已确认的
+ * 那次导航（isConfirmedDeparture）；别的导航（包括被取代的旧导航）的失败上报不复位它——两次都已确认的
+ * 导航在途时，较早那次被取代后的失败上报不能误清最新一次。
+ * 导航成功不进这两个回调，随页面卸载清理。
  */
-const removeAfterEach = router.afterEach((_to, _from, failure) => {
-  if (!failure || !departing.value) return
+const removeAfterEach = router.afterEach((to, _from, failure) => {
+  if (!failure || !departing.value || !isConfirmedDeparture(to)) return
   endDeparture()
 })
 
-const removeOnError = router.onError(() => {
-  if (!departing.value) return
+const removeOnError = router.onError((_error, to) => {
+  if (!departing.value || !isConfirmedDeparture(to)) return
   endDeparture()
 })
 
