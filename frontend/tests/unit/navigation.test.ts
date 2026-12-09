@@ -25,8 +25,7 @@ describe('侧栏导航分组', () => {
   it('只有声明了页面的入口算已实现，其余在侧栏只变暗', () => {
     const admin = navigationFor('admin', featureRoutes).flatMap(group => group.entries)
     expect(admin.filter(entry => entry.implemented).map(entry => entry.path).sort())
-      .toEqual(['/admin/members', '/front/members'])
-    expect(admin.find(entry => entry.path === '/admin/accounts')).toMatchObject({ implemented: false })
+      .toEqual(['/admin/accounts', '/admin/members', '/front/members'])
     // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；健身卡与课包列表已挂上页面。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
     expect(member.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/profile', '/entitlements/cards', '/entitlements/packages', '/sessions'])

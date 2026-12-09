@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from src.app import App
 from src.config import AppSettings, load_config
 from src.web.errors import register_error_handlers
+from src.web.routers.accounts import router as accounts_router
 from src.web.routers.auth import router as auth_router
 from src.web.routers.entitlements import gym_cards_router, lesson_packages_router
 from src.web.routers.members import router as members_router
@@ -55,6 +56,7 @@ def create_app(settings: AppSettings) -> FastAPI:
     application.include_router(auth_router)
     application.include_router(members_router)
     application.include_router(sessions_router)
+    application.include_router(accounts_router)
     application.include_router(gym_cards_router)
     application.include_router(lesson_packages_router)
     register_error_handlers(application)
