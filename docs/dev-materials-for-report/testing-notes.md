@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-09] 销售分支并入报修请求编号之后的合并提交与全套结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/sales`），用主检出的虚拟环境解释器在工作树根目录运行；全套在专用测试环境（真实 MySQL）上运行，被测提交 `c6e2695`（并入开发分支 `7d0c26d` 之后的头）。
+- **合并提交**：`c6e2695` 并入开发分支 `7d0c26d`（报修带请求编号），冲突只有三份开发记录，两边条目都保留；`docs/architecture/backend.md`、`docs/feature-list.csv`、`src/models/contracts.py`、`src/ui/cli/menus.py` 由两边同时修改、自动合并，两边的改动逐行保留；`src/db/operation_repo.py` 两边加的是同一个按请求编号锁定读的方法，合并结果与开发分支相同。
+- **合并提交上的本地验证**：`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`pytest tests/contracts tests/api tests/unit/test_menu_operations.py -q -p no:cacheprovider` 191 项通过；`python -B -X utf8 -m src.cmd.test unit` 1731 项通过、222 项未选中（MySQL 标记）。
+- **模块比对**：相对合并前的头 `9bc6115`，依赖 MySQL 的测试与命令行入口所用到的模块多了一个（`tests/integration/test_equipment_request.py`，共 148 个），另有 8 个内容不同（`src/db/connection.py`、`src/logic/equipment_logic.py`、`src/models/contracts.py`、`src/services/equipment_service.py`、`src/ui/cli/handlers/equipment.py`、`src/ui/cli/menus.py`、`tests/integration/test_database_init.py`、`tests/integration/test_equipment.py`），都来自开发分支；建表脚本里操作约束的取值多了 `report_fault`。上一个合并提交 `0f31274` 上的全套结果不能沿用，在这个合并提交上重跑全套。
+- **命令**：专用测试环境的 `all` 模式（`python -B -X utf8 -m src.cmd.test all --config <专用测试配置路径>`）。
+- **全套**：1952 passed、1 failed、201 warnings，1006.78 秒；服务器报告文件名 `20261209-073858-sales-full-r4-c6e2695.log`。唯一失败是 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，即 `AGENTS.md`「测试环境」写明的已知基线项（周期任务回调占位），不是本分支引入；本分支的销售、健身房卡仓储与私教课包仓储三个集成文件全部通过。
+
 ### [2026-12-09] 销售分支并入开发分支后的合并提交与全套结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/sales`），用主检出的虚拟环境解释器在工作树根目录运行；全套在专用测试环境（真实 MySQL）上运行，被测提交 `0f31274`。
 - **合并提交**：`0f31274` 并入开发分支 `84db674`（账号管理页面的修正），冲突只有三份开发记录，两边条目都保留；`docs/architecture/backend.md` 与 `docs/feature-list.csv` 由两边同时修改、自动合并，两边的改动逐行保留。
