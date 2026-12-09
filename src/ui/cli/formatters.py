@@ -2,7 +2,7 @@
 
 
 from __future__ import annotations
-from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseTagRemovalView, CourseTagView, CourseView, EntryView, EquipmentView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, NotificationReadResultView, NotificationView, Page, PaymentView, RecommendedCourseView, RevenueView, ReviewView, RoomView, SessionStatsView, SessionView
+from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseTagRemovalView, CourseTagView, CourseView, EntryView, EquipmentView, LessonPackageGiftRuleView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, NotificationReadResultView, NotificationView, Page, PaymentView, RecommendedCourseView, RevenueView, ReviewView, RoomView, SessionStatsView, SessionView
 
 
 
@@ -21,6 +21,7 @@ _WORDS = {
     "no_show": "缺席", "available": "可用", "maintenance": "维修中", "retired": "已报废",
     "cash": "现金", "card": "刷卡", "transfer": "转账", "gym_card": "健身房卡",
     "lesson_package": "私教课包", "duration_gym_card": "期限卡", "visit_gym_card": "入场次卡",
+    "immediate": "立即生效", "append": "顺序接续",
     "booking": "私教预约",
 }
 
@@ -543,3 +544,23 @@ def format_recommended_course(view: RecommendedCourseView, *, timezone_name: str
 def format_recommendations(page: Page[RecommendedCourseView], *, timezone_name: str) -> str:
     """返回推荐结果分页的中文展示文本。"""
     return _page(page, format_recommended_course, timezone_name)
+
+
+def format_gift_rule(view: LessonPackageGiftRuleView, *, timezone_name: str) -> str:
+    """返回赠卡规则详情的中文展示文本。"""
+    return _lines([
+        ("编号", view.id),
+        ("触发课包产品编号", view.trigger_product_id),
+        ("奖励期限卡产品编号", view.reward_gym_card_product_id),
+        ("奖励数量", view.reward_quantity),
+        ("激活策略", _WORDS[view.activation_policy]),
+        ("版本", view.version),
+        ("启用", view.is_active),
+        ("创建时刻", view.created_at),
+        ("更新时刻", view.updated_at),
+    ], timezone_name)
+
+
+def format_gift_rules(page: Page[LessonPackageGiftRuleView], *, timezone_name: str) -> str:
+    """返回赠卡规则分页的中文展示文本。"""
+    return _page(page, format_gift_rule, timezone_name)
