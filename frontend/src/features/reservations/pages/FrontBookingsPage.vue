@@ -460,6 +460,8 @@ async function selectMember(memberId: string): Promise<void> {
     }
     notice.value = null
     selectedMember.value = { id: view.id, name: view.name, status: view.status }
+    // 右栏列表跟随选中的会员：会员筛选写进地址栏并回到第 1 页；输入框草稿由已有的地址栏 watch 同步。
+    writeQuery({ memberId: view.id, page: 1 })
   } catch (caught) {
     if (handledGlobally(caught)) return
     if (caught instanceof ApiError && caught.status === 404) {
@@ -472,13 +474,14 @@ async function selectMember(memberId: string): Promise<void> {
   }
 }
 
-/** 更换会员：清掉已选与表单草稿，回到选人面板。 */
+/** 更换会员：清掉已选与表单草稿，回到选人面板；右栏跟着去掉会员筛选。 */
 function clearMember(): void {
   selectedMember.value = null
   sessionIdDraft.value = ''
   lessonPackageIdDraft.value = ''
   formErrors.value = {}
   bookDialogOpen.value = false
+  if (list.value.memberId !== '') writeQuery({ memberId: '', page: 1 })
 }
 
 const sessionIdDraft = ref('')

@@ -311,6 +311,10 @@ test('mock：前台选会员后代预约与筛选', async ({ page }) => {
   await expect(context.locator('.num')).toHaveText('12')
   await expect(context).toContainText('顾清言')
   await expect(context.locator('.badge')).toHaveText('有效')
+  // 选中会员后右栏列表自动带上这位会员的筛选：地址栏与列表请求都带 memberId，记分牌摘要复述条件。
+  await expect(page).toHaveURL(/memberId=12/)
+  await expect.poll(() => searches.at(-1)).toBe('?page=1&pageSize=20&memberId=12')
+  await expect(page.getByLabel('列表概览').getByText('会员 12')).toBeVisible()
 
   // 代预约表单提交后确认框展示会员、课次与课包摘要。
   await page.locator('#front-session-id').fill('9001')
@@ -326,13 +330,6 @@ test('mock：前台选会员后代预约与筛选', async ({ page }) => {
   expect(createBody).toMatchObject({ memberId: '12', sessionId: '9001', lessonPackageId: '77' })
   await expect(page.locator('#front-session-id')).toHaveValue('')
   await expect(page.locator('#front-package-id')).toHaveValue('')
-
-  // 右栏按会员编号筛选：地址栏与请求都带 memberId，记分牌摘要复述条件。
-  await page.locator('#booking-filter-member').fill('12')
-  await page.getByRole('button', { name: '查询', exact: true }).click()
-  await expect(page).toHaveURL(/memberId=12/)
-  await expect.poll(() => searches.at(-1)).toBe('?page=1&pageSize=20&memberId=12')
-  await expect(page.getByLabel('列表概览').getByText('会员 12')).toBeVisible()
 })
 
 test('mock：前台代取消与代签到', async ({ page }) => {

@@ -88,6 +88,7 @@ async function mountFront(options: {
   book?: ReturnType<typeof vi.fn>
   cancelBooking?: ReturnType<typeof vi.fn>
   getBookingByRequest?: ReturnType<typeof vi.fn>
+  query?: Record<string, string>
 } = {}): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -99,7 +100,7 @@ async function mountFront(options: {
       { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务暂时不可用</div>' } },
     ],
   })
-  router.push('/front/bookings')
+  router.push({ path: '/front/bookings', query: options.query })
   await router.isReady()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const api = {
@@ -282,6 +283,37 @@ describe('前台预约办理页（模拟响应）', () => {
     await flushPromises()
     expect(router.currentRoute.value.query).toMatchObject({ memberId: '12' })
     expect(listBookings.mock.calls.at(-1)![0]).toMatchObject({ memberId: '12' })
+  })
+
+  it('左栏选中会员后右栏列表跟随：地址栏带 memberId 且页码回到 1', async () => {
+    const { page, router, listBookings } = await mountFront({ query: { page: '3' } })
+    await selectMember({ page, getMember: vi.fn() } as unknown as Harness)
+    // 页码回到默认的 1 时不写参数，查询里只剩 memberId。
+    expect(router.currentRoute.value.query).toEqual({ memberId: '12' })
+    expect(listBookings.mock.calls.at(-1)![0]).toMatchObject({ page: 1, memberId: '12' })
+    // 输入框草稿随地址栏同步。
+    expect((page.get('#booking-filter-member').element as HTMLInputElement).value).toBe('12')
+  })
+
+  it('带页码与别的筛选时选中会员只改 memberId，其余筛选保留', async () => {
+    const { page, router, listBookings } = await mountFront({
+      query: { page: '2', sessionId: '9001', status: 'reserved', start: '2026-12-01', end: '2026-12-31' },
+    })
+    await selectMember({ page, getMember: vi.fn() } as unknown as Harness)
+    expect(router.currentRoute.value.query).toEqual({
+      sessionId: '9001', status: 'reserved', start: '2026-12-01', end: '2026-12-31', memberId: '12',
+    })
+    expect(listBookings.mock.calls.at(-1)![0]).toMatchObject({ page: 1, sessionId: '9001', status: 'reserved', memberId: '12' })
+  })
+
+  it('点「更换会员」后 memberId 从查询里去掉，其余筛选保留', async () => {
+    const { page, router } = await mountFront({ query: { memberId: '12', sessionId: '9001' } })
+    await selectMember({ page, getMember: vi.fn() } as unknown as Harness)
+    expect(router.currentRoute.value.query).toEqual({ memberId: '12', sessionId: '9001' })
+    await page.get('.booking-context').get('button').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ sessionId: '9001' })
+    expect(page.find('.member-picker form').exists()).toBe(true)
   })
 
   it('离开确认：已选会员时站内离开先弹对话框，「继续填写」留下、「放弃」放行；什么都没填时直接离开', async () => {
