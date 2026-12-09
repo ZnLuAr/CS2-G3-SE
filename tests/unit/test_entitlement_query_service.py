@@ -220,6 +220,9 @@ class _FakeMemberRepo:
     def __init__(self, session):
         self._session = session
 
+    def get(self, member_id):
+        return _FakeMemberRepo.rows.get(member_id)
+
     def lock(self, member_id):
         _TRACE.append("member.lock")
         return _FakeMemberRepo.rows.get(member_id)
@@ -416,6 +419,12 @@ class ListGymCardsTest(EntitlementServiceTestBase):
                 GymCardQuery(paging=PageRequest(page_size=0)),
             )
 
+    def test_none_paging_rejected(self):
+        # 显式传 paging=None 时按输入不合法拒绝，不进入仓储层取属性。
+        with self.assertRaises(InvalidInputError):
+            self._service().list_gym_cards(None, _actor(), GymCardQuery(paging=None))
+        self.assertEqual(_FakeGymCardRepo.calls, [])
+
     def test_non_positive_member_filter_rejected(self):
         with self.assertRaises(InvalidInputError):
             self._service().list_gym_cards(
@@ -531,8 +540,21 @@ class ListLessonPackagesTest(EntitlementServiceTestBase):
                 LessonPackageQuery(valid_on=TODAY, expires_before=TODAY),
             )
 
+    def test_none_paging_rejected(self):
+        # 显式传 paging=None 时按输入不合法拒绝，不进入仓储层取属性。
+        with self.assertRaises(InvalidInputError):
+            self._service().list_lesson_packages(
+                None, _actor(), LessonPackageQuery(paging=None),
+            )
+        self.assertEqual(_FakeLessonPackageRepo.last_query, None)
+
 
 class GetGymMembershipTest(EntitlementServiceTestBase):
+    def setUp(self):
+        super().setUp()
+        # 资格查询在服务层校验目标档案；现有用例查询的都是会员 7。
+        _FakeMemberRepo.rows = {7: _member()}
+
     def test_returns_eligible_ids_for_explicit_date(self):
         _FakeGymCardRepo.eligible_ids = (101, 102)
 
@@ -571,6 +593,16 @@ class GetGymMembershipTest(EntitlementServiceTestBase):
             self._service().get_gym_membership(
                 None, _actor("member", member_id=7), 8, business_date=TODAY,
             )
+        self.assertEqual(_FakeGymCardRepo.calls, [])
+
+    def test_missing_member_not_found(self):
+        # 目标档案不存在：与会员越权同一条消息，不进入卡仓储层。
+        _FakeMemberRepo.rows = {}
+        with self.assertRaises(NotFoundError) as raised:
+            self._service().get_gym_membership(
+                None, _actor(), 7, business_date=TODAY,
+            )
+        self.assertEqual(raised.exception.message, "会员不存在")
         self.assertEqual(_FakeGymCardRepo.calls, [])
 
     def test_member_without_profile_denied(self):

@@ -1,14 +1,15 @@
-"""权益查询、会员资格与作废的 MySQL 集成用例：CARD-01/03/05/06/07 与 PKG-01/02/03/07 的服务部分。
+"""权益查询、会员资格与作废的 MySQL 集成用例：CARD-03、09、10、12 与 PKG-05、06、08 的服务部分。
 
 在真实 MySQL 上验证：售卡后的权益查询与购买来源追溯、卡作废与幂等；
-次卡消耗与会员资格的有效期边界；卡列表筛选与升序分页；课包不限期
-与日期筛选；有占用或有开放预约的课包拒绝作废；越权查询按记录不存在
-处理；同一卡的并发作废只写一次；作废与并发插入预约的锁内复核。
+次卡消耗与会员资格的有效期边界，查不存在的会员编号按记录不存在处理；
+卡列表筛选与升序分页；课包不限期与日期筛选；有占用或有开放预约的
+课包拒绝作废；越权查询按记录不存在处理；同一卡的并发作废只写一次；
+作废与并发插入预约的锁内复核。
 
 本机没有 MySQL，推送前经 labs 推送测试通道在服务器上执行；
 编写阶段只以 pytest --collect-only 核对用例可收集。
 
-预约与消课的写入口在本分支尚未实现（预约流程在另一条分支交付），
+预约与消课的写入口由预约功能交付，不在本文件的验证范围内；
 需要预约数据的场景用直接 SQL 插入预约行构造，并同步把课包的
 reserved_lessons 维护成一致的值；这一点写在相应用例的说明里。
 
@@ -314,7 +315,7 @@ def _seed_gift_origin(engine, *, member_id, card_id, valid_from) -> None:
 def _seed_private_session(engine, session_id) -> None:
     """一节私教课次；教练、会员等前置档案由 _seed_people 提供。
 
-    预约写入口在本分支尚未实现，预约行由用例按场景直接插入；列对照
+    预约行由用例按场景直接插入（预约写入口由预约功能交付）；列对照
     courses(id, name, duration_minutes)、rooms(id, name) 与 course_sessions
     (id, course_id, coach_id, room_id, course_name, kind, starts_at, ends_at,
     capacity)。
@@ -339,12 +340,14 @@ def test_sell_card_query_void_query(initialized_mysql_database):
     _seed_card_products(engine)
     sales = _sales_logic(engine)
     entitlement = _entitlement_logic(engine)
-    today = _today()
 
     sold = sales.sell_gym_card(
         FRONT, GymCardSaleInput(member_id=10, gym_card_product_id=1, method="cash"),
         REQUEST_ID,
     )
+
+    # 期望日期取自售卡时刻：门店午夜落在取日期与售卡之间时，两者会差一天。
+    sold_day = sold.order.sold_at.astimezone(ZoneInfo(ZONE)).date()
 
     page = entitlement.list_gym_cards(
         MEMBER10, GymCardQuery(kind="duration", paging=PageRequest()),
@@ -352,7 +355,7 @@ def test_sell_card_query_void_query(initialized_mysql_database):
     assert page.total == 1
     card = page.items[0]
     assert card.id == sold.card.id
-    assert (card.valid_from, card.valid_until) == (today, today + timedelta(days=365))
+    assert (card.valid_from, card.valid_until) == (sold_day, sold_day + timedelta(days=365))
 
     detail = entitlement.get_gym_card(MEMBER10, sold.card.id)
     assert detail.origin.sale_order_id == sold.order.id
@@ -380,13 +383,13 @@ def test_visit_card_membership_and_boundary(initialized_mysql_database):
     engine = initialized_mysql_database
     _seed_people(engine)
     _seed_card_products(engine)
+    today = _today()
     _seed_duration_card(
         engine, member_id=11, card_id=101, item_id=201, order_id=301, product_id=1,
-        valid_from=_today(), valid_days=30,
+        valid_from=today, valid_days=30,
     )
     sales = _sales_logic(engine)
     entitlement = _entitlement_logic(engine)
-    today = _today()
 
     sold = sales.sell_gym_card(
         FRONT, GymCardSaleInput(member_id=10, gym_card_product_id=2, method="cash"),
@@ -410,7 +413,8 @@ def test_list_cards_filters_and_stable_paging(initialized_mysql_database):
     """跨种类、状态与来源的四张卡：筛选语义、id 升序分页与总数一致。
 
     日期口径：valid_on 天次卡照常命中；expires_before 严格小于，次卡不命中；
-    已作废的过期期限卡两个日期筛选都不命中。会员身份查询自动限定本人。
+    已作废的过期期限卡不命中 valid_on（有效期已过），命中 expires_before
+    （只比较失效日、不看状态）。会员身份查询自动限定本人。
     """
     engine = initialized_mysql_database
     _seed_people(engine, members=(10,))
@@ -544,7 +548,12 @@ def test_list_packages_null_expiry(initialized_mysql_database):
 def test_void_package_with_open_booking_rejected(initialized_mysql_database):
     """有占用或有开放预约的课包拒绝作废，两类消息分别命中；取消预约后可作废且历史保留。
 
-    预约写入口在本分支是占位：预约行用直接 SQL 插入构造，用例在步骤之间
+    占用清零后仍因开放预约被拒，说明开放预约守卫独立于 reserved_lessons
+    计数；本用例的预约行在作废调用之前已在独立事务里提交，普通快照读也
+    看得到。锁定当前读对早先快照的复核由并发用例
+    test_concurrent_void_single_writer 覆盖。
+
+    本用例不经过预约的写入口：预约行用直接 SQL 插入构造，用例在步骤之间
     直接 UPDATE 课包的 reserved_lessons 与预约状态来推进场景（真实系统里
     两者由预约与取消事务一起维护）。
     """
@@ -569,7 +578,8 @@ def test_void_package_with_open_booking_rejected(initialized_mysql_database):
         entitlement.void_lesson_package(ADMIN1, 401)
     assert occupied.value.message == "课包尚有预约占用的课节，不能作废"
 
-    # 占用清零但预约仍开放：只有锁定当前读能看见，普通快照会误放行。
+    # 占用清零但预约仍开放：开放预约守卫独立于 reserved_lessons 计数；
+    # 预约行已在独立事务里提交，普通快照读也看得到。
     with engine.begin() as connection:
         connection.execute(text(
             "UPDATE lesson_packages SET reserved_lessons = 0 WHERE id = 401"
@@ -668,6 +678,25 @@ def test_member_cannot_query_others(initialized_mysql_database):
         entitlement.list_lesson_packages(COACH, LessonPackageQuery(paging=PageRequest()))
     with pytest.raises(PermissionDenied):
         entitlement.get_gym_membership(COACH, 10, today)
+
+
+def test_membership_of_missing_member_not_found(initialized_mysql_database):
+    """前台与管理员查不存在的会员编号按记录不存在处理；已有会员没有可用卡仍是无资格。"""
+    engine = initialized_mysql_database
+    _seed_people(engine, members=(10,))
+    entitlement = _entitlement_logic(engine)
+    today = _today()
+
+    with pytest.raises(NotFoundError) as missing:
+        entitlement.get_gym_membership(FRONT, 999, today)
+    assert missing.value.message == "会员不存在"
+    with pytest.raises(NotFoundError) as missing_admin:
+        entitlement.get_gym_membership(ADMIN1, 999, today)
+    assert missing_admin.value.message == "会员不存在"
+
+    no_card = entitlement.get_gym_membership(FRONT, 10, today)
+    assert no_card.is_member is False
+    assert no_card.eligible_card_ids == ()
 
 
 def test_concurrent_void_single_writer(initialized_mysql_database, monkeypatch):
