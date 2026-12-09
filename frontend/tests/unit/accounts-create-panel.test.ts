@@ -183,14 +183,16 @@ describe('创建账号面板（模拟响应）', () => {
   })
 
   it('503 verify 自动按 recordId 核实并进入结果面板', async () => {
-    const createAccount = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+    const createAccount = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: NEW.id }))
     const getAccount = vi.fn().mockResolvedValue(NEW)
     const panel = await mountWith(createAccount, getAccount)
     await fill(panel)
     await form(panel).trigger('submit')
     await flushPromises()
-    expect(getAccount).toHaveBeenCalledWith('12', expect.anything())
-    expect(panel.wrapper.text()).toContain('已创建账号')
+    expect(getAccount).toHaveBeenCalledWith(NEW.id, expect.anything())
+    const result = panel.wrapper.get('[aria-label="创建账号结果"]')
+    expect(result.text()).toContain('已创建账号')
+    expect(result.text()).toContain(NEW.id)
   })
 
   it('核实 404 停在「结果待核实」，返回表单保留已填内容并预告用户名已存在的可能', async () => {
@@ -212,7 +214,7 @@ describe('创建账号面板（模拟响应）', () => {
   })
 
   it('「再查一次」复用核实查询，查询成功进结果面板', async () => {
-    const createAccount = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+    const createAccount = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: NEW.id }))
     const getAccount = vi.fn()
       .mockRejectedValueOnce(failure(404, '账号不存在'))
       .mockResolvedValueOnce(NEW)
@@ -226,6 +228,20 @@ describe('创建账号面板（模拟响应）', () => {
     await flushPromises()
     expect(getAccount).toHaveBeenCalledTimes(2)
     expect(panel.wrapper.text()).toContain('已创建账号')
+  })
+
+  it('核实取回的账号已停用时结果面板显示停用', async () => {
+    // 提交的结果未知、按编号核实时账号已被另一位管理员停用：结果面板的状态随核实返回显示，不写死「启用」。
+    const createAccount = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: NEW.id }))
+    const getAccount = vi.fn().mockResolvedValue({ ...NEW, isActive: false })
+    const panel = await mountWith(createAccount, getAccount)
+    await fill(panel)
+    await form(panel).trigger('submit')
+    await flushPromises()
+    const result = panel.wrapper.get('[aria-label="创建账号结果"]')
+    expect(result.text()).toContain('已创建账号')
+    expect(result.get('.badge').text()).toBe('停用')
+    expect(result.get('.badge').classes()).toContain('badge-muted')
   })
 
   it('结果待核实期间不能再次提交', async () => {

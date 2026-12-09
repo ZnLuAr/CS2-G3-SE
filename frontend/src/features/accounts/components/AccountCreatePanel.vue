@@ -11,7 +11,7 @@
       <dt>角色</dt>
       <dd>{{ roleLabel(result.role) }}</dd>
       <dt>状态</dt>
-      <dd>启用</dd>
+      <dd><AccountStatusBadge :active="result.isActive" /></dd>
     </dl>
     <div class="form__actions">
       <!-- 会员与教练账号要关联档案后才有业务身份，主按钮引导去关联；前台与管理员账号没有档案，主按钮回到表单。 -->
@@ -102,6 +102,7 @@ import { ApiError, invalidFields, isUnknownOutcome } from '../../../shared/api/e
 import type { EntityId } from '../../../shared/api/types'
 import { isAccountView, useAccountApi, type AccountRole, type AccountView } from '../api'
 import { ACCOUNT_ROLES, normalizeAccountInput, roleLabel, type AccountFormErrors } from '../validation'
+import AccountStatusBadge from './AccountStatusBadge.vue'
 
 /**
  * 页面阶段：form 填写；submitting 正在发 POST；verifying 正在按账号编号查询；pending 查询后仍无结果；
