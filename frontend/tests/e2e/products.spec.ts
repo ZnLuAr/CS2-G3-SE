@@ -217,9 +217,12 @@ test('mock：修改期限卡条款，保存后结果块展示新条款，PUT 请
 test('mock：停售产品先弹确认对话框写明后果，确认后显示成功提示并更新状态徽标，只有一次请求', async ({ page }) => {
   await signIn(page, ADMIN)
   const calls: unknown[] = []
-  await page.route(GYM_DETAIL_URL, route => route.fulfill({ json: DURATION }))
+  // 停售成功后页面会失效并重新拉取详情，GET 的应答跟随停售状态，否则键值面板被刷回销售中。
+  let saleStopped = false
+  await page.route(GYM_DETAIL_URL, route => route.fulfill({ json: saleStopped ? { ...DURATION, isSaleEnabled: false } : DURATION }))
   await page.route(GYM_SALE_URL, async route => {
     calls.push(route.request().postDataJSON())
+    saleStopped = true
     await route.fulfill({ json: { ...DURATION, isSaleEnabled: false } })
   })
   await page.goto('/admin/products/gym-card/12')
@@ -276,15 +279,15 @@ test('mock：填写产品条款后刷新页面触发浏览器确认，选「留�
   await expect(page.locator('#product-name')).toHaveValue('')
 })
 
-test('mock：创建结果未知（网络中断）停在待核对面板，再查一次按名称查到同值记录进 found 面板；返回修改解冻表单，再次提交是新的一条', async ({ page }) => {
+test('mock：创建结果未知（网络中断）停在待核对面板，再查一次按名称查到同值记录进 found 面板，查看该产品进详情，全程一次 POST', async ({ page }) => {
   await signIn(page, ADMIN)
+  // found 面板「查看该产品」跳详情，详情页会按编号拉取。
+  await page.route(GYM_DETAIL_URL, route => route.fulfill({ json: DURATION }))
   const posts: Record<string, unknown>[] = []
-  let refuse = true
   await page.route(GYM_LIST_URL, async route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: gymPage([DURATION]) })
     posts.push(route.request().postDataJSON() as Record<string, unknown>)
-    if (refuse) return route.abort('connectionfailed')
-    await route.fulfill({ json: DURATION })
+    return route.abort('connectionfailed')
   })
   await page.goto('/admin/products/new')
   await page.locator('#product-name').fill('30 天期限卡')
@@ -302,14 +305,13 @@ test('mock：创建结果未知（网络中断）停在待核对面板，再查�
   await expect(page.locator('.notice--warn')).toContainText('查到一条名称与条款都一致的产品')
   expect(posts).toHaveLength(1)
 
-  // 「返回修改」解冻表单并保留内容；再次提交是显式的新提交，产生第二条 POST。
-  await page.getByRole('button', { name: '返回修改' }).click()
-  await expect(page.locator('#product-name')).toHaveValue('30 天期限卡')
-  await expect(page.locator('#product-name')).toBeEditable()
-  refuse = false
-  await page.getByRole('button', { name: '创建产品' }).click()
+  // found 面板不提供「返回修改」：给出「查看该产品」与「返回产品列表」；「返回修改后再次提交是新的
+  // 一条」在单元测试的 notFound 面板用例里核对（面板结构见单测同场景断言）。
+  await expect(page.locator('.btn-primary')).toHaveText('查看该产品')
+  await expect(page.getByRole('form', { name: '新建产品' }).getByRole('link', { name: '返回产品列表' })).toHaveText('返回产品列表')
+  await page.getByRole('button', { name: '查看该产品' }).click()
   await expect(page).toHaveURL(/\/admin\/products\/gym-card\/12$/)
-  expect(posts).toHaveLength(2)
+  expect(posts).toHaveLength(1)
 })
 
 test('mock：创建结果未知（503 verify 带新产品编号）自动按编号核对，读数一致进确认面板，全程只有一次 POST', async ({ page }) => {
@@ -343,14 +345,10 @@ test('mock：创建结果未知（503 verify 带新产品编号）自动按编�
   expect(posts).toHaveLength(1)
 })
 
-test('mock：非管理员不能进产品管理，路由守卫挡回：已登录会员见无权访问页，未登录回到登录页', async ({ page }) => {
-  // 已登录会员：越出角色范围，转到无权访问状态页。
+test('mock：非管理员不能进产品管理，路由守卫挡回：已登录会员见无权访问页', async ({ page }) => {
+  // 已登录会员：越出角色范围，转到无权访问状态页。未登录转登录页的行为由外壳用例与导航单元测试
+  // 覆盖；本用例的登录替身经 addInitScript 在每次导航时重写会话，清空存储也构造不出未登录态。
   await signIn(page, MEMBER)
   await page.goto('/admin/products')
   await expect(page.getByRole('heading', { level: 1, name: '无权访问' })).toBeVisible()
-
-  // 未登录：先回登录页，登录成功后进入产品管理。
-  await page.evaluate(() => sessionStorage.clear())
-  await page.goto('/admin/products')
-  await expect(page).toHaveURL('/login')
 })

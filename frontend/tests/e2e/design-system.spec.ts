@@ -1508,13 +1508,16 @@ const PRODUCT_DURATION = {
 const PRODUCT_GYM_LIST_URL = /\/api\/gym-card-products(\?|$)/
 const PRODUCT_GYM_DETAIL_URL = /\/api\/gym-card-products\/\d+$/
 
-test('产品列表页：一个 h1 与一个主按钮，筛选控件、分段与分页按钮 44px，表头与正文对比度浅深两主题达标', async ({ page }) => {
+test('产品列表页：一个 h1 与一个主按钮，筛选控件与分页按钮 44px、分段项 42px，表头与正文对比度浅深两主题达标', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await signIn(page, PRODUCT_ADMIN)
-  // 25 条两页，让分页条出现。
-  const items = Array.from({ length: 20 }, (_, index) => ({ ...PRODUCT_DURATION, id: String(20 + index), name: `期限卡 ${index}` }))
+  // 25 条两页，让分页条出现；第一条停售，让两种销售状态徽标都在表格里。
+  const items = Array.from({ length: 20 }, (_, index) => ({ ...PRODUCT_DURATION, id: String(20 + index), name: `期限卡 ${index}`, isSaleEnabled: index !== 0 }))
   await page.route(PRODUCT_GYM_LIST_URL, route => route.fulfill({ json: { items, total: 25, page: 1, pageSize: 20 } }))
   await page.goto('/admin/products')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  // 销售状态下拉立即生效，让筛选条出现「清除筛选」（低调按钮对页面底色的对比度单独核对）。
+  await page.getByLabel('销售状态').selectOption('true')
   await expect(page.locator('tbody tr')).toHaveCount(20)
 
   await expect(page.locator('h1')).toHaveCount(1)
@@ -1522,14 +1525,16 @@ test('产品列表页：一个 h1 与一个主按钮，筛选控件、分段与�
   const controls = [
     ...await heights(page, '.product-filters .input'),
     ...await heights(page, '.product-filters .select'),
-    ...await heights(page, '.product-filters .btn'),
-    ...await heights(page, '.product-type-seg .seg button'),
+    // 低调按钮（清除筛选）按设计是 32px，与全局用例一样不在 44px 之列；它对页面底色的对比度在下面单独核对。
+    ...await heights(page, '.product-filters .btn:not(.btn-quiet)'),
     ...await heights(page, '.pager button'),
     ...await heights(page, '.pager .select'),
   ]
   for (const [index, height] of controls.entries()) {
     expect(height, `控件 ${index} 高度 ${height}`).toBeGreaterThanOrEqual(44)
   }
+  // 两级种类分段与全局分段同一口径：分段项 42px（含 1px 外框），不与 44px 控件混同。
+  for (const value of await heights(page, '.product-type-seg .seg button')) expect(value).toBeGreaterThanOrEqual(42)
 
   const listPairs: ReadonlyArray<[foreground: string, background: string]> = [
     ['thead th', '.sheet'],
@@ -1583,7 +1588,7 @@ test('产品详情页：停售与停用赠送是红字次按钮，价格用数�
   }
 })
 
-test('产品建档页：主按钮唯一，必填标记与行内错误可读，两级分段按钮 44px', async ({ page }) => {
+test('产品建档页：主按钮唯一，必填标记与行内错误可读，两级分段项 42px', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await signIn(page, PRODUCT_ADMIN)
   // 建档页自己不发列表请求；POST 走空表单提交时不会发生，仍拦住避免意外出网。
@@ -1595,13 +1600,14 @@ test('产品建档页：主按钮唯一，必填标记与行内错误可读，�
   await expect(page.locator('.btn-primary')).toHaveCount(1)
   const segments = await heights(page, '.product-type-seg .seg button')
   for (const [index, height] of segments.entries()) {
-    expect(height, `分段按钮 ${index} 高度 ${height}`).toBeGreaterThanOrEqual(44)
+    expect(height, `分段按钮 ${index} 高度 ${height}`).toBeGreaterThanOrEqual(42)
   }
 
-  // 空表单提交出行内错误：错误行与必填标记对表单纸面可读。
+  // 空表单提交出行内错误：错误行与必填标记对表单纸面可读。字段外壳有错误时帮助让位给错误，
+  // 所以这里量的是价格字段的错误行（帮助文本的对比度由会员页同款外壳的用例核对）。
   await page.getByRole('button', { name: '创建产品' }).click()
   await expect(page.locator('#product-name-error')).toBeVisible()
   expect(await contrast(page, '#product-name-error', '.sheet')).toBeGreaterThanOrEqual(4.5)
   expect(await contrast(page, '.form__legend', '.sheet')).toBeGreaterThanOrEqual(4.5)
-  expect(await contrast(page, '#product-price-hint', '.sheet')).toBeGreaterThanOrEqual(4.5)
+  expect(await contrast(page, '#product-price-error', '.sheet')).toBeGreaterThanOrEqual(4.5)
 })
