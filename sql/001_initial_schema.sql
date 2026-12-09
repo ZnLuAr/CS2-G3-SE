@@ -337,7 +337,8 @@ CREATE TABLE operation_records (
                 'book',
                 'cancel_booking',
                 'register_entry',
-                'join_waitlist'
+                'join_waitlist',
+                'report_fault'
             )
         ),
     CONSTRAINT ck_operation_records_payload_hash

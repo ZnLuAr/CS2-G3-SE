@@ -12,6 +12,7 @@ import { createAuthApi } from '../features/auth/api'
 import { createAuthStore, type AuthStore } from '../features/auth/store'
 import { createMemberApi, memberApiKey } from '../features/members/api'
 import { courseSessionApiKey, createCourseSessionApi } from '../features/courses/sessions/api'
+import { accountApiKey, createAccountApi } from '../features/accounts/api'
 import { createProductsApi, productsApiKey } from '../features/products/api'
 
 /** 每个应用实例拥有独立身份、HTTP 请求生命周期与查询缓存。 */
@@ -55,6 +56,7 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.provide(appContextKey, { auth, fatalMessage, pendingCommands, pendingSpecs })
   app.provide(memberApiKey, createMemberApi(client))
   app.provide(courseSessionApiKey, createCourseSessionApi(client))
+  app.provide(accountApiKey, createAccountApi(client))
   app.provide(productsApiKey, createProductsApi(client))
   return { app, auth, router, queryClient, client, fatalMessage, pendingCommands }
 }
