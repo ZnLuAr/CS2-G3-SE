@@ -49,6 +49,8 @@ class Operation(str, Enum):
 
     # 产品销售
     PRODUCT_SELL = "product.sell"
+    SALE_ORDER_QUERY = "sale_order.query"
+    SALE_REQUEST_QUERY = "sale_request.query"
 
     # 产品管理（健身房卡产品与私教课包产品的写入口；启停按方向记）
     PRODUCT_CREATE = "product.create"
