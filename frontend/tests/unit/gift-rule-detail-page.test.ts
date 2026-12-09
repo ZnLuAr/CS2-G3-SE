@@ -1,0 +1,220 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import GiftRuleDetailPage from '../../src/features/products/gift-rules/pages/GiftRuleDetailPage.vue'
+import { appContextKey } from '../../src/app/context'
+import { giftRulesApiKey, type GiftRuleView } from '../../src/features/products/gift-rules/api'
+import { productsApiKey, type DurationGymCardProductView, type GymCardProductView, type LessonPackageProductView } from '../../src/features/products/api'
+import { ApiError } from '../../src/shared/api/errors'
+import type { Actor, Page } from '../../src/shared/api/types'
+
+// jsdom 没有实现 <dialog>：打桩让 showModal 加 open 属性、close 去掉并派发 close 事件，和浏览器一致。
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
+})
+
+// 用例结束卸载页面，避免路由守卫与查询串到后面的用例。
+enableAutoUnmount(afterEach)
+
+const TS = '2026-12-01T02:00:00Z'
+const ADMIN: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+
+const RULE: GiftRuleView = {
+  id: '31', triggerProductId: '21', rewardGymCardProductId: '12',
+  rewardQuantity: 1, activationPolicy: 'immediate', version: 2, isActive: true,
+  createdAt: TS, updatedAt: TS,
+}
+const RULE_V1: GiftRuleView = { ...RULE, id: '30', version: 1, isActive: false, rewardQuantity: 2, activationPolicy: 'append' }
+
+const DURATION: DurationGymCardProductView = {
+  kind: 'duration', id: '12', name: '30 天期限卡', price: '399.00', validDays: 30,
+  startPolicy: 'immediate', isSaleEnabled: true, isGiftEnabled: true, createdAt: TS, updatedAt: TS,
+}
+const PACKAGE: LessonPackageProductView = {
+  id: '21', name: '10 节私教课包', price: '2999.00', lessonCredits: 10, validDays: null,
+  isSaleEnabled: true, createdAt: TS, updatedAt: TS,
+}
+
+function rulePage(items: GiftRuleView[], total = items.length): Page<GiftRuleView> {
+  return { items, total, page: 1, pageSize: 100 }
+}
+
+function gymPage(items: GymCardProductView[], total = items.length): Page<GymCardProductView> {
+  return { items, total, page: 1, pageSize: 100 }
+}
+
+function packagePage(items: LessonPackageProductView[], total = items.length): Page<LessonPackageProductView> {
+  return { items, total, page: 1, pageSize: 100 }
+}
+
+function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', recordId: string | null = null) {
+  return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId }, status)
+}
+
+interface Harness {
+  page: VueWrapper
+  router: ReturnType<typeof createRouter>
+  queryClient: QueryClient
+  getGiftRule: ReturnType<typeof vi.fn>
+  setGiftRuleActive: ReturnType<typeof vi.fn>
+  listGiftRules: ReturnType<typeof vi.fn>
+}
+
+async function mountDetail(options: {
+  url?: string
+  getGiftRule?: ReturnType<typeof vi.fn>
+  setGiftRuleActive?: ReturnType<typeof vi.fn>
+  listGiftRules?: ReturnType<typeof vi.fn>
+  listGymCardProducts?: ReturnType<typeof vi.fn>
+  listLessonPackageProducts?: ReturnType<typeof vi.fn>
+} = {}): Promise<Harness> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/admin/gift-rules/:ruleId', component: GiftRuleDetailPage },
+      { path: '/admin/gift-rules/:ruleId/replace', component: { template: '<div>替换页</div>' } },
+      { path: '/admin/gift-rules', component: { template: '<div>规则列表</div>' } },
+      { path: '/admin/products/gym-card/:productId', component: { template: '<div>卡详情</div>' } },
+      { path: '/admin/products/lesson-package/:productId', component: { template: '<div>课包详情</div>' } },
+      { path: '/admin/members', component: { template: '<div>会员管理</div>' } },
+    ],
+  })
+  router.push(options.url ?? '/admin/gift-rules/31')
+  await router.isReady()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const getGiftRule = options.getGiftRule ?? vi.fn().mockResolvedValue(RULE)
+  const setGiftRuleActive = options.setGiftRuleActive ?? vi.fn().mockResolvedValue({ ...RULE, isActive: false })
+  const listGiftRules = options.listGiftRules ?? vi.fn().mockResolvedValue(rulePage([RULE_V1, RULE]))
+  const wrapper = mount({ template: '<RouterView />' }, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [giftRulesApiKey as symbol]: { getGiftRule, setGiftRuleActive, listGiftRules } as unknown as never,
+        [productsApiKey as symbol]: {
+          listGymCardProducts: options.listGymCardProducts ?? vi.fn().mockResolvedValue(gymPage([DURATION])),
+          listLessonPackageProducts: options.listLessonPackageProducts ?? vi.fn().mockResolvedValue(packagePage([PACKAGE])),
+        } as unknown as never,
+        [appContextKey as symbol]: { auth: { actor: ADMIN }, fatalMessage: { value: null } },
+      },
+    },
+  })
+  await flushPromises()
+  return { page: wrapper.findComponent(GiftRuleDetailPage), router, queryClient, getGiftRule, setGiftRuleActive, listGiftRules }
+}
+
+describe('赠卡规则详情页（模拟响应）', () => {
+  it('渲染条款：产品名称从目录聚合并链接产品详情，版本、状态与策略说明成行，历史版本倒序且当前行标注', async () => {
+    const { page } = await mountDetail()
+    expect(page.text()).toContain('10 节私教课包')
+    expect(page.text()).toContain('30 天期限卡')
+    expect(page.text()).toContain('1 张 · 立即生效')
+    expect(page.text()).toContain('启用中')
+    expect(page.text()).toContain('赠卡从购买当天起算有效期')
+    const hrefs = page.findAll('a').map(a => a.attributes('href'))
+    expect(hrefs).toContain('/admin/products/lesson-package/21')
+    expect(hrefs).toContain('/admin/products/gym-card/12')
+    expect(hrefs).toContain('/admin/gift-rules/31/replace')
+
+    const historyRows = page.findAll('.gift-history-table tbody tr')
+    expect(historyRows).toHaveLength(2)
+    expect(historyRows[0]!.text()).toContain('2')
+    expect(historyRows[0]!.text()).toContain('本版本')
+    expect(historyRows[1]!.text()).toContain('1')
+    expect(historyRows[1]!.find('a')!.attributes('href')).toBe('/admin/gift-rules/30')
+  })
+
+  it('目录聚合失败不阻塞详情：产品位置降级显示编号', async () => {
+    const { page } = await mountDetail({
+      listGymCardProducts: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用')),
+      listLessonPackageProducts: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用')),
+    })
+    expect(page.text()).toContain('编号 21')
+    expect(page.text()).toContain('编号 12')
+  })
+
+  it('停用经确认对话框发出，成功后提示并写详情缓存', async () => {
+    // 详情缓存失效后的后台重读也返回停用后的视图，读数与提示一致。
+    const harness = await mountDetail({ getGiftRule: vi.fn().mockResolvedValueOnce(RULE).mockResolvedValue({ ...RULE, isActive: false }) })
+    await harness.page.get('.gift-actions .btn-danger').trigger('click')
+    await flushPromises()
+    expect(harness.page.get('.dialog').attributes('open')).toBeDefined()
+    await harness.page.findAll('.dialog button').find(button => button.text() === '停用')!.trigger('click')
+    await flushPromises()
+    expect(harness.setGiftRuleActive).toHaveBeenCalledWith('31', false)
+    expect(harness.page.text()).toContain('这条规则已停用')
+    expect(harness.queryClient.getQueryData(['gift-rules', '4', 'detail', '31'])).toMatchObject({ isActive: false })
+  })
+
+  it('409 变更被拒绝：保留原状态，红条显示后端原句', async () => {
+    const harness = await mountDetail({ setGiftRuleActive: vi.fn().mockRejectedValue(failure(409, '该课包产品已有启用的赠卡规则版本')) })
+    await harness.page.get('.gift-actions .btn-danger').trigger('click')
+    await harness.page.findAll('.dialog button').find(button => button.text() === '停用')!.trigger('click')
+    await flushPromises()
+    expect(harness.page.text()).toContain('变更被拒绝')
+    expect(harness.page.text()).toContain('该课包产品已有启用的赠卡规则版本')
+    expect(harness.page.text()).toContain('启用中')
+  })
+
+  it('503 verify：自动按编号重读核对，读数与目标一致按成功处理（面板出现与退出在同一轮完成）', async () => {
+    const harness = await mountDetail({
+      setGiftRuleActive: vi.fn().mockRejectedValue(failure(503, '请求结果尚未确认，请查询原请求', 'verify', '31')),
+      getGiftRule: vi.fn().mockResolvedValueOnce(RULE).mockResolvedValue({ ...RULE, isActive: false }),
+    })
+    await harness.page.get('.gift-actions .btn-danger').trigger('click')
+    await harness.page.findAll('.dialog button').find(button => button.text() === '停用')!.trigger('click')
+    await flushPromises()
+    // 核对读数与目标一致：面板退出，显示成功提示，主按钮恢复「替换出新版本」。
+    expect(harness.getGiftRule).toHaveBeenCalledWith('31')
+    expect(harness.page.text()).toContain('这条规则已停用')
+    expect(harness.page.text()).not.toContain('待核实')
+    expect(harness.page.find('.btn-primary').text()).toBe('替换出新版本')
+  })
+
+  it('核对读数与目标不一致：退出面板显示现状，警示条说明上次变更没有确认生效', async () => {
+    const harness = await mountDetail({
+      setGiftRuleActive: vi.fn().mockRejectedValue(failure(503, '请求结果尚未确认，请查询原请求', 'verify', '31')),
+      getGiftRule: vi.fn().mockResolvedValue(RULE),
+    })
+    await harness.page.get('.gift-actions .btn-danger').trigger('click')
+    await harness.page.findAll('.dialog button').find(button => button.text() === '停用')!.trigger('click')
+    await flushPromises()
+    expect(harness.page.text()).toContain('启用状态待确认')
+    expect(harness.page.text()).toContain('查到的当前状态与要变更的目标不一致')
+    // 读到的现状仍是启用中，按钮还是「停用」，再操作是用户的新一次提交。
+    expect(harness.page.get('.gift-actions .btn-danger').text()).toBe('停用')
+  })
+
+  it('核对查询失败停在面板，「再查一次」成为主按钮；再次失败仍停在面板', async () => {
+    const getGiftRule = vi.fn()
+      .mockResolvedValueOnce(RULE)
+      .mockRejectedValueOnce(failure(null, '网络中断'))
+      .mockResolvedValueOnce({ ...RULE, isActive: false })
+    const harness = await mountDetail({
+      setGiftRuleActive: vi.fn().mockRejectedValue(failure(503, '请求结果尚未确认，请查询原请求', 'verify', '31')),
+      getGiftRule,
+    })
+    await harness.page.get('.gift-actions .btn-danger').trigger('click')
+    await harness.page.findAll('.dialog button').find(button => button.text() === '停用')!.trigger('click')
+    await flushPromises()
+    expect(harness.page.text()).toContain('暂时无法查询')
+    expect(harness.page.get('.btn-primary').text()).toBe('再查一次')
+
+    await harness.page.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(harness.page.text()).toContain('这条规则已停用')
+  })
+
+  it('404 与编号不合法都显示「没有找到这条赠卡规则」，后者不发请求', async () => {
+    const missing = await mountDetail({ getGiftRule: vi.fn().mockRejectedValue(failure(404, '赠卡规则不存在')) })
+    expect(missing.page.text()).toContain('没有找到这条赠卡规则')
+
+    const invalid = await mountDetail({ url: '/admin/gift-rules/0a' })
+    expect(invalid.page.text()).toContain('没有找到这条赠卡规则')
+    expect(invalid.getGiftRule).not.toHaveBeenCalled()
+  })
+})
