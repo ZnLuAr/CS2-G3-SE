@@ -558,7 +558,7 @@ class App:
 
 - 输入：`with_worker` 指定是否同时启动周期任务，默认 `True`。
 - 返回：`None`。
-- 异常：重复启动抛 `InvalidState`；日志资源或密码哈希工具不可用抛 `ResourceError`；数据库连接失败抛 `StorageError`；结构不完整或版本不匹配抛 `InvalidState`。
+- 异常：重复启动抛 `InvalidState`；日志资源或密码哈希工具不可用抛 `ResourceError`；数据库连接失败抛 `StorageError`；结构不完整、版本不匹配或操作记录表的操作约束缺少登记的操作名时抛 `InvalidState`。
 - 数据变更：创建数据库引擎和会话工厂，检查数据库结构，装配领域服务、`LogicBundle`、CLI Handlers 和 `GymCLI`；`with_worker=True` 时另行启动候补核对与推荐刷新任务。Worker 任务失败只记录任务名称和异常类型，应用仍可启动。结构升级由数据库维护命令执行，普通启动只读检查结构。
 - 日志：先于装配初始化操作日志（写入 `app.log`）；装配全部完成后记录一条 `app.start` 成功事件，装配抛出任何异常时先记录 `app.start` 失败事件再原样抛出。
 
@@ -628,6 +628,8 @@ class LogicBundle:
 
 ```python
 CURRENT_SCHEMA_VERSION: int = 4
+OPERATION_CHECK_CONSTRAINT: str = "ck_operation_records_operation"
+REQUIRED_OPERATION_CHECK_VALUES: tuple[str, ...] = ("report_fault",)
 
 def create_engine(settings: AppSettings) -> Engine: ...
 def create_session_factory(engine: Engine) -> Callable[[], Session]: ...
@@ -635,8 +637,12 @@ def check_connection(engine: Engine) -> None: ...
 def check_schema(
     engine: Engine, required_version: int = CURRENT_SCHEMA_VERSION,
 ) -> None: ...
+def missing_operation_check_values(check_clauses: Sequence[str]) -> tuple[str, ...]: ...
+def outdated_operation_check_message(missing: list[str]) -> str: ...
 def close_engine(engine: Engine) -> None: ...
 ```
+
+`check_schema` 从 `information_schema.check_constraints` 按约束名读取操作记录表操作约束的定义，只认定义里单引号中的字面量（数据库报告的定义里单引号前带转义用的反斜杠，比对前先还原）。结构脚本就地修改 CHECK 取值时（例如把 `report_fault` 加入操作约束），新增的取值同步登记到 `REQUIRED_OPERATION_CHECK_VALUES`；约束缺少登记的操作名时，结构检查拒绝 `check` 与普通启动，提示换全新数据库重新初始化。
 
 `create_engine` 使用 `mysql+pymysql` URL 对象创建连接池，连接字符串不会进入普通日志。连接池配置为：
 
@@ -654,7 +660,7 @@ def close_engine(engine: Engine) -> None: ...
 - `create_engine` 输入 `AppSettings`，返回 `Engine`；创建失败抛 `StorageError`；只创建连接池对象。
 - `create_session_factory` 输入 `Engine`，返回每次调用产生独立 Session 的工厂；数据变更为无。
 - `check_connection` 执行 `SELECT 1`，成功返回 `None`，失败抛 `StorageError`；数据变更为无。
-- `check_schema` 读取必需表和最新结构版本，成功返回 `None`；缺表、缺版本或版本不符抛 `InvalidState`，查询失败抛 `StorageError`；数据变更为无。
+- `check_schema` 读取必需表、最新结构版本和操作记录表操作约束的定义，成功返回 `None`；缺表、缺版本、版本不符或约束缺少登记的操作名抛 `InvalidState`，查询失败抛 `StorageError`；数据变更为无。
 - `close_engine` 释放连接池并返回 `None`；失败抛 `StorageError`，EOF 和 KeyboardInterrupt 继续传播。
 
 ### 6.2 事务接口
@@ -725,10 +731,10 @@ def check_database_schema(connection: Connection) -> SchemaCheckResult: ...
 
 - 输入：数据库命令持有的专用连接。
 - 返回：当前结构版本和要求的结构版本。
-- 异常：必需表或版本记录缺失、版本不是 4 时抛 `InvalidState`；数据库读取失败抛 `StorageError`。
-- 数据变更：无；核对必需表并读取 `schema_versions`，确认结构版本为 4。
+- 异常：必需表或版本记录缺失、版本不是 4 或操作记录表的操作约束缺少登记的操作名时抛 `InvalidState`；数据库读取失败抛 `StorageError`。
+- 数据变更：无；核对必需表并读取 `schema_versions`，确认结构版本为 4，并读取操作记录表操作约束的定义，确认登记的操作名都在约束里。
 
-目标结构由 `sql/001_initial_schema.sql` 建立。表或版本核对失败时，命令提示重新初始化空数据库或使用符合目标结构的数据库。
+目标结构由 `sql/001_initial_schema.sql` 建立。表、版本或约束核对失败时，命令提示重新初始化空数据库或使用符合目标结构的数据库。
 
 ### 7.4 `seed_demo_data`
 
@@ -4799,6 +4805,8 @@ class EquipmentService:
 ### 15.1 结构版本
 
 目标结构为 v4：`sql/001_initial_schema.sql` 按外键依赖建立 35 张表，包含 `notifications`、`waitlist_entries`、`course_tags` 和 `consumption_records`。`CURRENT_SCHEMA_VERSION`、`check_schema`、数据库维护命令和结构契约测试统一要求版本 4。空库初始化执行初始脚本、建表后写入结构版本 4。功能实现状态以功能清单为准。
+
+结构脚本就地修改，不升级结构版本，也不提供迁移脚本。就地修改 CHECK 取值时（例如把 `report_fault` 加入操作记录表的操作约束），同步把新增的取值登记到 `src/db/connection.py` 的 `REQUIRED_OPERATION_CHECK_VALUES`：结构检查据此识别用旧脚本建成的库，在 `check` 与普通启动时拒绝并提示换全新数据库重新初始化。
 
 `schema_versions` 保存当前结构版本：
 
