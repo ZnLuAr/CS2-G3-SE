@@ -603,8 +603,10 @@ svg { display: block; }
 .entitlements-picker__hint { margin: 0; font-size: 14px; color: var(--text-2); }
 /* 员工视角的会员上下文条：定位对象在左，更换入口在右 */
 .entitlements-context { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s-2); min-height: 44px; padding: var(--s-1) var(--s-3); }
-/* 课包余额三分类各占一段，数字与说明同行；单元格放不下时分类之间折行 */
+/* 课包余额三分类各占一段，数字与说明同行；三段之间可折行，超宽的单元格不撑开整张表 */
 .entitlement-balance { display: inline-flex; align-items: baseline; gap: 4px; margin-right: var(--s-2); }
+/* 课包表的两列内容长：余额三分类与「起，无截止日期」放得下时单行放下，放不下时随单元格折行（.data td 默认不折行） */
+.entitlement-table td.c-balance, .entitlement-table td.c-validity { white-space: normal; }
 /* 详情纸面单列：键值表、作废按钮与已作废说明从上到下纵向排列 */
 .sheet.detail--entitlement { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); padding: var(--s-3); }
 .sheet.detail--entitlement .btn-danger { justify-self: start; }

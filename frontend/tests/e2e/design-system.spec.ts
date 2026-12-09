@@ -1655,10 +1655,11 @@ test('权益列表（会员）1440 / 1280 / 1024 宽：页面无横向滚动，1
       await expect(page.locator('tbody tr')).toHaveCount(20)
       const [scrollWidth, clientWidth] = await page.evaluate(() =>
         [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
-      // 三档宽度下页面级都不横向滚动；1280 的右栏比表格最小内容宽窄，超宽部分收进纸面里滚动。
+      // 三档宽度下页面级都不横向滚动。课包表的最小内容宽在 1280 / 1200 档超出右栏内容宽，超宽部分收进纸面里滚动；
+      // 去掉 .entitlements-main 的右栏列定义后，auto 轨道会按表格最小内容宽撑开，1280 档页面横向滚动——本断言钉住该列定义。
       expect(scrollWidth, `${path} ${width} 宽无页面级横向滚动`).toBe(clientWidth)
       if (width === 1440) {
-        // 1440 下列都放得下：表格面板内也不需要横向滚动。
+        // 1440 下列都放得下：余额与有效期两列允许折行后，表格面板内不需要横向滚动。
         const [sheetScroll, sheetClient] = await overflowPair(page, '.table-block .sheet')
         expect(sheetScroll, `${path} 1440 宽表格面板无横向溢出`).toBe(sheetClient)
       } else if (width === 1024) {

@@ -80,10 +80,11 @@
                           <RouterLink class="name" :to="packageDetailPath(row.id)" @click.stop>{{ row.name }}</RouterLink>
                         </td>
                         <td class="c-lessons num" data-label="总课节">{{ row.totalLessons }}</td>
-                        <!-- 三分类互斥展示：可用、占用与已消耗各算各的；可用由服务端计算，已消耗是总数减剩余 -->
+                        <!-- 三分类互斥展示：可用、占用与已消耗各算各的；可用由服务端计算，已消耗是总数减剩余。
+                             分类之间放 wbr：这三段是仅有的折行机会（编译后的标记里没有空白文本节点），不靠它整列不可断 -->
                         <td class="c-balance" data-label="余额">
-                          <span class="entitlement-balance"><span class="num">{{ row.availableLessons }}</span> 可用</span>
-                          <span class="entitlement-balance"><span class="num">{{ row.reservedLessons }}</span> 占用</span>
+                          <span class="entitlement-balance"><span class="num">{{ row.availableLessons }}</span> 可用</span><wbr>
+                          <span class="entitlement-balance"><span class="num">{{ row.reservedLessons }}</span> 占用</span><wbr>
                           <span class="entitlement-balance"><span class="num">{{ row.totalLessons - row.remainingLessons }}</span> 已消耗</span>
                         </td>
                         <td class="c-validity num" data-label="有效期">
