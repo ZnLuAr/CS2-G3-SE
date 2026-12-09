@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import axios from 'axios'
 import { nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import AccountDetailPanel from '../../src/features/accounts/components/AccountDetailPanel.vue'
@@ -190,7 +191,7 @@ describe('账号详情面板（模拟响应）', () => {
     await flushPromises()
     await wrapper.get('dialog .btn-danger').trigger('click')
     await flushPromises()
-    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(api.getAccount).toHaveBeenCalledWith('12')
     expect(wrapper.text()).toContain('已停用账号 alice。')
     expect(wrapper.text()).not.toContain('结果待核实')
   })
@@ -305,7 +306,7 @@ describe('账号详情面板（模拟响应）', () => {
     await flushPromises()
     await wrapper.get('dialog .btn-danger').trigger('click')
     await flushPromises()
-    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(api.getAccount).toHaveBeenCalledWith('12')
     expect(wrapper.text()).toContain('已停用账号 alice。')
     expect(setAccountActive).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).not.toContain('结果待核实')
@@ -319,7 +320,7 @@ describe('账号详情面板（模拟响应）', () => {
     await flushPromises()
     await wrapper.get('dialog .btn-danger').trigger('click')
     await flushPromises()
-    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(api.getAccount).toHaveBeenCalledWith('12')
     expect(wrapper.text()).toContain('已停用账号 alice。')
     expect(setAccountActive).toHaveBeenCalledTimes(1)
   })
@@ -332,7 +333,7 @@ describe('账号详情面板（模拟响应）', () => {
     await flushPromises()
     await wrapper.get('dialog .btn-danger').trigger('click')
     await flushPromises()
-    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(api.getAccount).toHaveBeenCalledWith('12')
     expect(wrapper.text()).toContain('已停用账号 alice。')
   })
 
@@ -366,5 +367,56 @@ describe('账号详情面板（模拟响应）', () => {
     expect(wrapper.text()).toContain('已停用账号 alice。')
     expect(wrapper.get('.account-panel__actions button.btn-primary').attributes('disabled')).toBeUndefined()
     expect(wrapper.text()).not.toContain('结果待核实')
+  })
+
+  it('关联核实等响应期间停用的核实另发读取，不与在途的关联核实合并', async () => {
+    const relinkAccountProfile = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+    const setAccountActive = vi.fn().mockRejectedValue(failure(503, '提交结果未知', { action: 'verify', recordId: '12' }))
+    let releaseLinkVerify!: (value: AccountView) => void
+    const getAccount = vi.fn()
+      // 面板加载详情一次；关联核实的读取挂起等响应；停用核实的读取立即取回（仍启用，与停用目标不一致）；之后详情重取。
+      .mockResolvedValueOnce(ALICE)
+      .mockReturnValueOnce(new Promise<AccountView>(done => { releaseLinkVerify = done }))
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValue(ALICE)
+    const { wrapper, api } = await mountPanel({ relinkAccountProfile, setAccountActive, getAccount })
+
+    // 展开关联面板，编号直选 35 后确认移交：结果未知，按编号核实的读取挂起等响应。
+    await wrapper.get('.account-panel__actions button.btn-secondary').trigger('click')
+    await wrapper.get('#account-link-member-id').setValue('35')
+    await wrapper.get('.account-link__manual button').trigger('click')
+    await wrapper.get('.account-link .form__actions button.btn-secondary').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(api.getAccount).toHaveBeenCalledTimes(2)
+
+    // 关联核实在途时提交停用：状态核实要自己发起读取（共 3 次），不能拿关联核实挂起的那次读取交差。
+    await wrapper.get('.account-panel__actions button.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(api.getAccount).toHaveBeenCalledTimes(3)
+    expect(api.getAccount).toHaveBeenNthCalledWith(3, '12')
+    // 停用核实用自己那次读取的结果下结论：账号仍是启用状态，停在待核实并提供「重新提交」。
+    expect(wrapper.text()).toContain('刚刚查询过，账号仍是启用状态。要停用就点「重新提交」。')
+
+    releaseLinkVerify({ ...ALICE, memberId: '35' })
+    await flushPromises()
+  })
+
+  it('会话取消中断停用请求后不再核实', async () => {
+    // 登出或切换身份时公共客户端中止在途请求并抛取消错误：这次请求属于原会话，面板不再发起核实。
+    const setAccountActive = vi.fn().mockRejectedValue(new axios.CanceledError('canceled'))
+    const getAccount = vi.fn().mockResolvedValue(ALICE)
+    const { wrapper, api } = await mountPanel({ setAccountActive, getAccount })
+    await wrapper.get('.account-panel__actions button.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-danger').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('结果待核实')
+    expect(wrapper.text()).not.toContain('正在查询操作结果')
+    // getAccount 只有面板加载详情那一次，核实没有发起。
+    expect(api.getAccount).toHaveBeenCalledTimes(1)
   })
 })

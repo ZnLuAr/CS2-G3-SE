@@ -101,6 +101,7 @@
 import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import axios from 'axios'
 import { useAppContext } from '../../../app/context'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog.vue'
 import ErrorState from '../../../shared/components/ErrorState.vue'
@@ -208,6 +209,10 @@ async function setActive(target: boolean): Promise<void> {
     }
     await applyActiveResult(updated)
   } catch (caught) {
+    if (axios.isCancel(caught)) {
+      // 会话取消（登出或切换身份）中断了请求：这次请求属于原会话，不再核实。
+      return
+    }
     if (!(caught instanceof ApiError)) {
       // 连接中断、超时这类拿不到错误体的失败：结果未知，按提交的账号编号核实。
       enterPending(accountId, target)
@@ -264,12 +269,10 @@ async function verifyByRecordId(id: EntityId): Promise<void> {
   const target = pending.target
   pending.phase = 'verifying'
   try {
-    const view = await queryClient.fetchQuery({
-      queryKey: ['account-verify', owner, id],
-      queryFn: ({ signal }) => api.getAccount(id, signal),
-      staleTime: 0,
-      retry: false,
-    })
+    // 直接调用接口适配而不是经过查询缓存：同一个查询键上在途的读取会被交给第二个调用方，
+    // 关联面板正在等响应时，这里拿到的可能是停用提交之前发出的那次读取，会误报「账号仍是启用状态」。
+    // 公共客户端在没有传入 signal 时仍然挂上会话取消信号，登出或切换身份照样中止这次读取。
+    const view = await api.getAccount(id)
     // 取回的必须正是这个编号的账号，不是的按查询失败处理。
     if (!isAccountView(view) || view.id !== id) {
       pending.phase = 'idle'

@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, useQuery, VueQueryPlugin } from '@tanstack/vue-query'
+import axios from 'axios'
 import { defineComponent, h, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import AccountLinkPanel from '../../src/features/accounts/components/AccountLinkPanel.vue'
@@ -313,7 +314,7 @@ describe('关联与移交面板（模拟响应）', () => {
     await flushPromises()
     await wrapper.get('dialog .btn-secondary').trigger('click')
     await flushPromises()
-    expect(getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(getAccount).toHaveBeenCalledWith('12')
     expect(wrapper.get('.account-link').text()).toContain('已移交 会员 34 · 林晓棠。')
     expect(wrapper.find('[aria-label="关联档案"] .notice--warn').exists()).toBe(false)
   })
@@ -361,7 +362,7 @@ describe('关联与移交面板（模拟响应）', () => {
     await flushPromises()
     await wrapper.get('dialog .btn-secondary').trigger('click')
     await flushPromises()
-    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(api.getAccount).toHaveBeenCalledWith('12')
     expect(wrapper.get('.account-link').text()).toContain('已关联 会员 34')
     expect(api.linkAccountProfile).toHaveBeenCalledTimes(1)
   })
@@ -376,7 +377,7 @@ describe('关联与移交面板（模拟响应）', () => {
     await flushPromises()
     await wrapper.get('dialog .btn-secondary').trigger('click')
     await flushPromises()
-    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(api.getAccount).toHaveBeenCalledWith('12')
     expect(wrapper.get('.account-link').text()).toContain('已关联 会员 34')
     expect(wrapper.get('.account-link').text()).not.toContain('结果待核实')
   })
@@ -399,7 +400,7 @@ describe('关联与移交面板（模拟响应）', () => {
     await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
     await wrapper.get('.account-link .notice__actions button').trigger('click')
     await flushPromises()
-    expect(api.getAccount).toHaveBeenCalledWith('12', expect.anything())
+    expect(api.getAccount).toHaveBeenCalledWith('12')
     expect(wrapper.get('.account-link').text()).toContain('已关联 会员 34')
     expect(wrapper.get('.account-link').text()).not.toContain('结果待核实')
   })
@@ -480,5 +481,21 @@ describe('关联与移交面板（模拟响应）', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]).toContain('沈一心')
     expect(wrapper.get('.account-link').find('.field__error').exists()).toBe(false)
+  })
+
+  it('会话取消中断关联请求后不再核实', async () => {
+    // 登出或切换身份时公共客户端中止在途请求并抛取消错误：这次请求属于原会话，面板不再发起核实。
+    const linkAccountProfile = vi.fn().mockRejectedValue(new axios.CanceledError('canceled'))
+    const getAccount = vi.fn()
+    const { wrapper, api } = await mountPanel({ linkAccountProfile, getAccount })
+    await wrapper.get('.account-link').get('#account-link-member-id').setValue('34')
+    await wrapper.get('.account-link').get('.account-link__manual button').trigger('click')
+    await wrapper.get('.account-link').get('.form__actions button.btn-secondary').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.account-link').text()).not.toContain('结果待核实')
+    expect(wrapper.get('.account-link').text()).not.toContain('正在查询操作结果')
+    expect(api.getAccount).not.toHaveBeenCalled()
   })
 })

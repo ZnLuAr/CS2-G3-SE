@@ -108,6 +108,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import axios from 'axios'
 import { useAppContext } from '../../../app/context'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog.vue'
 import FormField from '../../../shared/components/FormField.vue'
@@ -253,7 +254,8 @@ async function submitLink(): Promise<void> {
   clearMessages()
   const target = command.kind === 'member' ? { memberId: command.profileId } : { coachId: command.profileId }
   try {
-    // 无关联用 POST（首次关联），已有关联用 PUT（移交）；Service 的前置条件与两个动词一一对应。
+    // 按账号是否已有关联选动词：无关联用 POST（首次关联），已有关联用 PUT（移交）。
+    // 这是前端的用词规则，不是服务端前提：服务端 PUT 在账号没有关联时同样建立关联，POST 在账号已有关联时返回 409。
     const updated = command.method === 'relink'
       ? await api.relinkAccountProfile(command.accountId, target)
       : await api.linkAccountProfile(command.accountId, target)
@@ -265,6 +267,10 @@ async function submitLink(): Promise<void> {
     }
     await applyLinkResult(command)
   } catch (caught) {
+    if (axios.isCancel(caught)) {
+      // 会话取消（登出或切换身份）中断了请求：这次请求属于原会话，不再核实。
+      return
+    }
     if (!(caught instanceof ApiError)) {
       // 连接中断、超时这类拿不到错误体的失败：结果未知，按提交的账号编号核实。
       enterPending(command, command.accountId)
@@ -334,12 +340,10 @@ async function verifyPending(): Promise<void> {
 async function verifyByCommand(command: LinkCommand, id: EntityId): Promise<void> {
   pending.phase = 'verifying'
   try {
-    const view = await queryClient.fetchQuery({
-      queryKey: ['account-verify', owner, id],
-      queryFn: ({ signal }) => api.getAccount(id, signal),
-      staleTime: 0,
-      retry: false,
-    })
+    // 直接调用接口适配而不是经过查询缓存：同一个查询键上在途的读取会被交给第二个调用方，
+    // 详情面板的停用核实正在等响应时，这里拿到的可能是本次提交之前发出的那次读取，读到的是旧关联。
+    // 公共客户端在没有传入 signal 时仍然挂上会话取消信号，登出或切换身份照样中止这次读取。
+    const view = await api.getAccount(id)
     // 取回的必须正是这个编号的账号，不是的按查询失败处理。
     if (!isAccountView(view) || view.id !== id) {
       pending.phase = 'idle'
