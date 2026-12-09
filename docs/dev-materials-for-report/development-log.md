@@ -642,7 +642,7 @@
 
 ### [2026-10-20] 按功能分组整理 Python 依赖
 
-- **变更内容**：参考组员 [个人项目](https://github.com/ZnLuAr/ZincNya_bot) 的组织方式，将依赖迁入 `requirements/` 目录：`core.txt` 保存默认 CLI 与数据库依赖，`web.txt` 保存 Web API 运行依赖，`dev.txt` 保存开发测试工具，`all.txt` 汇总全部运行依赖。
+- **变更内容**：将依赖迁入 `requirements/` 目录：`core.txt` 保存默认 CLI 与数据库依赖，`web.txt` 保存 Web API 运行依赖，`dev.txt` 保存开发测试工具，`all.txt` 汇总全部运行依赖。
 - **同步内容**：更新 README、文档索引、后端架构、架构调整计划、测试入口提示和 Web 包说明，安装命令统一使用新的路径。
 - **验证结果**：已检查仓库内对旧根目录 requirements 文件的引用；将运行测试和语法检查作为后续依赖安装后的回归项目。
 

@@ -584,7 +584,7 @@
 ### [2026-10-20] 依赖按运行场景迁入 requirements 目录
 
 - **背景**：项目同时提供默认 CLI、可选 Web API 和测试入口，根目录的多个 requirements 文件会把运行依赖和开发依赖混在同一层。
-- **选项**：继续在根目录维护多个带前缀的依赖文件；或者参考组员的 [个人项目](https://github.com/ZnLuAr/ZincNya_bot) ，按功能在 `requirements/` 目录分组，并提供汇总入口。
+- **选项**：继续在根目录维护多个带前缀的依赖文件；或者按功能在 `requirements/` 目录分组，并提供汇总入口。
 - **决定**：使用 `requirements/core.txt` 作为 CLI 与数据库的最小运行依赖，`requirements/web.txt` 作为 Web API 运行依赖，`requirements/dev.txt` 作为测试工具，`requirements/all.txt` 汇总全部运行依赖且不含测试工具。
 - **理由**：目录名直接表达依赖用途；默认 CLI 可以只安装核心依赖，Web 部署和测试环境按场景追加依赖，完整运行环境使用统一的 `all.txt`。
 - **影响**：安装命令、架构文档、README、统一测试入口和 Web 适配层说明均改用 `requirements/` 路径。
