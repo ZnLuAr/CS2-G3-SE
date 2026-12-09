@@ -370,8 +370,8 @@ function enterPanel(): void {
  * 核对到的视图写回详情缓存（键与详情查询一致），面板的状态结论与「发起新报修」按钮读这份缓存
  * 里的当前状态，顶部「报修对象」徽标随之更新。
  * 发请求前记下详情缓存的引用（查询库对内容相同的结果保留原引用）：核对期间缓存被别的查询写过时
- * （如同一键的后台重取取回了更新的状态），核对取回的视图可能更旧，不写入，只让详情查询失效后重取；
- * 结论照常显示，读的是缓存里的当前状态。
+ * （如同一键的后台重取取回了更新的状态），核对取回的视图可能更旧，不写入，等详情查询重新读取完成后
+ * 再按读到的状态下结论（见 rereadThenConclude）。
  * 核对期间另有一个详情读取在途时，这个读取取数可能早于这次核对：写入核实视图之前先取消它，等取消结束后
  * 再查一次代号归属与缓存引用；不取消的话，它迟到后会把刚写入的核实视图盖回旧状态，面板结论与徽标跟着回旧值。
  */
@@ -397,23 +397,24 @@ async function verify(): Promise<void> {
       return
     }
     if (queryClient.getQueryData(detailKey) !== cachedBefore) {
-      void queryClient.invalidateQueries({ queryKey: ['equipment', owner, 'detail', id] })
-    } else {
-      // 写入之前先取消在途的详情读取（如窗口重新聚焦触发的后台重取）：它取数可能早于这次核对，迟到后会把
-      // 刚写入的核实视图盖回旧值，待核实面板的结论与「报修对象」徽标跟着回到旧状态。
-      await queryClient.cancelQueries({ queryKey: detailKey, exact: true })
-      // 等待取消期间页面可能已换器械或卸载：核实结果只让器械查询失效，不写缓存与页面状态。
-      if (mine !== attempt) {
-        invalidateEquipment()
-        return
-      }
-      if (queryClient.getQueryData(detailKey) !== cachedBefore) {
-        // 等待期间缓存又被别的查询写过：同样不写入，只让详情查询失效后重取。
-        void queryClient.invalidateQueries({ queryKey: ['equipment', owner, 'detail', id] })
-      } else {
-        queryClient.setQueryData(detailKey, view)
-      }
+      // 缓存被别的查询写过：核对取回的视图可能更旧，不写入；等详情查询重新读取完成后再下结论。
+      await rereadThenConclude(mine)
+      return
     }
+    // 写入之前先取消在途的详情读取（如窗口重新聚焦触发的后台重取）：它取数可能早于这次核对，迟到后会把
+    // 刚写入的核实视图盖回旧值，待核实面板的结论与「报修对象」徽标跟着回到旧状态。
+    await queryClient.cancelQueries({ queryKey: detailKey, exact: true })
+    // 等待取消期间页面可能已换器械或卸载：核实结果只让器械查询失效，不写缓存与页面状态。
+    if (mine !== attempt) {
+      invalidateEquipment()
+      return
+    }
+    if (queryClient.getQueryData(detailKey) !== cachedBefore) {
+      // 等待期间缓存又被别的查询写过：同样不写入，等详情查询重新读取完成后再下结论。
+      await rereadThenConclude(mine)
+      return
+    }
+    queryClient.setQueryData(detailKey, view)
     phase.value = 'pending'
     note.value = 'status'
   } catch (error) {
@@ -422,6 +423,22 @@ async function verify(): Promise<void> {
     // 核对请求被取消（会话清除时客户端中止旧请求）：不算核对失败，待核实面板保留、核对说明不变。
     if (!axios.isCancel(error)) note.value = 'failed'
   }
+}
+
+/**
+ * 核对期间详情缓存被别的查询写过：核对取回的视图可能更旧，不写入；让详情查询重新读取，读取期间保持核对中，
+ * 读到结果后按缓存里的当前状态下结论。重新读取失败时缓存里的状态可能已经过期（如后台读取带回的是提交之前的
+ * 「可用」，而核对读到的是「维修中」），不给状态结论、不提供「发起新报修」，只说明暂时无法查询。
+ */
+async function rereadThenConclude(mine: number): Promise<void> {
+  const reread = await refetch()
+  if (mine !== attempt) return
+  phase.value = 'pending'
+  if (reread.isError || !isEquipmentView(reread.data)) {
+    note.value = 'failed'
+    return
+  }
+  note.value = 'status'
 }
 
 /** 报修成功（提交返回维修记录）：失效缓存并进入结果面板。 */

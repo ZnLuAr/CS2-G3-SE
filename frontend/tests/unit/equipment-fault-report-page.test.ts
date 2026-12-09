@@ -622,16 +622,16 @@ describe('器械报修页（模拟响应）', () => {
     expect(page.get('.notice--warn').text()).not.toContain('正在查询器械当前状态…')
   })
 
-  it('核对期间详情缓存被并发改写：不写入核对取回的旧视图，让详情查询失效；结论按缓存里的当前状态', async () => {
+  it('核对期间详情缓存被并发改写：不写入核对取回的旧视图，等详情查询重新读取完成后按读到的状态下结论', async () => {
     const verification = deferred<EquipmentView>()
+    const reread = deferred<EquipmentView>()
     const reportFault = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
-    // 详情请求依次是：挂载回填、核对（返回可用的旧视图）、缓存失效后的重取（维修中）。
+    // 详情请求依次是：挂载回填、核对（返回可用的旧视图）、重新读取（维修中，手动返回）。
     const getEquipment = vi.fn()
       .mockResolvedValueOnce(TREADMILL)
       .mockReturnValueOnce(verification.promise)
-      .mockResolvedValue(IN_REPAIR)
+      .mockReturnValueOnce(reread.promise)
     const { page, queryClient } = await mountFault({ getEquipment, reportFault })
-    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     const setQueryData = vi.spyOn(queryClient, 'setQueryData')
     await page.get('#equipment-description').setValue('跑带打滑')
     await page.get('form').trigger('submit')
@@ -641,11 +641,19 @@ describe('器械报修页（模拟响应）', () => {
     queryClient.setQueryData(['equipment', '7', 'detail', '9007199254740993'], IN_REPAIR)
     await flushPromises()
     setQueryData.mockClear()
-    // 核对带着旧的可用状态返回：不写入，只让详情查询失效后重取；结论读缓存里的当前状态。
+    // 核对带着旧的可用状态返回：不写入，等详情查询重新读取；读取期间面板保持核对中、按钮禁用。
     verification.resolve(TREADMILL)
     await flushPromises()
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('正在查询器械当前状态…')
+    expect(warn.text()).not.toContain('器械当前状态：')
     expect(setQueryData).not.toHaveBeenCalled()
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '7', 'detail', '9007199254740993'] })
+    expect(page.findAll('button').map(button => button.text())).toEqual(['正在核对…'])
+    expect(page.findAll('button').find(button => button.text() === '正在核对…')!.attributes('disabled')).toBeDefined()
+
+    // 重新读取返回维修中：按读到的状态下结论。
+    reread.resolve(IN_REPAIR)
+    await flushPromises()
     expect(getEquipment).toHaveBeenCalledTimes(3)
     expect(queryClient.getQueryData(['equipment', '7', 'detail', '9007199254740993'])).toEqual(IN_REPAIR)
     expect(page.get('.fault-target .badge').text()).toBe('维修中')
@@ -733,10 +741,10 @@ describe('器械报修页（模拟响应）', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '7'] })
   })
 
-  it('等待取消期间缓存又被别的查询写过：不写入核实视图，让详情查询失效后按缓存里的当前状态下结论', async () => {
+  it('等待取消期间缓存又被别的查询写过：不写入核实视图，等详情查询重新读取完成后按读到的状态下结论', async () => {
     const verification = deferred<EquipmentView>()
     const reportFault = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
-    // 详情请求依次是：挂载回填、核对（取回维修中）、缓存失效后的重取（已报废）。
+    // 详情请求依次是：挂载回填、核对（取回维修中）、重新读取（已报废）。
     const getEquipment = vi.fn()
       .mockResolvedValueOnce(TREADMILL)
       .mockReturnValueOnce(verification.promise)
@@ -744,7 +752,6 @@ describe('器械报修页（模拟响应）', () => {
     const { page, queryClient } = await mountFault({ getEquipment, reportFault })
     const detailKey = ['equipment', '7', 'detail', '9007199254740993'] as const
     const setQueryData = vi.spyOn(queryClient, 'setQueryData')
-    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     await submit(page, '跑带打滑')
     expect(getEquipment).toHaveBeenCalledTimes(2)
     // 等待取消在途读取期间，后台刷新把已报废写进了详情缓存。
@@ -755,13 +762,46 @@ describe('器械报修页（模拟响应）', () => {
     })
     verification.resolve(IN_REPAIR)
     await flushPromises()
-    // 核对取回的视图没有写入：只让详情查询失效后重取，结论读缓存里的当前状态。
+    // 核对取回的视图没有写入：等详情查询重新读取完成后按读到的状态下结论。
     expect(setQueryData).not.toHaveBeenCalledWith(detailKey, IN_REPAIR)
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['equipment', '7', 'detail', '9007199254740993'] })
     expect(getEquipment).toHaveBeenCalledTimes(3)
     expect(queryClient.getQueryData(detailKey)).toEqual(RETIRED)
     expect(page.get('.fault-target .badge').text()).toBe('已报废')
     expect(page.get('.notice--warn').text()).toContain('器械当前状态：已报废。')
+  })
+
+  it('核对期间详情缓存被并发改写且重新读取失败：不给状态结论、不提供「发起新报修」；「刷新状态」重试成功后给出结论', async () => {
+    const verification = deferred<EquipmentView>()
+    const reportFault = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    // 详情请求依次是：挂载回填（可用）、核对（取回维修中）、重新读取（网络失败）、「刷新状态」后的再次核对（维修中）。
+    const getEquipment = vi.fn()
+      .mockResolvedValueOnce(TREADMILL)
+      .mockReturnValueOnce(verification.promise)
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValue(IN_REPAIR)
+    const { page, queryClient } = await mountFault({ getEquipment, reportFault })
+    const detailKey = ['equipment', '7', 'detail', '9007199254740993'] as const
+    await submit(page, '跑带打滑')
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+    // 核对在途：取数早于提交的后台读取把「可用」写进了详情缓存（内容不同的新对象，引用随之变化）。
+    queryClient.setQueryData(detailKey, { ...TREADMILL, updatedAt: '2026-12-02T00:00:00Z' })
+    await flushPromises()
+    // 核对取回维修中：缓存被并发写过，不写入，等详情查询重新读取；重新读取以网络错误结束。
+    verification.resolve(IN_REPAIR)
+    await flushPromises()
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('报修结果未确认')
+    expect(warn.text()).toContain('暂时无法查询，请稍后再试。')
+    expect(warn.text()).not.toContain('器械当前状态')
+    // 没有状态结论就不提供「发起新报修」；顶部错误态的「重试」属于「器械资料刷新失败」提示。
+    expect(page.findAll('button').map(button => button.text())).toEqual(['重试', '刷新状态'])
+    expect(page.get('[role="alert"]').text()).toContain('器械资料刷新失败')
+
+    await page.findAll('button').find(button => button.text() === '刷新状态')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('器械当前状态：维修中。')
+    expect(page.get('.fault-target .badge').text()).toBe('维修中')
+    expect(reportFault).toHaveBeenCalledTimes(1)
   })
 
   it('首次 409 InvalidState（状态不允许报修）：显示后端原句并锁定提交，不出现「已登记」', async () => {
