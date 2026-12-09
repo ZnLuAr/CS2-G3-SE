@@ -392,7 +392,8 @@ Service 保留角色、数据归属、状态和领域校验。账号管理中需
 | `get_equipment(actor: Actor, equipment_id: int) -> EquipmentView` | `EquipmentService.get_equipment` | 读 |
 | `list_equipment(actor: Actor, query: EquipmentQuery) -> Page[EquipmentView]` | `EquipmentService.list_equipment` | 读 |
 | `update_equipment(actor: Actor, equipment_id: int, data: EquipmentUpdateInput) -> EquipmentView` | `EquipmentService.update_equipment` | 写 |
-| `report_fault(actor: Actor, equipment_id: int, description: str) -> MaintenanceView` | `EquipmentService.report_fault` | 写 |
+| `report_fault(actor: Actor, equipment_id: int, description: str, request_id: str) -> MaintenanceView` | `EquipmentService.report_fault` | 写 |
+| `get_fault_report_by_request(actor: Actor, request_id: str) -> MaintenanceView` | `EquipmentService.get_fault_report_by_request` | 读 |
 | `finish_maintenance(actor: Actor, maintenance_id: int) -> MaintenanceView` | `EquipmentService.finish_maintenance` | 写 |
 | `retire_equipment(actor: Actor, equipment_id: int) -> EquipmentView` | `EquipmentService.retire_equipment` | 写 |
 | `list_maintenance(actor: Actor, equipment_id: int, paging: PageRequest) -> Page[MaintenanceView]` | `EquipmentService.list_maintenance` | 读 |
@@ -557,7 +558,7 @@ class App:
 
 - 输入：`with_worker` 指定是否同时启动周期任务，默认 `True`。
 - 返回：`None`。
-- 异常：重复启动抛 `InvalidState`；日志资源或密码哈希工具不可用抛 `ResourceError`；数据库连接失败抛 `StorageError`；结构不完整或版本不匹配抛 `InvalidState`。
+- 异常：重复启动抛 `InvalidState`；日志资源或密码哈希工具不可用抛 `ResourceError`；数据库连接失败抛 `StorageError`；结构不完整、版本不匹配或操作记录表的操作约束缺少登记的操作名时抛 `InvalidState`。
 - 数据变更：创建数据库引擎和会话工厂，检查数据库结构，装配领域服务、`LogicBundle`、CLI Handlers 和 `GymCLI`；`with_worker=True` 时另行启动候补核对与推荐刷新任务。Worker 任务失败只记录任务名称和异常类型，应用仍可启动。结构升级由数据库维护命令执行，普通启动只读检查结构。
 - 日志：先于装配初始化操作日志（写入 `app.log`）；装配全部完成后记录一条 `app.start` 成功事件，装配抛出任何异常时先记录 `app.start` 失败事件再原样抛出。
 
@@ -627,6 +628,8 @@ class LogicBundle:
 
 ```python
 CURRENT_SCHEMA_VERSION: int = 4
+OPERATION_CHECK_CONSTRAINT: str = "ck_operation_records_operation"
+REQUIRED_OPERATION_CHECK_VALUES: tuple[str, ...] = ("report_fault",)
 
 def create_engine(settings: AppSettings) -> Engine: ...
 def create_session_factory(engine: Engine) -> Callable[[], Session]: ...
@@ -634,8 +637,12 @@ def check_connection(engine: Engine) -> None: ...
 def check_schema(
     engine: Engine, required_version: int = CURRENT_SCHEMA_VERSION,
 ) -> None: ...
+def missing_operation_check_values(check_clauses: Sequence[str]) -> tuple[str, ...]: ...
+def outdated_operation_check_message(missing: list[str]) -> str: ...
 def close_engine(engine: Engine) -> None: ...
 ```
+
+`check_schema` 从 `information_schema.check_constraints` 按约束名读取操作记录表操作约束的定义，只认定义里单引号中的字面量（数据库报告的定义里单引号前带转义用的反斜杠，比对前先还原）。结构脚本就地修改 CHECK 取值时（例如把 `report_fault` 加入操作约束），新增的取值同步登记到 `REQUIRED_OPERATION_CHECK_VALUES`；约束缺少登记的操作名时，结构检查拒绝 `check` 与普通启动，提示换全新数据库重新初始化。
 
 `create_engine` 使用 `mysql+pymysql` URL 对象创建连接池，连接字符串不会进入普通日志。连接池配置为：
 
@@ -653,7 +660,7 @@ def close_engine(engine: Engine) -> None: ...
 - `create_engine` 输入 `AppSettings`，返回 `Engine`；创建失败抛 `StorageError`；只创建连接池对象。
 - `create_session_factory` 输入 `Engine`，返回每次调用产生独立 Session 的工厂；数据变更为无。
 - `check_connection` 执行 `SELECT 1`，成功返回 `None`，失败抛 `StorageError`；数据变更为无。
-- `check_schema` 读取必需表和最新结构版本，成功返回 `None`；缺表、缺版本或版本不符抛 `InvalidState`，查询失败抛 `StorageError`；数据变更为无。
+- `check_schema` 读取必需表、最新结构版本和操作记录表操作约束的定义，成功返回 `None`；缺表、缺版本、版本不符或约束缺少登记的操作名抛 `InvalidState`，查询失败抛 `StorageError`；数据变更为无。
 - `close_engine` 释放连接池并返回 `None`；失败抛 `StorageError`，EOF 和 KeyboardInterrupt 继续传播。
 
 ### 6.2 事务接口
@@ -724,10 +731,10 @@ def check_database_schema(connection: Connection) -> SchemaCheckResult: ...
 
 - 输入：数据库命令持有的专用连接。
 - 返回：当前结构版本和要求的结构版本。
-- 异常：必需表或版本记录缺失、版本不是 4 时抛 `InvalidState`；数据库读取失败抛 `StorageError`。
-- 数据变更：无；核对必需表并读取 `schema_versions`，确认结构版本为 4。
+- 异常：必需表或版本记录缺失、版本不是 4 或操作记录表的操作约束缺少登记的操作名时抛 `InvalidState`；数据库读取失败抛 `StorageError`。
+- 数据变更：无；核对必需表并读取 `schema_versions`，确认结构版本为 4，并读取操作记录表操作约束的定义，确认登记的操作名都在约束里。
 
-目标结构由 `sql/001_initial_schema.sql` 建立。表或版本核对失败时，命令提示重新初始化空数据库或使用符合目标结构的数据库。
+目标结构由 `sql/001_initial_schema.sql` 建立。表、版本或约束核对失败时，命令提示重新初始化空数据库或使用符合目标结构的数据库。
 
 ### 7.4 `seed_demo_data`
 
@@ -894,6 +901,7 @@ OperationName = Literal[
     "cancel_booking",
     "register_entry",
     "join_waitlist",
+    "report_fault",
 ]
 
 @dataclass(frozen=True, kw_only=True)
@@ -3066,6 +3074,8 @@ class OperationRepository(Protocol):
 
     def get_by_request(self, request_id: str) -> OperationRecord | None: ...
 
+    def get_by_request_for_update(self, request_id: str) -> OperationRecord | None: ...
+
     def create(
         self,
         *,
@@ -3077,7 +3087,7 @@ class OperationRepository(Protocol):
     ) -> OperationRecord: ...
 ```
 
-`get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
+`get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`get_by_request_for_update` 取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务回放其结果且不再取得其他业务锁。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
 
 ### 12.6 SQL 表、字段、约束和索引
 
@@ -3804,7 +3814,8 @@ CREATE TABLE operation_records (
                 'book',
                 'cancel_booking',
                 'register_entry',
-                'join_waitlist'
+                'join_waitlist',
+                'report_fault'
             )
         ),
     CONSTRAINT ck_operation_records_payload_hash
@@ -3836,6 +3847,7 @@ CREATE TABLE operation_records (
 | `cancel_booking` | `booking_id` | `ReservationLogic.get_booking_by_request` | `BookingView` |
 | `register_entry` | `member_id, source`；来源对象为 `kind, gym_card_id` 或 `kind, booking_id` | `AccessLogic.get_entry_by_request` | `EntryView` |
 | `join_waitlist` | `member_id, session_id, lesson_package_id` | `ReservationLogic.get_waitlist_by_request` | `WaitlistView` |
+| `report_fault` | `equipment_id, description` | `EquipmentLogic.get_fault_report_by_request` | `MaintenanceView` |
 
 `get_session_by_request` 接受创建和取消课次两类操作，`get_booking_by_request` 接受创建和取消预约两类操作；其他核实入口只接受表内对应操作。核实先复核当前身份、原操作者和结果可见范围，操作类型不匹配抛 `ConflictError`，结果不存在或不可见抛 `NotFoundError`。已提交结果按当前记录重建固定返回类型。签到、已读和标签等接口按其目标记录查询结果，重复提交遵循各自的自然幂等或冲突规则。
 
@@ -4764,7 +4776,10 @@ class EquipmentService:
         self, session: Session, actor: Actor, equipment_id: int, data: EquipmentUpdateInput,
     ) -> EquipmentView: ...
     def report_fault(
-        self, session: Session, actor: Actor, equipment_id: int, description: str,
+        self, session: Session, actor: Actor, equipment_id: int, description: str, request_id: str,
+    ) -> MaintenanceView: ...
+    def get_fault_report_by_request(
+        self, session: Session, actor: Actor, request_id: str,
     ) -> MaintenanceView: ...
     def finish_maintenance(
         self, session: Session, actor: Actor, maintenance_id: int,
@@ -4779,15 +4794,19 @@ class EquipmentService:
 
 创建、修改、完成维修、报废和查看维修明细仅管理员执行。所有已登录角色可查询器械并提交报修。`asset_code` 为 1～50 字且区分大小写；名称和位置为 1～100 字；故障描述为 1～1000 字。
 
-报修锁定器械，要求状态为 `available` 且不存在未完成维修，然后在同一事务创建维修记录并改为 `maintenance`。未完成维修检查用锁定当前读：器械行锁之前的普通读（身份复核读关联）已建立事务快照，持锁后的普通一致性读看不到锁前提交的未解决记录，因此不能改用普通读。该锁定读在未命中时于 `maintenance_records` 留间隙锁，空表或共享间隙上不同器械的并发报修可能互等成环、被 MySQL 以 1213 回滚其一；报修用例对 1213 用新会话重试一次（与评价创建同款）。完成维修先解析器械编号，再按器械、维修记录顺序锁定，同一事务填写完成字段并改为 `available`。报废要求没有未完成维修，将状态永久改为 `retired`。详情不存在抛 `NotFoundError`，重复资产编号或重复未完成维修抛 `ConflictError`，状态不允许时抛 `InvalidState`。
+报修锁定器械，要求状态为 `available` 且不存在未完成维修，然后在同一事务创建维修记录并改为 `maintenance`。未完成维修检查用锁定当前读：器械行锁之前的普通读（身份复核读关联）已建立事务快照，持锁后的普通一致性读看不到锁前提交的未解决记录，因此不能改用普通读。该锁定读在未命中时于 `maintenance_records` 留间隙锁，取得器械行锁后对 `operation_records` 的锁定复核同样在唯一索引上留间隙锁；空表或共享间隙上不同器械的并发报修可能互等成环、被 MySQL 以 1213 回滚其一；报修用例对 1213 用新会话重试一次（与评价创建同款）。完成维修先解析器械编号，再按器械、维修记录顺序锁定，同一事务填写完成字段并改为 `available`。报废要求没有未完成维修，将状态永久改为 `retired`。详情不存在抛 `NotFoundError`，重复资产编号或重复未完成维修抛 `ConflictError`，状态不允许时抛 `InvalidState`。
 
-实现状态：`EquipmentService` 8 个方法、`EquipmentRepository` 与 `MaintenanceRepository`（含报修与报废共用的未完成维修检查 `has_open`）、`EquipmentLogic` 同名入口与 CLI 器械菜单已按本节合同实现。报修锁定器械行并以锁定当前读复核无未完成维修，1213 死锁按上一段重试；完成维修的锁内复核顺序为报废优先、记录已完成幂等返回次之、状态与记录一致性最后，因此正常重复完成返回当前记录不重复写入，报废器械上的完成请求仍抛 `InvalidState`。器械与维修表未列入 12.4.2 的全局锁序，本域内部定序为器械行锁在前、维修记录锁在后。器械资料更新后的回读用同事务按主键的锁定读，回读结果就是行锁内的当前资料。MySQL 集成用例 18 条（`tests/integration/test_equipment.py`，含解决字段成对 CHECK 的负向用例与不同器械并发报修的双提交用例）已在 labs 通过；与 Web 路由的联调待验证。
+报修带请求编号（12.7.1 的 `report_fault`）。身份复核与输入校验后先以普通读预查操作记录，命中即回放原维修记录的当前视图；未命中再锁器械行，取得锁后以锁定当前读复核，命中即回放（操作者、操作名或内容摘要不一致抛 `ConflictError`），不按已被胜者改变的器械状态重新判定，回放读维修记录用锁定当前读；未命中才做状态检查并写入维修记录、操作记录；同编号并发插入由唯一约束拒绝，用例层换新事务重试一次；1213 仍用新会话重试一次。核实入口 `get_fault_report_by_request` 只允许原操作者或管理员查询，返回维修记录的当前视图，没有记录或对当前身份不可见抛 `NotFoundError`，编号对应其他操作抛 `ConflictError`。
+
+实现状态：`EquipmentService` 9 个方法、`EquipmentRepository` 与 `MaintenanceRepository`（含报修与报废共用的未完成维修检查 `has_open`）、`EquipmentLogic` 同名入口与 CLI 器械菜单已按本节合同实现。报修的请求编号幂等与按请求编号核实已实现，命令行报修在确认之后、提交之前生成并打印请求编号，器械菜单提供「按请求编号核实报修」。报修锁定器械行并以锁定当前读复核无未完成维修，1213 死锁按上一段重试；完成维修的锁内复核顺序为报废优先、记录已完成幂等返回次之、状态与记录一致性最后，因此正常重复完成返回当前记录不重复写入，报废器械上的完成请求仍抛 `InvalidState`。器械与维修表未列入 12.4.2 的全局锁序，本域内部定序为器械行锁在前、维修记录锁在后。器械资料更新后的回读用同事务按主键的锁定读，回读结果就是行锁内的当前资料。MySQL 集成用例 18 条（`tests/integration/test_equipment.py`，含解决字段成对 CHECK 的负向用例与不同器械并发报修的双提交用例）已在 labs 通过；报修请求编号的 MySQL 集成用例（`tests/integration/test_equipment_request.py`，9 条，含同编号并发报修的用例）已在 labs 通过；与 Web 路由的联调待验证。
 
 ## 15. 结构版本与验证合同
 
 ### 15.1 结构版本
 
 目标结构为 v4：`sql/001_initial_schema.sql` 按外键依赖建立 35 张表，包含 `notifications`、`waitlist_entries`、`course_tags` 和 `consumption_records`。`CURRENT_SCHEMA_VERSION`、`check_schema`、数据库维护命令和结构契约测试统一要求版本 4。空库初始化执行初始脚本、建表后写入结构版本 4。功能实现状态以功能清单为准。
+
+结构脚本就地修改，不升级结构版本，也不提供迁移脚本。就地修改 CHECK 取值时（例如把 `report_fault` 加入操作记录表的操作约束），同步把新增的取值登记到 `src/db/connection.py` 的 `REQUIRED_OPERATION_CHECK_VALUES`：结构检查据此识别用旧脚本建成的库，在 `check` 与普通启动时拒绝并提示换全新数据库重新初始化。
 
 `schema_versions` 保存当前结构版本：
 
@@ -5509,7 +5528,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 ### 17.5 请求恢复与错误响应
 
-`requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
+`requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场、报修和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
 
 结果核实按资源分别提供路由，各路由固定返回原用例的结果类型：
 
@@ -5522,6 +5541,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | `/bookings/by-request/{requestId}` | BookingView |
 | `/entries/by-request/{requestId}` | EntryView |
 | `/waitlist/by-request/{requestId}` | WaitlistView |
+| `/equipment/faults/by-request/{requestId}` | MaintenanceView |
 
 核实复用第 12.7.1 节的 Logic 结果查询方法；创建和取消分别核实对应操作记录，类型不匹配返回 `409`。查询不到记录返回 `404`，权限沿用各用例的原操作者或管理员规则。首次核实为未找到时页面允许再次查询；确认重试时继续使用原请求编号及原载荷。
 

@@ -44,6 +44,7 @@ OperationName = Literal[
     "cancel_booking",
     "register_entry",
     "join_waitlist",
+    "report_fault",
 ]
 ErrorAction = Literal["continue", "login", "exit", "verify"]
 
