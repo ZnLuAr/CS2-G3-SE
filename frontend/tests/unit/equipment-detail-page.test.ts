@@ -311,6 +311,46 @@ describe('器械详情页（模拟响应）', () => {
     expect(wrapper.get('.related-block tbody tr').text()).toContain('把手松动')
   })
 
+  it('上一件器械的第二页还在加载时切到另一件器械：新器械的详情先到也不显示上一件的占位行，新器械的记录返回后才显示', async () => {
+    const otherRecord: MaintenanceView = { id: '40', equipmentId: '6', description: '把手松动。', reportedAt: REPORTED, resolvedAt: null, operatorId: '3', resolvedBy: null }
+    let resolveSecondPage!: (value: ReturnType<typeof maintenance>) => void
+    const secondPage = new Promise<ReturnType<typeof maintenance>>(done => { resolveSecondPage = done })
+    let resolveOtherList!: (value: ReturnType<typeof maintenance>) => void
+    const otherList = new Promise<ReturnType<typeof maintenance>>(done => { resolveOtherList = done })
+    const listMaintenance = vi.fn()
+      .mockResolvedValueOnce(maintenance([OPEN_RECORD], 25)) // 甲的第 1 页
+      .mockReturnValueOnce(secondPage)                        // 甲的第 2 页，翻页期间受控不返回
+      .mockReturnValueOnce(otherList)                         // 乙的查询（换器械时先发第 2 页、再回到第 1 页，两次共用这个受控 Promise）
+      .mockReturnValueOnce(otherList)
+    const getEquipment = vi.fn().mockResolvedValueOnce(REPAIRING).mockResolvedValue(IN_REPAIR)
+    const { wrapper, router } = await mountDetail('/equipment/9007199254740993', ADMIN, { getEquipment, listMaintenance })
+
+    await wrapper.findAll('.pages button').find(button => button.text() === '下一页')!.trigger('click')
+    await flushPromises()
+    // 第 2 页还在加载：同一件器械内沿用第 1 页的占位行，行上有「完成维修」。
+    expect(wrapper.findAll('.related-block tbody tr')).toHaveLength(1)
+    expect(wrapper.get('.related-block tbody tr').text()).toContain('跑带打滑')
+    expect(wrapper.findAll('button').some(button => button.text() === '完成维修')).toBe(true)
+
+    await router.push('/equipment/6')
+    await flushPromises()
+    // 新器械的详情先返回、维修记录未返回：不显示上一件翻页期间的占位行，也没有可点的「完成维修」。
+    expect(wrapper.findAll('.related-block tbody tr')).toHaveLength(0)
+    expect(wrapper.text()).toContain('正在加载维修记录')
+    expect(wrapper.findAll('button').some(button => button.text() === '完成维修')).toBe(false)
+
+    // 上一件的第 2 页这时才返回：它属于旧器械，不能替换成乙的表格内容。
+    resolveSecondPage(maintenance([DONE_RECORD], 25, 2))
+    await flushPromises()
+    expect(wrapper.findAll('.related-block tbody tr')).toHaveLength(0)
+    expect(wrapper.findAll('button').some(button => button.text() === '完成维修')).toBe(false)
+
+    resolveOtherList(maintenance([otherRecord]))
+    await flushPromises()
+    expect(wrapper.findAll('.related-block tbody tr')).toHaveLength(1)
+    expect(wrapper.get('.related-block tbody tr').text()).toContain('把手松动')
+  })
+
   it('同一件器械翻页期间仍显示上一页的数据，新页返回后替换', async () => {
     let resolveLater!: (value: ReturnType<typeof maintenance>) => void
     const slow = new Promise<ReturnType<typeof maintenance>>(done => { resolveLater = done })

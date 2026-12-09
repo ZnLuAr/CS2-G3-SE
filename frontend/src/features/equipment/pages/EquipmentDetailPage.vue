@@ -179,6 +179,7 @@ import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import type { Query } from '@tanstack/query-core'
 import { useAppContext } from '../../../app/context'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog.vue'
 import EmptyState from '../../../shared/components/EmptyState.vue'
@@ -187,7 +188,7 @@ import LoadingState from '../../../shared/components/LoadingState.vue'
 import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import PaginationBar from '../../../shared/components/PaginationBar.vue'
 import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
-import { isEntityId, type EntityId } from '../../../shared/api/types'
+import { isEntityId, type EntityId, type Page } from '../../../shared/api/types'
 import { formatDateTime } from '../../../shared/format'
 import { isEquipmentView, isMaintenanceView, useEquipmentApi, type EquipmentView, type MaintenanceListParams, type MaintenanceView } from '../api'
 import { equipmentEditPath, equipmentFaultReportPath, ADMIN_EQUIPMENT_LIST_PATH } from '../listQuery'
@@ -234,19 +235,27 @@ const maintenancePage = ref(1)
 const maintenancePageSize = ref(20)
 const maintenanceParams = computed<MaintenanceListParams>(() => ({ page: maintenancePage.value, pageSize: maintenancePageSize.value }))
 // 维修明细仅管理员可查（服务层对其他角色 403），非管理员不发这个请求、不渲染这一节。
+/**
+ * 维修记录的占位函数按器械编号生成：查询库只在上一次结果本身是占位数据、且占位函数的引用没变时直接沿用
+ * 上一次的占位行、不再调用函数；函数引用随器械编号变化，换器械后就一定会重新做下面的归属判断。
+ * 占位数据只在同一账号、同一件器械内沿用：换器械后新请求未返回时不拿上一件的维修行冒充
+ * （那些行上的「完成维修」按钮会把新器械编号配上旧记录编号），同一件器械内翻页与改每页条数照旧沿用。
+ * 首次挂载还没有上一次查询（previousQuery 为 undefined），直接返回 undefined。
+ */
+const maintenancePlaceholderData = computed(() => {
+  const id = equipmentId.value
+  return (previousData: Page<MaintenanceView> | undefined, previousQuery: Query<Page<MaintenanceView>> | undefined) => (
+    previousQuery !== undefined && previousQuery.queryKey[1] === owner && previousQuery.queryKey[3] === id ? previousData : undefined
+  )
+})
 const {
   data: maintenanceData, isPending: maintenancePending, error: maintenanceError,
   isPlaceholderData: maintenancePlaceholder, refetch: refetchMaintenance,
-} = useQuery({
+} = useQuery<Page<MaintenanceView>>({
   queryKey: ['equipment', owner, 'maintenance', equipmentId, maintenanceParams],
   queryFn: ({ queryKey, signal }) => api.listMaintenance(queryKey[3] as EntityId, queryKey[4] as MaintenanceListParams, signal),
   enabled: computed(() => isAdmin && equipmentId.value !== undefined),
-  // 占位数据只在同一账号、同一件器械内沿用：换器械后新请求未返回时不拿上一件的维修行冒充
-  //（那些行上的「完成维修」会把新器械编号配上旧记录编号），同一件器械内翻页与改每页条数照旧沿用。
-  // 首次挂载还没有上一次查询（previousQuery 为 undefined），直接返回 undefined。
-  placeholderData: (previousData, previousQuery) => (
-    previousQuery !== undefined && previousQuery.queryKey[1] === owner && previousQuery.queryKey[3] === equipmentId.value ? previousData : undefined
-  ),
+  placeholderData: maintenancePlaceholderData,
 })
 const maintenanceSettled = computed(() => maintenanceData.value !== undefined && !maintenancePlaceholder.value)
 
