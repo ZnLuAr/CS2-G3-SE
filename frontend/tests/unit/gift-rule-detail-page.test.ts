@@ -217,4 +217,56 @@ describe('赠卡规则详情页（模拟响应）', () => {
     expect(invalid.page.text()).toContain('没有找到这条赠卡规则')
     expect(invalid.getGiftRule).not.toHaveBeenCalled()
   })
+
+  it('启停提示条随规则编号重置：从版本记录切到另一条规则，不带上一条的提示，启停按钮可用', async () => {
+    const getGiftRule = vi.fn().mockImplementation((id: string) =>
+      Promise.resolve(id === '30' ? RULE_V1 : RULE))
+    const harness = await mountDetail({ getGiftRule })
+    await harness.page.get('.gift-actions .btn-danger').trigger('click')
+    await harness.page.findAll('.dialog button').find(button => button.text() === '停用')!.trigger('click')
+    await flushPromises()
+    expect(harness.page.text()).toContain('这条规则已停用')
+
+    await harness.router.push('/admin/gift-rules/30')
+    await flushPromises()
+    expect(harness.page.text()).not.toContain('这条规则已停用')
+    // 新规则的启停按钮没有被上一条规则的待核实状态禁用。
+    expect((harness.page.get('.gift-actions button').element as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('核对在途时切到另一条规则：面板随编号关闭，迟到的核对结果只落缓存、不写新页面的提示与面板', async () => {
+    let releaseRead: (view: GiftRuleView) => void = () => {}
+    const read = new Promise<GiftRuleView>(resolve => { releaseRead = resolve })
+    let servedInitial = false
+    const getGiftRule = vi.fn().mockImplementation((id: string) => {
+      if (id === '30') return Promise.resolve(RULE_V1)
+      if (!servedInitial) {
+        servedInitial = true
+        return Promise.resolve(RULE)
+      }
+      return read
+    })
+    const harness = await mountDetail({
+      setGiftRuleActive: vi.fn().mockRejectedValue(failure(503, '请求结果尚未确认，请查询原请求', 'verify', '31')),
+      getGiftRule,
+    })
+    await harness.page.get('.gift-actions .btn-danger').trigger('click')
+    await harness.page.findAll('.dialog button').find(button => button.text() === '停用')!.trigger('click')
+    await flushPromises()
+    // 自动核对已发出、还在途：待核实面板开着，启停按钮被禁用。
+    expect(harness.page.text()).toContain('启用状态待核实')
+    expect((harness.page.get('.gift-actions button').element as HTMLButtonElement).disabled).toBe(true)
+
+    await harness.router.push('/admin/gift-rules/30')
+    await flushPromises()
+    expect(harness.page.text()).not.toContain('启用状态待核实')
+    expect((harness.page.get('.gift-actions button').element as HTMLButtonElement).disabled).toBe(false)
+
+    releaseRead({ ...RULE, isActive: false })
+    await flushPromises()
+    // 迟到的核对读数与目标一致：只写旧编号的缓存，规则 30 的页面上不出现提示或面板。
+    expect(harness.page.text()).not.toContain('这条规则已停用')
+    expect(harness.page.text()).not.toContain('启用状态待核实')
+    expect(harness.page.get('.btn-primary').text()).toBe('替换出新版本')
+  })
 })

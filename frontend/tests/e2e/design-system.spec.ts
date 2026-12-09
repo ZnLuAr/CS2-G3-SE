@@ -1744,18 +1744,11 @@ test('赠卡规则列表页：一个 h1 与一个主按钮，筛选控件与分�
     expect(height, `控件 ${index} 高度 ${height}`).toBeGreaterThanOrEqual(44)
   }
 
-  // 1024 宽页面不出现横向滚动；表格若超宽按共享规则收在面板内滚动。
+  // 1024 宽表格不超出工作面：表格面板内没有横向溢出，最后一列不被裁。
   await page.setViewportSize({ width: 1024, height: 900 })
-  const [docScroll, docClient, sheetOverflowX] = await page.evaluate(() => {
-    const sheet = document.querySelector('.table-block .sheet') as HTMLElement | null
-    return [
-      document.scrollingElement!.scrollWidth,
-      document.scrollingElement!.clientWidth,
-      sheet ? getComputedStyle(sheet).overflowX : '',
-    ] as [number, number, string]
-  })
-  expect(docScroll, '1024 宽页面无横向滚动').toBe(docClient)
-  expect(sheetOverflowX, '1024 宽表格面板滚动方式').toBe('auto')
+  const [sheetScroll, sheetClient] = await page.locator('.table-block .sheet').evaluate(element =>
+    [element.scrollWidth, element.clientWidth] as [number, number])
+  expect(sheetScroll, '1024 宽表格面板无横向溢出').toBe(sheetClient)
 
   const pairs: ReadonlyArray<[foreground: string, background: string]> = [
     ['thead th', '.sheet'],

@@ -156,6 +156,15 @@ const { data, isPending, isError, error, isFetching, isPlaceholderData, refetch 
 const settled = computed(() => data.value !== undefined && !isPlaceholderData.value)
 const forbidden = computed(() => isError.value && error.value instanceof ApiError && error.value.status === 403)
 
+/**
+ * 地址栏里的页码超出范围（手改地址栏、收藏的链接在数据变少后打开）时回到第 1 页，不停在一张空页上。
+ * 只 watch data：筛选变化不会触发它，页码从 list 读；只对当前查询的完整结果生效，占位的空结果不算。
+ * immediate：挂载时就可能直接命中缓存里的越界空结果，之后数据引用不变，不立即检查一次就回不去。
+ */
+watch(data, (value) => {
+  if (value && settled.value && value.items.length === 0 && list.value.page > 1) writeQuery({ page: 1 })
+}, { immediate: true })
+
 /** 产品名称与状态从产品目录聚合；失败时降级显示编号，不阻塞规则列表。 */
 const { products: directory, failed: directoryFailed } = useProductDirectory()
 

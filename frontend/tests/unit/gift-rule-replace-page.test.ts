@@ -171,6 +171,42 @@ describe('赠卡规则替换页（模拟响应）', () => {
     expect(harness.page.get('.btn-primary').text()).toBe('查看该版本')
   })
 
+  it('503 verify 带编号后的自动核对读取失败：面板说明暂时无法查询，「再查一次」与「返回修改」可以点', async () => {
+    const harness = await mountReplace({
+      replaceGiftRule: vi.fn().mockRejectedValue(failure(503, '请求结果尚未确认，请查询原请求', 'verify', '33')),
+      getGiftRule: vi.fn().mockResolvedValueOnce(RULE).mockRejectedValue(failure(503, '服务暂时不可用')),
+    })
+    await changeTerms(harness.page)
+    await harness.page.get('form').trigger('submit')
+    await flushPromises()
+    expect(harness.getGiftRule).toHaveBeenCalledWith('33')
+    expect(harness.page.text()).toContain('替换结果待核实')
+    expect(harness.page.text()).toContain('暂时无法查询，请稍后再试。')
+    const retry = harness.page.findAll('button').find(button => button.text() === '再查一次')!
+    const back = harness.page.findAll('button').find(button => button.text() === '返回修改')!
+    expect((retry.element as HTMLButtonElement).disabled).toBe(false)
+    expect((back.element as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('图例按当前版本的启用状态取文案：启用中提示停用旧版并建立启用的新版，已停用提示新版保持停用', async () => {
+    const active = await mountReplace()
+    expect(active.page.text()).toContain('替换会停用当前版本并建立启用的新版本 3')
+    const inactive = await mountReplace({ getGiftRule: vi.fn().mockResolvedValue({ ...RULE, isActive: false }) })
+    expect(inactive.page.text()).toContain('替换会建立停用的新版本 3，启用状态与当前版本相同')
+  })
+
+  it('已有资料后的刷新失败保留表单与已填内容，上方给出刷新失败提示与重试', async () => {
+    const getGiftRule = vi.fn().mockResolvedValueOnce(RULE).mockRejectedValueOnce(failure(503, '服务暂时不可用'))
+    const harness = await mountReplace({ getGiftRule })
+    await changeTerms(harness.page)
+    await harness.queryClient.invalidateQueries({ queryKey: ['gift-rules', '4', 'detail', '31'] })
+    await flushPromises()
+    expect(harness.page.text()).toContain('赠卡规则详情刷新失败')
+    expect((harness.page.get('#gift-quantity').element as HTMLInputElement).value).toBe('3')
+    expect(harness.page.get('.btn-primary').text()).toBe('替换出新版本')
+    expect(harness.page.findAll('button').map(button => button.text())).toContain('重试')
+  })
+
   it('无编号的未知结果：「再查一次」按课包查最新版本——仍是原版本提示可返回修改重发', async () => {
     const harness = await mountReplace({ replaceGiftRule: vi.fn().mockRejectedValue(failure(null, '网络中断')) })
     await changeTerms(harness.page)

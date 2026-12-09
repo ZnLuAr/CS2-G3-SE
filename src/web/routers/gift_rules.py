@@ -50,7 +50,7 @@ def _gift_rule_query(
 
 
 def _check_immediate_quantity(activation_policy: str, reward_quantity: int) -> None:
-    """激活策略为立即生效时数量必须为 1：在路由层先拦，得到确定的 422 消息与空 fields。"""
+    """激活策略为立即生效时数量必须为 1：在路由层先拦，得到确定的 422 消息、响应不带 fields。"""
     if activation_policy == "immediate" and reward_quantity != 1:
         raise InvalidInputError("激活策略为立即生效时奖励数量必须为 1")
 

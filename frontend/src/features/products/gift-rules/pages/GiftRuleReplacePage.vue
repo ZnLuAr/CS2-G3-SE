@@ -9,7 +9,7 @@
     </ErrorState>
     <LoadingState v-else-if="isPending" message="正在加载赠卡规则详情…" />
     <ErrorState
-      v-else-if="isError"
+      v-else-if="isError && !data"
       :title="forbidden ? '没有权限查看赠卡规则' : '赠卡规则详情加载失败'"
       :message="forbidden ? '赠卡规则管理只对管理员开放。' : loadFailureMessage(error)"
       :retryable="!forbidden"
@@ -22,6 +22,15 @@
     </ErrorState>
 
     <form v-else-if="data" class="sheet form" novalidate aria-label="替换赠卡规则" @submit.prevent="submit">
+      <!-- 已有资料后后台刷新失败：保留下方表单与已填内容，只在上方补原因与重试入口 -->
+      <ErrorState
+        v-if="isError"
+        title="赠卡规则详情刷新失败"
+        :message="loadFailureMessage(error)"
+        retryable
+        retry-label="重试"
+        @retry="refetch()"
+      />
       <NoticeBar v-if="panel && (note === 'unchecked' || note === 'notFound' || note === 'failed' || note === 'recordMissing')" variant="warn" title="替换结果待核实">
         <p>上次替换没有收到明确结果，可能已经建立了新版本。核对只查询这个课包的规则版本，不会重复提交。</p>
         <p v-if="note === 'notFound'">这个课包的最新版本仍是替换前的版本，上次替换没有建立新版本。可以返回修改后重新提交。</p>
@@ -42,7 +51,7 @@
       </NoticeBar>
       <NoticeBar v-else-if="formError" variant="err">{{ formError }}</NoticeBar>
 
-      <p class="form__legend">替换会停用当前版本并建立启用的版本 {{ data.version + 1 }}；带 * 的为必填项</p>
+      <p class="form__legend"><template v-if="data.isActive">替换会停用当前版本并建立启用的新版本 {{ data.version + 1 }}；</template><template v-else>替换会建立停用的新版本 {{ data.version + 1 }}，启用状态与当前版本相同；</template>带 * 的为必填项</p>
       <GiftRuleTermsFields
         :show-trigger="false"
         :trigger-label="triggerLabel"
@@ -255,11 +264,11 @@ async function submit(): Promise<void> {
     }
     if (isUnknownOutcome(error)) {
       enterPanel()
-      // 503 verify 且服务端回填了新版本编号：按编号重读详情核对，自动一次。
-      // 其他未知结果（网络错误、无编号的 5xx）停面板等用户点「再查一次」按最新版本核对。
+      // 503 verify 且服务端回填了新版本编号：回填后走 verify() 自动核对一次，读取失败由它落「暂时无法查询」，
+      // 用户可再查或返回修改。其他未知结果（网络错误、无编号的 5xx）停面板等用户点「再查一次」按最新版本核对。
       if (error.payload.action === 'verify' && error.status !== 401 && error.payload.recordId !== null) {
         current.recordId = error.payload.recordId
-        await verifyByRecordId(current)
+        await verify()
       }
       return
     }

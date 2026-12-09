@@ -154,7 +154,10 @@ describe('赠卡规则列表页（模拟响应）', () => {
   })
 
   it('启用状态下拉立即生效；地址栏无效参数回落默认值；翻页与每页条数写进地址栏', async () => {
-    const harness = await mountList({ url: '/admin/gift-rules?page=abc&pageSize=50&isActive=maybe' })
+    // 总数给到 60，让每页 50 条时出现第 2 页按钮；两页都返回条目，不触发越界守卫。
+    const listGiftRules = vi.fn().mockImplementation((query: { page: number; pageSize: number }) =>
+      Promise.resolve({ items: [RULE, RULE_V2], total: 60, page: query.page, pageSize: query.pageSize }))
+    const harness = await mountList({ url: '/admin/gift-rules?page=abc&pageSize=50&isActive=maybe', listGiftRules })
     // page 与 isActive 非法回落默认值；pageSize 合法保留。
     expect(harness.listGiftRules).toHaveBeenCalledWith({ page: 1, pageSize: 50 }, expect.any(AbortSignal))
 
@@ -162,6 +165,27 @@ describe('赠卡规则列表页（模拟响应）', () => {
     await flushPromises()
     expect(harness.router.currentRoute.value.query).toEqual({ pageSize: '50', isActive: 'false' })
     expect(harness.listGiftRules).toHaveBeenLastCalledWith({ page: 1, pageSize: 50, isActive: false }, expect.any(AbortSignal))
+
+    await harness.page.findAll('.pager .pages button').find(button => button.text() === '2')!.trigger('click')
+    await flushPromises()
+    expect(harness.router.currentRoute.value.query).toEqual({ page: '2', pageSize: '50', isActive: 'false' })
+    expect(harness.listGiftRules).toHaveBeenLastCalledWith({ page: 2, pageSize: 50, isActive: false }, expect.any(AbortSignal))
+
+    await harness.page.get('select[aria-label="每页条数"]').setValue('100')
+    await flushPromises()
+    expect(harness.router.currentRoute.value.query).toEqual({ pageSize: '100', isActive: 'false' })
+    expect(harness.listGiftRules).toHaveBeenLastCalledWith({ page: 1, pageSize: 100, isActive: false }, expect.any(AbortSignal))
+  })
+
+  it('地址栏页码越界拿到空页时回到第 1 页，不停在「还没有赠卡规则」的空态', async () => {
+    const listGiftRules = vi.fn().mockImplementation((query: { page: number; pageSize: number }) =>
+      Promise.resolve(query.page >= 2
+        ? { items: [], total: 2, page: query.page, pageSize: query.pageSize }
+        : rulePage([RULE, RULE_V2])))
+    const harness = await mountList({ url: '/admin/gift-rules?page=2', listGiftRules })
+    await flushPromises()
+    expect(harness.router.currentRoute.value.query).toEqual({})
+    expect(harness.page.findAll('tbody tr')).toHaveLength(2)
   })
 
   it('空库提示用工具行新建；带筛选无结果提供清除筛选；403 只对管理员开放且无重试', async () => {

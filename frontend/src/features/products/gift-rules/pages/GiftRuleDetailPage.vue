@@ -124,9 +124,9 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../../app/context'
 import ErrorState from '../../../../shared/components/ErrorState.vue'
 import LoadingState from '../../../../shared/components/LoadingState.vue'
@@ -217,6 +217,19 @@ const busy = computed(() => phase.value === 'acting' || phase.value === 'verifyi
 /** 启停动作后的提示条：成功句式取一，409 保留原状态并显示后端原句；核对不一致给警示条。 */
 const statusNotice = ref<{ variant: 'ok' | 'warn' | 'err'; title?: string; text: string } | null>(null)
 
+/**
+ * 版本记录里其他版本的「详情」指向同一条路由，路由参数变化时本组件被复用：上一条规则的提示与
+ * 待核实面板说的是旧编号，随编号变化清掉，页面上的说明只对应当前显示的规则；在途的核对或启停
+ * 请求回来时编号已变，迟到结果只写缓存，不写新规则页面的提示与面板。
+ */
+watch(ruleId, () => {
+  statusNotice.value = null
+  panel.value = false
+  phase.value = 'idle'
+  note.value = 'unchecked'
+  pendingActive = null
+})
+
 /** 确认对话框确认后的启停：成功写缓存与提示；409 保留原状态并显示后端原句；结果未知进待核实面板。 */
 async function changeActive(active: boolean): Promise<void> {
   const id = ruleId.value
@@ -228,6 +241,8 @@ async function changeActive(active: boolean): Promise<void> {
   phase.value = 'acting'
   try {
     const result = await api.setGiftRuleActive(id, active)
+    // 请求在途时编号已变：不在这条规则的页面上开面板，迟到结果由 verify 按编号落缓存。
+    if (ruleId.value !== id) return
     if (!isGiftRuleView(result)) {
       // 2xx 但形状不对：结果按未知处理，自动按编号重读核对一次。
       enterPanel()
@@ -237,6 +252,7 @@ async function changeActive(active: boolean): Promise<void> {
     succeeded(current, result)
   } catch (error) {
     // 接口适配之外抛出的异常同样按结果未知处理；401 与 action=exit 已交给全局处理。
+    if (ruleId.value !== id) return
     if (!(error instanceof ApiError)) {
       enterPanel()
       return
@@ -254,10 +270,11 @@ async function changeActive(active: boolean): Promise<void> {
   }
 }
 
-/** 启停成功：写详情缓存、失效本账号的规则查询，提示条按动作取句式。 */
+/** 启停成功：写详情缓存、失效本账号的规则查询，提示条按动作取句式；编号已变时只落缓存不写提示。 */
 function succeeded(current: { ruleId: EntityId; active: boolean }, view: GiftRuleView): void {
   queryClient.setQueryData(['gift-rules', owner, 'detail', view.id], view)
   void queryClient.invalidateQueries({ queryKey: ['gift-rules', owner] })
+  if (ruleId.value !== current.ruleId) return
   phase.value = 'idle'
   statusNotice.value = { variant: 'ok', text: view.isActive ? '这条规则已启用。' : '这条规则已停用。' }
 }
@@ -281,25 +298,29 @@ async function verify(): Promise<void> {
   phase.value = 'verifying'
   try {
     const view = await api.getGiftRule(current.ruleId)
+    // 核对回来时路由编号可能已经变了（在途时点了版本记录里的其他版本）：迟到结果只写缓存，不写新规则页面的提示与面板。
+    const onOrigin = () => ruleId.value === current.ruleId
     if (!isGiftRuleView(view)) {
-      verifyFailed()
+      if (onOrigin()) verifyFailed()
       return
     }
     if (view.isActive !== current.active) {
       // 状态与目标不一致：不写缓存，退出面板显示现状，用警示条说明上一次变更没有确认生效，由用户决定是否再操作。
       phase.value = 'idle'
       panel.value = false
-      statusNotice.value = {
-        variant: 'warn',
-        title: '启用状态待确认',
-        text: '上次变更没有确认生效：查到的当前状态与要变更的目标不一致，已显示当前状态，可以重新操作。',
+      if (onOrigin()) {
+        statusNotice.value = {
+          variant: 'warn',
+          title: '启用状态待确认',
+          text: '上次变更没有确认生效：查到的当前状态与要变更的目标不一致，已显示当前状态，可以重新操作。',
+        }
       }
       return
     }
     succeeded(current, view)
     panel.value = false
   } catch {
-    verifyFailed()
+    if (ruleId.value === current.ruleId) verifyFailed()
   }
 }
 

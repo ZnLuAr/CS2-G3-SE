@@ -209,11 +209,11 @@ async function submit(): Promise<void> {
     }
     if (isUnknownOutcome(error)) {
       enterPanel()
-      // 503 verify 且服务端回填了新规则编号：按编号重读详情核对，自动一次。
-      // 其他未知结果（网络错误、无编号的 5xx）停面板等用户点「再查一次」按触发课包核对。
+      // 503 verify 且服务端回填了新规则编号：回填后走 verify() 自动核对一次，读取失败由它落「暂时无法查询」，
+      // 用户可再查或返回修改。其他未知结果（网络错误、无编号的 5xx）停面板等用户点「再查一次」按触发课包核对。
       if (error.payload.action === 'verify' && error.status !== 401 && error.payload.recordId !== null) {
         current.recordId = error.payload.recordId
-        await verifyByRecordId(current)
+        await verify()
       }
       return
     }

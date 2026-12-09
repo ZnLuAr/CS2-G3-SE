@@ -130,9 +130,10 @@ const DIRECTORY_MAX_PAGES = 20
 
 /**
  * 产品目录：把两类产品的列表翻页读全，建成编号到视图的映射。规则视图只有产品编号，
- * 列表与详情页的产品名称靠它聚合，候选选择器在同一份目录上过滤；查询键与产品列表页共用
- * 同一字面量（['products', owner, 域, 'list', 参数]），30 秒缓存内两个页面共享。
- * 聚合失败不阻塞规则功能：调用方拿不到名称时降级显示编号。
+ * 列表与详情页的产品名称靠它聚合，候选选择器在同一份目录上过滤。目录的查询键独立于
+ * 产品列表页：列表页的键上挂着返回分页对象的查询函数，目录这边返回数组，同键会互相
+ * 覆盖缓存、按对方的形状读取时出错；目录键仍在 ['products', 账号] 前缀下，产品写操作
+ * 后的前缀失效照样刷新目录。聚合失败不阻塞规则功能：调用方拿不到名称时降级显示编号。
  */
 export function useProductDirectory(): {
   products: ComputedRef<Map<EntityId, DirectoryEntry>>
@@ -150,16 +151,16 @@ export function useProductDirectory(): {
     return items
   }
 
-  // 两把查询分别覆盖两类产品；键里的参数与产品列表页同构（缺省筛选不带参数），命中同一份缓存。
+  // 两把查询分别覆盖两类产品；键里的 'directory' 标记与产品列表页的 'list' 键区分开，各读各的缓存。
   const cardsQuery = useQuery({
-    queryKey: ['products', owner, 'gym-card', 'list', { page: 1, pageSize: 100 }],
+    queryKey: ['products', owner, 'gym-card', 'directory'],
     queryFn: ({ signal }) => readAll((page, pageSignal) =>
       api.listGymCardProducts({ page, pageSize: 100 }, pageSignal ?? signal)),
     staleTime: 30_000,
     retry: false,
   })
   const packagesQuery = useQuery({
-    queryKey: ['products', owner, 'lesson-package', 'list', { page: 1, pageSize: 100 }],
+    queryKey: ['products', owner, 'lesson-package', 'directory'],
     queryFn: ({ signal }) => readAll((page, pageSignal) =>
       api.listLessonPackageProducts({ page, pageSize: 100 }, pageSignal ?? signal)),
     staleTime: 30_000,

@@ -222,6 +222,23 @@ describe('赠卡规则新建页（模拟响应）', () => {
     expect(harness.page.text()).toContain('编号对应的规则条款与这次提交不一致')
   })
 
+  it('503 verify 带编号后的自动核对读取失败：面板说明暂时无法查询，「再查一次」与「返回修改」可以点', async () => {
+    const harness = await mountCreate({
+      createGiftRule: vi.fn().mockRejectedValue(failure(503, '请求结果尚未确认，请查询原请求', 'verify', '31')),
+      getGiftRule: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用')),
+    })
+    await fillForm(harness.page)
+    await harness.page.get('form').trigger('submit')
+    await flushPromises()
+    expect(harness.getGiftRule).toHaveBeenCalledWith('31')
+    expect(harness.page.text()).toContain('创建结果待核实')
+    expect(harness.page.text()).toContain('暂时无法查询，请稍后再试。')
+    const retry = harness.page.findAll('button').find(button => button.text() === '再查一次')!
+    const back = harness.page.findAll('button').find(button => button.text() === '返回修改')!
+    expect((retry.element as HTMLButtonElement).disabled).toBe(false)
+    expect((back.element as HTMLButtonElement).disabled).toBe(false)
+  })
+
   it('无编号的未知结果：停面板；「再查一次」按触发课包查列表——没有规则提示可返回修改重发', async () => {
     const harness = await mountCreate({ createGiftRule: vi.fn().mockRejectedValue(failure(null, '网络中断')) })
     await fillForm(harness.page)
