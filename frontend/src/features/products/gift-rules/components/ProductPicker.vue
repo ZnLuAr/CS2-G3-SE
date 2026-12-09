@@ -98,12 +98,12 @@ const rows = computed<PickerRow[]>(() => {
   const needle = keyword.value.trim()
   const result: PickerRow[] = []
   for (const entry of products.value.values()) {
-    const isPackage = !('kind' in entry)
-    if (props.variant === 'trigger' ? !isPackage : isPackage || entry.kind !== 'duration') continue
     if (needle && !entry.name.includes(needle)) continue
     if (props.variant === 'trigger') {
+      if ('kind' in entry) continue
       result.push({ entry, disabled: !entry.isSaleEnabled, disabledReason: '已停售' })
     } else {
+      if (!('kind' in entry) || entry.kind !== 'duration') continue
       result.push({ entry, disabled: !entry.isGiftEnabled, disabledReason: '已停赠' })
     }
   }

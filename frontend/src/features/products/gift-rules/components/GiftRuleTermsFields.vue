@@ -92,7 +92,8 @@ import ProductPicker from './ProductPicker.vue'
 const props = defineProps<{
   /** true 显示触发选择器；false 显示只读的触发产品（替换沿原规则）。 */
   showTrigger: boolean
-  triggerProductId: EntityId | null
+  /** 触发产品的编号；showTrigger 为 false 时（替换页）不传。 */
+  triggerProductId?: EntityId | null
   /** 只读触发产品的显示文本（「名称（编号）」），showTrigger 为 false 时使用。 */
   triggerLabel: string
   rewardGymCardProductId: EntityId | null
@@ -110,14 +111,14 @@ const emit = defineEmits<{
 
 /** 立即生效策略下数量固定为 1：输入框禁用，由本组件回写。 */
 const policyFixed = computed(() => props.activationPolicy === 'immediate')
-const quantityHint = computed(() => (props.policyFixed ? '立即生效时固定为 1。' : '一次附赠的期限卡张数。'))
+const quantityHint = computed(() => (policyFixed.value ? '立即生效时固定为 1。' : '一次附赠的期限卡张数。'))
 
 watch(() => props.activationPolicy, policy => {
   if (policy === 'immediate' && props.rewardQuantity !== '1') emit('update:rewardQuantity', '1')
 })
 
 const triggerValue = computed({
-  get: () => props.triggerProductId,
+  get: () => props.triggerProductId ?? null,
   set: value => { if (value !== null) emit('update:triggerProductId', value) },
 })
 const rewardValue = computed({

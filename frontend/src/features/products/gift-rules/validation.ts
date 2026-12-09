@@ -36,13 +36,14 @@ export function normalizeGiftTerms(draft: GiftRuleDraft): {
   errors: GiftRuleFormErrors
 } {
   const errors: GiftRuleFormErrors = {}
-  if (draft.rewardGymCardProductId === null) errors.rewardGymCardProductId = '请选择奖励期限卡产品。'
+  const productId = draft.rewardGymCardProductId
+  if (productId === null) errors.rewardGymCardProductId = '请选择奖励期限卡产品。'
   const quantity = checkGiftQuantity(draft.rewardQuantity)
   if (quantity === null) errors.rewardQuantity = '奖励数量必须是 1 以上的整数。'
-  if (Object.keys(errors).length > 0) return { terms: null, errors }
+  if (productId === null || quantity === null) return { terms: null, errors }
   return {
     terms: {
-      rewardGymCardProductId: draft.rewardGymCardProductId,
+      rewardGymCardProductId: productId,
       rewardQuantity: quantity,
       activationPolicy: draft.activationPolicy,
     },
