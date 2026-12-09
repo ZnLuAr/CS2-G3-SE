@@ -6,7 +6,7 @@ import re
 from datetime import date, datetime, timezone
 from typing import Annotated, Generic, Literal, TypeVar
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
 
 from src.errors.base import ErrorAction
 from src.models.contracts import (
@@ -227,9 +227,9 @@ class AccountCreateRequest(ApiModel):
 
 
 class AccountActiveRequest(ApiModel):
-    """停用或恢复账号请求。"""
+    """停用或恢复账号请求；`is_active` 只接受布尔值，字符串与数字按 422 报在该字段上。"""
 
-    is_active: bool
+    is_active: StrictBool
 
 
 class AccountLinkRequest(ApiModel):

@@ -314,8 +314,12 @@ def test_set_active_maps_body_flag(client, active):
 
 @pytest.mark.parametrize(("body", "fields"), [
     ({}, ["isActive"]),
-    # Pydantic 宽松模式接受布尔字面量（"true"/"1" 等），只有明显非布尔的值才 422。
+    # is_active 只接受布尔值：字符串与数字虽然能被强制转换成布尔，同样按 422 报在 isActive 上。
     ({"isActive": 5}, ["isActive"]),
+    ({"isActive": "true"}, ["isActive"]),
+    ({"isActive": "false"}, ["isActive"]),
+    ({"isActive": 0}, ["isActive"]),
+    ({"isActive": 1}, ["isActive"]),
     ({"isActive": None}, ["isActive"]),
     ({"isActive": True, "extra": 1}, ["extra"]),
 ])
