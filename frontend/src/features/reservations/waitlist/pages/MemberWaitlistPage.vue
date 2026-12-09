@@ -26,6 +26,23 @@
       </span>
     </form>
 
+    <!-- 本页是加入候补待核实记录的处理页，外壳横幅在这里不出现，面板由页面自己画 -->
+    <NoticeBar
+      v-for="entry in pendingEntries"
+      :key="entry.record.requestId"
+      variant="warn"
+      :title="pendingSpecs.join_waitlist.label"
+    >
+      <p>{{ pendingSpecs.join_waitlist.describe(entry.record.input) }}的候补提交结果还没有核实。再查一次只做查询，不会重复提交。</p>
+      <p v-if="entry.note === 'notFound'">刚刚查询过，还没有查到这次提交的结果，可以稍后再查。</p>
+      <p v-else-if="entry.note === 'failed'">暂时无法查询，请稍后再试。</p>
+      <template #actions>
+        <button type="button" class="btn btn-secondary" :disabled="entry.checking" @click="verifyEntry(entry)">
+          {{ entry.checking ? '正在查询…' : '再查一次' }}
+        </button>
+      </template>
+    </NoticeBar>
+
     <!-- 退出候补没有请求编号，结果未知按候补编号重读详情比对状态 -->
     <NoticeBar v-if="leaveVerify" variant="warn" title="退出结果待核实">
       <p v-if="leaveVerify.note === 'failed'">暂时无法确认退出结果，请稍后再查。</p>
@@ -98,10 +115,11 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../../app/context'
+import { pendingSpecs } from '../../../../app/pendingOperations'
 import EmptyState from '../../../../shared/components/EmptyState.vue'
 import ErrorState from '../../../../shared/components/ErrorState.vue'
 import LoadingState from '../../../../shared/components/LoadingState.vue'
@@ -110,8 +128,9 @@ import PaginationBar from '../../../../shared/components/PaginationBar.vue'
 import Scoreboard from '../../../../shared/components/Scoreboard.vue'
 import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../../shared/api/errors'
 import { formatDateTime } from '../../../../shared/format'
+import type { PendingCommand } from '../../../../shared/pendingCommands'
 import BookingCancelDialog from '../../../reservations/components/BookingCancelDialog.vue'
-import { invalidWaitlistResponse, isWaitlistPage, isWaitlistView, useWaitlistApi, waitlistErrorText, type WaitlistView } from '../api'
+import { invalidWaitlistResponse, isWaitlistPage, isWaitlistView, useWaitlistApi, waitlistErrorText, waitlistJoinedText, type WaitlistView } from '../api'
 import WaitlistTable from '../components/WaitlistTable.vue'
 import { WAITLIST_STATUS_LABELS } from '../components/WaitlistStatusBadge.vue'
 import {
@@ -121,6 +140,7 @@ import {
 
 /**
  * 会员的我的候补：按状态筛选查看本人候补的位置与历史，排队中的记录可以退出。
+ * 加入候补的结果未知记录在本页核实（按请求编号查询，不重发加入）；
  * 退出候补没有请求编号：结果未知时按候补编号重读详情比对状态，不重发退出。
  * 转正不是用户操作：本页只读展示状态，转正结果经站内通知告知。
  */
@@ -128,7 +148,7 @@ const api = useWaitlistApi()
 const queryClient = useQueryClient()
 const route = useRoute()
 const router = useRouter()
-const { auth } = useAppContext()
+const { auth, pendingCommands } = useAppContext()
 // 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页并清空缓存，账号只在 setup 读一次。
 const owner = auth.actor?.accountId ?? 'anonymous'
 
@@ -207,6 +227,59 @@ function invalidateAfterLeave(waitlistId: string, sessionId: string): void {
   void queryClient.invalidateQueries({ queryKey: ['waitlist'] })
   void queryClient.invalidateQueries({ queryKey: ['waitlistEntry', owner, waitlistId] })
   void queryClient.invalidateQueries({ queryKey: ['sessionWaitlistSummary', owner, sessionId] })
+}
+
+// ===== 加入候补的待核实记录：本页是处理页 =====
+
+interface PendingEntry {
+  record: PendingCommand
+  /** 核实说明：unchecked 还没有查询结论，notFound 查到「没有记录」，failed 查询本身失败。 */
+  note: 'unchecked' | 'notFound' | 'failed'
+  checking: boolean
+}
+
+const pendingEntries = ref<PendingEntry[]>([])
+
+/** 进入页面时恢复本账号的加入候补待核实记录（横幅「去处理」或刷新后进来），逐条自动查询一次。 */
+for (const command of pendingCommands.listFor(owner)) {
+  if (command.operation !== 'join_waitlist') continue
+  // 条目必须是响应式代理：核实流程直接改 checking 与 note，改在原始对象上不会触发面板重渲染。
+  const entry = reactive<PendingEntry>({ record: command, note: 'unchecked', checking: false })
+  pendingEntries.value.push(entry)
+  void verifyEntry(entry)
+}
+
+function removeEntry(entry: PendingEntry): void {
+  pendingCommands.remove(owner, { operation: entry.record.operation, requestId: entry.record.requestId })
+  pendingEntries.value = pendingEntries.value.filter(item => item !== entry)
+}
+
+/** 按请求编号核实一次：查到给加入结论并清除记录；查不到保持未确认，不重发命令。 */
+async function verifyEntry(entry: PendingEntry): Promise<void> {
+  if (entry.checking) return
+  entry.checking = true
+  try {
+    const view = await api.getWaitlistByRequest(entry.record.requestId)
+    if (!isWaitlistView(view)) {
+      entry.note = 'failed'
+      return
+    }
+    removeEntry(entry)
+    invalidateAfterLeave(view.id, view.sessionId)
+    notice.value = { variant: 'ok', text: `服务端记录：${waitlistJoinedText(view)}` }
+  } catch (caught) {
+    if (handledGlobally(caught)) return
+    if (caught instanceof ApiError && caught.status === 409) {
+      // 编号被别的操作占用：这份记录已无法核实，清掉。
+      removeEntry(entry)
+      notice.value = { variant: 'err', text: caught.payload.message }
+      return
+    }
+    if (caught instanceof ApiError && caught.status === 404) entry.note = 'notFound'
+    else entry.note = 'failed'
+  } finally {
+    entry.checking = false
+  }
 }
 
 // ===== 退出候补 =====

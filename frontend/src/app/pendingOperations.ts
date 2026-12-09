@@ -4,6 +4,7 @@ import { CREATE_MEMBER_PATH } from '../features/members/listQuery'
 import { isMemberInput } from '../features/members/validation'
 import { BOOKINGS_PATH } from '../features/reservations/listQuery'
 import { isBookingCancelInput, isBookingInput } from '../features/reservations/validation'
+import { WAITLIST_PATH } from '../features/reservations/waitlist/listQuery'
 
 /**
  * 可核实操作在前端的登记：读回记录时校验输入形状，横幅据此说明是哪笔业务并给出处理页。
@@ -27,6 +28,13 @@ export const pendingSpecs: OperationSpecs = {
     label: '取消预约结果待核实',
     describe: input => (isBookingCancelInput(input) ? `预约 ${input.bookingId}` : ''),
     path: BOOKINGS_PATH,
+  },
+  join_waitlist: {
+    // 加入候补的输入与代预约同形（会员、课次、课包三个编号），复用同一份形状校验。
+    validate: isBookingInput,
+    label: '候补结果待核实',
+    describe: input => (isBookingInput(input) ? `课次 ${input.sessionId}` : ''),
+    path: WAITLIST_PATH,
   },
 }
 

@@ -103,6 +103,13 @@ export function waitlistErrorText(error: unknown): string {
   return loadFailureMessage(error)
 }
 
+/** 加入成功的提示：排队中带上当前位置，转正前的位置对会员与前台都有参考意义。 */
+export function waitlistJoinedText(view: WaitlistView): string {
+  return view.status === 'waiting' && view.queuePosition !== null
+    ? `已加入候补，当前第 ${view.queuePosition} 位。`
+    : '已加入候补。'
+}
+
 export function createWaitlistApi(client: ApiClient) {
   return {
     /** 列表与详情的 signal 都是 TanStack Query 给的中止信号；可见范围由服务端按账号角色限定。 */

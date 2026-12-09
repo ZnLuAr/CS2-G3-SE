@@ -7,6 +7,7 @@ import SessionDetailPage from '../../src/features/courses/sessions/pages/Session
 import { appContextKey } from '../../src/app/context'
 import { courseSessionApiKey, type CourseSessionApi, type CourseSessionView } from '../../src/features/courses/sessions/api'
 import { reservationApiKey, type BookingView, type ReservationsApi } from '../../src/features/reservations/api'
+import { waitlistApiKey, type WaitlistApi, type WaitlistView } from '../../src/features/reservations/waitlist/api'
 import type { PendingCommandsStore } from '../../src/shared/pendingCommands'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
@@ -51,10 +52,19 @@ function booking(): BookingView {
   }
 }
 
+function waitlistEntry(overrides: Partial<WaitlistView> = {}): WaitlistView {
+  return {
+    id: '5001', memberId: '12', sessionId: '9001', lessonPackageId: '77',
+    status: 'waiting', bookingId: null, joinedAt: '2026-12-08T09:30:00Z', closedAt: null, queuePosition: 2,
+    ...overrides,
+  }
+}
+
 interface Harness {
   page: VueWrapper
   router: ReturnType<typeof createRouter>
   book: ReturnType<typeof vi.fn>
+  joinWaitlist: ReturnType<typeof vi.fn>
   save: ReturnType<typeof vi.fn>
   queryClient: QueryClient
 }
@@ -63,6 +73,7 @@ async function mountDetail(options: {
   actor?: Actor
   session?: CourseSessionView
   book?: ReturnType<typeof vi.fn>
+  joinWaitlist?: ReturnType<typeof vi.fn>
   saveThrows?: boolean
 } = {}): Promise<Harness> {
   const router = createRouter({
@@ -71,12 +82,14 @@ async function mountDetail(options: {
       { path: '/sessions', component: { template: '<div>列表页</div>' } },
       { path: '/sessions/:sessionId', component: SessionDetailPage },
       { path: '/bookings', component: { template: '<div>我的预约</div>' } },
+      { path: '/waitlist', component: { template: '<div>我的候补</div>' } },
     ],
   })
   router.push('/sessions/9001')
   await router.isReady()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const book = options.book ?? vi.fn().mockResolvedValue(booking())
+  const joinWaitlist = options.joinWaitlist ?? vi.fn().mockResolvedValue(waitlistEntry())
   const save = vi.fn(() => { if (options.saveThrows) throw new DOMException('QuotaExceededError') })
   const pendingCommands = { save, remove: vi.fn(), listFor: () => [] } as unknown as PendingCommandsStore
   const wrapper = mount(SessionDetailPage, {
@@ -85,6 +98,7 @@ async function mountDetail(options: {
       provide: {
         [courseSessionApiKey as symbol]: { listSessions: vi.fn(), getSession: vi.fn().mockResolvedValue(options.session ?? session()) } as unknown as CourseSessionApi,
         [reservationApiKey as symbol]: { book } as unknown as ReservationsApi,
+        [waitlistApiKey as symbol]: { joinWaitlist, getWaitlistByRequest: vi.fn() } as unknown as WaitlistApi,
         [appContextKey as symbol]: {
           auth: reactive({ actor: options.actor ?? MEMBER }), fatalMessage: ref<string | null>(null), pendingCommands,
         },
@@ -92,7 +106,7 @@ async function mountDetail(options: {
     },
   })
   await flushPromises()
-  return { page: wrapper, router, book, save, queryClient }
+  return { page: wrapper, router, book, joinWaitlist, save, queryClient }
 }
 
 const dialogButton = (page: VueWrapper, text: string) =>
@@ -145,15 +159,19 @@ describe('课次详情页的会员预约动作（模拟响应）', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['booking', '7', '501'] })
   })
 
-  it('满员 409：去向说明显示在确认框内，框不关闭、输入保留；重复预约 409 展示服务端文案', async () => {
+  it('满员 409：同一确认框切到候补确认态（课包保留），重复预约 409 仍展示服务端文案', async () => {
     const capacity = new ApiError({ message: '课次剩余名额不足', action: 'continue', errorType: 'CapacityExceeded', requestId: null, recordId: null }, 409)
     const first = await mountDetail({ book: vi.fn().mockRejectedValue(capacity) })
     await first.page.get('.booking-panel .btn-primary').trigger('click')
     await first.page.get('#book-package-id').setValue('77')
     await dialogButton(first.page, '确认预约').trigger('click')
     await flushPromises()
-    expect(first.page.get('dialog[open]').get('.notice--err').text()).toBe('该课次已满。候补功能随后开放。')
+    const dialog = first.page.get('dialog[open]')
+    expect(dialog.get('.dialog__title').text()).toBe('加入候补队列？')
+    expect(dialog.text()).toContain('该课次已满。')
+    expect(dialog.text()).toContain('是否加入候补队列？')
     expect((first.page.get('#book-package-id').element as HTMLInputElement).value).toBe('77')
+    expect(first.joinWaitlist).not.toHaveBeenCalled()
 
     const conflict = new ApiError({ message: '已有预约记录', action: 'continue', errorType: 'InvalidState', requestId: null, recordId: null }, 409)
     const second = await mountDetail({ book: vi.fn().mockRejectedValue(conflict) })
@@ -162,6 +180,87 @@ describe('课次详情页的会员预约动作（模拟响应）', () => {
     await dialogButton(second.page, '确认预约').trigger('click')
     await flushPromises()
     expect(second.page.get('dialog[open]').get('.notice--err').text()).toBe('已有预约记录')
+  })
+
+  it('满员后加入候补：用新的请求编号发加入命令，失效候补缓存不动课次与预约，提示当前位置并给「查看我的候补」链接', async () => {
+    const capacity = new ApiError({ message: '课次剩余名额不足', action: 'continue', errorType: 'CapacityExceeded', requestId: null, recordId: null }, 409)
+    const { page, book, joinWaitlist, queryClient } = await mountDetail({ book: vi.fn().mockRejectedValue(capacity) })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await page.get('.booking-panel .btn-primary').trigger('click')
+    await page.get('#book-package-id').setValue('77')
+    await dialogButton(page, '确认预约').trigger('click')
+    await flushPromises()
+    await dialogButton(page, '加入候补').trigger('click')
+    await flushPromises()
+    expect(book).toHaveBeenCalledTimes(1)
+    expect(joinWaitlist).toHaveBeenCalledTimes(1)
+    expect(joinWaitlist.mock.calls[0]![0]).toEqual({ memberId: '12', sessionId: '9001', lessonPackageId: '77' })
+    // 两步不共享事务：候补用新的请求编号，不复用预约提交的编号。
+    expect(joinWaitlist.mock.calls[0]![1]).not.toBe(book.mock.calls[0]![1])
+    expect(joinWaitlist.mock.calls[0]![1]).toMatch(/^[0-9a-f-]{36}$/)
+    expect(page.find('dialog[open]').exists()).toBe(false)
+    const notice = page.get('.notice--ok')
+    expect(notice.text()).toBe('已加入候补，当前第 2 位。查看我的候补')
+    expect(notice.get('a').attributes('href')).toBe('/waitlist')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['waitlist'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['waitlistEntry', '7', '5001'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sessionWaitlistSummary', '7', '9001'] })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['courseSession', '7', '9001'] })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['bookings'] })
+  })
+
+  it('加入候补被告知尚有空位：服务端文案显示在确认框内并切回预约态；刷新课次缓存让余位跟上', async () => {
+    const capacity = new ApiError({ message: '课次剩余名额不足', action: 'continue', errorType: 'CapacityExceeded', requestId: null, recordId: null }, 409)
+    const freed = new ApiError({ message: '该课次尚有空位，请直接预约', action: 'continue', errorType: 'InvalidState', requestId: null, recordId: null }, 409)
+    const { page, queryClient } = await mountDetail({ book: vi.fn().mockRejectedValueOnce(capacity), joinWaitlist: vi.fn().mockRejectedValueOnce(freed) })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await page.get('.booking-panel .btn-primary').trigger('click')
+    await page.get('#book-package-id').setValue('77')
+    await dialogButton(page, '确认预约').trigger('click')
+    await flushPromises()
+    await dialogButton(page, '加入候补').trigger('click')
+    await flushPromises()
+    const dialog = page.get('dialog[open]')
+    expect(dialog.get('.dialog__title').text()).toBe('确认预约该课次？')
+    expect(dialog.get('.notice--err').text()).toBe('该课次尚有空位，请直接预约')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSession', '7', '9001'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSessions'] })
+  })
+
+  it('加入候补结果未知：只发一次加入命令，请求编号存进待核实记录，提示去我的候补核实；存储不可用时说明恢复办法', async () => {
+    const capacity = new ApiError({ message: '课次剩余名额不足', action: 'continue', errorType: 'CapacityExceeded', requestId: null, recordId: null }, 409)
+    const crashed = await mountDetail({
+      book: vi.fn().mockRejectedValueOnce(capacity),
+      joinWaitlist: vi.fn().mockRejectedValueOnce(new TypeError('adapter crashed')),
+    })
+    await crashed.page.get('.booking-panel .btn-primary').trigger('click')
+    await crashed.page.get('#book-package-id').setValue('77')
+    await dialogButton(crashed.page, '确认预约').trigger('click')
+    await flushPromises()
+    await dialogButton(crashed.page, '加入候补').trigger('click')
+    await flushPromises()
+    expect(crashed.joinWaitlist).toHaveBeenCalledTimes(1)
+    expect(crashed.save).toHaveBeenCalledTimes(1)
+    const record = crashed.save.mock.calls[0]![1] as { operation: string; input: unknown }
+    expect(record.operation).toBe('join_waitlist')
+    expect(record.input).toEqual({ memberId: '12', sessionId: '9001', lessonPackageId: '77' })
+    expect(crashed.page.find('dialog[open]').exists()).toBe(false)
+    expect(crashed.page.get('.notice--warn').text()).toContain('候补提交结果还没有核实')
+    expect(crashed.page.get('.notice--warn').get('a').attributes('href')).toBe('/waitlist')
+
+    const noStorage = await mountDetail({
+      book: vi.fn().mockRejectedValueOnce(capacity),
+      joinWaitlist: vi.fn().mockRejectedValueOnce(new TypeError('adapter crashed')),
+      saveThrows: true,
+    })
+    await noStorage.page.get('.booking-panel .btn-primary').trigger('click')
+    await noStorage.page.get('#book-package-id').setValue('77')
+    await dialogButton(noStorage.page, '确认预约').trigger('click')
+    await flushPromises()
+    await dialogButton(noStorage.page, '加入候补').trigger('click')
+    await flushPromises()
+    expect(noStorage.page.get('.notice--warn').text()).toContain('浏览器存储不可用')
+    expect(noStorage.page.get('.notice--warn').find('a').exists()).toBe(false)
   })
 
   it('预约成功后换到另一个课次，预约提示随课次编号变化清空', async () => {

@@ -7,7 +7,7 @@
       v-for="entry in pendingEntries"
       :key="entry.requestId"
       variant="warn"
-      :title="entry.operation === 'book' ? '预约结果待核实' : '取消预约结果待核实'"
+      :title="entry.operation === 'join_waitlist' ? '候补结果待核实' : entry.operation === 'book' ? '预约结果待核实' : '取消预约结果待核实'"
     >
       <p>{{ entry.subject }}，提交结果还没有核实。再查一次只做查询，不会重复提交。</p>
       <p v-if="entry.note === 'notFound'">刚刚查询过，还没有查到这次提交的结果，可以稍后再查。</p>
@@ -16,7 +16,8 @@
         <button type="button" class="btn btn-secondary" :disabled="entry.checking" @click="verifyEntry(entry)">
           {{ entry.checking ? '正在查询…' : '再查一次' }}
         </button>
-        <button type="button" class="btn btn-secondary" @click="refreshList">去列表查看</button>
+        <button v-if="entry.operation === 'join_waitlist'" type="button" class="btn btn-secondary" @click="refreshWaitlistQueue">去候补队列查看</button>
+        <button v-else type="button" class="btn btn-secondary" @click="refreshList">去列表查看</button>
       </template>
     </NoticeBar>
 
@@ -218,6 +219,7 @@
     </div>
 
     <BookDialog
+      ref="bookDialog"
       :open="bookDialogOpen"
       role="front"
       :member="selectedMember"
@@ -285,6 +287,7 @@ import BookingCancelDialog from '../components/BookingCancelDialog.vue'
 import BookingTable from '../components/BookingTable.vue'
 import BookDialog from '../components/BookDialog.vue'
 import { bookingErrorText, invalidBookingResponse, isBookingPage, isBookingView, useReservationsApi, type BookingView } from '../api'
+import { isWaitlistView, useWaitlistApi, waitlistErrorText, waitlistJoinedText } from '../waitlist/api'
 import {
   isCalendarDate, PAGE_SIZES, hasBookingFilters, parseBookingListQuery,
   toBookingListParams, toBookingLocationQuery,
@@ -301,6 +304,7 @@ import { sessionTimeParts } from '../../courses/sessions/sessionFormat'
  */
 const api = useReservationsApi()
 const memberApi = useMemberApi()
+const waitlistApi = useWaitlistApi()
 const queryClient = useQueryClient()
 const route = useRoute()
 const router = useRouter()
@@ -436,6 +440,11 @@ function refreshList(): void {
   void queryClient.invalidateQueries({ queryKey: ['bookings'] })
 }
 
+/** 候补待核实面板的「去候补队列查看」：只刷新候补列表缓存。 */
+function refreshWaitlistQueue(): void {
+  void queryClient.invalidateQueries({ queryKey: ['waitlist'] })
+}
+
 // ===== 左栏：选会员与代预约 =====
 
 /** 已选会员：编号、姓名与有效状态；选人面板收起后显示在表单上方。 */
@@ -520,6 +529,8 @@ function invalidateCheckIn(bookingId: string): void {
 const bookDialogOpen = ref(false)
 const bookPending = ref(false)
 const bookError = ref<string | null>(null)
+/** 预约对话框的引用：满员拒绝后用它把对话框切到候补确认态，被告知尚有空位后切回预约态。 */
+const bookDialog = ref<{ switchMode: (mode: 'book' | 'waitlist') => void } | null>(null)
 /** 校验通过、等待确认的代预约输入；对话框打开期间固定这份值，用户再改表单不影响本次确认。 */
 const pendingInput = ref<{ memberId: string; sessionId: string; lessonPackageId: string }>({ memberId: '', sessionId: '', lessonPackageId: '' })
 
@@ -542,7 +553,11 @@ function onBookDialogOpen(open: boolean): void {
   if (!open) bookDialogOpen.value = false
 }
 
-async function confirmBook(): Promise<void> {
+async function confirmBook({ mode }: { lessonPackageId: string; mode: 'book' | 'waitlist' }): Promise<void> {
+  if (mode === 'waitlist') {
+    await confirmWaitlistJoin()
+    return
+  }
   if (bookPending.value) return
   bookPending.value = true
   bookError.value = null
@@ -558,6 +573,12 @@ async function confirmBook(): Promise<void> {
       // 结果未知：不重发，进本页内联面板按请求编号核实。
       bookDialogOpen.value = false
       startPendingEntry('book', requestId, `为会员 ${input.memberId} 预约课次 ${input.sessionId}`)
+      return
+    }
+    if (caught.status === 409 && caught.payload.errorType === 'CapacityExceeded') {
+      // 课次已满：同一对话框切到候补确认态，已填的课次与课包保留，由前台决定是否代加入候补。
+      bookError.value = null
+      bookDialog.value?.switchMode('waitlist')
       return
     }
     bookError.value = bookingErrorText(caught)
@@ -578,11 +599,63 @@ async function confirmBook(): Promise<void> {
   notice.value = { variant: 'ok', text: '已预约。' }
 }
 
-// ===== 内联待核实面板（代预约与代取消共用） =====
+/** 候补确认态的提交：用新的请求编号代加入候补（两步不共享事务，不复用预约提交的编号）。 */
+async function confirmWaitlistJoin(): Promise<void> {
+  if (bookPending.value) return
+  bookPending.value = true
+  bookError.value = null
+  const input = pendingInput.value
+  const requestId = newRequestId()
+  let view: unknown
+  try {
+    view = await waitlistApi.joinWaitlist(input, requestId)
+  } catch (caught) {
+    bookPending.value = false
+    if (handledGlobally(caught)) return
+    if (isUnknownOutcome(caught) || !(caught instanceof ApiError)) {
+      // 结果未知：不重发，进本页内联面板按请求编号核实。
+      bookDialogOpen.value = false
+      startPendingEntry('join_waitlist', requestId, `为会员 ${input.memberId} 加入课次 ${input.sessionId} 的候补`)
+      return
+    }
+    if (caught.status === 409 && caught.payload.message.includes('尚有空位')) {
+      // 空位刚被释放：提示并切回预约态，刷新课次数据让余位跟上。
+      bookError.value = waitlistErrorText(caught)
+      bookDialog.value?.switchMode('book')
+      void queryClient.invalidateQueries({ queryKey: ['courseSession'] })
+      void queryClient.invalidateQueries({ queryKey: ['courseSessions'] })
+      return
+    }
+    bookError.value = waitlistErrorText(caught)
+    return
+  }
+  bookPending.value = false
+  // 2xx 但响应体不是合同形状的候补对象：结果按未知处理，不当作已加入。
+  if (!isWaitlistView(view)) {
+    bookDialogOpen.value = false
+    startPendingEntry('join_waitlist', requestId, `为会员 ${input.memberId} 加入课次 ${input.sessionId} 的候补`)
+    return
+  }
+  bookDialogOpen.value = false
+  sessionIdDraft.value = ''
+  lessonPackageIdDraft.value = ''
+  formErrors.value = {}
+  invalidateForWaitlist(view.id, input.sessionId)
+  notice.value = { variant: 'ok', text: waitlistJoinedText(view) }
+}
+
+/** 加入候补后的缓存失效：候补列表、该条详情与课次候补人数；入队不占容量，预约与课次余位缓存不动。 */
+function invalidateForWaitlist(waitlistId: string, sessionId: string): void {
+  void queryClient.invalidateQueries({ queryKey: ['waitlist'] })
+  void queryClient.invalidateQueries({ queryKey: ['waitlistEntry', owner, waitlistId] })
+  void queryClient.invalidateQueries({ queryKey: ['sessionWaitlistSummary', owner, sessionId] })
+}
+
+// ===== 内联待核实面板（代预约、代取消与代加入候补共用） =====
 
 interface PendingEntry {
   requestId: string
-  operation: 'book' | 'cancel_booking'
+  operation: 'book' | 'cancel_booking' | 'join_waitlist'
   /** 面板正文里对这笔提交的描述，如「为会员 12 预约课次 3」。 */
   subject: string
   /** 核实说明：unchecked 还没有查询结论，notFound 查到「没有记录」，failed 查询本身失败。 */
@@ -609,6 +682,18 @@ async function verifyEntry(entry: PendingEntry): Promise<void> {
   if (entry.checking) return
   entry.checking = true
   try {
+    if (entry.operation === 'join_waitlist') {
+      // 加入候补的核实走候补接口：查到给加入结论并撤下面板。
+      const waitlistView = await waitlistApi.getWaitlistByRequest(entry.requestId)
+      if (!isWaitlistView(waitlistView)) {
+        entry.note = 'failed'
+        return
+      }
+      removeEntry(entry)
+      invalidateForWaitlist(waitlistView.id, waitlistView.sessionId)
+      notice.value = { variant: 'ok', text: `服务端记录：${waitlistJoinedText(waitlistView)}` }
+      return
+    }
     const view = await api.getBookingByRequest(entry.requestId)
     if (!isBookingView(view)) {
       entry.note = 'failed'

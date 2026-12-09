@@ -42,7 +42,7 @@ async function mountDialog(props: Record<string, unknown> = {}): Promise<VueWrap
   return wrapper
 }
 
-const confirmEventsOf = (wrapper: VueWrapper) => wrapper.emitted<{ lessonPackageId: EntityId }>('confirm') ?? []
+const confirmEventsOf = (wrapper: VueWrapper) => wrapper.emitted<{ lessonPackageId: EntityId; mode: 'book' | 'waitlist' }>('confirm') ?? []
 const openEventsOf = (wrapper: VueWrapper) => wrapper.emitted<[boolean]>('update:open') ?? []
 
 describe('预约确认对话框（会员态）', () => {
@@ -85,7 +85,7 @@ describe('预约确认对话框（会员态）', () => {
 
     await target.get('#book-package-id').setValue('77')
     await submitButton.trigger('click')
-    expect(confirmEventsOf(target)).toEqual([[{ lessonPackageId: '77' }]])
+    expect(confirmEventsOf(target)).toEqual([[{ lessonPackageId: '77', mode: 'book' }]])
   })
 
   it('服务端拒绝的说明显示在正文下方，输入保留；提交在途时按钮禁用并显示「正在提交…」', async () => {
@@ -131,6 +131,92 @@ describe('预约确认对话框（前台态）', () => {
     expect(wrapper.find('input').exists()).toBe(false)
     const submitButton = wrapper.findAll('.dialog__actions button').find(button => button.text() === '确认预约')!
     await submitButton.trigger('click')
-    expect(confirmEventsOf(wrapper)).toEqual([[{ lessonPackageId: '77' }]])
+    expect(confirmEventsOf(wrapper)).toEqual([[{ lessonPackageId: '77', mode: 'book' }]])
+  })
+})
+
+describe('预约确认对话框的候补确认态', () => {
+  it('会员态打开已满课次时直接进入候补确认：满员说明、课节规则与「加入候补」按钮，课包仍必填', async () => {
+    const wrapper = await mountDialog({ session: session({ occupiedCount: 1, availableCount: 0 }) })
+    expect(wrapper.get('.dialog__title').text()).toBe('加入候补队列？')
+    const lines = wrapper.findAll('.dialog__message').map(line => line.text())
+    expect(lines).toEqual([
+      '课程《体态评估体验课》',
+      expect.stringContaining('2099-01-05'),
+      '课次编号 9001',
+      '教练 李教练',
+      '该课次已满。',
+      '是否加入候补队列？',
+      '候补期间不占用课包课节，转正为预约时才占用。',
+    ])
+    // 候补同样要选课包；取消仍是主按钮。
+    expect(wrapper.get('#book-package-id').attributes('aria-required')).toBe('true')
+    expect(wrapper.get('.dialog__actions .btn-primary').text()).toBe('再想想')
+    expect(wrapper.findAll('.dialog__actions .btn').map(button => button.text())).toContain('加入候补')
+
+    await wrapper.findAll('.dialog__actions button').find(button => button.text() === '加入候补')!.trigger('click')
+    expect(wrapper.get('#book-package-id-error').text()).toBe('请填写课包编号。')
+    expect(confirmEventsOf(wrapper)).toHaveLength(0)
+
+    await wrapper.get('#book-package-id').setValue('77')
+    await wrapper.findAll('.dialog__actions button').find(button => button.text() === '加入候补')!.trigger('click')
+    expect(confirmEventsOf(wrapper)).toEqual([[{ lessonPackageId: '77', mode: 'waitlist' }]])
+  })
+
+  it('调用方经 switchMode 切换：预约被满员拒绝后切入候补确认（课包保留），被告知尚有空位后切回预约', async () => {
+    const wrapper = await mountDialog()
+    await wrapper.get('#book-package-id').setValue('77')
+    wrapper.vm.switchMode('waitlist')
+    await flushPromises()
+    expect(wrapper.get('.dialog__title').text()).toBe('加入候补队列？')
+    expect(wrapper.text()).toContain('该课次已满。')
+    expect((wrapper.get('#book-package-id').element as HTMLInputElement).value).toBe('77')
+
+    wrapper.vm.switchMode('book')
+    await flushPromises()
+    expect(wrapper.get('.dialog__title').text()).toBe('确认预约该课次？')
+    expect(wrapper.text()).toContain('余位 1')
+    expect(wrapper.text()).not.toContain('是否加入候补队列？')
+  })
+
+  it('前台态切入候补确认后正文带满员说明，确认仍直接发 props 里的编号', async () => {
+    const wrapper = await mountDialog({
+      role: 'front',
+      session: null,
+      member: { id: '12', name: '顾清言' },
+      sessionId: '9001',
+      lessonPackageId: '77',
+    })
+    wrapper.vm.switchMode('waitlist')
+    await flushPromises()
+    expect(wrapper.get('.dialog__title').text()).toBe('加入候补队列？')
+    const lines = wrapper.findAll('.dialog__message').map(line => line.text())
+    expect(lines).toEqual([
+      '会员：顾清言（编号 12）',
+      '课次编号 9001',
+      '课包编号 77',
+      '该课次已满。',
+      '是否加入候补队列？',
+      '候补期间不占用课包课节，转正为预约时才占用。',
+    ])
+    await wrapper.findAll('.dialog__actions button').find(button => button.text() === '加入候补')!.trigger('click')
+    expect(confirmEventsOf(wrapper)).toEqual([[{ lessonPackageId: '77', mode: 'waitlist' }]])
+  })
+
+  it('重新打开时按余位重置确认态：已满课次重开仍是候补确认，有余位课次重开回到预约', async () => {
+    const wrapper = await mountDialog({ session: session({ occupiedCount: 1, availableCount: 0 }) })
+    expect(wrapper.get('.dialog__title').text()).toBe('加入候补队列？')
+    wrapper.vm.switchMode('book')
+    await flushPromises()
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    expect(wrapper.get('.dialog__title').text()).toBe('加入候补队列？')
+
+    const reopened = await mountDialog()
+    reopened.vm.switchMode('waitlist')
+    await flushPromises()
+    await reopened.setProps({ open: false })
+    await reopened.setProps({ open: true })
+    expect(reopened.get('.dialog__title').text()).toBe('确认预约该课次？')
   })
 })

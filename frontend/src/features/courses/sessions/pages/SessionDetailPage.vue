@@ -71,6 +71,9 @@
             <template v-if="bookingNotice.toBookings" #actions>
               <RouterLink class="btn btn-secondary" to="/bookings">查看我的预约</RouterLink>
             </template>
+            <template v-else-if="bookingNotice.toWaitlist" #actions>
+              <RouterLink class="btn btn-secondary" to="/waitlist">查看我的候补</RouterLink>
+            </template>
           </NoticeBar>
           <button v-else type="button" class="btn btn-primary" :disabled="bookPending" @click="openBookingDialog">预约</button>
         </section>
@@ -80,6 +83,7 @@
       <!-- 对话框随动作区一起挂载：非会员或课次不可约时不渲染，页面上不出现隐藏的主按钮 -->
       <BookDialog
         v-if="canBook || bookingNotice"
+        ref="bookDialog"
         :open="bookDialogOpen"
         role="member"
         :session="data"
@@ -105,12 +109,16 @@ import { formatDateTime } from '../../../../shared/format'
 import { newRequestId } from '../../../../shared/requests'
 import { bookingErrorText, isBookingView, useReservationsApi } from '../../../reservations/api'
 import BookDialog from '../../../reservations/components/BookDialog.vue'
+import {
+  isWaitlistView, useWaitlistApi, waitlistErrorText, waitlistJoinedText,
+} from '../../../reservations/waitlist/api'
 import { invalidCourseSessionResponse, isCourseSessionView, useCourseSessionApi } from '../api'
 import { sessionTimeParts } from '../sessionFormat'
 import SessionStatusBadge from '../components/SessionStatusBadge.vue'
 
 const api = useCourseSessionApi()
 const reservations = useReservationsApi()
+const waitlist = useWaitlistApi()
 const queryClient = useQueryClient()
 const route = useRoute()
 const { auth, pendingCommands } = useAppContext()
@@ -162,8 +170,10 @@ const canBook = computed(() => {
 const bookDialogOpen = ref(false)
 const bookPending = ref(false)
 const bookError = ref<string | null>(null)
+/** 预约对话框的引用：满员拒绝后用它把对话框切到候补确认态，被告知尚有空位后切回预约态。 */
+const bookDialog = ref<{ switchMode: (mode: 'book' | 'waitlist') => void } | null>(null)
 /** 动作区的提示条：成功结论与结果未知的说明；服务端拒绝显示在对话框里，不上这里。 */
-const bookingNotice = ref<{ variant: 'ok' | 'warn'; text: string; toBookings: boolean } | null>(null)
+const bookingNotice = ref<{ variant: 'ok' | 'warn'; text: string; toBookings?: boolean; toWaitlist?: boolean } | null>(null)
 
 // 课次编号变化时组件被复用（同一路由、参数不同，浏览器前进后退会触发）：上一课次的预约提示不属于新课次。
 watch(sessionId, () => { bookingNotice.value = null })
@@ -178,7 +188,11 @@ function handledGlobally(failure: unknown): boolean {
   return failure instanceof ApiError && (failure.payload.action === 'login' || failure.payload.action === 'exit')
 }
 
-async function confirmBooking({ lessonPackageId }: { lessonPackageId: EntityId }): Promise<void> {
+async function confirmBooking({ lessonPackageId, mode }: { lessonPackageId: EntityId; mode: 'book' | 'waitlist' }): Promise<void> {
+  if (mode === 'waitlist') {
+    await confirmWaitlistJoin(lessonPackageId)
+    return
+  }
   const actor = auth.actor
   const session = data.value
   if (!session || actor === null || actor.memberId === null || bookPending.value) return
@@ -198,6 +212,12 @@ async function confirmBooking({ lessonPackageId }: { lessonPackageId: EntityId }
       startUnknownBooking(input, requestId)
       return
     }
+    if (caught.status === 409 && caught.payload.errorType === 'CapacityExceeded') {
+      // 课次已满：同一对话框切到候补确认态，已选课包保留，由用户决定是否加入候补。
+      bookError.value = null
+      bookDialog.value?.switchMode('waitlist')
+      return
+    }
     bookError.value = bookingErrorText(caught)
     return
   }
@@ -211,6 +231,72 @@ async function confirmBooking({ lessonPackageId }: { lessonPackageId: EntityId }
   bookDialogOpen.value = false
   invalidateForBooking(session.id, view.id)
   bookingNotice.value = { variant: 'ok', text: '已预约。', toBookings: true }
+}
+
+/** 候补确认态的提交：用新的请求编号加入候补（两步不共享事务，不复用预约提交的编号）。 */
+async function confirmWaitlistJoin(lessonPackageId: EntityId): Promise<void> {
+  const actor = auth.actor
+  const session = data.value
+  if (!session || actor === null || actor.memberId === null || bookPending.value) return
+  bookPending.value = true
+  bookError.value = null
+  const input = { memberId: actor.memberId, sessionId: session.id, lessonPackageId }
+  const requestId = newRequestId()
+  let view: unknown
+  try {
+    view = await waitlist.joinWaitlist(input, requestId)
+  } catch (caught) {
+    bookPending.value = false
+    if (handledGlobally(caught)) return
+    if (isUnknownOutcome(caught) || !(caught instanceof ApiError)) {
+      // 结果未知：不重发，请求编号存进待核实记录，交给「我的候补」页核实。
+      bookDialogOpen.value = false
+      startUnknownWaitlist(input, requestId)
+      return
+    }
+    if (caught.status === 409 && caught.payload.message.includes('尚有空位')) {
+      // 空位刚被释放：提示并切回预约态，刷新课次数据让余位跟上。
+      bookError.value = waitlistErrorText(caught)
+      bookDialog.value?.switchMode('book')
+      void queryClient.invalidateQueries({ queryKey: ['courseSession', owner, session.id] })
+      void queryClient.invalidateQueries({ queryKey: ['courseSessions'] })
+      return
+    }
+    bookError.value = waitlistErrorText(caught)
+    return
+  }
+  bookPending.value = false
+  // 2xx 但响应体不是合同形状的候补对象：结果按未知处理，不当作已加入。
+  if (!isWaitlistView(view)) {
+    bookDialogOpen.value = false
+    startUnknownWaitlist(input, requestId)
+    return
+  }
+  bookDialogOpen.value = false
+  // 入队不占容量：只失效候补相关缓存，课次余位与预约缓存不动。
+  void queryClient.invalidateQueries({ queryKey: ['waitlist'] })
+  void queryClient.invalidateQueries({ queryKey: ['waitlistEntry', owner, view.id] })
+  void queryClient.invalidateQueries({ queryKey: ['sessionWaitlistSummary', owner, session.id] })
+  bookingNotice.value = { variant: 'ok', text: waitlistJoinedText(view), toWaitlist: true }
+}
+
+/** 候补提交结果未知时存待核实记录：存不下来（浏览器存储不可用）也要让用户知道去哪里核对。 */
+function startUnknownWaitlist(input: { memberId: string; sessionId: string; lessonPackageId: string }, requestId: string): void {
+  try {
+    pendingCommands.save(owner, { requestId, operation: 'join_waitlist', input, savedAt: new Date().toISOString() })
+  } catch {
+    bookingNotice.value = {
+      variant: 'warn',
+      text: '浏览器存储不可用，无法记录本次请求编号。请允许本站使用站点存储后刷新页面，再核对候补结果。',
+      toWaitlist: false,
+    }
+    return
+  }
+  bookingNotice.value = {
+    variant: 'warn',
+    text: '候补提交结果还没有核实。请到我的候补页核实结果，不要重复提交。',
+    toWaitlist: true,
+  }
 }
 
 /** 结果未知时存待核实记录：存不下来（浏览器存储不可用）也要让用户知道去哪里核对。 */

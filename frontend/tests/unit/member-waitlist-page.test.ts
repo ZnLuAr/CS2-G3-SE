@@ -7,7 +7,7 @@ import { createPinia } from 'pinia'
 import MemberWaitlistPage from '../../src/features/reservations/waitlist/pages/MemberWaitlistPage.vue'
 import { appContextKey } from '../../src/app/context'
 import { pendingSpecs } from '../../src/app/pendingOperations'
-import { createPendingCommandsStore } from '../../src/shared/pendingCommands'
+import { createPendingCommandsStore, pendingKey, type PendingCommand } from '../../src/shared/pendingCommands'
 import { waitlistApiKey, type WaitlistApi, type WaitlistView } from '../../src/features/reservations/waitlist/api'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
@@ -46,6 +46,7 @@ interface Harness {
   getWaitlist: ReturnType<typeof vi.fn>
   leaveWaitlist: ReturnType<typeof vi.fn>
   joinWaitlist: ReturnType<typeof vi.fn>
+  getWaitlistByRequest: ReturnType<typeof vi.fn>
   queryClient: QueryClient
 }
 
@@ -53,6 +54,8 @@ async function mountWaitlist(options: {
   listWaitlist?: ReturnType<typeof vi.fn>
   getWaitlist?: ReturnType<typeof vi.fn>
   leaveWaitlist?: ReturnType<typeof vi.fn>
+  getWaitlistByRequest?: ReturnType<typeof vi.fn>
+  seed?: PendingCommand[]
   query?: Record<string, string>
 } = {}): Promise<Harness> {
   const router = createRouter({
@@ -67,6 +70,7 @@ async function mountWaitlist(options: {
   router.push({ path: '/waitlist', query: options.query })
   await router.isReady()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  for (const record of options.seed ?? []) sessionStorage.setItem(pendingKey(MEMBER.accountId, record), JSON.stringify(record))
   const pendingCommands = createPendingCommandsStore({ storage: sessionStorage, specs: pendingSpecs })(createPinia())
   const api = {
     listWaitlist: options.listWaitlist ?? vi.fn().mockResolvedValue(pageOf([entry()])),
@@ -74,7 +78,7 @@ async function mountWaitlist(options: {
     getWaitlistSummary: vi.fn().mockResolvedValue({ sessionId: '9001', waitingCount: 3 }),
     joinWaitlist: vi.fn(),
     leaveWaitlist: options.leaveWaitlist ?? vi.fn().mockResolvedValue(entry({ status: 'cancelled', queuePosition: null })),
-    getWaitlistByRequest: vi.fn(),
+    getWaitlistByRequest: options.getWaitlistByRequest ?? vi.fn().mockRejectedValue(failure(404, '没有对应的候补结果', 'continue', 'NotFound')),
   }
   const wrapper = mount({ template: '<RouterView />' }, {
     global: {
@@ -92,6 +96,7 @@ async function mountWaitlist(options: {
     page: wrapper.findComponent(MemberWaitlistPage), router,
     listWaitlist: api.listWaitlist, getWaitlist: api.getWaitlist,
     leaveWaitlist: api.leaveWaitlist, joinWaitlist: api.joinWaitlist,
+    getWaitlistByRequest: api.getWaitlistByRequest,
     queryClient,
   }
 }
@@ -267,5 +272,43 @@ describe('我的候补页（模拟响应）', () => {
     expect(page.find('.notice--ok').exists()).toBe(false)
     expect(page.get('.notice--warn').text()).toContain('退出结果待核实')
     expect(leaveWaitlist).toHaveBeenCalledTimes(1)
+  })
+
+  it('进入页面恢复加入候补的待核实记录：按请求编号自动核实一次，查不到保持未确认且再查只发 GET；查到给结论并清记录', async () => {
+    const record: PendingCommand = {
+      requestId: '0b9a3f1e-1111-4222-8333-444455556666',
+      operation: 'join_waitlist',
+      input: { memberId: '12', sessionId: '9001', lessonPackageId: '34' },
+      savedAt: '2026-12-09T10:00:00.000Z',
+    }
+    const unresolved = await mountWaitlist({
+      seed: [record],
+      getWaitlistByRequest: vi.fn().mockRejectedValue(failure(404, '没有对应的候补结果', 'continue', 'NotFound')),
+    })
+    // 核实链路要等宏任务：连刷两次确保面板状态落定。
+    await flushPromises()
+    await flushPromises()
+    expect(unresolved.getWaitlistByRequest).toHaveBeenCalledTimes(1)
+    expect(unresolved.getWaitlistByRequest.mock.calls[0]![0]).toBe(record.requestId)
+    expect(unresolved.joinWaitlist).not.toHaveBeenCalled()
+    const panel = unresolved.page.get('.notice--warn')
+    expect(panel.text()).toContain('候补结果待核实')
+    expect(panel.text()).toContain('课次 9001的候补提交结果还没有核实')
+    expect(panel.text()).toContain('还没有查到这次提交的结果')
+    // 核实面板只有「再查一次」，没有重发加入的入口。
+    expect(panel.findAll('button').map(button => button.text())).toEqual(['再查一次'])
+    expect(sessionStorage.getItem(pendingKey(MEMBER.accountId, record))).not.toBeNull()
+    await panel.get('button').trigger('click')
+    await flushPromises()
+    expect(unresolved.getWaitlistByRequest).toHaveBeenCalledTimes(2)
+    expect(unresolved.joinWaitlist).not.toHaveBeenCalled()
+
+    sessionStorage.clear()
+    const settled = await mountWaitlist({ seed: [record], getWaitlistByRequest: vi.fn().mockResolvedValue(entry()) })
+    await flushPromises()
+    await flushPromises()
+    expect(settled.page.get('.notice--ok').text()).toBe('服务端记录：已加入候补，当前第 2 位。')
+    expect(settled.page.find('.notice--warn').exists()).toBe(false)
+    expect(sessionStorage.getItem(pendingKey(MEMBER.accountId, record))).toBeNull()
   })
 })

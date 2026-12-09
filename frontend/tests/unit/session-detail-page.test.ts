@@ -7,6 +7,7 @@ import SessionDetailPage from '../../src/features/courses/sessions/pages/Session
 import { appContextKey } from '../../src/app/context'
 import { courseSessionApiKey, type CourseSessionApi, type CourseSessionView } from '../../src/features/courses/sessions/api'
 import { reservationApiKey, type ReservationsApi } from '../../src/features/reservations/api'
+import { waitlistApiKey, type WaitlistApi } from '../../src/features/reservations/waitlist/api'
 import type { PendingCommandsStore } from '../../src/shared/pendingCommands'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
@@ -55,6 +56,7 @@ async function mountDetail(
       provide: {
         [courseSessionApiKey as symbol]: { listSessions: vi.fn(), getSession } as unknown as CourseSessionApi,
         [reservationApiKey as symbol]: { book: vi.fn() } as unknown as ReservationsApi,
+        [waitlistApiKey as symbol]: { joinWaitlist: vi.fn(), getWaitlistByRequest: vi.fn() } as unknown as WaitlistApi,
         [appContextKey as symbol]: {
           auth: reactive({ actor: MEMBER }), fatalMessage: ref<string | null>(null), pendingCommands,
         },

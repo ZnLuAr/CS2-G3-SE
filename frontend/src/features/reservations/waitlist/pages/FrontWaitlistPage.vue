@@ -249,7 +249,7 @@ import { newRequestId } from '../../../../shared/requests'
 import { formatDateTime } from '../../../../shared/format'
 import { LESSON_PACKAGE_HINT, normalizeBookingInput, type BookingFormErrors } from '../../validation'
 import {
-  invalidWaitlistResponse, isWaitlistPage, isWaitlistView, useWaitlistApi, waitlistErrorText, type WaitlistView,
+  invalidWaitlistResponse, isWaitlistPage, isWaitlistView, useWaitlistApi, waitlistErrorText, waitlistJoinedText, type WaitlistView,
 } from '../api'
 import WaitlistTable from '../components/WaitlistTable.vue'
 import { WAITLIST_STATUS_LABELS } from '../components/WaitlistStatusBadge.vue'
@@ -527,14 +527,7 @@ async function confirmJoin(): Promise<void> {
   lessonPackageIdDraft.value = ''
   formErrors.value = {}
   invalidateAfterJoin(view.id, view.sessionId)
-  notice.value = { variant: 'ok', text: joinedText(view) }
-}
-
-/** 加入成功的提示：有位置带上当前位置，转正前的位置对会员与前台都有参考意义。 */
-function joinedText(view: WaitlistView): string {
-  return view.status === 'waiting' && view.queuePosition !== null
-    ? `已加入候补，当前第 ${view.queuePosition} 位。`
-    : '已加入候补。'
+  notice.value = { variant: 'ok', text: waitlistJoinedText(view) }
 }
 
 // ===== 内联待核实面板（代候补的加入命令） =====
@@ -574,7 +567,7 @@ async function verifyEntry(entry: PendingEntry): Promise<void> {
     }
     removeEntry(entry)
     invalidateAfterJoin(view.id, view.sessionId)
-    notice.value = { variant: 'ok', text: `服务端记录：${joinedText(view)}` }
+    notice.value = { variant: 'ok', text: `服务端记录：${waitlistJoinedText(view)}` }
   } catch (caught) {
     if (handledGlobally(caught)) return
     if (caught instanceof ApiError && caught.status === 409) {

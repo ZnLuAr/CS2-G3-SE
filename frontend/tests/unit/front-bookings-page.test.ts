@@ -9,6 +9,7 @@ import { appContextKey } from '../../src/app/context'
 import { pendingSpecs } from '../../src/app/pendingOperations'
 import { createPendingCommandsStore, type PendingCommandsStore } from '../../src/shared/pendingCommands'
 import { reservationApiKey, type BookingView, type ReservationsApi } from '../../src/features/reservations/api'
+import { waitlistApiKey, type WaitlistApi, type WaitlistView } from '../../src/features/reservations/waitlist/api'
 import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
 import type { CourseSessionView } from '../../src/features/courses/sessions/api'
 import { ApiError } from '../../src/shared/api/errors'
@@ -60,6 +61,14 @@ function pageOf(items: BookingView[]) {
   return { items, total: items.length, page: 1, pageSize: 20 }
 }
 
+function waitlistEntry(overrides: Partial<WaitlistView> = {}): WaitlistView {
+  return {
+    id: '5001', memberId: '12', sessionId: '9001', lessonPackageId: '77',
+    status: 'waiting', bookingId: null, joinedAt: '2026-12-08T09:30:00Z', closedAt: null, queuePosition: 2,
+    ...overrides,
+  }
+}
+
 /** 已开课未下课的课次：开始在一小时前、结束在半小时后，动作列出现「代签到」。 */
 function ongoing(): BookingView {
   const now = Date.now()
@@ -81,6 +90,8 @@ interface Harness {
   getBookingByRequest: ReturnType<typeof vi.fn>
   getBooking: ReturnType<typeof vi.fn>
   checkIn: ReturnType<typeof vi.fn>
+  joinWaitlist: ReturnType<typeof vi.fn>
+  getWaitlistByRequest: ReturnType<typeof vi.fn>
   queryClient: QueryClient
 }
 
@@ -98,6 +109,8 @@ async function mountFront(options: {
   getBookingByRequest?: ReturnType<typeof vi.fn>
   getBooking?: ReturnType<typeof vi.fn>
   checkIn?: ReturnType<typeof vi.fn>
+  joinWaitlist?: ReturnType<typeof vi.fn>
+  getWaitlistByRequest?: ReturnType<typeof vi.fn>
   query?: Record<string, string>
 } = {}): Promise<Harness> {
   const router = createRouter({
@@ -123,11 +136,16 @@ async function mountFront(options: {
     getBooking: options.getBooking ?? vi.fn().mockResolvedValue(booking()),
     checkIn: options.checkIn ?? vi.fn().mockResolvedValue(booking({ status: 'checked_in', checkedInAt: '2026-12-01T10:30:00Z' })),
   }
+  const waitlist = {
+    joinWaitlist: options.joinWaitlist ?? vi.fn().mockResolvedValue(waitlistEntry()),
+    getWaitlistByRequest: options.getWaitlistByRequest ?? vi.fn().mockRejectedValue(failure(404, '未找到', 'NotFound')),
+  }
   const wrapper = mount({ template: '<RouterView />' }, {
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
         [reservationApiKey as symbol]: api as unknown as ReservationsApi,
+        [waitlistApiKey as symbol]: waitlist as unknown as WaitlistApi,
         [memberApiKey as symbol]: { listMembers: api.listMembers, getMember: api.getMember } as unknown as MemberApi,
         [appContextKey as symbol]: {
           auth: reactive({ actor: RECEPTIONIST }), fatalMessage: ref<string | null>(null),
@@ -142,6 +160,7 @@ async function mountFront(options: {
     listMembers: api.listMembers, getMember: api.getMember,
     listBookings: api.listBookings, book: api.book, cancelBooking: api.cancelBooking,
     getBookingByRequest: api.getBookingByRequest, getBooking: api.getBooking, checkIn: api.checkIn,
+    joinWaitlist: waitlist.joinWaitlist, getWaitlistByRequest: waitlist.getWaitlistByRequest,
     queryClient,
   }
 }
@@ -210,7 +229,7 @@ describe('前台预约办理页（模拟响应）', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSession', '3', '9001'] })
   })
 
-  it('代预约校验：必填与编号格式在字段下提示；满员 409 的去向说明显示在对话框内且不关闭', async () => {
+  it('代预约校验：必填与编号格式在字段下提示；满员 409 后确认框切到候补确认态', async () => {
     const { page, book } = await mountFront()
     await selectMember({ page, getMember: vi.fn() } as unknown as Harness)
     await page.get('form.booking-form').trigger('submit')
@@ -234,7 +253,107 @@ describe('前台预约办理页（模拟响应）', () => {
     await flushPromises()
     await dialogButton(full.page, '确认预约').trigger('click')
     await flushPromises()
-    expect(full.page.get('dialog[open]').get('.notice--err').text()).toBe('该课次已满。候补功能随后开放。')
+    // 满员拒绝后同一确认框切到候补确认态：满员说明与「加入候补」按钮，不发加入命令。
+    const dialog = full.page.get('dialog[open]')
+    expect(dialog.get('.dialog__title').text()).toBe('加入候补队列？')
+    expect(dialog.text()).toContain('该课次已满。')
+    expect(dialog.text()).toContain('是否加入候补队列？')
+    expect(full.joinWaitlist).not.toHaveBeenCalled()
+  })
+
+  it('满员后代加入候补：用新的请求编号发加入命令，失效候补缓存不动预约缓存，成功后清空输入并提示当前位置', async () => {
+    const { page, book, joinWaitlist, queryClient } = await mountFront({ book: vi.fn().mockRejectedValue(failure(409, '课次剩余名额不足', 'CapacityExceeded')) })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await selectMember({ page, getMember: vi.fn() } as unknown as Harness)
+    await page.get('#front-session-id').setValue('9001')
+    await page.get('#front-package-id').setValue('77')
+    await page.get('form.booking-form').trigger('submit')
+    await flushPromises()
+    await dialogButton(page, '确认预约').trigger('click')
+    await flushPromises()
+    await dialogButton(page, '加入候补').trigger('click')
+    await flushPromises()
+    expect(book).toHaveBeenCalledTimes(1)
+    expect(joinWaitlist).toHaveBeenCalledTimes(1)
+    expect(joinWaitlist.mock.calls[0]![0]).toEqual({ memberId: '12', sessionId: '9001', lessonPackageId: '77' })
+    // 两步不共享事务：候补用新的请求编号，不复用预约提交的编号。
+    expect(joinWaitlist.mock.calls[0]![1]).not.toBe(book.mock.calls[0]![1])
+    expect(page.get('.notice--ok').text()).toBe('已加入候补，当前第 2 位。')
+    expect((page.get('#front-session-id').element as HTMLInputElement).value).toBe('')
+    expect((page.get('#front-package-id').element as HTMLInputElement).value).toBe('')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['waitlist'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['waitlistEntry', '3', '5001'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sessionWaitlistSummary', '3', '9001'] })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['bookings'] })
+  })
+
+  it('代加入候补结果未知：进本页内联面板按请求编号核实，再查一次只发 GET；查到给结论并撤下面板', async () => {
+    const verifying = await mountFront({
+      book: vi.fn().mockRejectedValueOnce(failure(409, '课次剩余名额不足', 'CapacityExceeded')),
+      joinWaitlist: vi.fn().mockRejectedValueOnce(new TypeError('adapter crashed')),
+      getWaitlistByRequest: vi.fn().mockRejectedValue(failure(404, '没有对应的候补结果', 'NotFound')),
+    })
+    await selectMember(verifying)
+    await verifying.page.get('#front-session-id').setValue('9001')
+    await verifying.page.get('#front-package-id').setValue('77')
+    await verifying.page.get('form.booking-form').trigger('submit')
+    await flushPromises()
+    await dialogButton(verifying.page, '确认预约').trigger('click')
+    await flushPromises()
+    await dialogButton(verifying.page, '加入候补').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(verifying.joinWaitlist).toHaveBeenCalledTimes(1)
+    expect(verifying.getWaitlistByRequest).toHaveBeenCalledTimes(1)
+    expect(verifying.getWaitlistByRequest.mock.calls[0]![0]).toBe(verifying.joinWaitlist.mock.calls[0]![1])
+    const panel = verifying.page.get('.notice--warn')
+    expect(panel.text()).toContain('候补结果待核实')
+    expect(panel.text()).toContain('还没有查到这次提交的结果')
+    expect(panel.findAll('button').map(button => button.text())).toEqual(['再查一次', '去候补队列查看'])
+
+    await panel.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(verifying.getWaitlistByRequest).toHaveBeenCalledTimes(2)
+    expect(verifying.joinWaitlist).toHaveBeenCalledTimes(1)
+
+    sessionStorage.clear()
+    const settled = await mountFront({
+      book: vi.fn().mockRejectedValueOnce(failure(409, '课次剩余名额不足', 'CapacityExceeded')),
+      joinWaitlist: vi.fn().mockRejectedValueOnce(new TypeError('adapter crashed')),
+      getWaitlistByRequest: vi.fn().mockResolvedValue(waitlistEntry()),
+    })
+    await selectMember(settled)
+    await settled.page.get('#front-session-id').setValue('9001')
+    await settled.page.get('#front-package-id').setValue('77')
+    await settled.page.get('form.booking-form').trigger('submit')
+    await flushPromises()
+    await dialogButton(settled.page, '确认预约').trigger('click')
+    await flushPromises()
+    await dialogButton(settled.page, '加入候补').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(settled.page.get('.notice--ok').text()).toBe('服务端记录：已加入候补，当前第 2 位。')
+    expect(settled.page.find('.notice--warn').exists()).toBe(false)
+  })
+
+  it('代加入候补被告知尚有空位：服务端文案显示在确认框内并切回预约态', async () => {
+    const harness = await mountFront({
+      book: vi.fn().mockRejectedValueOnce(failure(409, '课次剩余名额不足', 'CapacityExceeded')),
+      joinWaitlist: vi.fn().mockRejectedValueOnce(failure(409, '该课次尚有空位，请直接预约', 'InvalidState')),
+    })
+    const { page } = harness
+    await selectMember(harness)
+    await page.get('#front-session-id').setValue('9001')
+    await page.get('#front-package-id').setValue('77')
+    await page.get('form.booking-form').trigger('submit')
+    await flushPromises()
+    await dialogButton(page, '确认预约').trigger('click')
+    await flushPromises()
+    await dialogButton(page, '加入候补').trigger('click')
+    await flushPromises()
+    const dialog = page.get('dialog[open]')
+    expect(dialog.get('.dialog__title').text()).toBe('确认为该会员预约此课次？')
+    expect(dialog.get('.notice--err').text()).toBe('该课次尚有空位，请直接预约')
   })
 
   it('代预约结果未知：进本页内联面板（不写全局待核实存储），自动按编号核实一次；再查一次只发 GET，去列表查看失效列表缓存', async () => {
