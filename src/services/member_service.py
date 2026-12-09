@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 _MEMBER_WRITE_ROLES = ("receptionist", "admin")
 # 可以按编号查看任意会员档案的角色；会员只能看本人。
 _MEMBER_READ_ALL_ROLES = ("receptionist", "admin")
-# 会员列表关键词的自卫上限，与姓名字段的长度上限一致；更长的关键词匹配不到任何姓名。
+# 会员列表关键词的自卫上限，与姓名字段的长度上限一致；更长的关键词没有检索意义。
 _MAX_KEYWORD_LENGTH = 100
 
 
