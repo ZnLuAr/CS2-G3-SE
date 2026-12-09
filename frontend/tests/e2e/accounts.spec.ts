@@ -255,3 +255,70 @@ test('mock：列表加载失败显示替换式错误，重试恢复；已有结�
   await expect(page.locator('tbody tr')).toHaveCount(3)
   expect(calls).toBe(2)
 })
+
+test('mock：停用的响应丢失、没有编号时按账号编号核实并显示已停用', async ({ page }) => {
+  await signIn(page, ADMIN)
+  const A = account('12', 'alice', 'member', { memberId: '34' })
+  const list = { items: [A, BOB, CAROL], total: 3, page: 1, pageSize: 20 }
+  // 服务端上停用已经生效，只是应答没有回来：详情、列表与随后的核实查询都按停用后的账号应答。
+  let deactivated = false
+  await page.route(LIST_URL, route => route.fulfill({ json: deactivated ? { ...list, items: [{ ...A, isActive: false }, BOB, CAROL] } : list }))
+  await page.route(ACCOUNT_URL, route => route.fulfill({ json: deactivated ? { ...A, isActive: false } : A }))
+  await page.route(/\/api\/members\/34$/, route => route.fulfill({ json: MEMBER }))
+  // 连接中断：请求发出后没有拿到任何应答，错误里没有后端回填的账号编号；请求失败之后才轮到核实查询。
+  await page.route('**/api/accounts/12/active', async route => {
+    await route.abort()
+    deactivated = true
+  })
+  await page.goto('/admin/accounts')
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  await page.locator('tbody tr').nth(0).click()
+  const detail = page.locator('[aria-label="账号详情"]')
+  await detail.getByRole('button', { name: '停用账号' }).click()
+  await page.locator('dialog[open]').getByRole('button', { name: '停用账号' }).click()
+  // 没有编号时按这次提交的账号编号核实；查回已停用就走成功提示，详情与列表都显示停用。
+  await expect(detail).toContainText('已停用账号 alice。')
+  await expect(detail.locator('dl.kv .badge')).toHaveText('停用')
+  await expect(page.locator('tbody tr').nth(0).locator('.badge')).toHaveText('停用')
+})
+
+test('mock：停用 A 的请求在途时切到 B，B 的面板不带上一个账号的待核实状态', async ({ page }) => {
+  const A = account('12', 'alice', 'member', { memberId: '34' })
+  const B = account('7', 'bob_coach', 'coach')
+  await openList(page, { items: [A, B, CAROL], total: 3, page: 1, pageSize: 20 })
+  // A 的详情会被取两次：打开面板时一次；迟到的结果未知到达后，已经卸载的面板按 A 的编号核实时一次。
+  let detailFetches = 0
+  await page.route(ACCOUNT_URL, route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)
+    if (id === '12') detailFetches += 1
+    return route.fulfill({ json: id === '12' ? A : B })
+  })
+  await page.route(/\/api\/members\/34$/, route => route.fulfill({ json: MEMBER }))
+  // A 的停用请求挂在手动放行的 Promise 上：切到 B 之后才以 503 verify 应答，错误里带的是 A 的编号。
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/accounts/12/active', async route => {
+    await held
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知', 'verify', 'OutcomeUnknownError', { recordId: '12' }) })
+  })
+  await page.locator('tbody tr').nth(0).click()
+  const detail = page.locator('[aria-label="账号详情"]')
+  await expect(detail).toContainText('alice')
+  const sent = page.waitForRequest('**/api/accounts/12/active')
+  await detail.getByRole('button', { name: '停用账号' }).click()
+  await page.locator('dialog[open]').getByRole('button', { name: '停用账号' }).click()
+  await sent
+
+  await page.locator('tbody tr').nth(1).click()
+  await expect(detail).toContainText('bob_coach')
+  // 否定断言遇到「还没有出现」也会通过，所以要等迟到结果处理完再下结论：卸载的面板按 A 的编号核实会再取一次 A 的详情，
+  // 等这次取数有了应答、页面又渲染过两帧之后才断言 B 的面板。
+  const verified = page.waitForResponse(response => response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/accounts/12')
+  release()
+  await verified
+  expect(detailFetches).toBe(2)
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await expect(detail).toContainText('bob_coach')
+  await expect(detail).not.toContainText('结果待核实')
+  await expect(detail).not.toContainText('重新提交')
+})
