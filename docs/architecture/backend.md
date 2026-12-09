@@ -4158,9 +4158,17 @@ def complete_session(self, session: Session, actor: Actor, session_id: int) -> S
 #### 13.2.5 `ReservationLogic.cancel_session` 与 `CourseService.cancel_session`
 
 ```python
-def cancel_session(
-    self, session: Session, actor: Actor, session_id: int, request_id: str,
-) -> SessionView: ...
+# src/logic/reservation_logic.py
+class ReservationLogic:
+    def cancel_session(
+        self, actor: Actor, session_id: int, request_id: str,
+    ) -> SessionView: ...
+
+# src/services/course_service.py
+class CourseService:
+    def cancel_session(
+        self, session: Session, actor: Actor, session_id: int, request_id: str,
+    ) -> SessionView: ...
 ```
 
 - **权限**：管理员。

@@ -17,6 +17,11 @@
 
 ## 日志
 
+### [2026-12-10] 取消课次一节的代码块分列用例入口与服务层两个签名
+- **变更内容**：`docs/architecture/backend.md` 13.2.5 的代码块原来只有一段 `def cancel_session(self, session, actor, session_id, request_id)`，是服务层的签名；现在分列 `ReservationLogic.cancel_session(self, actor, session_id, request_id)` 与 `CourseService.cancel_session(self, session, actor, session_id, request_id)` 两个签名，各标出来源文件。标题与正文不动。
+- **原因**：标题列了两个方法，代码块只给了服务层的签名。用例入口不接收会话参数（会话由用例层自己创建），照代码块给用例入口写调用会多传一个参数。
+- **测试**：纯文档提交，未改代码与用例。合同测试读取这份文档里的代码块：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过，`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 177 项通过。
+
 ### [2026-12-10] 更正锁定复核命中后的回放说明
 - **变更内容**：合同 `docs/architecture/backend.md` 12.4.2 全局锁顺序规则的末句、12.5.13 的说明段，以及开发日志里报修请求编号那条的同一句，把「锁定复核命中后……不再取得其他业务锁」改成「只回放结果，不做状态检查与写入；回放读胜者写入的结果行用锁定当前读」，并写明这把锁按全局锁顺序加在本次操作已取得的业务锁之后。
 - **原因**：说明与实现不符。操作记录只存结果的编号，回放必须再读结果行；这一行是并发胜者在等锁期间提交的，可重复读下同一事务的普通读沿用等锁前的快照，读不到它。报修的回放读维修记录用的是锁定当前读（`FOR UPDATE`），PR #69 的自动审计指出了这处不符。
