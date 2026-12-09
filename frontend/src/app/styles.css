@@ -566,7 +566,14 @@ svg { display: block; }
 .entitlements-context { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s-2); min-height: 44px; padding: var(--s-1) var(--s-3); }
 /* 课包余额三分类各占一段，数字与说明同行 */
 .entitlement-balance { display: inline-flex; align-items: baseline; gap: 4px; margin-right: var(--s-2); white-space: nowrap; }
-.sheet.detail--entitlement { display: block; }
+/* 详情页的纸面纵向排布：键值表在上、作废动作在下 */
+.sheet.detail--entitlement { display: grid; gap: var(--s-3); padding: var(--s-3); }
+.sheet.detail--entitlement .btn-danger { justify-self: start; }
+/* 会员详情页的资格摘要条：一行数据摘要，失败时降级为小字提示 */
+.entitlement-summary { padding: var(--s-2) var(--s-3); margin-bottom: var(--s-2); }
+.entitlement-summary p { margin: 0; font-size: 14px; }
+/* 「关联业务」行的右侧入口：已实现的权益行是链接，未实现的仍是占位说明 */
+.related__link { font-size: 14px; }
 @media (max-width: 1023px) {
   .entitlements-layout { grid-template-columns: minmax(0, 1fr); }
   .entitlements-side { position: static; }

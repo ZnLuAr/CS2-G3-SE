@@ -1,0 +1,162 @@
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { reactive, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import PackageDetailPage from '../../src/features/products/entitlements/pages/PackageDetailPage.vue'
+import { appContextKey } from '../../src/app/context'
+import { entitlementApiKey, type EntitlementApi, type LessonPackageView } from '../../src/features/products/entitlements/api'
+import { ApiError } from '../../src/shared/api/errors'
+import type { Actor } from '../../src/shared/api/types'
+
+// jsdom 没有实现 <dialog> 的 showModal / close：打桩让 showModal 加 open 属性、close 去掉并派发 close 事件，和浏览器一致。
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
+})
+
+const STAMP = '2026-11-01T02:00:00Z'
+const MEMBER: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+const ADMIN: Actor = { accountId: '1', role: 'admin', memberId: null, coachId: null }
+
+const OPEN_ENDED: LessonPackageView = {
+  id: '41', memberId: '12', productId: '7', saleOrderId: '91', saleItemId: '104',
+  name: '私教 10 节', totalLessons: 10, remainingLessons: 8, reservedLessons: 2, availableLessons: 6,
+  validFrom: '2026-11-01', validUntil: null, status: 'active', createdAt: STAMP, updatedAt: STAMP,
+}
+const DATED: LessonPackageView = { ...OPEN_ENDED, id: '42', validUntil: '2027-05-01' }
+const VOIDED: LessonPackageView = { ...OPEN_ENDED, status: 'void', name: '已作废课包' }
+
+function failure(status: number | null, message: string, errorType = 'NetworkError', action: 'continue' | 'login' | 'exit' | 'verify' = 'continue') {
+  return new ApiError({ message, action, errorType, requestId: null, recordId: null }, status)
+}
+
+interface Harness {
+  wrapper: VueWrapper
+  queryClient: QueryClient
+  getPackage: ReturnType<typeof vi.fn>
+  voidPackage: ReturnType<typeof vi.fn>
+}
+
+async function mountDetail(
+  packageId = '41',
+  actor: Actor = MEMBER,
+  getPackage: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(OPEN_ENDED),
+  voidPackage: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(VOIDED),
+): Promise<Harness> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/entitlements/packages/:packageId', component: PackageDetailPage },
+      { path: '/profile', component: { template: '<div>我的资料</div>' } },
+      { path: '/front/members/:memberId', component: { template: '<div>会员详情 {{ $route.params.memberId }}</div>' } },
+    ],
+  })
+  router.push(`/entitlements/packages/${packageId}`)
+  await router.isReady()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const wrapper = mount(PackageDetailPage, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [entitlementApiKey as symbol]: {
+          listGymCards: vi.fn(), getGymCard: vi.fn(), voidGymCard: vi.fn(),
+          listPackages: vi.fn(), getPackage, voidPackage, getGymMembership: vi.fn(),
+        } as unknown as EntitlementApi,
+        // 应用上下文里 Pinia 的 store 会解包 actor；测试用 reactive 模拟同一形态。
+        [appContextKey as symbol]: { auth: reactive({ actor }), fatalMessage: ref<string | null>(null) },
+      },
+    },
+  })
+  await flushPromises()
+  return { wrapper, queryClient, getPackage, voidPackage }
+}
+
+describe('课包详情页（模拟响应）', () => {
+  it('显示课节余额三分类、来源订单与无截止日期；会员视角持课人链接到资料页', async () => {
+    const { wrapper, getPackage } = await mountDetail('41', MEMBER)
+    expect(getPackage).toHaveBeenCalledWith('41', expect.any(AbortSignal))
+    const terms = wrapper.findAll('dl.kv dt').map(dt => dt.text())
+    expect(terms).toEqual(['编号', '名称', '持课会员', '产品编号', '销售订单', '总课节', '课节余额', '有效期', '状态', '创建时间', '更新时间'])
+    const values = wrapper.findAll('dl.kv dd').map(dd => dd.text())
+    expect(values[0]).toBe('41')
+    expect(values[1]).toBe('私教 10 节')
+    expect(values[2]).toBe('会员 12')
+    expect(values[4]).toBe('91（明细 104）')
+    expect(values[5]).toBe('10 节')
+    expect(values[6]).toBe('6 可用 · 2 占用 · 2 已消耗')
+    expect(values[7]).toBe('2026-11-01 起，无截止日期')
+    expect(wrapper.get('.badge').text()).toBe('生效中')
+    expect(wrapper.get('dl.kv a').attributes('href')).toBe('/profile')
+    // 会员不作废：纸面里没有作废按钮（对话框常驻 DOM，里面的确认按钮不算）。
+    expect(wrapper.find('.sheet .btn-danger').exists()).toBe(false)
+  })
+
+  it('有截止日期的课包显示日期窗口', async () => {
+    const { wrapper } = await mountDetail('42', MEMBER, vi.fn().mockResolvedValue(DATED))
+    expect(wrapper.findAll('dl.kv dd').map(dd => dd.text())).toContain('2026-11-01 ～ 2027-05-01')
+  })
+
+  it('管理员确认作废：正文写明课节余额与影响，成功后显示已作废', async () => {
+    const { wrapper, voidPackage, queryClient } = await mountDetail('41', ADMIN)
+    await wrapper.get('.btn-danger').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.get('dialog')
+    expect(dialog.get('.dialog__title').text()).toBe('作废课包')
+    expect(dialog.get('.dialog__message').text()).toContain('会员 12 的「私教 10 节」')
+    expect(dialog.get('.dialog__message').text()).toContain('编号 41')
+    expect(dialog.get('.dialog__message').text()).toContain('剩余 6 节可用课节')
+    expect(dialog.get('.dialog__message').text()).toContain('不能再约课')
+
+    await dialog.findAll('button').find(button => button.text() === '确认作废')!.trigger('click')
+    await flushPromises()
+    expect(voidPackage).toHaveBeenCalledWith('41')
+    expect(wrapper.get('.notice--ok').text()).toBe('已作废。')
+    expect(wrapper.get('.badge').text()).toBe('已作废')
+    expect(queryClient.getQueryData(['lesson-package', '1', '41'])).toMatchObject({ status: 'void' })
+  })
+
+  it('课包尚有预约占用的课节时作废被拒（409）：显示 Service 原句，状态不变', async () => {
+    const { wrapper } = await mountDetail('41', ADMIN, vi.fn().mockResolvedValue(OPEN_ENDED),
+      vi.fn().mockRejectedValue(failure(409, '课包尚有预约占用的课节，不能作废', 'InvalidState')))
+    await wrapper.get('.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认作废')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--err').text()).toContain('课包尚有预约占用的课节，不能作废')
+    expect(wrapper.get('.badge').text()).toBe('生效中')
+  })
+
+  it('作废结果未知时重读详情核实，仍是生效中就提示待核实', async () => {
+    const getPackage = vi.fn()
+      .mockResolvedValueOnce(OPEN_ENDED)
+      .mockResolvedValueOnce(OPEN_ENDED)
+    const { wrapper, voidPackage } = await mountDetail('41', ADMIN, getPackage,
+      vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')))
+    await wrapper.get('.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认作废')!.trigger('click')
+    await flushPromises()
+    expect(voidPackage).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.notice--warn').text()).toContain('作废结果未知')
+    expect(wrapper.get('.badge').text()).toBe('生效中')
+    expect(getPackage).toHaveBeenCalledTimes(2)
+  })
+
+  it('404 与畸形响应体按读取失败处理并可重试', async () => {
+    const getPackage = vi.fn()
+      .mockRejectedValueOnce(failure(404, '课包不存在', 'NotFoundError'))
+      .mockResolvedValueOnce(OPEN_ENDED)
+    const { wrapper } = await mountDetail('999', MEMBER, getPackage)
+    expect(wrapper.get('[role="alert"]').text()).toContain('课包不存在')
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('dl.kv dd').text()).toBe('41')
+
+    const malformed = await mountDetail('41', MEMBER, vi.fn().mockResolvedValue({ id: '41' }))
+    expect(malformed.wrapper.get('[role="alert"]').text()).toContain('服务返回的权益数据格式不正确。')
+  })
+})
