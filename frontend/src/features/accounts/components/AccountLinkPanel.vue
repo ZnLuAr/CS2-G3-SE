@@ -198,6 +198,8 @@ let searchSeq = 0
 /** 搜索结果里的姓名只用于展示与确认文案；已归档档案仍可关联（合同允许 active 和 archived 档案登录），不额外拦截。 */
 async function searchMembers(): Promise<void> {
   const seq = ++searchSeq
+  // 新一次搜索先清掉上一次的结果行：这次搜索失败时不把旧行留在面板上误导选择。
+  memberResults.value = []
   memberSearchError.value = null
   try {
     const page = await memberApi.listMembers({ page: 1, pageSize: 10, keyword: memberKeyword.value.trim() || undefined })

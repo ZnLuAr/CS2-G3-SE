@@ -483,6 +483,30 @@ describe('关联与移交面板（模拟响应）', () => {
     expect(wrapper.get('.account-link').find('.field__error').exists()).toBe(false)
   })
 
+  it('新一次搜索失败后不保留上一次的结果行', async () => {
+    const listMembers = vi.fn()
+      .mockResolvedValueOnce({ items: [MEMBER], total: 1, page: 1, pageSize: 10 })
+      .mockRejectedValueOnce(new Error('Network Error'))
+    const { wrapper } = await mountPanel({ listMembers })
+    const keyword = wrapper.get('.account-link').get('input[aria-label="会员姓名"]')
+    const search = wrapper.get('.account-link').get('.account-link__picker .search button')
+    await keyword.setValue('林')
+    await search.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.account-link').findAll('.account-link__results li')).toHaveLength(1)
+
+    // 选中「林」的结果后新一次搜索「沈」失败：旧行与「选择」按钮不在，错误说明在。
+    await wrapper.get('.account-link').findAll('.account-link__results button')[0]!.trigger('click')
+    await keyword.setValue('沈')
+    await search.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.account-link').find('.account-link__results').exists()).toBe(false)
+    expect(wrapper.get('.account-link .field__error').text()).toContain('暂时无法搜索会员，请稍后重试。')
+    // 已选档案不受搜索影响：「确认关联」仍可用。
+    const confirm = wrapper.get('.account-link .form__actions button.btn-secondary')
+    expect(confirm.attributes('disabled')).toBeUndefined()
+  })
+
   it('会话取消中断关联请求后不再核实', async () => {
     // 登出或切换身份时公共客户端中止在途请求并抛取消错误：这次请求属于原会话，面板不再发起核实。
     const linkAccountProfile = vi.fn().mockRejectedValue(new axios.CanceledError('canceled'))
