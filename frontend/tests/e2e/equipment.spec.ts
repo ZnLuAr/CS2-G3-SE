@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { signIn } from './support'
 
-// 器械单元 e2e（mock，只写不跑，由持锁的「e2e 与截图」子代理执行）：
+// 器械管理页面的浏览器用例（模拟接口）：
 // 用 page.route() 拦截 /api/equipment 族接口，核对列表、筛选、详情、建档、修改、报修、完成维修与报废的整条回路。
 // 响应形状按合同 EquipmentView / MaintenanceView 与错误体；模拟数据的切换放在触发请求的 route 回调里、fulfill 之后。
 const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
