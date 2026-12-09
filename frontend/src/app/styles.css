@@ -582,6 +582,13 @@ svg { display: block; }
 .scheduling-row-button:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .scheduling-row-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .scheduling-table .c-name { min-width: 160px; }
+/* 排课管理页的列表栏比课表页的通栏窄：课程、教练、场地列照会员列表的做法不折行，
+   超宽的表格收进面板横向滚动（.table-block > .sheet 已有 overflow-x: auto），行高保持 48。
+   表格块是列表栏网格的子项，默认最小尺寸跟着单元格内容走，不归零会把整页撑出横向滚动；719 以下表格折成卡片式，长文字仍要折行，覆盖只作用于表格形态 */
+.scheduling-main .table-block { min-width: 0; }
+@media (min-width: 720px) {
+  .scheduling-table td.c-name, .scheduling-table td.c-coach, .scheduling-table td.c-room { white-space: nowrap; }
+}
 /* 选中的行：底色与悬停一致（深色主题沿用深色的悬停底色），最左一格内侧一条竖线标出 */
 .scheduling-table tbody tr.is-selected { background: var(--bg); }
 .scheduling-table tbody tr.is-selected td:first-child { box-shadow: inset 3px 0 0 var(--text); }
