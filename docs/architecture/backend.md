@@ -5446,7 +5446,7 @@ Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独
 
 ### 16.6 新领域仓储合同
 
-以下 Repository 接收调用方 Session，构造函数保存引用。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定；SQL 失败由仓储原样传播，调用方 Logic 映射为 `StorageError`，事务也由 Logic 提交和回滚。`NotificationRepository` 与 `RecommendationRepository` 的方法已实现并通过 MySQL 用例；`WaitlistRepository` 的方法当前仍为占位，实现状态以功能清单为准。
+以下 Repository 接收调用方 Session，构造函数保存引用。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定；SQL 失败由仓储原样传播，调用方 Logic 映射为 `StorageError`，事务也由 Logic 提交和回滚。`NotificationRepository` 与 `RecommendationRepository` 的方法已实现并通过 MySQL 用例；`WaitlistRepository` 仅有取消课次互斥与候选读取使用的两个只读方法（`find_waiting_for_member_session`、`list_waiting_for_session`）已实现，其余方法仍为占位，实现状态以功能清单为准。
 
 ```python
 # src/db/notification_repo.py
