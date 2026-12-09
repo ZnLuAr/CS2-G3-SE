@@ -305,6 +305,30 @@ test('mock：空姓名提交只提示必填、不发请求；表单有内容时�
   await expect(dialog).toHaveCount(0)
 })
 
+test('mock：填了姓名后刷新页面：浏览器弹出 beforeunload 确认，选「留在页面」（dismiss）后导航被中止、输入仍是填过的值；清空姓名后刷新不再拦、页面重载', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  const api = await mockMembersApi(page)
+  await openCreate(page)
+  await page.locator('#member-name').fill('顾清言')
+
+  // 触发刷新并等 beforeunload 对话框；dismiss 表示留在页面，这次导航被浏览器中止。被 beforeunload
+  // 中止的导航不会让 Playwright 的 reload 结算，不等它（页面状态由下面的 URL 与输入值断言核对）。
+  const dialogPromise = page.waitForEvent('dialog')
+  void page.reload().catch(() => {})
+  const unloadDialog = await dialogPromise
+  expect(unloadDialog.type()).toBe('beforeunload')
+  await unloadDialog.dismiss()
+  await expect(page).toHaveURL(new RegExp(`${CREATE_PATH}$`))
+  await expect(page.locator('#member-name')).toHaveValue('顾清言')
+  expect(api.posts).toEqual([])
+
+  // 表单清空后刷新：不再拦，页面直接重载并回到空表单。
+  await page.locator('#member-name').fill('')
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1, name: '会员建档' })).toBeVisible()
+  await expect(page.locator('#member-name')).toHaveValue('')
+})
+
 test('mock：管理员从会员管理点「建档」进入建档页，返回与取消都回会员管理；结果未知时记录归属管理员账号', async ({ page }) => {
   await signIn(page, ADMIN)
   const api = await mockMembersApi(page, { create: route => route.fulfill({ status: 503, json: VERIFY_ERROR }) })

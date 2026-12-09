@@ -15,6 +15,37 @@
 - **命令**：专用测试环境的 `all` 模式（`python -B -X utf8 -m src.cmd.test all --config <专用测试配置路径>`）。
 - **全套**：收集 2083 条，2082 passed、1 failed、201 warnings，1140.48 秒；服务器报告文件名 `20261209-113644-entcli-full-r1-afbe002.log`。唯一失败是 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，即 `AGENTS.md`「测试环境」写明的已知基线项（周期任务回调占位，标准错误输出里多了「后台任务执行失败」），不是本分支引入；本分支的 `tests/integration/test_entitlements.py` 8 条，以及销售、赠卡规则、器械、器械报修的集成文件全部通过。
 
+### [2026-12-10] 建档页改向后不重复确认的回归用例
+- **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）；本机无 MySQL。
+- **处理**：建档页离开守卫补上提前放行（已确认的离开被全局守卫改向后的那次导航直接放行、不问第二遍）后，`member-create-page.test.ts` 新增 1 条回归用例：去前台会员列表的导航在 `beforeResolve` 被改向到管理员会员列表并扣在自己的 gate 上，确认「放弃」后断言不出现第二个确认框且刷新拦截不拦；在途期间另起一次去会员详情的独立导航（`redirectedFrom` 不是最初确认的目标），断言照旧弹出确认框、刷新拦截恢复。
+- **变异核对**（临时改源码，跑完立刻还原）：把提前放行改成恒不命中后，仅新用例失败（第一条断言：改向后打开了第二个确认框）；还原后本文件 28 项通过。
+- **验证**：`npx vitest run tests/unit/member-create-page.test.ts` 28 项通过（原 27 项）；全量 `npx vitest run` 444 项通过（29 个文件）；生产构建（含 `vue-tsc --noEmit`）通过；替身路由测试 `pytest tests/api` 162 项通过（以上在提交 `1f25fbf` 与文档改动后的同一树上运行，其后至本文档提交只有文档变更）。
+
+### [2026-12-10] 建档页刷新拦截分支并入 dev 的销售功能后端后的验证
+- **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）；本机无 MySQL。
+- **处理**：分支在首轮自动审计的修正提交之上并入 dev `94f5134`，冲突只有开发日志与测试笔记，两边条目都保留。合并提交对两个父提交各核对一次：对 dev 的差异只有本分支的条目与建档页相关的文件，两份记录都只有插入、没有删改；对本分支的差异只有 dev 带来的内容。并入后 `frontend/` 目录与并入前的 `a1a5746` 逐字相同，`src`、`tests`、`sql` 三个目录与 dev 逐字相同。
+- **验证（合并提交 `2eadc29`）**：`npx vitest run` 443 项通过（29 个文件）；生产构建（含 `vue-tsc --noEmit`）通过；替身路由测试 `pytest tests/api` 162 项通过；全量浏览器测试 107 项通过 / 0 失败的结果沿用提交 `07b928e` 上的（按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 44、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7；Edge 通道），`frontend/` 目录在 `07b928e`、`a1a5746` 与 `2eadc29` 三个提交上逐字相同。
+- **MySQL（真实 MySQL）**：本分支不改 `src`、`tests`、`sql`，并入后三个目录与 dev `94f5134` 逐字相同；依赖 MySQL 的测试所导入的模块与 dev 逐个相同（148 个），沿用 dev 自身的结果，没有重跑。
+
+### [2026-12-10] 建档页离开标记只认已确认导航的用例与变异核对
+- **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）。
+- **处理**：建档页已确认离开的标记复位此前不认目标：`router.afterEach` 与 `router.onError` 收到任何一次导航的失败都复位。独立审计指出，两次都已确认的导航在途时，旧的那次被取代后的失败上报会误清最新一次，新导航在途期间刷新又弹确认框。修正照修改页的设计按目标路由对象识别（离开守卫发问记 `pendingTarget`、确认「放弃」时记 `departureTarget`，失败上报只认直接目标，或被守卫改向后的那次——改向链每一跳的 `redirectedFrom` 都指向最初目标）。单元用例的替身路由加了按路径替换组件的入口：目标页组件换成返回挂起 promise 的懒加载，promise 不落定导航就停在组件加载上（相当于目标页代码块迟迟没加载完），放行时 `resolve` 出组件、加载失败时 `reject`；直接调用 `router.push` 而导航会抛错的地方马上接 `catch`，不留未处理的 rejection。
+- **新增用例**：`member-create-page.test.ts` 4 条——两次都已确认的导航在途、旧的那次被取代后才结束（`afterEach` 上报失败）不复位最新一次，新导航在途期间刷新不拦、放行后页面卸载；同样的先后但旧的那次加载抛错（`router.onError` 上报）同样不复位；已确认的导航自己的加载抛错而页面还在时恢复拦截（上报的目标就是记下的那个）；已确认的导航被 `beforeResolve` 改向到 `unavailable`、改向后的导航被 `beforeEach` 中止而页面还在时靠 `redirectedFrom` 认出并恢复拦截（改向本身不上报 `afterEach`，中止的这次才上报，测试守卫用后移除）。另把「只填姓名与只填联系方式各验证一次」拆成两条独立用例：拆分前第一个页面没有卸载、监听还在，去掉只填联系方式一侧的防护原用例仍通过。
+- **变异核对**（临时改源码，每项跑完立刻还原，还原后本文件 27 项全过）：识别函数改成恒为真（不认目标）时，两条「两次都已确认」用例失败；去掉 `redirectedFrom` 那一半（只认直接目标）时，仅「守卫改向后失败」用例失败，说明该判断有效；`dirty` 改成只看姓名时，仅「只填联系方式」失败、「只填姓名」通过。
+- **验证**：`npx vitest run tests/unit/member-create-page.test.ts` 27 项通过（原 22 项）；全量 `npx vitest run` 443 项通过（29 个文件）；生产构建（含 `vue-tsc --noEmit`）通过；全量浏览器测试 107 项通过 / 0 失败（约 2.2 分钟，用例文件本次未改，按文件：accounts 16、design-system 44、member-create 9、member-detail 6、member-edit 9、members-list 6、schedule 10、shell 7）；`pytest tests/api` 本分支不改 `src`、`tests`、`sql`，与 dev 逐字相同，沿用 dev 的 162 项通过。
+
+### [2026-12-09] 建档页刷新拦截分支三次并入 dev 后的全量验证
+- **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）；本机无 MySQL。
+- **处理**：分支先后并入 dev `9c7af33`、dev `84db674` 与 dev `7d0c26d`，每次并入后都在合并提交上重新运行全量检查；三次并线的冲突都只有开发日志与测试笔记，两边条目都保留。每次合并提交都用字符级差异对两个父提交各复核一次：两份记录的条目数等于两个父提交的并集，只有插入、没有删除；最后一次并入后 `src`、`tests`、`sql` 三个目录相对 dev 没有变化。
+- **验证（合并提交 `daee275`）**：全量浏览器测试 107 项通过 / 0 失败（按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 44、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7；Edge 通道）；`npx vitest run` 438 项通过（29 个文件）；生产构建（含 `vue-tsc --noEmit`）通过；`pytest tests/api` 162 项通过，与 dev `7d0c26d` 相同。
+- **MySQL（真实 MySQL）**：本分支不改 `src`、`tests`、`sql`；依赖 MySQL 的测试所导入的模块与 dev `7d0c26d` 逐个相同（137 个），沿用 dev 自身的结果，没有重跑。
+
+### [2026-12-09] 建档页 beforeunload 拦截的用例写法与 jsdom 监听串扰
+- **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）。
+- **处理**：建档页补刷新与关闭标签页的 `beforeunload` 拦截及全局跳转放行（同日开发日志条目）。单元用例照修改页的写法派发可取消的 `beforeunload` 事件、断言 `defaultPrevented`：jsdom 不实现这个事件的默认行为，监听器照常触发。复核中发现窗口在同一测试文件内共享，建档页此前没有用例后卸载机制，前面用例留下的脏表单监听会让「不拦」的断言误判——照修改页测试加 `enableAutoUnmount(afterEach)`，每条用例结束后卸载组件、监听随卸载移除。全局跳转放行的用例在替身路由里加 `login` 与 `unavailable` 两个带名路由，按路由名 push，核对不弹离开确认直接放行。
+- **新增用例**：`member-create-page.test.ts` 6 项——只填姓名与只填联系方式各拦一次、空表单与已建档不拦、提交在途与核实中及停在待核实面板三态拦、离开确认选「放弃」后不拦且已确认的导航失败（路由守卫中止）后恢复拦、页面卸载后不拦、全局跳转到 `login` / `unavailable` 直接放行；`member-create.spec.ts` 1 条——填了姓名后刷新弹出 `beforeunload` 确认，dismiss 后留在页面且输入保留、不发 `POST`，清空姓名后刷新不再拦、页面重载。
+- **验证**：`npx vitest run tests/unit/member-create-page.test.ts` 22 项通过（原 16 项）；生产构建（含 `vue-tsc --noEmit`）通过；浏览器用例带过滤跑 `member-create.spec.ts` 3 项通过 / 0 失败（Edge 通道，Playwright 退出码 0）。
+
 ### [2026-12-09] 回放冲突用例的变异核对与第三轮评审修正后的测试结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/sales`），用主检出的虚拟环境解释器在工作树根目录运行；MySQL 用例在专用测试环境（真实 MySQL）上运行，被测提交 `7dd0f25`。
 - **用例的问题**：售卡回放的「操作者不同」「操作名不同」两条冲突用例里，命中记录的内容摘要与本次销售不同。修正前做变异核对：去掉 `_replay_gym_card` 里的操作者判断或操作名判断，三条冲突用例仍各 3 passed——两个判断都没有被守住，因为摘要不符同样抛冲突。
