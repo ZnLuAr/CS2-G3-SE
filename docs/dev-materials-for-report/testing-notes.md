@@ -1161,3 +1161,11 @@
 - **后端**：`pytest tests/api` 162 项通过（本轮不改后端，确认路由替身不受影响）。
 - **专用测试环境**：全套在 `c80bfd3` 上实跑（真实 MySQL，模式 `all`，服务器上执行 `src.cmd.test all`），结果 1681 通过、1 失败、201 警告，用时 770.82 秒；唯一失败 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`（断言 `not result.stderr` 不成立，标准错误输出「后台任务执行失败」），是仓库说明里的已知基线（周期任务回调占位，占位交付后恢复全量通过要求），不是本分支引入；报告文件 `20261209-001242-acct-full-r2-c80bfd3.log`（服务器报告目录）。之后的修正提交只改前端、测试与文档，不改闭包内的 Python 文件，结果沿用这一次。
 - **导入闭包**：本轮只改前端与文档，被测提交 `c80bfd3` 的后端闭包不变。
+### [2026-12-10] 入场登记单元的验证
+
+- **环境**：Windows 11、独立工作树、分支 `feat/web-entry`、起点 `7e73e7f`；前端命令经本机闸串行执行。
+- **后端**：`pytest tests/api` 243 项通过（起点 220，入场路由新增 23）。首跑 5 失败均为用例问题：三分支各需显式设置替身返回的视图；422 的 fields 实际带判别键值（如 `source.visit_gym_card.gymCardId`），按实际行为修订期望后全过。
+- **单元**：全量 Vitest 536 项通过（40 个文件；起点 512/37）。新增 `entries-api.test.ts` 6 项、`entry-register-page.test.ts` 13 项、`pending-register-entry.test.ts` 4 项，并扩充 `pending-commands.test.ts`（规格登记补入场项，类型检查覆盖该文件）与 `shell.test.ts`（入场横幅用例）。页面用例首跑暴露两处实现问题：`invalidateQueries` 的键不解包响应式引用（改传当前值）、离开确认对话框需要打桩 `showModal` / `close`。
+- **构建**：`npm run build` 通过；类型检查拦下两处（`owner` 以响应式引用传给 `string` 参数、守卫测试把 `authorization: null` 写进 `Partial` 覆盖）。
+- **浏览器**：两段式脚本带过滤器运行。`entries.spec` 首跑 4/6，两处失败一为断言与实现不一致（结果卡来源未带卡名，页面补 `sourceNameFor` 后显示「次卡 30 次卡（编号 32）」）、一为核实编号是页面新生成的随机 UUID（断言改按 UUID 形状），第二跑 6/6；`design-system.spec` 46/46（含新增入场页布局核对 1 项）。
+- **已知项**：全量浏览器测试由负责人统一运行后回填；`test_mysql_cli_reaches_login_and_exits` 仍为仓库基线已知失败项。

@@ -940,3 +940,20 @@
   - 请求体带上对话框展示的旧关联，服务层锁内比对，不一致时返回 409 并让前端重新确认
 - **决定**：本次取前者；后者需要改合同（新字段、新的 409 情形）、服务层与前端，另立变更。
 - **影响**：`AccountLinkPanel.vue`、后端分册 §12 `relink_*` 与 §17.4。
+### [2026-12-10] 入场登记页的四段流程与今日记录的 404 口径
+
+- **背景**：登记页要在同一页完成定位会员、核实今日记录、选择来源提交与核实未知结果，且同日重复与重放都返回首次记录。
+- **选项**：
+  - 沿建档页的单表单状态机，提交失败一律回表单
+  - **按「定位会员 → 核实今日记录 → 选择来源提交 → 未知结果核实」四段组织：已有今日记录时右栏只展示首次结果，不提供登记表单；待核实期间也不提供会重发同一次提交的按钮**
+- **决定**：采用后者；定位会员共用建档页的 `MemberPicker`（提交按钮文案换成「定位会员」），地址栏 `memberId` 与会员详情链接可直接进入。`getTodayEntry` 的 404 在接口适配层转 null——今日尚无记录是正常分支而不是错误；其余失败照常抛出。
+- **影响**：`frontend/src/features/sales/entries/`、`EntryRegisterPage.vue` 的模板分支与状态机。
+
+### [2026-12-10] 入场待核实横幅只在员工账号出现与 409 名单的补充
+
+- **背景**：`register_entry` 的操作者是前台或管理员；会员端没有「去处理」的落点。后端把「预约状态不允许作为入场来源」等预约类拒绝抛 `BookingEntryNotEligible`，与健身卡的 `GymCardNotEligible` 是两个异常类。
+- **选项**：
+  - 横幅按操作名全局生效，409 名单只收健身卡类
+  - **横幅随操作规格登记，`register_entry` 的处理页是 `/front/entries`（仅员工角色可进）；`BookingEntryNotEligible` 加入错误映射的 409 名单，与 `GymCardNotEligible` 同样显示后端原句**
+- **决定**：采用后者；前端在 `pendingOperations` 登记 `register_entry` 规格（校验 `isEntryInput`、说明「会员 编号」、指向入场页），`LessonPackageNotEligible` 不动。
+- **影响**：`src/web/errors.py` 的 409 名单、`frontend/src/app/pendingOperations.ts`、`frontend/src/shared/pendingCommands.ts`。
