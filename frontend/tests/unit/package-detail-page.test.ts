@@ -146,6 +146,46 @@ describe('课包详情页（模拟响应）', () => {
     expect(getPackage).toHaveBeenCalledTimes(2)
   })
 
+  it('作废结果未知且重读也失败：重试加载成功发现已作废后，不再出现互相矛盾的提示', async () => {
+    const getPackage = vi.fn()
+      .mockResolvedValueOnce(OPEN_ENDED)
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValueOnce(VOIDED)
+    const { wrapper } = await mountDetail('41', ADMIN, getPackage,
+      vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')))
+    await wrapper.get('.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认作废')!.trigger('click')
+    await flushPromises()
+    // 重读失败：错误态接管详情，但待核实的说明仍显示在它上方，且不断言「仍是生效中」。
+    expect(wrapper.get('[role="alert"]').text()).toContain('课包详情加载失败')
+    expect(wrapper.get('.notice--warn').text()).toContain('作废结果未知')
+    expect(wrapper.text()).not.toContain('这个课包仍是生效中')
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.badge').text()).toBe('已作废')
+    expect(wrapper.get('.notice--ok').text()).toBe('已作废。')
+    expect(wrapper.text()).not.toContain('作废结果未知')
+  })
+
+  it('确认作废后请求返回前按钮禁用，期间只发出一次作废请求', async () => {
+    let releaseVoid: (view: LessonPackageView) => void = () => {}
+    const voidPackage = vi.fn().mockImplementation(() => new Promise<LessonPackageView>(resolve => { releaseVoid = resolve }))
+    const { wrapper, voidPackage: voidCall } = await mountDetail('41', ADMIN, vi.fn().mockResolvedValue(OPEN_ENDED), voidPackage)
+    await wrapper.get('.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认作废')!.trigger('click')
+    await flushPromises()
+    expect(voidCall).toHaveBeenCalledTimes(1)
+    const button = wrapper.get('.sheet .btn-danger')
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(button.text()).toBe('正在作废…')
+    releaseVoid(VOIDED)
+    await flushPromises()
+    expect(voidCall).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.notice--ok').text()).toBe('已作废。')
+  })
+
   it('404 与畸形响应体按读取失败处理并可重试', async () => {
     const getPackage = vi.fn()
       .mockRejectedValueOnce(failure(404, '课包不存在', 'NotFoundError'))
