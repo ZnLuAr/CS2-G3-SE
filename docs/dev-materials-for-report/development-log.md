@@ -18,8 +18,8 @@
 ## 日志
 
 ### [2026-12-09] 会员权益单元：健身卡与课包的查询、作废页面与 Web 路由
-- **变更内容**：后端按合同 17.4 落地权益路由族——`src/web/routers/entitlements.py`（健身卡与课包的列表、详情、作废）与 `src/web/routers/members.py` 新增的 `GET /{id}/gym-membership` 资格摘要，配套 `schemas.py` 的响应模型，替身路由测试 `tests/api/test_entitlements.py` 与 `test_members.py` 扩充。前端新增权益功能域 `frontend/src/features/products/entitlements/`：API 层（类型守卫与 camelCase 合同）、地址栏查询解析 `listQuery.ts`、筛选面板与状态徽标组件、健身卡与课包的列表页和详情页；会员详情页（`MemberDetailPage.vue`）加健身资格摘要块与关联业务里的两个权益链接；路由表补两条详情路径并把列表角色放宽到 member、receptionist、admin（教练仍被路由门槛拦下）。作废动作收敛到详情页：红字次按钮加既有确认对话框，成功后失效列表与资格缓存，409 显示服务端拒绝原句，结果未知按编号重读详情比对状态。测试方面新增 `entitlements.spec.ts` 七条浏览器用例、`design-system.spec.ts` 权益页面核对一条，`member-detail.spec.ts` 因详情页新增资格请求同步改写断言。文档同步：后端分册 17.4 表格后补权益路由叙事段，前端分册第 3、7、8 节更新，功能清单 F2a 七行转「开发中」。
-- **原因**：会员权益是「购买产品 → 约私教 → 签到 → 消课」链路的查询面，售卡与赠卡交付后需要页面核对条款、余额与资格；F2a 七个功能 ID（FE-CARD-03/09/10/12、FE-PKG-05/06/08）以此为验收范围。
+- **变更内容**：后端按合同 17.4 落地权益路由族——`src/web/routers/entitlements.py`（健身卡与课包的列表、详情、作废）与 `src/web/routers/members.py` 新增的 `GET /{id}/gym-membership` 资格摘要，配套 `schemas.py` 的响应模型，替身路由测试 `tests/api/test_entitlements.py` 与 `test_members.py` 扩充。前端新增权益功能域 `frontend/src/features/products/entitlements/`：API 层（类型守卫与 camelCase 合同）、地址栏查询解析 `listQuery.ts`、筛选面板与状态徽标组件、健身卡与课包的列表页和详情页；会员详情页（`MemberDetailPage.vue`）加健身资格摘要块与关联业务里的两个权益链接；路由表补两条详情路径并把列表角色放宽到 member、receptionist、admin（教练仍被路由门槛拦下）。作废动作收敛到详情页：红字次按钮加既有确认对话框，成功后失效列表与资格缓存，409 显示服务端拒绝原句，结果未知按编号重读详情比对状态。测试方面新增 `entitlements.spec.ts` 七条浏览器用例、`design-system.spec.ts` 权益页面核对一条，`member-detail.spec.ts` 因详情页新增资格请求同步改写断言。文档同步：后端分册 17.4 表格后补权益路由叙事段，前端分册第 3、7、8 节更新，功能清单里七个功能 ID 的行转「开发中」。
+- **原因**：会员权益是「购买产品 → 约私教 → 签到 → 消课」链路的查询面，售卡与赠卡交付后需要页面核对条款、余额与资格；七个功能 ID（FE-CARD-03/09/10/12、FE-PKG-05/06/08）以此为验收范围。
 - **测试**：`pytest tests/api` 142 项全部通过（后端改动止于 `a0eb9b1`）；全量 Vitest 416 项（32 个文件）通过；`npm run build` 通过；浏览器用例经本机两段式脚本运行：带过滤词的一轮因过滤词与工作树目录名撞车实际跑了全量 97 项（93 项通过、4 项失败，失败全为 `member-detail.spec.ts` 旧断言，已修正），最终提交（`41ff421`）上的全量运行 97 项全部通过（退出码 0）；明细见同日测试笔记。
 - **遗留问题**：权益页面只用模拟响应验证，功能清单备注待真实联调；订单与明细编号暂为纯文本，订单详情页面接入后改为链接。
 

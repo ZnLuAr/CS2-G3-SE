@@ -49,7 +49,7 @@ def list_gym_cards(
     actor: Actor = Depends(get_current_actor),
     logic: LogicBundle = Depends(get_logic_bundle),
 ) -> GymCardPageResponse:
-    """健身卡列表：按会员、种类、状态、来源与日期条件分页查询，按编号倒序（最新在前）。
+    """健身卡列表：按会员、种类、状态、来源与日期条件分页查询。
 
     允许角色：member（`memberId` 条件被 Service 收敛到本人）、receptionist、admin
     （教练 403；数据范围在 Service 判定）。
@@ -108,7 +108,7 @@ def list_lesson_packages(
     actor: Actor = Depends(get_current_actor),
     logic: LogicBundle = Depends(get_logic_bundle),
 ) -> LessonPackagePageResponse:
-    """课包列表：按会员、状态、日期与可用课节上限分页查询，按编号倒序。
+    """课包列表：按会员、状态、日期与可用课节上限分页查询。
 
     允许角色：member（`memberId` 条件被 Service 收敛到本人）、receptionist、admin
     （教练 403「教练不能查询课包」；数据范围在 Service 判定）。
