@@ -5435,7 +5435,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、课次写路由（`POST /api/sessions`、`GET /api/sessions/by-request/{requestId}`、`POST /api/sessions/{id}/cancel`、`POST /api/sessions/{id}/complete`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、课次写路由（`POST /api/sessions`、`GET /api/sessions/by-request/{requestId}`、`POST /api/sessions/{id}/cancel`、`POST /api/sessions/{id}/complete`）、账号路由族 `/api/accounts`、预约路由族 `/api/bookings`（`POST /api/bookings`、`GET /api/bookings`、`GET /api/bookings/by-request/{requestId}`、`GET /api/bookings/{id}`、`POST /api/bookings/{id}/cancel`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；预约路由族 `/api/bookings` 已按 17.4 路由表接入 `ReservationLogic`（创建、列表、详情、按请求编号核实、取消，替身路由测试覆盖）；日志查询通过 CLI 交付，除上述已提供的路由族外，其余业务路由按本节路由表逐项接入 Logic。
 
 ### 17.3 HTTP 类型与序列化
 
