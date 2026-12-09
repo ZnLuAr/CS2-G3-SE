@@ -24,6 +24,7 @@ from src.errors import (
     InvalidState,
     NotFoundError,
     PermissionDenied,
+    SessionNotFull,
     StorageError,
 )
 from src.logic.reservation_logic import ReservationLogic
@@ -244,16 +245,17 @@ def _run_pair(fns):
 
 
 def test_join_requires_full_session(initialized_mysql_database):
-    """课次尚有空位时不能入队：候补只为满员课次存在（合同 16.3.5）。"""
+    """课次尚有空位时不能入队：候补只为满员课次存在，抛 SessionNotFull（合同 16.3.2）。"""
     engine = initialized_mysql_database
     _seed(engine)
     logic = _logic(engine)
 
-    with pytest.raises(InvalidState) as exc:
+    with pytest.raises(SessionNotFull) as exc:
         logic.join_waitlist(
             DESK1, WaitlistInput(member_id=10, session_id=1, lesson_package_id=1), RID_A,
         )
 
+    assert isinstance(exc.value, InvalidState)
     assert str(exc.value) == "该课次尚有空位，请直接预约"
     assert _rows(engine, "SELECT id FROM waitlist_entries") == []
     assert _rows(engine, "SELECT id FROM operation_records") == []

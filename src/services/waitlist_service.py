@@ -29,6 +29,7 @@ from src.errors import (
     NotFoundError,
     PermissionDenied,
     ScheduleConflict,
+    SessionNotFull,
     StorageError,
 )
 from src.models.contracts import (
@@ -78,7 +79,8 @@ class WaitlistService:
         生成一次当前时刻，做开课边界检查并作为 joined_at 写入；候补期间不改
         课包占用。第一条锁定读之后的判断读全部是锁定当前读：三把资源锁、
         同课次历史预约、占用计数、撞期、waiting 互斥、closed 历史与请求编号
-        锁定复核。课次尚有空位抛 InvalidState（候补只为满员课次存在）；同课次
+        锁定复核。课次尚有空位抛 SessionNotFull（InvalidState 的子类；候补只为
+        满员课次存在，调用方按异常类型识别这一情形并改为直接预约）；同课次
         已有预约或已有 waiting 候补抛 ConflictError；closed 历史抛 InvalidState
         不允许重新入队；cancelled 记录不拦截，每次入队生成新记录。同请求编号
         重试回放原记录，内容或操作者不同抛 ConflictError。非法输入、越权、
@@ -134,7 +136,7 @@ class WaitlistService:
         if repo.find_for_member_session(data.member_id, data.session_id) is not None:
             raise ConflictError("该会员在该课次已有预约记录")
         if repo.count_occupied(data.session_id) < course_session.capacity:
-            raise InvalidState("该课次尚有空位，请直接预约")
+            raise SessionNotFull("该课次尚有空位，请直接预约")
         if repo.has_member_conflict(
             data.member_id, DateWindow(start=course_session.starts_at, end=course_session.ends_at),
         ):

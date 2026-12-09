@@ -27,6 +27,7 @@ from src.errors import (
     NotFoundError,
     PermissionDenied,
     ScheduleConflict,
+    SessionNotFull,
     StorageError,
 )
 from src.models.contracts import PageRequest, WaitlistInput, WaitlistQuery, WaitlistView
@@ -209,11 +210,15 @@ class TestJoinWaitlist:
 
     def test_join_rejects_when_session_has_vacancy(self, waitlist_env):
         _add_package(waitlist_env, 16)
-        with pytest.raises(InvalidState, match="该课次尚有空位"):
+        with pytest.raises(SessionNotFull, match="该课次尚有空位"):
             with Session(waitlist_env.engine) as session:
                 waitlist_env.waitlist.join_waitlist(session, MEMBER, _join_data(), RID)
         assert _count(waitlist_env, "waitlist_entries") == 0
         assert _count(waitlist_env, "operation_records") == 0
+
+    def test_session_not_full_is_an_invalid_state(self):
+        # 钉住子类关系：现有按 InvalidState 捕获的调用方与 Web 层的 409 映射不用改。
+        assert issubclass(SessionNotFull, InvalidState)
 
     def test_join_rejects_second_waiting_for_member_session(self, waitlist_env):
         _fill_session(waitlist_env)
