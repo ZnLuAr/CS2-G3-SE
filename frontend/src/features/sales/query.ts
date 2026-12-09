@@ -117,8 +117,8 @@ export function toSaleOrderRequestParams(params: SaleOrderListParams): SaleOrder
   return query
 }
 
-/** 列表查询键：账号 + 规范化后的查询参数（含入口模式）；两种入口的列表不共用缓存。 */
-export function saleOrderListKey(owner: string, params: SaleOrderListParams): unknown[] {
+/** 列表查询键：账号 + 规范化后的查询参数（含入口模式）；参数以响应式值传入时由查询库自行解包，地址栏变化触发重新查询。 */
+export function saleOrderListKey(owner: string, params: MaybeRefOrGetter<SaleOrderListParams>): unknown[] {
   return ['saleOrders', owner, params]
 }
 

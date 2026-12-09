@@ -190,7 +190,7 @@ describe('订单详情页（模拟响应）', () => {
     await alert.get('button').trigger('click')
     await flushPromises()
     expect(first.wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(first.wrapper.get('table.order-items tbody tr').exists()).toBe(true)
+    expect(first.wrapper.find('table.order-items tbody tr').exists()).toBe(true)
 
     // 已有详情后刷新失败：各节保留，只在上方补原因。
     getSaleOrder.mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
@@ -198,6 +198,6 @@ describe('订单详情页（模拟响应）', () => {
     await flushPromises()
     const refresh = first.wrapper.get('[role="alert"]')
     expect(refresh.text()).toContain('订单详情刷新失败')
-    expect(first.wrapper.get('table.order-items tbody tr').exists()).toBe(true)
+    expect(first.wrapper.find('table.order-items tbody tr').exists()).toBe(true)
   })
 })

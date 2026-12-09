@@ -25,12 +25,12 @@ describe('侧栏导航分组', () => {
   it('只有声明了页面的入口算已实现，其余在侧栏只变暗', () => {
     const admin = navigationFor('admin', featureRoutes).flatMap(group => group.entries)
     expect(admin.filter(entry => entry.implemented).map(entry => entry.path).sort())
-      .toEqual(['/admin/members', '/front/members'])
+      .toEqual(['/admin/members', '/front/members', '/front/orders'])
     expect(admin.find(entry => entry.path === '/admin/accounts')).toMatchObject({ implemented: false })
     // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；课程安排随后挂上页面。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
-    expect(member.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/profile', '/sessions'])
-    expect(member.find(entry => entry.path === '/orders')).toMatchObject({ implemented: false })
+    expect(member.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/profile', '/orders', '/sessions'])
+    expect(member.find(entry => entry.path === '/front/orders')).toBeUndefined()
   })
 
   it('子页面也高亮所属入口，相似前缀不算', () => {
