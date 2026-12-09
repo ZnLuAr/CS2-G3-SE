@@ -12,7 +12,7 @@
     <span class="btns">
       <button v-if="showClear" type="button" class="btn btn-quiet" @click="clear">清除筛选</button>
       <button type="submit" class="btn btn-secondary">搜索</button>
-      <button type="button" class="btn" :class="createPrimary ? 'btn-primary' : 'btn-secondary'" @click="emit('create')">新建账号</button>
+      <button ref="createButton" type="button" class="btn" :class="createPrimary ? 'btn-primary' : 'btn-secondary'" @click="emit('create')">新建账号</button>
     </span>
   </form>
 </template>
@@ -36,6 +36,8 @@ const props = withDefaults(defineProps<{ keyword: string; isActive?: boolean; sh
 const emit = defineEmits<{ apply: [draft: AccountFilterDraft]; clear: []; create: [] }>()
 
 const keyword = ref(props.keyword)
+/** 「新建账号」按钮：新建面板关闭后由列表页把焦点移回这里。 */
+const createButton = ref<HTMLButtonElement | null>(null)
 
 // 地址栏变化（前进后退、清除筛选）时同步到输入框。
 watch(() => props.keyword, next => { keyword.value = next })
@@ -57,4 +59,16 @@ function clear(): void {
 function select(value: 'all' | 'true' | 'false'): void {
   emit('apply', draft(value === 'all' ? undefined : value === 'true'))
 }
+
+/** 列表页另一个「清除筛选」入口（空状态里的按钮）调用：那个入口不经过本组件的 clear()，输入框里没提交的草稿要在这里清掉。 */
+function resetDraft(): void {
+  keyword.value = ''
+}
+
+/** 新建面板关闭后把焦点移到「新建账号」：面板里带着焦点的按钮已随面板移除，不处理的话焦点落回文档开头。 */
+function focusCreate(): void {
+  createButton.value?.focus()
+}
+
+defineExpose({ resetDraft, focusCreate })
 </script>

@@ -12,6 +12,7 @@
       :filters="activeFilters"
     />
     <AccountListFilters
+      ref="filtersRef"
       :keyword="list.keyword"
       :is-active="list.isActive"
       :show-clear="filtered"
@@ -23,7 +24,7 @@
     <AccountCreatePanel
       v-if="showCreate"
       ref="createPanel"
-      @close="showCreate = false"
+      @close="closeCreate"
       @go-link="goLinkFromCreate"
     />
     <!-- 按账号编号分键：换账号时是新实例，上一个账号在途的命令、待核实状态与「是否当前登录账号」不会带到新账号的面板上 -->
@@ -162,6 +163,7 @@ const openLinkOnOpen = ref(false)
 const triggerRow = ref<HTMLElement | null>(null)
 const detailPanel = ref<InstanceType<typeof AccountDetailPanel> | null>(null)
 const createPanel = ref<InstanceType<typeof AccountCreatePanel> | null>(null)
+const filtersRef = ref<InstanceType<typeof AccountListFilters> | null>(null)
 const tableRef = ref<InstanceType<typeof AccountTable> | null>(null)
 
 /** 面板打开或切换目标后把它滚进视口并把焦点移到面板标题：列表滚动后再点行，面板不再落在视口外。 */
@@ -179,7 +181,9 @@ function applyFilters(draft: AccountFilterDraft): void {
   writeQuery({ keyword: draft.keyword, isActive: draft.isActive, page: 1 })
 }
 
+/** 两个「清除筛选」入口都走这里：筛选条上的按钮已经自己清过草稿，空状态里的按钮没有，所以先把输入框里没提交的关键字清掉。 */
 function clearFilters(): void {
+  filtersRef.value?.resetDraft()
   writeQuery({ keyword: '', isActive: undefined, page: 1 })
 }
 
@@ -197,6 +201,12 @@ function toggleCreate(): void {
     openAccountId.value = null
     triggerRow.value = null
   }
+}
+
+/** 新建面板的「取消」与结果面板的「完成」：面板里带着焦点的按钮随面板移除，焦点回到筛选条上的「新建账号」。 */
+function closeCreate(): void {
+  showCreate.value = false
+  void nextTick(() => filtersRef.value?.focusCreate())
 }
 
 /** 收起面板后焦点回到打开面板的那一行；行已不在文档里（翻页、筛选变化）时回到列表表格。 */

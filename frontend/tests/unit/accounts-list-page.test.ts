@@ -357,7 +357,71 @@ describe('账号列表页（模拟响应）', () => {
     // 折行规则限定在账号表格（account-table），不影响会员页的同名列。
     expect(narrow).toMatch(/\.account-table td\.c-name\s*\{[^}]*white-space:\s*normal[^}]*overflow-wrap:\s*anywhere/)
     const table = readFileSync(join(process.cwd(), 'src/features/accounts/components/AccountTable.vue'), 'utf8')
-    expect(table).toContain('class="data account-table"')
+    expect(table).toContain('class="data data--row-click account-table"')
+  })
+
+  it('账号表格带行点击修饰类，行显示手形光标', async () => {
+    const { wrapper } = await mountList('/admin/accounts')
+    expect(wrapper.get('table.account-table').classes()).toContain('data--row-click')
+  })
+
+  it('空状态里的「清除筛选」也清掉输入框里的关键字草稿', async () => {
+    // 只按状态筛选得到空结果。
+    const listAccounts = vi.fn().mockResolvedValue(reply([], 0))
+    const { wrapper, router } = await mountList('/admin/accounts?isActive=false', listAccounts)
+    expect(wrapper.text()).toContain('没有找到匹配的账号')
+
+    // 在输入框里输入 alice 但不提交，点空状态里的「清除筛选」。
+    const keyword = wrapper.get('input[aria-label="用户名"]')
+    await keyword.setValue('alice')
+    await wrapper.get('.state button').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({})
+    expect((keyword.element as HTMLInputElement).value).toBe('')
+
+    // 之后再点状态分段：发出的请求不带刚才的草稿。
+    await wrapper.findAll('.seg button')[1]!.trigger('click')
+    await flushPromises()
+    expect(listAccounts).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, isActive: true }, expect.any(AbortSignal))
+  })
+
+  it('新建面板关闭后焦点回到筛选条上的「新建账号」', async () => {
+    // 焦点断言要求元素挂在文档里：未连接的元素 focus 是 no-op，activeElement 不会变。
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    try {
+      const created: AccountView = { id: '99', username: 'new_user', role: 'member', isActive: true, memberId: null, coachId: null }
+      const harness = await mountList('/admin/accounts', vi.fn().mockResolvedValue(reply([ALICE, BOB, CAROL])), undefined, host)
+      const { wrapper } = harness
+      vi.mocked(harness.accountApi.createAccount).mockResolvedValue(created)
+      const createButton = wrapper.get('.filters .btns button:last-child')
+
+      // 填写表单后点「取消」：面板关闭，焦点回到筛选条上的「新建账号」。
+      await createButton.trigger('click')
+      await flushPromises()
+      const form = wrapper.get('form[aria-label="新建账号"]')
+      await form.get('input[name="username"]').setValue('new_user')
+      await form.get('.form__actions .btn-secondary').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('form[aria-label="新建账号"]').exists()).toBe(false)
+      expect(document.activeElement).toBe(createButton.element)
+
+      // 创建成功后从结果面板点「完成」：同样回到「新建账号」。
+      await createButton.trigger('click')
+      await flushPromises()
+      const again = wrapper.get('form[aria-label="新建账号"]')
+      await again.get('input[name="username"]').setValue('new_user')
+      await again.get('input[name="password"]').setValue('pw1234')
+      await again.trigger('submit')
+      await flushPromises()
+      const result = wrapper.get('[aria-label="创建账号结果"]')
+      await result.findAll('.form__actions button').find(button => button.text() === '完成')!.trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[aria-label="创建账号结果"]').exists()).toBe(false)
+      expect(document.activeElement).toBe(createButton.element)
+    } finally {
+      document.body.removeChild(host)
+    }
   })
 
   it('分页与每页条数写回地址栏', async () => {
