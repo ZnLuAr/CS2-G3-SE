@@ -244,11 +244,17 @@ describe('创建账号面板（模拟响应）', () => {
     await form(panel).trigger('submit')
     await flushPromises()
     expect(createAccount).toHaveBeenCalledTimes(1)
+    // 输入冻结为原值：用户名与密码只读，角色不能改。
+    expect(form(panel).get('input[name="username"]').attributes('readonly')).toBeDefined()
+    expect(form(panel).get('input[name="password"]').attributes('readonly')).toBeDefined()
+    expect((form(panel).get('select[name="role"]').element as HTMLSelectElement).disabled).toBe(true)
 
-    // 返回表单后提交按钮回来；再次提交被 409 拒绝时照常提示。
+    // 返回表单后提交按钮回来、输入恢复可编辑；再次提交被 409 拒绝时照常提示。
     await panel.wrapper.get('.notice__actions button.btn-secondary').trigger('click')
     await flushPromises()
     expect(form(panel).get('button[type="submit"]').text()).toBe('创建账号')
+    expect(form(panel).get('input[name="username"]').attributes('readonly')).toBeUndefined()
+    expect((form(panel).get('select[name="role"]').element as HTMLSelectElement).disabled).toBe(false)
     await form(panel).trigger('submit')
     await flushPromises()
     expect(createAccount).toHaveBeenCalledTimes(2)
