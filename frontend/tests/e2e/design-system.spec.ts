@@ -1536,6 +1536,12 @@ test('产品列表页：一个 h1 与一个主按钮，筛选控件与分页按�
   // 两级种类分段与全局分段同一口径：分段项 42px（含 1px 外框），不与 44px 控件混同。
   for (const value of await heights(page, '.product-type-seg .seg button')) expect(value).toBeGreaterThanOrEqual(42)
 
+  // 1024 宽表格不超出工作面：表格面板内没有横向溢出，最后一列不被裁。
+  await page.setViewportSize({ width: 1024, height: 900 })
+  const [sheetScroll, sheetClient] = await page.locator('.table-block .sheet').evaluate(element =>
+    [element.scrollWidth, element.clientWidth] as [number, number])
+  expect(sheetScroll, '1024 宽表格面板无横向溢出').toBe(sheetClient)
+
   const listPairs: ReadonlyArray<[foreground: string, background: string]> = [
     ['thead th', '.sheet'],
     ['tbody td', '.sheet'],
@@ -1567,6 +1573,12 @@ test('产品详情页：停售与停用赠送是红字次按钮，价格用数�
   // 价格与编号用随包分发的窄体数字字体。
   const priceFont = await page.locator('dl.kv dd.num').first().evaluate(element => getComputedStyle(element).fontFamily)
   expect(priceFont).toContain('Barlow Condensed')
+
+  // 正常态「修改条款」是本页唯一的主按钮；左纸面是单列（标识区与键值表上下堆叠，不被共享两列规则拆开）。
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  const leftColumnCount = await page.locator('.sheet.detail--stack').evaluate(element =>
+    getComputedStyle(element).gridTemplateColumns.split(' ').filter(value => value !== '').length)
+  expect(leftColumnCount, '详情页左纸面单列').toBe(1)
 
   const detailPairs: ReadonlyArray<[foreground: string, background: string]> = [
     ['.product-identity__name', '.sheet'],

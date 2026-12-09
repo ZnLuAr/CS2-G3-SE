@@ -109,6 +109,27 @@ test('mock：切到私教课包页签走课包接口，条款列显示「长期�
   await expect(page).not.toHaveURL(/type=lesson-package/)
 })
 
+test('mock：列表行没有单独的详情按钮，点名称与点行都能进入详情', async ({ page }) => {
+  await openGymList(page)
+  await page.route(GYM_DETAIL_URL, route => route.fulfill({ json: DURATION }))
+  // 每行只有名称一个链接，表格没有「操作」列与「详情」按钮。
+  await expect(page.locator('thead th')).toHaveCount(5)
+  await expect(page.locator('tbody .btn')).toHaveCount(0)
+  await expect(page.locator('tbody a')).toHaveCount(2)
+
+  // 点整行进入详情。
+  await page.locator('tbody tr').first().click()
+  await expect(page).toHaveURL(/\/admin\/products\/gym-card\/12$/)
+  await expect(page.getByRole('heading', { level: 1, name: '产品详情' })).toBeVisible()
+
+  // 回列表后点名称链接同样进入详情。
+  await page.goBack()
+  await expect(page.locator('tbody tr')).toHaveCount(2)
+  await page.locator('tbody tr .name').first().click()
+  await expect(page).toHaveURL(/\/admin\/products\/gym-card\/12$/)
+  await expect(page.getByRole('heading', { level: 1, name: '产品详情' })).toBeVisible()
+})
+
 test('mock：打开期限卡产品详情，条款含赠送状态行，操作区有销售与赠送两个开关', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.route(GYM_DETAIL_URL, route => route.fulfill({ json: DURATION }))
@@ -125,6 +146,9 @@ test('mock：打开期限卡产品详情，条款含赠送状态行，操作区�
   await expect(page.locator('.product-action button', { hasText: '停售' })).toBeVisible()
   await expect(page.locator('.product-action button', { hasText: '停用赠送' })).toBeVisible()
   await expect(page.getByRole('link', { name: '修改条款' })).toHaveAttribute('href', '/admin/products/gym-card/12/edit')
+  // 正常态「修改条款」是本页唯一的主按钮。
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('修改条款')
 })
 
 test('mock：打开次卡产品详情，没有赠送状态行，只有销售一个开关', async ({ page }) => {
@@ -200,14 +224,14 @@ test('mock：修改期限卡条款，保存后结果块展示新条款，PUT 请
     await route.fulfill({ json: DURATION })
   })
   await page.goto('/admin/products/gym-card/12/edit')
-  await expect(page.getByRole('heading', { level: 1, name: '修改产品' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: '修改条款' })).toBeVisible()
   await expect(page.locator('#product-name')).toHaveValue('30 天期限卡')
   await expect(page.locator('#product-start-policy')).toHaveValue('immediate')
   await page.locator('#product-name').fill('60 天期限卡')
   await page.locator('#product-price').fill('699')
   await page.locator('#product-valid-days').fill('60')
   await page.locator('#product-start-policy').selectOption('append')
-  await page.getByRole('button', { name: '保存' }).click()
+  await page.getByRole('button', { name: '保存修改' }).click()
 
   await expect(page.getByText('条款已保存')).toBeVisible()
   await expect(page.locator('.result-block')).toContainText('有效 60 天 · 并入当前有效期')
