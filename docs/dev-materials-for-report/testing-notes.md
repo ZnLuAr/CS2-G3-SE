@@ -7,9 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 赠卡规则页面第一轮审计修正的分层验证
+- **环境**：Windows 11，独立工作树（分支 `feat/web-gift-rules`），被测提交 `dda2c28`。
+- **处理**：修正八处（产品目录查询键独立、两页自动核对读取失败、替换页图例双文案与刷新失败保表单、详情页编号重置与迟到结果、列表页越界回第 1 页、路由文档字符串、设计系统强断言）并新增 8 项守护用例。用例写法：目录键守护用例先在产品列表页的分页键下预置分页对象，再挂载使用 `useProductDirectory` 的组件，断言目录仍发出自己的请求、按两类产品视图建映射且不改写列表页键的缓存；查询 data 经 Vue 响应式代理包装，内容断言用 `toEqual` 不用 `toBe`；每页条数用例选 100 而不是 20（20 是默认值，写地址栏时被省略）；迟到结果用例用延迟 resolve 的详情查询扣住核对在途的窗口。
+- **验证**：工作树根目录 `pytest tests/api` 238 项通过；`frontend/` 目录 `npx vitest run` 43 个文件 572 项通过；`npm run build` 通过；`npx playwright test`（Edge 通道）全量浏览器用例 138 项通过 / 0 失败（约 2.3 分钟），按文件 accounts 16、design-system 50、gift-rules 12、member-create 8、member-detail 6、member-edit 9、members-list 6、products 14、schedule 10、shell 7。赠卡表格 1024 宽改为断言面板内无横向溢出（`scrollWidth === clientWidth`）后直接通过，列宽未再调整。
+
 ### [2026-12-10] 赠卡规则页面的分层测试与首跑两处失败定位
 - **环境**：Windows 11，独立工作树（分支 `feat/web-gift-rules`）。
-- **分层**：替身路由测试 `pytest tests/api` 238 项通过（基线 207，本单元新增 31）；Vitest 六个文件（api / validation / list-page / create-page / detail-page / replace-page）41 项；生产构建 `npm run build`；全量浏览器测试 138 项通过 / 0 失败（其中 `gift-rules.spec.ts` 12 条、`design-system.spec.ts` 追加赠卡规则三页核对 3 条）。
+- **分层**：替身路由测试 `pytest tests/api` 238 项通过（基线 207，本单元新增 31）；Vitest 六个文件（api / validation / list-page / create-page / detail-page / replace-page）41 项；生产构建 `npm run build`；全量浏览器测试 138 项通过 / 0 失败（其中 `gift-rules.spec.ts` 12 条、`design-system.spec.ts` 追加赠卡规则三页核对 3 条）。数字在 `f2eb0f9` 上取得（代码与测试自 `7abaa02` 起没有变化）。
 - **发现与修复**：其一，浏览器首跑 1 项失败——设计系统核对断言赠卡表格面板在 1024 宽无横向溢出，而六列最小宽度合计 784px，超出 1024 视口扣除侧栏后的工作面；处理是把列宽收窄到合计 688px，并把断言改成与共享规则一致的正确不变量（页面级 `scrollWidth === clientWidth` 无横向滚动，超宽的表收在表格面板内横向滚动），不再断言面板恰好放下。其二，生产构建的类型检查报五处错误，页面实现提交时只跑了 Vitest 没跑构建（类型检查不在 Vitest 里）；其中数量帮助文案误把本地 computed 写成 `props.policyFixed`，运行时恒为 undefined、立即生效策略的提示一直显示普通文案，单元测试没断言这条文案所以没拦住，其余四处为纯类型收窄，运行时行为不变。
 - **用例写法**：写操作结果未知的三条路径各设用例——创建 503 无编号停在未核对面板、「返回修改」后再提交收 409，断言全程创建请求恰两次且均为用户显式动作；替换 503 带回填编号时自动按该编号读取核对，进「新版本已建立」面板并可跳转该版本；停用 503 `verify` 自动按编号核对，详情 GET 的应答用请求计数跟随提交后的状态（第一次返回启用、之后返回停用）。替换页回填基线的详情拦截按路径编号区分旧版本与新版本，否则回填成新版本条款后，同值判定会认为没有改动而不发提交。
 
