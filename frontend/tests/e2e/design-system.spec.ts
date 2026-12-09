@@ -1497,3 +1497,63 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
     expect(await contrast(page, foreground, background), `详情页深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
   }
 })
+
+// —— 权益页面（我的健身卡 / 我的课包）——
+// 会员视角查本人；20 条正好一页，行高才有统一的核对对象。
+const ENT_MEMBER = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+const ENT_STAMP = '2026-10-19T02:00:00Z'
+const ENT_DURATION_CARD = {
+  kind: 'duration', id: '31', memberId: '12', productId: '3', name: '季卡',
+  validDays: 90, startPolicy: 'immediate', validFrom: '2026-11-01', validUntil: '2027-01-30', status: 'active',
+  origin: { kind: 'purchase', saleOrderId: '88', saleItemId: '101' }, createdAt: ENT_STAMP, updatedAt: ENT_STAMP,
+}
+const ENT_CARD_ROWS = Array.from({ length: 20 }, (_, index) => ({ ...ENT_DURATION_CARD, id: String(9001 + index), name: `卡${index}` }))
+const ENT_CARDS_LIST_URL = /\/api\/gym-cards(\?|$)/
+const ENT_CARD_DETAIL_URL = /\/api\/gym-cards\/\d+$/
+
+test('权益页面：触控尺寸、行高、一页一个主按钮与黄金比例分栏', async ({ page }) => {
+  await signIn(page, ENT_MEMBER)
+  await page.route(ENT_CARDS_LIST_URL, route => route.fulfill({ json: { items: ENT_CARD_ROWS, total: 20, page: 1, pageSize: 20 } }))
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/entitlements/cards')
+    await expect(page.locator('tbody tr')).toHaveCount(20)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽无横向滚动`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 筛选面板的「查询」是本页唯一的主按钮。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    const rows = await heights(page, 'tbody tr')
+    expect(rows).toHaveLength(20)
+    if (width >= 720) expect(rows).toEqual(rows.map(() => 48))
+    else for (const row of rows) expect(row, `${width} 宽行高`).toBeGreaterThanOrEqual(48)
+    // 触控目标：按钮、输入框、分页按钮、导航项 44px；分段项 42px。
+    for (const selector of ['.btn:not(.btn-quiet)', '.input', '.pages button', '#app-sidebar nav a']) {
+      for (const value of await heights(page, selector)) expect(value, `${width} 宽 ${selector}`).toBeGreaterThanOrEqual(44)
+    }
+    for (const value of await heights(page, '.seg button')) expect(value, `${width} 宽分段项`).toBeGreaterThanOrEqual(42)
+    // 桌面档筛选侧栏与主栏按黄金比例分栏（0.618 : 1）。
+    if (width >= 1024) {
+      const [side, main] = await page.evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+        return [box('.entitlements-side').width, box('.entitlements-main').width]
+      })
+      expect(side / main, `${width} 宽分栏比例`).toBeCloseTo(0.618, 1)
+    }
+  }
+
+  // 详情页（会员视角）：没有主按钮，键值面板不溢出纸面。视口停在循环留下的 390 宽。
+  await page.route(ENT_CARD_DETAIL_URL, route => route.fulfill({ json: ENT_DURATION_CARD }))
+  await page.goto('/entitlements/cards/31')
+  await expect(page.locator('dl.kv')).toBeVisible()
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+  const [sheetScroll, sheetClient] = await overflowPair(page, '.sheet')
+  expect(sheetScroll).toBe(sheetClient)
+  const sheetBox = (await page.locator('.sheet').first().boundingBox())!
+  for (const box of await page.locator('.kv dd').evaluateAll(elements =>
+    elements.map(element => (element as HTMLElement).getBoundingClientRect()))) {
+    expect(box.right, '键值不超出纸面右边界').toBeLessThanOrEqual(sheetBox.x + sheetBox.width)
+  }
+})
