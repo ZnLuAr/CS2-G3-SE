@@ -42,7 +42,7 @@ class BookingHandler:
         entitlement_logic: EntitlementLogic,
         *, timezone_name: str,
     ) -> None:
-        """接收服务、身份回调及 App 提供的门店时区；预约需要查询会员课包权益。"""
+        """接收服务、身份回调及 App 提供的门店时区；课包权益入口只是装配参数，预约流程不调用。"""
         self._logic = logic
         self._get_actor = get_actor
         self._course_logic = course_logic
@@ -149,7 +149,7 @@ class BookingHandler:
             return
         request_id = str(uuid.uuid4())
         print(f"本次取消课次请求编号：{request_id}")
-        print("如提交后未显示结果，请用该编号在预约菜单或课次核实入口查询。")
+        print("如提交后未显示结果，请用该编号在课程菜单的「按请求编号核实课次」查询。")
         view = self._logic.cancel_session(actor, session_id, request_id)
         print(formatters.format_session(view, timezone_name=self._timezone_name))
 

@@ -9,7 +9,6 @@ import hashlib
 import json
 import unittest
 import uuid
-from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
@@ -27,7 +26,6 @@ from src.models.contracts import (
     Actor,
     CoachView,
     CourseView,
-    DateWindow,
     RoomView,
     SessionInput,
     SessionView,

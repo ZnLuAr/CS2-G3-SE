@@ -13,7 +13,6 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session
 
 from src.db.booking_repo import BookingRepository
-from src.errors.storage import StorageError
 from src.models.contracts import BookingInput, BookingQuery, DateWindow, PageRequest
 from src.db.support import to_db_utc
 

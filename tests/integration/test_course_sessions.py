@@ -36,12 +36,14 @@ MEMBER = Actor(account_id=1, role="member", member_id=10, coach_id=None)
 COACH = Actor(account_id=3, role="coach", member_id=None, coach_id=20)
 RECEPTIONIST = Actor(account_id=6, role="receptionist", member_id=None, coach_id=None)
 
-COACH_DATA = CoachInput(name="张教练", phone="13800000000")
 COURSE_DATA = CourseInput(name="私教体验课", description=None, kind="private", duration_minutes=60)
 ROOM_DATA = RoomInput(name="一号房", location="二楼")
 
-# 排课窗口固定取未来日期（与 course_catalog 的种子日期同一周），与 _seed_session 默认值对齐。
-DAY = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+# 排课窗口取相对当前时刻的未来日期，避开「开始时刻已到，不能再排该课次」的边界：导入时取
+# 一次「十四天后的 10:00」（UTC），_session_data 的各课次与 _seed_session 的默认窗口都由它推出。
+DAY = (datetime.now(timezone.utc) + timedelta(days=14)).replace(
+    hour=10, minute=0, second=0, microsecond=0,
+)
 
 
 @pytest.fixture
@@ -102,7 +104,8 @@ def _scalar(engine, statement, params=None):
 
 
 def _seed_session(engine, *, session_id, course_id, coach_id=20, room_id, status="scheduled",
-                  starts_at="2026-12-20 10:00:00", ends_at="2026-12-20 11:00:00", capacity=1):
+                  starts_at=DAY.strftime("%Y-%m-%d %H:%M:%S"),
+                  ends_at=(DAY + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"), capacity=1):
     """直插一节已排课次；结束课次用例传过去时刻，冲突用例传取消状态。"""
     with engine.begin() as connection:
         connection.execute(text(
@@ -440,7 +443,8 @@ def test_concurrent_overlapping_create_session_one_wins(course_logic, initialize
     assert isinstance(errors[0], ScheduleConflict)
     assert _scalar(engine, "SELECT COUNT(*) FROM course_sessions WHERE coach_id = :c "
                            "AND starts_at < :e AND ends_at > :s",
-                   {"c": coach_id, "s": "2026-12-20 10:00:00", "e": "2026-12-20 11:00:00"}) == 1
+                   {"c": coach_id, "s": data.starts_at.strftime("%Y-%m-%d %H:%M:%S"),
+                    "e": data.ends_at.strftime("%Y-%m-%d %H:%M:%S")}) == 1
 
 
 def test_create_session_vs_coach_deactivation_deadlock_serializes(

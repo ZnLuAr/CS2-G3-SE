@@ -23,13 +23,29 @@ from src.services.course_service import CourseService
 from src.services.notification_service import NotificationService
 from src.services.waitlist_service import WaitlistService
 
+# 种子档案的时间戳固定在过去。课次窗口取相对当前时刻的未来日期，避开任何「已开课」边界：
+# 导入时取一次「十四天后的 02:00」（UTC，与表里 DATETIME 的无时区 UTC 值同一口径；门店时区
+# 是当天上午 10 点），相邻课次与入场业务日期都由它推出。
 PAST = datetime(2026, 1, 1, 0, 0, 0)
+SESSION_DAY = (datetime.now(timezone.utc) + timedelta(days=14)).replace(
+    hour=2, minute=0, second=0, microsecond=0, tzinfo=None,
+)
 RECEPTIONIST = Actor(account_id=1, role="receptionist", member_id=None, coach_id=None)
 ADMIN = Actor(account_id=4, role="admin", member_id=None, coach_id=None)
 RID = "40b2c3d4-0000-4000-8000-00000000000a"
 RID_ALT = "40b2c3d4-0000-4000-8000-00000000000b"
 RID_CONCURRENT_CANCEL = "40b2c3d4-0000-4000-8000-00000000000c"
 RID_CONCURRENT_BOOK = "40b2c3d4-0000-4000-8000-00000000000d"
+
+
+def _at(day_offset: int, hour: int) -> str:
+    """课次窗口的 UTC 时刻串：SESSION_DAY 之后第 day_offset 天的 hour 点整。"""
+    return (SESSION_DAY + timedelta(days=day_offset)).replace(hour=hour).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _day(day_offset: int) -> str:
+    """SESSION_DAY 之后第 day_offset 天的日期串，供 DATE 列（入场业务日期）使用。"""
+    return (SESSION_DAY + timedelta(days=day_offset)).strftime("%Y-%m-%d")
 
 
 def _seed(engine):
@@ -65,10 +81,13 @@ def _seed(engine):
         connection.execute(text("INSERT INTO rooms (id,name) VALUES (1,'Cancel room')"))
         connection.execute(text(
             "INSERT INTO course_sessions (id,course_id,coach_id,room_id,course_name,kind,capacity,starts_at,ends_at) VALUES "
-            "(1,1,30,1,'Cancel course','private',1,'2027-01-10 02:00:00','2027-01-10 03:00:00'),"
+            "(1,1,30,1,'Cancel course','private',1,:s1_start,:s1_end),"
             "(4,1,30,1,'Cancel course','private',1,'2026-01-05 02:00:00','2026-01-05 03:00:00'),"
-            "(6,1,30,1,'Cancel course','private',1,'2027-01-12 02:00:00','2027-01-12 03:00:00')"
-        ))
+            "(6,1,30,1,'Cancel course','private',1,:s6_start,:s6_end)"
+        ), {
+            "s1_start": _at(0, 2), "s1_end": _at(0, 3),
+            "s6_start": _at(2, 2), "s6_end": _at(2, 3),
+        })
         connection.execute(text(
             "INSERT INTO lesson_package_products (id,name,price,lesson_credits) VALUES (1,'Ten pack',999.00,10)"
         ))
@@ -209,8 +228,8 @@ def test_cancel_session_releases_packages_and_cancels_bookings(initialized_mysql
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO gym_entries (member_id,source_kind,duration_gym_card_id,business_date,entered_at,operator_id) "
-            "VALUES (10,'duration_gym_card',1,'2027-01-10',:entered,1)"
-        ), {"entered": now})
+            "VALUES (10,'duration_gym_card',1,:business_date,:entered,1)"
+        ), {"business_date": _day(0), "entered": now})
     logic = _logic(engine)
 
     view = logic.cancel_session(ADMIN, 1, RID)
@@ -290,8 +309,8 @@ def test_cancel_session_candidates_change_reopens(initialized_mysql_database, mo
     original_member_lock = MemberRepository.lock
     original_session_lock = SessionRepository.lock
 
-    def read_then_coordinate(self, session_id, request_id):
-        result = original_read(self, session_id, request_id)
+    def read_then_coordinate(self, actor, session_id, request_id):
+        result = original_read(self, actor, session_id, request_id)
         reads.append(session_id)
         if not getattr(waited, "done", False):
             waited.done = True
@@ -377,8 +396,8 @@ def test_cancel_session_concurrent_same_request_replays(
             both_holding.wait(60)
         return target
 
-    def read_then_wait(self, session_id, request_id):
-        result = original_read(self, session_id, request_id)
+    def read_then_wait(self, actor, session_id, request_id):
+        result = original_read(self, actor, session_id, request_id)
         if getattr(marks, "name", None) == "second" and not getattr(marks, "done", False):
             marks.done = True
             both_holding.wait(60)

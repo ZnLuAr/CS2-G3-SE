@@ -554,6 +554,20 @@ class TestCancelBooking:
             with Session(booking_env.engine) as session:
                 booking_env.service.cancel(session, MEMBER, 1, RID)
 
+    def test_cancel_release_one_condition_miss_detected(self, booking_env, monkeypatch):
+        _add_package(booking_env, 16, reserved=1)
+        _add_booking(booking_env, 1, member_id=1, session_id=1, package_id=16)
+        # 条件更新未命中时仓储按合同返回课包当前记录；服务对照锁定值发现占用未减一。
+        monkeypatch.setattr(
+            LessonPackageRepository, "release_one",
+            lambda self, package_id: LessonPackageRepository._current(self, package_id),
+        )
+        with pytest.raises(InvalidState, match="课包余额或占用与预约不一致"):
+            with Session(booking_env.engine) as session, session.begin():
+                booking_env.service.cancel(session, MEMBER, 1, RID)
+        assert _row(booking_env, "SELECT status FROM bookings WHERE id = 1")["status"] == "reserved"
+        assert _count(booking_env, "operation_records") == 0
+
     def test_cancel_after_session_starts_denied(self, booking_env):
         _add_package(booking_env, 16, reserved=1)
         _add_booking(booking_env, 1, member_id=1, session_id=1, package_id=16)

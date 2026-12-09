@@ -9,10 +9,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
-from src.db.support import from_db_utc
 from src.db.waitlist_repo import WaitlistRepository
 
 JOINED = datetime(2026, 11, 7, 8, tzinfo=timezone.utc)

@@ -3,8 +3,8 @@
 Logic 负责创建与关闭 Session、决定事务边界，并在提交成功后写操作日志。
 权限与业务规则在服务内校验；本层不直接操作 SQL。
 排课带 request_id（create_session 在操作记录表的幂等操作名内）；教练、课程模板与场地的写操作
-不带 request_id（操作记录表只覆盖九个幂等操作名），修改与启停把 record_id 传入事务供提交结果未知时核实，
-创建在提交结果未知时把服务返回的新记录编号回填到异常。取消课次由后续单元实现。
+不带 request_id（操作记录表只覆盖合同 12.7.1 列出的幂等操作名），修改与启停把 record_id 传入事务供提交结果未知时核实，
+创建在提交结果未知时把服务返回的新记录编号回填到异常。取消课次的用例入口在预约用例层。
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from src.db.connection import transaction
 from src.db.support import is_duplicate_key
-from src.errors import InvalidInputError, OutcomeUnknownError, StorageError
+from src.errors import OutcomeUnknownError, StorageError
 from src.logging import Operation, Outcome, log_event
 from src.logging.events import log_success, report_log_failure
 from src.services.member_service import normalize_request_id
