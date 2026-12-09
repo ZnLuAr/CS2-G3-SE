@@ -39,6 +39,8 @@ if TYPE_CHECKING:
 _MEMBER_WRITE_ROLES = ("receptionist", "admin")
 # 可以按编号查看任意会员档案的角色；会员只能看本人。
 _MEMBER_READ_ALL_ROLES = ("receptionist", "admin")
+# 会员列表关键词的自卫上限，与姓名字段的长度上限一致；更长的关键词匹配不到任何姓名。
+_MAX_KEYWORD_LENGTH = 100
 
 
 class MemberService:
@@ -131,6 +133,7 @@ class MemberService:
         """分页查询会员。
 
         权限：会员只能查到本人档案；前台与管理员可按条件分页；教练不能查询。
+        关键词去首尾空白后最多 100 字，超出按输入不合法拒绝，不截断。
         返回：按 id 升序稳定分页的 Page[MemberView]；空结果返回空 Page。
         异常：PermissionDenied 角色不允许；InvalidInputError 筛选或分页参数不合法。
         """
@@ -153,6 +156,9 @@ class MemberService:
         keyword = query.keyword if isinstance(query.keyword, str) else None
         if keyword is None:
             raise InvalidInputError("搜索关键词不合法")
+        # 与仓储的匹配口径一致：仓储按去首尾空白后的关键词匹配，这里先去空白再量长度。
+        if len(keyword.strip()) > _MAX_KEYWORD_LENGTH:
+            raise InvalidInputError("搜索关键词最多 100 字")
         if query.status is not None and query.status not in ("active", "archived"):
             raise InvalidInputError("状态筛选不合法")
 

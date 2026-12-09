@@ -1906,6 +1906,7 @@ class MemberService:
 #### list_members
 
 - 权限：会员只能得到自己的档案；前台、管理员可按条件分页。
+- 输入：`keyword` 去首尾空白后不超过 100 字（与姓名长度上限一致），超出抛 `InvalidInputError`，不静默截断。
 - 返回：按 id 升序稳定分页；空结果返回空 Page。
 - 异常：PermissionDenied 教练或缺少关联档案的会员身份；InvalidInputError 筛选或分页参数不合法；数据库读取失败抛 `StorageError`。
 - 数据变更：无。

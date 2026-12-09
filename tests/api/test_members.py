@@ -14,7 +14,7 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient
 
 from src.config import AppSettings, DatabaseConfig, WebConfig
-from src.errors.business import ConflictError, NotFoundError, PermissionDenied
+from src.errors.business import ConflictError, InvalidInputError, NotFoundError, PermissionDenied
 from src.errors.storage import OutcomeUnknownError
 from src.models.contracts import Actor, MemberInput, MemberQuery, MemberView, Page, PageRequest
 from src.web.main import create_app
@@ -136,6 +136,25 @@ def test_list_defaults_to_first_page_of_twenty_without_filters(client):
     assert response.status_code == 200
     assert response.json()["page"] == 1 and response.json()["pageSize"] == 20
     assert logic().calls[-1][2] == MemberQuery()
+
+
+def test_list_passes_overlong_keyword_to_logic_without_truncation(client):
+    """路由层不截断关键词：超过上限的关键词原样交给用例层，由服务层按输入不合法拒绝。"""
+    keyword = "x" * 101
+    response = client.get(f"/api/members?keyword={keyword}", headers=auth(RECEPTIONIST))
+    assert response.status_code == 200
+    assert logic().calls[-1][2].keyword == keyword
+
+
+def test_list_overlong_keyword_rejected_by_service_maps_to_422_continue(client):
+    """服务层拒绝超长关键词时，接口返回 422、可继续，提示原样返回，不带字段清单。"""
+    logic().error = InvalidInputError("搜索关键词最多 100 字")
+    response = client.get(f"/api/members?keyword={'x' * 101}", headers=auth(RECEPTIONIST))
+    assert response.status_code == 422
+    body = response.json()
+    assert body["action"] == "continue" and body["errorType"] == "InvalidInputError"
+    assert body["message"] == "搜索关键词最多 100 字"
+    assert "fields" not in body
 
 
 @pytest.mark.parametrize(("query", "field"), [
