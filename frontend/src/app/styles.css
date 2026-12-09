@@ -656,3 +656,6 @@ svg { display: block; }
   .waitlist-summary-table td.c-count::before { content: attr(data-label) " "; color: var(--text-3); }
   .waitlist-summary-table .c-count { width: auto; }
 }
+
+/* ---------- 候补办理：页首平实说明（不写口号，交代这一页做什么） ---------- */
+.waitlist-intro { margin: 0; font-size: 13px; color: var(--text-2); }
