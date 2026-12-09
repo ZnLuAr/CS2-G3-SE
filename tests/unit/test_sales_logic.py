@@ -96,6 +96,17 @@ def _deadlock_error(code=1213):
     return OperationalError("stmt", {}, Exception(code, messages.get(code, "error")))
 
 
+def _wrapped_db_error(code=1213):
+    """构造仓储层包装后的存储错误：StorageError 的原因链上是 OperationalError。
+
+    仓储把 SQLAlchemyError 包成 StorageError("…") from exc，这里照
+    PaymentRepository.create 的写法给出收款失败的说明。
+    """
+    exc = StorageError("保存收款记录失败")
+    exc.__cause__ = _deadlock_error(code)
+    return exc
+
+
 class _FakeSession:
     def __init__(self):
         self.closed = False
@@ -109,11 +120,13 @@ class _FakeSession:
 
 
 class _FakeTransaction:
-    def __init__(self, session, *, request_id=None, record_id=None, fail_commit=False):
+    def __init__(self, session, *, request_id=None, record_id=None, fail_commit=False,
+                 commit_error=None):
         self._session = session
         self.request_id = request_id
         self.record_id = record_id
         self._fail_commit = fail_commit
+        self._commit_error = commit_error
         self.entered = False
         self.exited_with = None
 
@@ -124,9 +137,10 @@ class _FakeTransaction:
     def __exit__(self, exc_type, exc, tb):
         self.exited_with = exc_type
         if exc_type is None and self._fail_commit:
+            # 与事务上下文一致：提交异常挂在原因链上，对外只抛提交结果未知。
             raise OutcomeUnknownError(
                 "事务提交结果未知", request_id=self.request_id, record_id=self.record_id
-            )
+            ) from self._commit_error
         return False
 
 
@@ -174,11 +188,12 @@ class SalesLogicTestBase(unittest.TestCase):
         self.logged: list[dict] = []
         self.log_event_error: Exception | None = None
         self._fail_commit = False
+        self._commit_error: Exception | None = None
 
         def transaction_factory(session, *, request_id=None, record_id=None):
             tx = _FakeTransaction(
                 session, request_id=request_id, record_id=record_id,
-                fail_commit=self._fail_commit,
+                fail_commit=self._fail_commit, commit_error=self._commit_error,
             )
             self.transactions.append(tx)
             return tx
@@ -363,6 +378,71 @@ class SellGymCardLogicTest(SalesLogicTestBase):
         self.assertEqual(len(service.calls), 1)
         self.assertEqual(self.logged, [])
 
+    def test_wrapped_deadlock_retries_once_in_new_session_and_succeeds(self):
+        """仓储包成 StorageError 的 1213 沿原因链识别，同样换新会话重试一次。"""
+        view = _gym_card_view()
+        service = _FakeService(results=[view], errors=[_wrapped_db_error()])
+        result = self._logic(service).sell_gym_card(
+            _actor(), GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"),
+            REQUEST_ID,
+        )
+
+        self.assertIs(result, view)
+        self.assertEqual(len(service.calls), 2)
+        self.assertIsNot(service.sessions[0], service.sessions[1])
+        self.assertEqual(len(self.opened), 2)
+        # 重试沿用同一请求编号；成功后只记一条成功日志。
+        self.assertEqual(
+            [call[1] for call in service.calls], [REQUEST_ID, REQUEST_ID],
+        )
+        self.assertEqual(len(self.logged), 1)
+        self.assertEqual(self.logged[0]["kwargs"]["result_id"], 900)
+
+    def test_second_wrapped_deadlock_raises_storage_error_as_is(self):
+        """包装后的 1213 连续两次只重试一次，第二次原样抛出仓储给的存储错误。"""
+        service = _FakeService(errors=[_wrapped_db_error(), _wrapped_db_error()])
+        with self.assertRaises(StorageError) as ctx:
+            self._logic(service).sell_gym_card(
+                _actor(), GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"),
+                REQUEST_ID,
+            )
+
+        self.assertEqual(ctx.exception.message, "保存收款记录失败")
+        self.assertEqual(len(service.calls), 2)
+        self.assertEqual(self.logged, [])
+
+    def test_wrapped_lock_wait_timeout_does_not_retry(self):
+        """包装后的 1205 不是死锁：不重试，仓储给的存储错误原样抛出。"""
+        service = _FakeService(errors=[_wrapped_db_error(code=1205)])
+        with self.assertRaises(StorageError) as ctx:
+            self._logic(service).sell_gym_card(
+                _actor(), GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"),
+                REQUEST_ID,
+            )
+
+        self.assertEqual(ctx.exception.message, "保存收款记录失败")
+        self.assertEqual(len(service.calls), 1)
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual(self.logged, [])
+
+    def test_outcome_unknown_with_deadlock_cause_is_not_retried(self):
+        """提交结果未知即使原因链上是 1213 也不重试：提交可能已经成功。"""
+        self._fail_commit = True
+        self._commit_error = _deadlock_error()
+        service = _FakeService(results=[_gym_card_view(order_id=900)])
+        with self.assertRaises(OutcomeUnknownError) as ctx:
+            self._logic(service).sell_gym_card(
+                _actor(), GymCardSaleInput(member_id=7, gym_card_product_id=1, method="cash"),
+                REQUEST_ID,
+            )
+
+        # 订单编号照常附在错误上供核实；会话工厂只调用一次，没有开新事务重试。
+        self.assertEqual(ctx.exception.record_id, 900)
+        self.assertEqual(ctx.exception.request_id, REQUEST_ID)
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual(len(service.calls), 1)
+        self.assertEqual(self.logged, [])
+
 
 class SellLessonPackageLogicTest(SalesLogicTestBase):
     def test_commits_in_one_transaction_and_logs_after_success(self):
@@ -453,6 +533,75 @@ class SellLessonPackageLogicTest(SalesLogicTestBase):
                 LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="card"),
                 REQUEST_ID,
             )
+        self.assertEqual(len(service.calls), 1)
+        self.assertEqual(self.logged, [])
+
+    def test_wrapped_deadlock_retries_once_in_new_session_and_succeeds(self):
+        """仓储包成 StorageError 的 1213 沿原因链识别，同样换新会话重试一次。"""
+        view = _lesson_package_view()
+        service = _FakeService(results=[view], errors=[_wrapped_db_error()])
+        result = self._logic(service).sell_lesson_package(
+            _actor(),
+            LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="card"),
+            REQUEST_ID,
+        )
+
+        self.assertIs(result, view)
+        self.assertEqual(len(service.calls), 2)
+        self.assertIsNot(service.sessions[0], service.sessions[1])
+        self.assertEqual(len(self.opened), 2)
+        # 重试沿用同一请求编号；成功后只记一条成功日志。
+        self.assertEqual(
+            [call[1] for call in service.calls], [REQUEST_ID, REQUEST_ID],
+        )
+        self.assertEqual(len(self.logged), 1)
+        self.assertEqual(self.logged[0]["kwargs"]["result_id"], 901)
+
+    def test_second_wrapped_deadlock_raises_storage_error_as_is(self):
+        """包装后的 1213 连续两次只重试一次，第二次原样抛出仓储给的存储错误。"""
+        service = _FakeService(errors=[_wrapped_db_error(), _wrapped_db_error()])
+        with self.assertRaises(StorageError) as ctx:
+            self._logic(service).sell_lesson_package(
+                _actor(),
+                LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="card"),
+                REQUEST_ID,
+            )
+
+        self.assertEqual(ctx.exception.message, "保存收款记录失败")
+        self.assertEqual(len(service.calls), 2)
+        self.assertEqual(self.logged, [])
+
+    def test_wrapped_lock_wait_timeout_does_not_retry(self):
+        """包装后的 1205 不是死锁：不重试，仓储给的存储错误原样抛出。"""
+        service = _FakeService(errors=[_wrapped_db_error(code=1205)])
+        with self.assertRaises(StorageError) as ctx:
+            self._logic(service).sell_lesson_package(
+                _actor(),
+                LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="card"),
+                REQUEST_ID,
+            )
+
+        self.assertEqual(ctx.exception.message, "保存收款记录失败")
+        self.assertEqual(len(service.calls), 1)
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual(self.logged, [])
+
+    def test_outcome_unknown_with_deadlock_cause_is_not_retried(self):
+        """提交结果未知即使原因链上是 1213 也不重试：提交可能已经成功。"""
+        self._fail_commit = True
+        self._commit_error = _deadlock_error()
+        service = _FakeService(results=[_lesson_package_view(order_id=901)])
+        with self.assertRaises(OutcomeUnknownError) as ctx:
+            self._logic(service).sell_lesson_package(
+                _actor(),
+                LessonPackageSaleInput(member_id=7, lesson_package_product_id=4, method="card"),
+                REQUEST_ID,
+            )
+
+        # 订单编号照常附在错误上供核实；会话工厂只调用一次，没有开新事务重试。
+        self.assertEqual(ctx.exception.record_id, 901)
+        self.assertEqual(ctx.exception.request_id, REQUEST_ID)
+        self.assertEqual(len(self.opened), 1)
         self.assertEqual(len(service.calls), 1)
         self.assertEqual(self.logged, [])
 

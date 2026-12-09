@@ -576,6 +576,30 @@ class UnknownCommitTest(ProductLogicTestBase):
                 self.assertEqual(self.logged, [])
                 self.assertEqual(self.events, [])
 
+    def test_gift_rule_writes_carry_record_id(self):
+        """赠卡规则三个写入口提交结果未知时带上规则编号供核实：
+        启停把目标编号传给事务，创建与替换回填服务返回的新规则编号。"""
+        for call, args, view, rule_id, transaction_record_id in (
+            ("set_gift_rule_active", (11, False), _gift_rule_view(), 11, 11),
+            ("create_gift_rule", (_gift_rule_input(),), _gift_rule_view(rule_id=21), 21, None),
+            ("replace_gift_rule", (11, _gift_rule_revision_input()), _gift_rule_view(rule_id=21), 21, None),
+        ):
+            with self.subTest(entry=call):
+                self.setUp()
+                self._fail_commit = True
+                service = _FakePackageService(result=view)
+                with self.assertRaises(OutcomeUnknownError) as ctx:
+                    getattr(self._logic(package_service=service), call)(_actor(), *args)
+
+                self.assertEqual(ctx.exception.record_id, rule_id)
+                self.assertIsNone(ctx.exception.request_id)
+                # 启停入口的目标编号在开事务时已知，直接传给事务；
+                # 创建与替换的新编号在服务返回后才知道，只能回填到异常。
+                self.assertEqual(self.transactions[0].record_id, transaction_record_id)
+                self.assertTrue(self.session.closed)
+                self.assertEqual(self.logged, [])
+                self.assertEqual(self.events, [])
+
     def test_reads_do_not_carry_record_id(self):
         """只读入口提交结果未知时没有记录可核实，编号保持为空。"""
         self._fail_commit = True
