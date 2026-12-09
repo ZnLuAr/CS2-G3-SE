@@ -30,6 +30,9 @@ describe('侧栏导航分组', () => {
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
     expect(member.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/profile', '/sessions', '/bookings'])
     expect(member.find(entry => entry.path === '/orders')).toMatchObject({ implemented: false })
+    // 前台的已实现入口按侧栏渲染顺序排列（会员分组在前，入场与预约分组在后）。
+    const front = navigationFor('receptionist', featureRoutes).flatMap(group => group.entries)
+    expect(front.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/front/members', '/front/bookings'])
   })
 
   it('子页面也高亮所属入口，相似前缀不算', () => {

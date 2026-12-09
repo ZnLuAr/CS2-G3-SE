@@ -92,7 +92,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../../app/context'
@@ -164,6 +164,9 @@ const bookPending = ref(false)
 const bookError = ref<string | null>(null)
 /** 动作区的提示条：成功结论与结果未知的说明；服务端拒绝显示在对话框里，不上这里。 */
 const bookingNotice = ref<{ variant: 'ok' | 'warn'; text: string; toBookings: boolean } | null>(null)
+
+// 课次编号变化时组件被复用（同一路由、参数不同，浏览器前进后退会触发）：上一课次的预约提示不属于新课次。
+watch(sessionId, () => { bookingNotice.value = null })
 
 function openBookingDialog(): void {
   bookError.value = null

@@ -53,6 +53,7 @@ function booking(): BookingView {
 
 interface Harness {
   page: VueWrapper
+  router: ReturnType<typeof createRouter>
   book: ReturnType<typeof vi.fn>
   save: ReturnType<typeof vi.fn>
   queryClient: QueryClient
@@ -91,7 +92,7 @@ async function mountDetail(options: {
     },
   })
   await flushPromises()
-  return { page: wrapper, book, save, queryClient }
+  return { page: wrapper, router, book, save, queryClient }
 }
 
 const dialogButton = (page: VueWrapper, text: string) =>
@@ -161,6 +162,20 @@ describe('课次详情页的会员预约动作（模拟响应）', () => {
     await dialogButton(second.page, '确认预约').trigger('click')
     await flushPromises()
     expect(second.page.get('dialog[open]').get('.notice--err').text()).toBe('已有预约记录')
+  })
+
+  it('预约成功后换到另一个课次，预约提示随课次编号变化清空', async () => {
+    const { page, router } = await mountDetail()
+    await page.get('.booking-panel .btn-primary').trigger('click')
+    await page.get('#book-package-id').setValue('77')
+    await dialogButton(page, '确认预约').trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--ok').text()).toContain('已预约。')
+    // 同一路由、参数变化时组件被复用（浏览器前进后退）：上一课次的提示不留在新课次上。
+    await router.push('/sessions/9002')
+    await flushPromises()
+    expect(page.find('.notice--ok').exists()).toBe(false)
+    expect(page.get('.booking-panel .btn-primary').text()).toBe('预约')
   })
 
   it('结果未知：只发一次预约命令，请求编号存进待核实记录，提示去我的预约核实；存储不可用时说明恢复办法', async () => {
