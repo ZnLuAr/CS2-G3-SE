@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-09] 销售分支并入开发分支后的合并提交与全套结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/sales`），用主检出的虚拟环境解释器在工作树根目录运行；全套在专用测试环境（真实 MySQL）上运行，被测提交 `0f31274`。
+- **合并提交**：`0f31274` 并入开发分支 `84db674`（账号管理页面的修正），冲突只有三份开发记录，两边条目都保留；`docs/architecture/backend.md` 与 `docs/feature-list.csv` 由两边同时修改、自动合并，两边的改动逐行保留。
+- **合并提交上的本地验证**：`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`pytest tests/contracts tests/api tests/unit/test_menu_operations.py -q -p no:cacheprovider` 191 项通过（含开发分支这次带入的账号管理页面接口用例）；`python -B -X utf8 -m src.cmd.test unit` 1687 项通过、212 项未选中（MySQL 标记）。
+- **模块比对**：依赖 MySQL 的测试与命令行入口所用到的 147 个模块，与合并前的头 `d0d5ac6` 逐个相同；开发分支这次改动的 4 个 Python 文件（`src/web/main.py`、`src/web/routers/accounts.py`、`src/web/schemas.py`、`tests/api/test_accounts.py`）都在这些模块之外。单文件结果因此可以先沿用，全套结果出来以后以全套为准。
+- **命令**：专用测试环境的 `all` 模式（`python -B -X utf8 -m src.cmd.test all --config <专用测试配置路径>`）。
+- **全套**：1898 passed、1 failed、201 warnings，1060.04 秒；服务器报告文件名 `20261209-050225-sales-full-r3-0f31274.log`。唯一失败是 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，即 `AGENTS.md`「测试环境」写明的已知基线项（周期任务回调占位），不是本分支引入；本分支的销售、健身房卡仓储与私教课包仓储三个集成文件全部通过。
+
 ### [2026-12-09] 销售第二轮评审修正后的本地验证与专用测试环境结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/sales`），用主检出的虚拟环境解释器在工作树根目录运行；集成用例在专用测试环境（真实 MySQL）上运行，被测提交 `6ea3990`。
 - **本地验证**：定向七个单元文件 `pytest tests/unit/test_sales_service.py tests/unit/test_sales_logic.py tests/unit/test_lesson_package_product_service.py tests/unit/test_gift_rule_cli.py tests/unit/test_product_logic.py tests/unit/test_product_cli.py tests/unit/test_menu_operations.py -q -p no:cacheprovider` 239 项通过（修正前 234）；`python -B -X utf8 -m src.cmd.test unit` 1617 项通过、212 项未选中（MySQL 标记）；`pytest tests/contracts tests/api -q -p no:cacheprovider` 104 项通过；`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；集成用例在本地只收集，`tests/integration/test_sales.py` 17 条（新增 1 条）、`tests/integration/test_gift_rules.py` 19 条。
