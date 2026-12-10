@@ -1,6 +1,5 @@
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
 import { isEntityId } from '../../../shared/api/types'
-import type { SessionStatus } from '../sessions/api'
 import { addOneDay, isCalendarDate, PAGE_SIZES, type SessionStatusView } from '../sessions/listQuery'
 import type { ScheduleListParams } from './api'
 

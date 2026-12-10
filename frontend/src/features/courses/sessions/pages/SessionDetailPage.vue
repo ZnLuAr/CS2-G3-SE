@@ -64,7 +64,7 @@
             </dd>
           </dl>
         </div>
-        <!-- 动作区（教练本课与管理员）：学员名单、结束课次；会员的预约动作不在这一段 -->
+        <!-- 动作区（本课教练）：学员名单、结束课次；会员的预约动作不在这一段。管理员的同一组动作在排课管理页 -->
         <section v-if="canManage" class="detail-block scheduling-action-area" aria-label="课次操作">
           <div class="scheduling-actions">
             <RouterLink class="btn btn-secondary" :to="rosterPathFor(role, data.id)">学员名单</RouterLink>
@@ -100,7 +100,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../../app/context'
 import ErrorState from '../../../../shared/components/ErrorState.vue'
 import LoadingState from '../../../../shared/components/LoadingState.vue'
@@ -117,6 +117,7 @@ import { canCompleteSession, COMPLETE_LEAVE, rosterPathFor, sessionsPathFor } fr
 
 const api = useCourseSessionApi()
 const route = useRoute()
+const queryClient = useQueryClient()
 // 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页并清空缓存，所以账号只在 setup 读一次。
 const owner = useAppContext().auth.actor?.accountId ?? 'anonymous'
 
@@ -150,7 +151,7 @@ const notFoundMessage = computed(() => {
   return '课次编号应是不以 0 开头的正整数，请从课程安排重新进入。'
 })
 
-// ---------- 教练本课与管理员的操作：学员名单、结束课次 ----------
+// ---------- 本课教练的操作：学员名单、结束课次 ----------
 
 const router = useRouter()
 // 角色与教练编号只在 setup 读一次：切换账号会卸载本页。
@@ -158,13 +159,13 @@ const { auth } = useAppContext()
 const role = auth.actor?.role
 const coachId = auth.actor?.coachId
 
-/** 头部返回链接的目标：会员回课程安排，教练回我的课表，管理员回排课管理。 */
+/** 头部返回链接的目标：会员回课程安排，教练回我的课表。这条路由只对会员与教练开放。 */
 const backTarget = computed(() => sessionsPathFor(role))
 
-/** 动作区只对管理员与这节课的教练显示。 */
+/** 动作区只对这节课的教练显示（会员看不到）；管理员的同一组动作在排课管理页的所选课次卡上。 */
 const canManage = computed(() => {
   if (data.value === undefined) return false
-  return role === 'admin' || (role === 'coach' && coachId === data.value.coach.id)
+  return role === 'coach' && coachId === data.value.coach.id
 })
 
 /** 现在能不能结束课次：已排课且已经下课。最终以后端的判断为准，这里只提前拦住明显不可用的情况。 */
@@ -202,6 +203,13 @@ function handleBeforeUnload(event: BeforeUnloadEvent): void {
 /** 待核实面板的「去列表查看」：回到当前角色的课次列表，课次状态以列表为准。 */
 function goBack(): void {
   departing.value = true
+  // 全局 staleTime 是 30 秒，不失效的话回到列表看到的仍是操作前的状态；结束课次结果未知或核实失败时
+  // 不会经由别的路径失效，所以在这里让课次列表与这节课次的详情都重新读取。
+  void queryClient.invalidateQueries({ queryKey: ['courseSessions'] })
+  const requested = sessionId.value
+  if (requested !== undefined) {
+    void queryClient.invalidateQueries({ queryKey: ['courseSession', owner, requested] })
+  }
   void router.push(backTarget.value)
 }
 

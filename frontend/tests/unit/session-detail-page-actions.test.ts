@@ -12,7 +12,7 @@ import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 
 /**
- * 课次详情页的动作区（教练本课与管理员可见：学员名单、结束课次）与按角色返回的单元测试，全部用模拟响应。
+ * 课次详情页的动作区（本课教练可见：学员名单、结束课次）与按角色返回的单元测试，全部用模拟响应。
  * 挂载方式沿用排课管理页测试：内存路由经 RouterView 渲染页面，接口用 vi.fn 模拟。
  * 课次放在 2020 年（已经下课），结束课次的入口才可用；单元测试固定在 UTC+8 运行（vitest.config.ts 的 test.env.TZ）。
  */
@@ -31,7 +31,6 @@ const STAMP = '2026-11-21T06:30:00Z'
 const MEMBER: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
 const COACH: Actor = { accountId: '6', role: 'coach', memberId: null, coachId: '13' }
 const COACH_OTHER: Actor = { accountId: '8', role: 'coach', memberId: null, coachId: '5' }
-const ADMIN: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const PENDING_FAILED = '暂时无法查询，请稍后再试。'
 const UNSETTLED = '仍有已预约或已签到的学员，结算后才能结束课次'
 
@@ -66,7 +65,7 @@ type Mock = ReturnType<typeof vi.fn>
 
 interface Harness {
   root: VueWrapper
-  /** 当前路由上的页面；离开再进入后用 pageOf 重新取。 */
+  /** 当前路由上的页面。 */
   page: VueWrapper
   router: ReturnType<typeof createRouter>
   queryClient: QueryClient
@@ -85,18 +84,14 @@ interface MountOptions {
   completeSession?: Mock
 }
 
-const pageOf = (h: Harness): VueWrapper => h.root.findComponent(SessionDetailPage)
-
 async function mountDetail(options: MountOptions = {}): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/sessions', component: { template: '<div>课程安排</div>' } },
       { path: '/coach/sessions', component: { template: '<div>我的课表</div>' } },
-      { path: '/admin/sessions', component: { template: '<div>排课管理</div>' } },
       { path: '/sessions/:sessionId', component: SessionDetailPage },
       { path: '/coach/sessions/:sessionId/attendees', component: { template: '<div>学员名单</div>' } },
-      { path: '/admin/attendance/sessions/:sessionId', component: { template: '<div>名单页</div>' } },
       // 全局处理器在登录失效 / 服务不可用时跳去的两页，带路由名，用来核对离开守卫对它们放行。
       { path: '/login', name: 'login', component: { template: '<div>登录页</div>' } },
       { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务暂时不可用</div>' } },
@@ -148,11 +143,11 @@ function fireBeforeUnload(): Event {
   return event
 }
 
-describe('课次详情页：教练本课与管理员的动作区（模拟响应）', () => {
-  it.each([
-    ['本课教练', COACH, '/coach/sessions/9001/attendees', '/coach/sessions'],
-    ['管理员', ADMIN, '/admin/attendance/sessions/9001', '/admin/sessions'],
-  ])('%s看到动作区：学员名单链接到自己的名单页，返回链接回到自己的课次列表', async (_name, actor, roster, back) => {
+describe('课次详情页：教练本课的动作区（模拟响应）', () => {
+  it('本课教练看到动作区：学员名单链接到自己的名单页，返回链接回到自己的课次列表', async () => {
+    const actor = COACH
+    const roster = '/coach/sessions/9001/attendees'
+    const back = '/coach/sessions'
     const h = await mountDetail({ actor })
     // get 取不到会直接报错：动作区存在。
     const area = actionArea(h.page)
@@ -264,7 +259,7 @@ describe('课次详情页：教练本课与管理员的动作区（模拟响应�
 
   it('结果未知：出现待核实面板并自动按课次编号查一次；「再查一次」只发 GET，查到已结束后显示服务端记录、详情跟着更新', async () => {
     const h = await mountDetail({
-      actor: ADMIN,
+      actor: COACH,
       completeSession: vi.fn().mockRejectedValue(failure(null, '网络连接中断')),
       // 第一次自动核实失败，点「再查一次」才查到。
       recheckGet: vi.fn().mockRejectedValueOnce(failure(500, '服务暂时不可用。')).mockResolvedValue(completed()),
@@ -293,7 +288,7 @@ describe('课次详情页：教练本课与管理员的动作区（模拟响应�
 
   it('核实到课次还没结束：说明服务端现状，不重发，入口恢复可用', async () => {
     const h = await mountDetail({
-      actor: ADMIN,
+      actor: COACH,
       completeSession: vi.fn().mockRejectedValue(failure(null, '网络连接中断')),
       recheckGet: vi.fn().mockResolvedValue(session()),
     })
@@ -303,17 +298,21 @@ describe('课次详情页：教练本课与管理员的动作区（模拟响应�
     expect(buttonNamed(h.page, '结束课次').attributes('disabled')).toBeUndefined()
   })
 
-  it('待核实面板的「去列表查看」：回到当前角色的课次列表', async () => {
+  it('待核实面板的「去列表查看」：回到当前角色的课次列表，列表与详情缓存失效', async () => {
     const h = await mountDetail({
       actor: COACH,
       completeSession: vi.fn().mockRejectedValue(failure(null, '网络连接中断')),
       recheckGet: vi.fn().mockRejectedValue(failure(500, '服务暂时不可用。')),
     })
+    const invalidate = vi.spyOn(h.queryClient, 'invalidateQueries')
     await confirmComplete(h.page)
     await buttonNamed(actionArea(h.page).get('.notice--warn'), '去列表查看').trigger('click')
     await flushPromises()
     expect(h.router.currentRoute.value.path).toBe('/coach/sessions')
     expect(h.root.text()).toBe('我的课表')
+    // 核实失败不下结论、不失效缓存：列表与详情的失效来自「去列表查看」这次点击，回到列表后会重新取数。
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSessions'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSession', '6', '9001'] })
   })
 })
 
@@ -371,7 +370,7 @@ describe('课次详情页：离开确认与整页刷新', () => {
     h.root.unmount()
     expect(fireBeforeUnload().defaultPrevented).toBe(false)
 
-    const plain = await mountDetail({ actor: COACH })
+    await mountDetail({ actor: COACH })
     expect(fireBeforeUnload().defaultPrevented).toBe(false)
   })
 

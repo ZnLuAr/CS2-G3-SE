@@ -1,23 +1,21 @@
 import type { EntityId, Role } from '../../../shared/api/types'
 import type { CourseSessionView } from '../sessions/api'
 import { sessionTimeParts } from '../sessions/sessionFormat'
-import { ADMIN_SESSIONS_PATH } from './listQuery'
 
 /**
  * 取消、结束课次在排课管理页与课次详情页之间共用的判断与文案。
  * 两页各画自己的入口，判定与措辞只在这里定义一次。
  */
 
-/** 回到课次列表的页面：会员是课程安排，教练是我的课表，管理员是排课管理。 */
+/** 回到课次列表的页面：会员是课程安排，教练是我的课表。课次详情页的这条路由只对会员与教练开放，管理员的列表是排课管理页。 */
 export function sessionsPathFor(role: Role | undefined): string {
   if (role === 'coach') return '/coach/sessions'
-  if (role === 'admin') return ADMIN_SESSIONS_PATH
   return '/sessions'
 }
 
 /**
  * 课次名单页的地址：教练看本课的学员名单，管理员在到课管理里看这节课次的名单并办理结算。
- * 名单页与到课管理由到课功能提供，这里只放链接。动作区只对教练与管理员显示，教练以外的角色都按管理员的名单页算。
+ * 名单页与到课管理由到课功能提供，这里只放链接；调用方（课次详情页、排课管理页与结束课次对话框）都按自己的角色传入。
  */
 export function rosterPathFor(role: Role | undefined, sessionId: EntityId): string {
   return role === 'coach' ? `/coach/sessions/${sessionId}/attendees` : `/admin/attendance/sessions/${sessionId}`
