@@ -334,6 +334,7 @@ def test_business_errors_keep_the_shared_contract(client, method, path, payload,
     ("POST", "/api/bookings/8001/check-in", None),
     ("POST", "/api/bookings/8001/complete", None),
     ("POST", "/api/bookings/8001/no-show", None),
+    ("POST", "/api/bookings/8001/attendance", {"present": True}),
 ])
 def test_write_route_error_mapping(client, method, path, payload, error, status, action):
     attendance_logic().error = error

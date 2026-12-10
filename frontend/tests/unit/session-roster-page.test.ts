@@ -217,6 +217,34 @@ describe('学员名单页（教练，模拟响应）', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('课次信息加载失败')
   })
 
+  it('课次头已有数据后刷新失败：保留课次头与名单，重试成功后撤掉提示', async () => {
+    const checkIn = vi.fn().mockResolvedValue(booking('checked_in'))
+    const getSession = vi.fn()
+      .mockResolvedValueOnce(session())
+      // 签到成功后课次详情重取失败；点「重试」时恢复。
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务。'))
+      .mockResolvedValueOnce(session({ occupiedCount: 1, availableCount: 0 }))
+    const { wrapper } = await mountCoachRoster('/coach/sessions/9001/attendees', { checkIn, getSession })
+    expect(wrapper.text()).not.toContain('课次信息刷新失败')
+
+    await wrapper.get('.roster-actions button').trigger('click')
+    await wrapper.get('.dialog__actions').findAll('button')[1]!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    // 成功提示照常显示；课次头与名单都还在，只在课次头上方补「课次信息刷新失败」与重试入口。
+    expect(wrapper.get('.notice--ok').text()).toContain('已为 测试会员 签到')
+    const refreshFailure = wrapper.findAll('[role="alert"]').find(node => node.text().includes('课次信息刷新失败'))
+    expect(refreshFailure).toBeDefined()
+    expect(wrapper.get('.session-identity__name').text()).toBe('体态评估体验课')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+
+    await refreshFailure!.get('button').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('课次信息刷新失败')
+    expect(wrapper.get('.session-identity__name').text()).toBe('体态评估体验课')
+  })
+
   it('名单为空显示空状态，没有预约时无动作', async () => {
     const { wrapper } = await mountCoachRoster('/coach/sessions/9001/attendees', {
       listSessionBookings: vi.fn().mockResolvedValue(bookingPage([], 0)),

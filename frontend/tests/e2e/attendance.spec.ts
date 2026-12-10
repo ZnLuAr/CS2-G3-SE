@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 import { signIn } from './support'
 
 /**
- * 到课流程（FE-9）的浏览器用例：全部用 mock 数据（不连后端、不写数据库），覆盖
+ * 到课流程的浏览器用例：全部用 mock 数据（不连后端、不写数据库），覆盖
  * 名单页渲染、四个写动作的确认闭环、拒绝与结果未知的处理、管理员代签与权限拦截。
  * 课次时间用相对当前时刻的动态时间生成（课中 / 课后 / 课前），避免用例随钟表漂移失效。
  */

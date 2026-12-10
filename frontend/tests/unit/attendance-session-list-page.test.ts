@@ -73,7 +73,8 @@ async function mountPage(
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
         [courseSessionApiKey as symbol]: { listSessions, getSession: vi.fn() } as unknown as CourseSessionApi,
-        [appContextKey as symbol]: { auth: { actor: ref(actor) }, fatalMessage: ref<string | null>(null) },
+        // auth 是 Pinia store：实例上的 actor 是解包后的值，这里按同形状提供。
+        [appContextKey as symbol]: { auth: { actor }, fatalMessage: ref<string | null>(null) },
       },
     },
   })
