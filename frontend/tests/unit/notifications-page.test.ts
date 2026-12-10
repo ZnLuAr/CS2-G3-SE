@@ -347,6 +347,72 @@ describe('通知页（模拟响应）', () => {
     expect(wrapper.get('.notice--ok').text()).toContain('条通知标记为已读。')
   })
 
+  it('单条已读结果未知的行内警告在该条显示为已读后清掉；重取后仍是未读则保留', async () => {
+    const listNotifications = vi.fn()
+      .mockResolvedValueOnce(reply([PROMOTED]))
+      .mockResolvedValueOnce(reply([PROMOTED]))
+      .mockResolvedValueOnce(reply([{ ...PROMOTED, readAt: CREATED }]))
+    const { wrapper, queryClient } = await mountPage('/notifications', {
+      listNotifications,
+      markRead: vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')),
+    })
+    await wrapper.get('.notice-item button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('标记结果未确认，已刷新列表；若仍显示未读，请再试一次。')
+    expect(listNotifications).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.notice-item button').text()).toBe('标为已读')
+    // 用 invalidateQueries 触发第三次取数，模拟结果未知之后的一次列表刷新带回已读的那条；
+    // 在「全部」页签下验证，因为同一个键的行保留组件实例，警告是否清掉才由这条自身的 readAt 决定。
+    await queryClient.invalidateQueries({ queryKey: ['notifications', '2'] })
+    await flushPromises()
+    expect(listNotifications).toHaveBeenCalledTimes(3)
+    expect(wrapper.get('.notice-item').classes()).toContain('notice-item--read')
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+  })
+
+  it('页码越界自动回到第 1 页时保留上一轮操作的提示', async () => {
+    const listNotifications = vi.fn()
+      .mockResolvedValueOnce(reply([PROMOTED], 21, 2))
+      .mockResolvedValueOnce(reply([], 0, 2))
+      .mockResolvedValueOnce(reply([], 0))
+    const { wrapper, router } = await mountPage('/notifications?tab=unread&page=2', {
+      listNotifications,
+      markAllRead: vi.fn().mockResolvedValue({ memberId: '7', updatedCount: 21, readAt: CREATED }),
+    })
+    await wrapper.get('.filters .btn-primary').trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '全部标为已读')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('已将 21 条通知标记为已读。')
+    expect(router.currentRoute.value.query).toEqual({ tab: 'unread' })
+    expect(listNotifications).toHaveBeenCalledTimes(3)
+    // 自动回到第 1 页不是用户发起的操作，上一轮操作的结果提示要留着。
+    expect(wrapper.get('.notice--ok').text()).toContain('已将 21 条通知标记为已读。')
+  })
+
+  it('翻页与改每页条数清掉上一轮操作的提示', async () => {
+    const { wrapper, router } = await mountPage('/notifications', {
+      listNotifications: vi.fn().mockResolvedValue(reply([PROMOTED, CLOSED], 40)),
+      markAllRead: vi.fn().mockResolvedValue({ memberId: '7', updatedCount: 40, readAt: CREATED }),
+    })
+    await wrapper.get('.filters .btn-primary').trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '全部标为已读')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('条通知标记为已读。')
+    await wrapper.findAll('.pages button').at(-1)!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ page: '2' })
+    expect(wrapper.find('.notice--ok').exists()).toBe(false)
+
+    await wrapper.get('.filters .btn-primary').trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '全部标为已读')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('条通知标记为已读。')
+    await wrapper.get('select').setValue('50')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ pageSize: '50' })
+    expect(wrapper.find('.notice--ok').exists()).toBe(false)
+  })
+
   it('列表成功后未读数重新获取：unread 查询随每次列表成功失效重取', async () => {
     const listNotifications = vi.fn()
       .mockResolvedValueOnce(reply([PROMOTED, CLOSED], 2)) // 页面列表（全部页签）

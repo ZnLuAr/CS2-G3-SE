@@ -34,6 +34,18 @@ async function mockList(page: Page, items: object[], total = items.length) {
   })
 }
 
+/** 等顶栏的未读数探测应答落地，并让页面处理完这次应答（解析响应体、写入共享的未读数缓存）。
+ *  确认框正文读的是打开那一刻的未读数缓存，探测还在途时打开会拿不到条数。
+ *  未读数为 0 时没有数字牌可等，所以按请求应答等，再等两帧让缓存写入先完成。 */
+async function waitUnreadProbe(page: Page): Promise<void> {
+  const response = await page.waitForResponse(res => {
+    const url = new URL(res.url())
+    return LIST_URL.test(res.url()) && isUnreadProbe(url)
+  })
+  await response.finished()
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+}
+
 test('mock：会员通知页加载并渲染未读与已读条目、徽标与关联入口', async ({ page }) => {
   await signIn(page, MEMBER)
   await mockList(page, [PROMOTED, CLOSED])
@@ -139,7 +151,10 @@ test('mock：全部已读经确认对话框后显示实际更新数并刷新列�
   await signIn(page, MEMBER)
   await mockList(page, [PROMOTED, CLOSED], 2)
   await page.route(READ_ALL_URL, route => route.fulfill({ json: { memberId: '7', updatedCount: 2, readAt: CREATED } }))
+  // 先记下对未读数探测应答的等待：等的是顶栏探测请求（列表成功后随失效重取发起）的应答与随后的缓存写入。
+  const probeSettled = waitUnreadProbe(page)
   await page.goto('/notifications')
+  await probeSettled
   await page.getByRole('button', { name: '全部标为已读' }).click()
   const dialog = page.locator('dialog')
   await expect(dialog).toBeVisible()
@@ -154,7 +169,10 @@ test('mock：全部已读无未读时提示没有未读通知', async ({ page })
   await signIn(page, MEMBER)
   await mockList(page, [])
   await page.route(READ_ALL_URL, route => route.fulfill({ json: { memberId: '7', updatedCount: 0, readAt: CREATED } }))
+  // 先记下对未读数探测应答的等待：等的是顶栏探测请求（列表成功后随失效重取发起）的应答与随后的缓存写入。
+  const probeSettled = waitUnreadProbe(page)
   await page.goto('/notifications')
+  await probeSettled
   await page.getByRole('button', { name: '全部标为已读' }).click()
   // 未读数缓存的 total 是 0：正文照实写明 0 条，确认后由后端结果提示「没有未读通知」。
   await expect(page.locator('dialog .dialog__message')).toHaveText('将把您的全部 0 条未读通知标记为已读，此操作无法撤销。')
