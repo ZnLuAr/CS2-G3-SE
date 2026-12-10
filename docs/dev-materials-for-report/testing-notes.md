@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 候补核实与回放可见范围的单元用例与变异核对
+- **环境**：Windows 11，独立工作树（分支 `feat/waitlist`）；本地虚拟环境解释器运行，一次一个 pytest 进程。
+- **用例**：`test_verify_hides_result_from_relinked_owner` 让账号 11 关联到会员档案 2 后按原请求编号核实属于会员档案 1 的候补，断言 `NotFoundError` 且文案与编号不存在相同；`test_replay_hides_result_from_relinked_owner` 让同一账号以同一编号重试，操作者、操作名与按档案 2 生成的内容摘要都对得上而候补行属于档案 1，断言 `NotFoundError` 且候补与操作记录各仍是 1 行。只加用例、未改实现时两条都失败于没有抛出异常。
+- **变异核对**：临时删掉 `get_waitlist_by_request` 回读后的可见范围判断两行，`test_verify_hides_result_from_relinked_owner` 失败于 `Failed: DID NOT RAISE <class 'src.errors.business.NotFoundError'>`（test_waitlist_service.py:648）；临时删掉 `_replay_waitlist` 回读后的同两行，`test_replay_hides_result_from_relinked_owner` 失败于同一 `DID NOT RAISE`（test_waitlist_service.py:444）。每次改动前把 `src/services/waitlist_service.py` 按字节备份，跑完从备份还原，sha256 核对与备份一致，`git status --short` 无输出、`git diff` 为空。
+- **结果**：`pytest tests/unit/test_waitlist_service.py -q -p no:cacheprovider` 100 项通过（修正前 98）；预约与候补两个单元文件合计 198 项通过；`pytest tests/unit tests/api -q -p no:cacheprovider -k waitlist` 255 项通过、1504 项排除；`pytest tests/contracts tests/api -q -p no:cacheprovider` 67 项通过；合同单元测试 9 项 OK。本轮不新增 MySQL 用例，全套结果在并入开发分支之后补记。
+
 ### [2026-12-10] SessionNotFull 的单元与接口映射用例
 - **环境**：Windows 11，独立工作树（分支 `feat/waitlist`）；本地虚拟环境解释器运行，命令照开发日志同日条目所列（候补服务与预约 Logic 的单元、接口、合同四组一起跑）。
 - **用例**：单元用例 `test_join_rejects_when_session_has_vacancy` 断言异常类型为 `SessionNotFull` 且文案含「该课次尚有空位」、两张表零行；新增 `test_session_not_full_is_an_invalid_state` 钉住子类关系，保证现有按 `InvalidState` 捕获的调用方与 Web 层的 409 映射不用改。接口映射用例 `test_session_not_full_maps_to_409_with_its_own_error_type` 借会员列表路由把异常送进统一错误处理，断言 409、`action == "continue"`、`errorType == "SessionNotFull"`、消息等于异常文案、`requestId` 与 `recordId` 为 `None`。集成用例 `test_join_requires_full_session` 改断言 `SessionNotFull` 并复核它仍是 `InvalidState` 实例。

@@ -17,6 +17,13 @@
 
 ## 日志
 
+### [2026-12-10] 候补的按请求核实与同编号回放按当前可见范围判断
+- **变更内容**：`WaitlistService.get_waitlist_by_request` 回读候补记录后按详情的可见范围判断，不可见抛 `NotFoundError`，文案与编号不存在相同；同编号重试回放共用的 `_replay_waitlist` 回读后同样判断，不可见抛 `NotFoundError`。仍只允许原操作者核实。
+- **原因**：操作记录只记发起账号。管理员给账号更换关联的会员档案后，账号仍是记录上的原操作者，按原请求编号还能读到原会员档案的候补。预约的核实与回放已按详情的可见范围处理（PR #65），候补对齐；谁能按编号核实不变，取舍见设计决策同日条目。
+- **测试**：见测试笔记同日条目。
+- **说明同步**：合同 16.3 的核实入口与入队两段各补一句。
+- **遗留问题**：无。
+
 ### [2026-12-10] 课次尚有余位时加入候补改抛 SessionNotFull
 - **变更内容**：`src/errors/business.py` 新增 `SessionNotFull`（课次尚有余位，不需要候补），继承 `InvalidState`，提示文案不变；`src/errors/__init__.py` 一并导出；`join_waitlist` 在课次尚有余位时改抛它。合同三处同步：第 10 节异常表加一行、16.3.2 入队条件补该异常的说明、17.5 补 `errorType` 按异常类名区分同一状态码下情形的说明。用例：单元用例 `test_join_rejects_when_session_has_vacancy` 改断言 `SessionNotFull` 并新增子类关系用例 `test_session_not_full_is_an_invalid_state`、接口映射新增 `test_session_not_full_maps_to_409_with_its_own_error_type`、集成用例 `test_join_requires_full_session` 改断言类型。
 - **原因**：浏览器端在预约失败后转入加入候补的流程，遇到「课次其实有空位」要把流程切回预约，此前只能按异常文案匹配来判别这一情形，按异常类型判别更稳定；接口错误体的 `errorType` 取异常类名，子类化后自然成为 `SessionNotFull`。继承 `InvalidState`，现有按 `InvalidState` 捕获的调用方与 Web 层的 409 映射都不用改。
