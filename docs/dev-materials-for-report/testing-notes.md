@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 入场登记两条补充用例的变异核对与验证
+- **环境**：Windows 11，同一独立工作树（分支 `feat/web-entry`）；前端命令在 `frontend/` 目录串行运行，全量浏览器用例在提交上统一复跑（Edge 通道）。
+- **处理**：提交 `bd54c65` 只改 `entry-register-page.test.ts`，新增两条用例：提交在途时更换会员后迟到的 409 不带进新会员的页面（待核实记录照常清除、表单恢复）；核实在途时更换会员后迟到的 409 不在新会员的页面提示编号被占用（待核实记录照常清除）。
+- **变异核对**：临时去掉页面提交分支的会员一致条件，单文件运行只有「提交在途时更换会员」那一条失败（26 条通过）；临时去掉核实分支的会员一致条件，只有「核实在途时更换会员」那一条失败；源码还原后 `git diff --stat -- frontend/src` 没有输出，单文件 27 条全部通过。
+- **验证**（均在 `bd54c65`）：工作树根目录 `pytest tests/api -q -rs -p no:cacheprovider` 243 项通过；`frontend/` 下 `npx vitest run` 40 个文件 550 项全部通过（`entry-register-page.test.ts` 27 条）；`npm run build` 通过；全量浏览器测试 121 项通过 / 0 失败（约 2.4 分钟，按文件与 `da173cf` 相同：`accounts.spec.ts` 16、`design-system.spec.ts` 46、`entitlements.spec.ts` 7、`entries.spec.ts` 6、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7）。
+
 ### [2026-12-10] 入场登记在途换会员修正的验证
 - **环境**：Windows 11，同一独立工作树（分支 `feat/web-entry`，基线为首轮修正后的 `33ace2b`）；替身路由测试在工作树根目录用主检出的虚拟环境解释器运行，前端命令在 `frontend/` 目录串行运行，全量浏览器用例在修正提交上统一复跑（Edge 通道）。
 - **处理**：修正提交 `da173cf` 只改前端页面与单元测试（2 个文件，+75/−11）：`confirmed()` 多收命令参数，账号级动作与按会员展示的写入分成两层；`send()` 明确拒绝分支与 `verify()` 的 404、409 分支的表单提示加「页面仍显示这次命令所属会员」的条件。入场页单元用例 22 → 25 条（新增在途换会员三条，一条标题改为与断言一致）。
