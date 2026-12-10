@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -198,16 +200,33 @@ def test_create_maps_body_fields_and_request_id(client):
     assert data == MemberInput(name=" Alice ", phone=None) and request_id == REQUEST_ID
 
 
-def test_create_reports_unknown_outcome_with_identifiers(client):
+def test_create_reports_unknown_outcome_with_identifiers(client, caplog):
     logic().error = OutcomeUnknownError("提交结果未知", request_id=REQUEST_ID, record_id=12)
-    response = client.post(
-        "/api/members", headers=auth(ADMIN),
-        json={"name": "Alice", "phone": None, "requestId": REQUEST_ID},
-    )
+    # 给这个日志器挂一个只输出消息的处理器，核对实际写出的文本，而不是只看记录上的属性。
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    logger = logging.getLogger("src.web.errors")
+    logger.addHandler(handler)
+    try:
+        with caplog.at_level(logging.ERROR, logger="src.web.errors"):
+            response = client.post(
+                "/api/members", headers=auth(ADMIN),
+                json={"name": "Alice", "phone": None, "requestId": REQUEST_ID},
+            )
+    finally:
+        logger.removeHandler(handler)
     assert response.status_code == 503
     body = response.json()
     assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
     assert body["requestId"] == REQUEST_ID and body["recordId"] == "12"
+    assert body["message"] == "请求结果尚未确认，请查询原请求"
+    assert "提交结果未知" not in response.text
+    log_records = [record for record in caplog.records if record.name == "src.web.errors"]
+    assert len(log_records) == 1
+    assert log_records[0].levelno == logging.ERROR
+    assert stream.getvalue() == (
+        f"提交结果未知 request_id={REQUEST_ID} record_id=12 detail=提交结果未知\n"
+    )
 
 
 @pytest.mark.parametrize(("body", "fields"), [

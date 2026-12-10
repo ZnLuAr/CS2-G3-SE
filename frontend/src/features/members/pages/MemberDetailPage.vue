@@ -19,6 +19,7 @@
       @retry="refetch()"
     />
     <template v-else-if="data">
+      <NoticeBar v-if="justSaved" variant="ok"><p>资料已保存</p></NoticeBar>
       <!-- 已有资料后后台刷新（数据过期后窗口重新可见、或回到本页）失败：保留下方详情，只在上方补原因与重试入口 -->
       <ErrorState
         v-if="isError"
@@ -118,9 +119,10 @@ import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../shared/
 import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { formatDateTime } from '../../../shared/format'
 import { frontRoles, roleHome } from '../../../shared/navigation'
-import { isMemberView, useMemberApi, type MemberStatus, type MemberView } from '../api'
+import { isMemberView, malformedMemberView, useMemberApi, type MemberStatus, type MemberView } from '../api'
 import MemberCard from '../components/MemberCard.vue'
 import { memberDetailPath } from '../listQuery'
+import { takeMemberSaved } from '../savedNotice'
 
 /** 「关联业务」节的八行；这些目标页面都还没有实现，所以只列名称，不做成链接。 */
 const RELATED_ITEMS: readonly string[] = [
@@ -144,12 +146,21 @@ const memberId = computed<EntityId | undefined>(() => {
 })
 
 // useQuery 返回一组 ref，解构后在模板里直接使用；查询键带上当前账号，取消信号交给接口适配。
+// 2xx 响应体先过 isMemberView 再写缓存：修改资料页共用这个缓存键载入原值，只对自己发出的请求过形状检查，
+// 详情页放进缓存的畸形对象会原样流进那里的表单，所以在这里拦下（形状不对按加载失败处理，可重试）。
 const { data, isPending, isError, error, refetch } = useQuery({
   queryKey: ['member', owner, memberId],
-  queryFn: ({ queryKey, signal }) => api.getMember(queryKey[2] as EntityId, signal),
+  queryFn: async ({ queryKey, signal }) => {
+    const view = await api.getMember(queryKey[2] as EntityId, signal)
+    if (!isMemberView(view)) throw malformedMemberView()
+    return view
+  },
   // 编号不合法时根本不发请求，页面直接显示「没有找到这名会员」。
   enabled: computed(() => memberId.value !== undefined),
 })
+
+// 从修改资料页保存成功回来时带的一次性标记：读到一次即清，刷新或再次进入不再显示。
+const justSaved = memberId.value !== undefined && takeMemberSaved(memberId.value)
 
 /** 后端对「档案不存在」和「越权查看」统一返回 404（不泄露档案是否存在），编号不合法也归到同一种展示。 */
 const notFound = computed(() => memberId.value === undefined
