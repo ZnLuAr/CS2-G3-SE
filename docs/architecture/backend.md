@@ -676,7 +676,7 @@ def transaction(
 
 - 输入：当前业务 Session，以及提交结果未知时用于核实的请求编号或记录编号。
 - 返回：事务上下文管理器。
-- 异常：事务体或 `flush()` 失败时回滚并传播原异常；`commit()` 失败时回滚本地会话并抛 `OutcomeUnknownError`，携带核实编号。
+- 异常：事务体或 `flush()` 失败时回滚并传播原异常；`commit()` 失败时回滚本地会话并抛 `OutcomeUnknownError`，携带核实编号。只读入口（只查询、不写数据的用例入口，调用 `transaction` 时不传编号）在 `commit()` 失败时同样抛 `OutcomeUnknownError`、两个编号为空；只读入口没有写入，可直接重试。
 - 数据变更：上下文正常结束时先 `flush()` 再 `commit()`；异常路径回滚当前事务。
 
 带 `request_id` 的幂等写操作把原请求编号传入 `transaction`。对既有记录进行状态变更的操作可以传入 `record_id`。提交结果未知时，界面引导用户使用原编号查询结果。
@@ -1923,7 +1923,7 @@ class MemberService:
 
 - 权限：管理员。
 - `archived` 档案保留全部历史和账号关联；允许登录后查询本人历史，拒绝新的销售和预约。卡来源的新入场登记被拒绝；归档前已经存在的 `reserved/checked_in` 预约在课次业务日期仍可作为入场来源。
-- 异常：NotFoundError、PermissionDenied、InvalidState。
+- 异常：NotFoundError、PermissionDenied、InvalidInputError、StorageError、OutcomeUnknownError。
 - 数据变更：修改 status 和 archived_at，不删除任何记录，不撤销既有卡或课包。
 - 事务：锁定档案并复核当前状态。
 - 归档不删除已有预约；已有预约仍可由会员本人、本课教练、前台或管理员按原权限签到，并可由教练或管理员结算、标记缺席或取消。
@@ -1966,6 +1966,7 @@ class GymCardProductService:
 
 - 创建、修改、销售启停和赠送启停仅管理员。
 - 名称 1 至 100 字；价格 0.01 至 99999999.99，最多两位小数；期限卡 `valid_days` 为正整数，次卡 `total_entries` 为正整数。
+- 列表 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。
 - `update` 只影响后续销售和赠送；已发卡使用发放时快照。
 - 前台只能查看 `is_sale_enabled=True` 的产品；管理员可查询全部产品及两个启用状态。
 - `is_sale_enabled=False` 只阻止直接销售。`is_gift_enabled` 只属于期限卡并控制赠送；次卡不能作为赠品。启停不作废已发卡。
@@ -2032,6 +2033,7 @@ class LessonPackageProductService:
 
 - 产品和赠卡规则管理仅管理员。
 - lesson_credits 为正整数；valid_days 为 None 或正整数。
+- 列表 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。
 - 课包产品的 `is_sale_enabled` 只控制后续销售，不改变已售课包。
 - 赠卡规则引用的两个产品必须存在；启用规则时课包产品必须可销售，奖励产品必须为允许赠送的期限卡产品。替换启用中的版本同样要求课包产品可销售，否则抛 `InvalidState`；原版本已停用时替换不受此限。
 - `create_gift_rule` 为输入的触发产品创建版本 1。`replace_gift_rule` 的输入不含触发产品，始终沿原规则的 `trigger_product_id` 创建 `version=原版本+1` 并停用原版本；历史版本不可原地修改。
@@ -2412,7 +2414,7 @@ class AccessService:
 - 消课按会员、课次、课包、预约加锁。
 - 预约入场按会员、课次、预约、入场记录加锁。
 - 购买课包赠卡按会员、课包产品、赠卡规则、健身房卡产品、既有健身房卡加锁。
-- 首次读取 operation_records 只能是普通查询；未命中时，除会员建档外，先取得本次操作需要的全部业务行锁，再以锁定当前读复核 operation_records。会员建档使用唯一约束处理并发：冲突事务回滚会员行，并由 Logic 在新事务核对和回放已提交结果。任何路径都不得先锁 operation_records 再继续取得业务锁；锁定复核命中后只重建结果并结束事务，不再获取其他业务锁。
+- 首次读取 operation_records 只能是普通查询；未命中时，除会员建档外，先取得本次操作需要的全部业务行锁，再以锁定当前读复核 operation_records。会员建档使用唯一约束处理并发：冲突事务回滚会员行，并由 Logic 在新事务核对和回放已提交结果。任何路径都不得先锁 operation_records 再继续取得业务锁；锁定复核命中后只回放结果，不做状态检查与写入并结束事务。回放必须读到胜者等锁期间提交的结果行，不能沿用等锁前的快照；读结果行用锁定当前读或普通读都可以。用锁定当前读时按 12.4.4 执行，这把锁排在本次操作已取得的业务锁与 operation_records 之后，锁的是该操作正常路径会写入的那张表里的行，报修在锁定复核命中后的回放读维修记录就是这样做的。用普通读时，本事务在读结果行之前的普通读都要发生在取得对应业务锁之后，事务的快照因此建立在胜者提交之后。预约、取消预约、排课、销售健身房卡、销售私教课包五个带预查的入口，对应业务锁是身份复核的账号行锁：入口在身份复核里先锁操作者的账号行并持有到事务结束，之后才读账号关联和预查操作记录；回放先核对操作者、操作名与内容摘要，三项不一致抛 `ConflictError`，不读结果行，三项一致时胜者是同一操作者的同一种操作，它对这个账号行的锁同样持有到提交。取消课次的对应业务锁是课次行锁：写事务没有预查，请求记录只在它之前的短只读事务里预查；写事务取得课次行锁之后才做第一次普通读（重取预约与候补集合），之后才锁定复核；三项一致时胜者取消的是同一课次，它对这个课次行的锁同样持有到提交，回放回读用普通读。
 - 通知读写先完成身份与会员范围校验，再锁 `notifications`；批量更新按通知主键升序。写事务插入通知时也排在候补、预约和操作记录等业务写入之后。
 - 课程标签维护先锁课程模板，再写 `course_tags`；推荐快照构建只读业务数据，不持有行锁。
 
@@ -3108,7 +3110,7 @@ class OperationRepository(Protocol):
     ) -> OperationRecord: ...
 ```
 
-`get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`get_by_request_for_update` 取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务回放其结果且不再取得其他业务锁。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
+`get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`get_by_request_for_update` 取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务只回放其结果，不做状态检查与写入；回放必须读到胜者提交的结果行，不能沿用等锁前的快照，读法与各入口的做法见 12.4.2。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
 
 #### 12.5.14 BookingRepository
 
@@ -3952,6 +3954,10 @@ CREATE TABLE operation_records (
 
 事务只在 commit 阶段异常时抛 OutcomeUnknownError，并携带 request_id。界面按照上表调用相应核实接口；核实接口查不到记录时提示结果仍未知，不自动重复写操作。
 
+只读查询抛出的 `OutcomeUnknownError` 不带编号，不需要核实，直接重试即可。
+
+不带请求编号的写入口提交结果未知时没有 `request_id`：用例层带 `record_id` 的（调用时传入，或提交结果未知时回填），按记录编号调用该记录的详情查询核实（Web 端是详情路由；评价只有用例层的 `ReviewLogic.get_review`）；没有详情查询的入口（通知已读、完成维修）用同一编号再调用本方法，重复提交遵循自然幂等。没有编号可回填的入口（标记全部已读、课程标签的添加与移除）按 17.5 处理，先刷新目标记录，再由该操作的状态和输入决定是否重做。
+
 ### 12.8 安全和权限
 
 #### 12.8.1 外部输入
@@ -4172,7 +4178,7 @@ class RoomService:
 
 创建、修改和启停仅管理员执行；管理员查询全部资源，其他允许浏览课次的角色只能查询启用资源。创建和修改返回写入后的固定 View，列表返回 `Page[View]`；不存在或对象级越权抛异常，不返回 `None`。同目标状态重复启停以锁定行构造 View 返回，不再另行回读。停用教练或场地时，先锁定目标资源，再以锁定当前读检查其 `scheduled` 课次；存在尚未结束的课次时抛 `InvalidState`。停用后的资源保留历史课次和快照。
 
-教练名称为 1～100 字，电话为 `None` 或 1～32 字；课程名称为 1～100 字、说明为 `None` 或 1～1000 字、类型固定为 `private`、时长为 1～150 分钟；场地名称为 1～100 字、位置为 `None` 或 1～200 字。写方法由对应 Logic 开启事务，修改和启停锁定目标行并记录脱敏审计。异常覆盖 `PermissionDenied`、`InvalidInputError` 和 `NotFoundError`。
+教练名称为 1～100 字，电话为 `None` 或 1～32 字；课程名称为 1～100 字、说明为 `None` 或 1～1000 字、类型固定为 `private`、时长为 1～150 分钟；场地名称为 1～100 字、位置为 `None` 或 1～200 字。三个列表的 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。写方法由对应 Logic 开启事务，修改和启停锁定目标行并记录脱敏审计。异常覆盖 `PermissionDenied`、`InvalidInputError`、`NotFoundError`、`InvalidState`、`StorageError` 和 `OutcomeUnknownError`；其中 `InvalidState` 在 Web 层对应 409（见 17.5）。
 
 实现状态：三个服务与 `CoachRepository`、`CourseRepository`、`RoomRepository` 及 `SessionRepository` 的停用前课次检查已按本节实现；写入口带死锁重试一次与提交未知上报（创建的未知结果携带新记录编号，修改与启停把目标编号传入事务），CLI 课程菜单对管理员提供全部维护入口、对其他角色提供查询入口。MySQL 集成用例见 `tests/integration/test_course_catalog.py`，运行结果记入测试笔记。
 
@@ -4228,9 +4234,17 @@ def complete_session(self, session: Session, actor: Actor, session_id: int) -> S
 #### 13.2.5 `ReservationLogic.cancel_session` 与 `CourseService.cancel_session`
 
 ```python
-def cancel_session(
-    self, session: Session, actor: Actor, session_id: int, request_id: str,
-) -> SessionView: ...
+# src/logic/reservation_logic.py
+class ReservationLogic:
+    def cancel_session(
+        self, actor: Actor, session_id: int, request_id: str,
+    ) -> SessionView: ...
+
+# src/services/course_service.py
+class CourseService:
+    def cancel_session(
+        self, session: Session, actor: Actor, session_id: int, request_id: str,
+    ) -> SessionView: ...
 ```
 
 - **权限**：管理员。
@@ -4882,7 +4896,7 @@ class EquipmentService:
     ) -> Page[MaintenanceView]: ...
 ```
 
-创建、修改、完成维修、报废和查看维修明细仅管理员执行。所有已登录角色可查询器械并提交报修。`asset_code` 为 1～50 字且区分大小写；名称和位置为 1～100 字；故障描述为 1～1000 字。
+创建、修改、完成维修、报废和查看维修明细仅管理员执行。所有已登录角色可查询器械并提交报修。`asset_code` 为 1～50 字且区分大小写；名称和位置为 1～100 字；故障描述为 1～1000 字。列表 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。
 
 报修锁定器械，要求状态为 `available` 且不存在未完成维修，然后在同一事务创建维修记录并改为 `maintenance`。未完成维修检查用锁定当前读：器械行锁之前的普通读（身份复核读关联）已建立事务快照，持锁后的普通一致性读看不到锁前提交的未解决记录，因此不能改用普通读。该锁定读在未命中时于 `maintenance_records` 留间隙锁，取得器械行锁后对 `operation_records` 的锁定复核同样在唯一索引上留间隙锁；空表或共享间隙上不同器械的并发报修可能互等成环、被 MySQL 以 1213 回滚其一；报修用例对 1213 用新会话重试一次（与评价创建同款）。完成维修先解析器械编号，再按器械、维修记录顺序锁定，同一事务填写完成字段并改为 `available`。报废要求没有未完成维修，将状态永久改为 `retired`。详情不存在抛 `NotFoundError`，重复资产编号或重复未完成维修抛 `ConflictError`，状态不允许时抛 `InvalidState`。
 
@@ -5568,7 +5582,7 @@ Python 字段与 SQL 沿用 `snake_case`，HTTP 请求、查询参数和响应�
 
 列表路由使用 `page`、`pageSize` 及相应 Query 的筛选字段；日期窗口使用 `start`、`end`，映射为 DateWindow，`start`、`end` 为 `YYYY-MM-DD`，按门店营业时区换成当天零点，窗口前含后不含。业务详情、查询和命令成功统一返回 `200`。下载在完整读取和关闭查询会话后发送内容。分页范围、文本长度、判别种类、金额和时间校验以第 4 章及对应业务章节为准。
 
-HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
+HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。注解里用到带约束类型别名（如 `BusinessId`）的非可空查询参数用 `Annotated[类型, Query(...)]` 形式声明，不写成 `参数 = Query(...)` 的默认值形式（这种写法会丢掉别名上的全部约束）；约束直接写在 `Query(...)` 上的普通类型参数（如 `page: int = Query(1, ge=1)`）不受此限；可空查询参数保持 `类型 | None = Query(...)` 的联合注解形式。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
 
 ### 17.4 业务路由组织
 
