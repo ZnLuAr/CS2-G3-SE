@@ -366,7 +366,7 @@ test('mock：前台代取消与代签到', async ({ page }) => {
   await expect(checkinDialog).toBeVisible()
   await expect(checkinDialog).toContainText('会员 顾清言')
   await expect(checkinDialog).toContainText('课程《体态评估体验课》')
-  await checkinDialog.getByRole('button', { name: '签到', exact: true }).click()
+  await checkinDialog.getByRole('button', { name: '代签到' }).click()
   await expect(page.locator('.notice--ok')).toHaveText('已签到。')
   expect(checkinPath).toBe('/api/bookings/502/check-in')
 })

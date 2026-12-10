@@ -45,19 +45,45 @@ def _handler(logic, actor):
 
 
 def test_product_menu_shows_gift_items_for_admin_only():
-    for role in ("member", "coach", "receptionist"):
-        items = product_menu(_handler(Mock(), _actor(role)))
-        assert items == []
-    items = product_menu(_handler(Mock(), _actor("admin")))
-    assert [item.key for item in items] == ["6", "7", "8", "9"]
-    assert [item.label for item in items] == [
-        "赠卡规则列表", "创建赠卡规则", "替换赠卡规则", "赠卡规则启停",
+    coach_items = product_menu(_handler(Mock(), _actor("coach")))
+    assert coach_items == []
+    member_items = product_menu(_handler(Mock(), _actor("member")))
+    assert [item.key for item in member_items] == ["10", "11", "12", "13", "14", "19", "20"]
+    assert [item.operation for item in member_items] == [
+        Operation.GYM_CARD_QUERY.value,
+        Operation.GYM_CARD_QUERY.value,
+        Operation.LESSON_PACKAGE_QUERY.value,
+        Operation.LESSON_PACKAGE_QUERY.value,
+        Operation.GYM_MEMBERSHIP_QUERY.value,
+        Operation.SALE_ORDER_QUERY.value,
+        Operation.SALE_ORDER_QUERY.value,
     ]
-    assert [item.operation for item in items] == [
+    admin_items = product_menu(_handler(Mock(), _actor("admin")))
+    assert [item.key for item in admin_items] == [str(number) for number in range(1, 21)]
+    gift_and_sale = [item for item in admin_items if item.key in {"6", "7", "8", "9", "17", "18"}]
+    assert [item.label for item in gift_and_sale] == [
+        "赠卡规则列表", "创建赠卡规则", "替换赠卡规则", "赠卡规则启停",
+        "销售产品", "按请求编号核实销售",
+    ]
+    assert [item.operation for item in gift_and_sale] == [
         Operation.GIFT_RULE_QUERY.value,
         Operation.GIFT_RULE_CREATE.value,
         Operation.GIFT_RULE_REPLACE.value,
         Operation.GIFT_RULE_SET_ACTIVE.value,
+        Operation.PRODUCT_SELL.value,
+        Operation.SALE_REQUEST_QUERY.value,
+    ]
+
+
+def test_product_menu_shows_sale_items_for_receptionist():
+    items = product_menu(_handler(Mock(), _actor("receptionist")))
+    assert [item.key for item in items] == [
+        "1", "2", "10", "11", "12", "13", "14", "17", "18", "19", "20",
+    ]
+    sale_items = [item for item in items if item.key in {"17", "18"}]
+    assert [item.operation for item in sale_items] == [
+        Operation.PRODUCT_SELL.value,
+        Operation.SALE_REQUEST_QUERY.value,
     ]
 
 
@@ -211,17 +237,17 @@ def test_set_gift_rule_active_activate(monkeypatch):
     assert logic.set_gift_rule_active.call_args.args[2] is True
 
 
-def test_create_gift_rule_rejects_quantity_over_int_range_at_prompt(monkeypatch, capsys):
-    """奖励数量超过有符号 INT 上限：提示处要求重输，不会等到确认后才被服务层拒绝。"""
+def test_create_gift_rule_rejects_quantity_over_business_limit_at_prompt(monkeypatch, capsys):
+    """奖励数量超过业务上限 100：提示处要求重输，不会等到确认后才被服务层拒绝。"""
     logic = Mock(create_gift_rule=Mock(return_value=_view(activation_policy="append")))
     handler = _handler(logic, _actor())
-    _input(monkeypatch, ["3", "7", "2", "2147483648", "3", "y"])
+    _input(monkeypatch, ["3", "7", "2", "101", "3", "y"])
 
     handler.create_gift_rule()
 
     data = logic.create_gift_rule.call_args.args[1]
     assert data.reward_quantity == 3
-    assert "请输入有效整数（最小 1）（最大 2147483647）。" in capsys.readouterr().out
+    assert "请输入有效整数（最小 1）（最大 100）。" in capsys.readouterr().out
 
 
 def test_replace_gift_rule_rejects_rule_id_over_bigint_range_at_prompt(monkeypatch):

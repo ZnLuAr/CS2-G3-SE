@@ -12,7 +12,7 @@
     />
 
     <form class="filters booking-filters" aria-label="筛选预约记录" @submit.prevent="applyFilters">
-      <div class="field">
+      <div class="field field--date">
         <label class="field__label" for="booking-filter-start">开始日期</label>
         <input
           id="booking-filter-start"
@@ -23,7 +23,7 @@
           :aria-describedby="dateError ? 'booking-filter-date-error' : undefined"
         />
       </div>
-      <div class="field">
+      <div class="field field--date">
         <label class="field__label" for="booking-filter-end">结束日期</label>
         <input
           id="booking-filter-end"
@@ -69,8 +69,9 @@
       </template>
     </NoticeBar>
 
-    <!-- 签到没有请求编号，结果未知按预约编号重读详情比对状态 -->
+    <!-- 签到没有请求编号，结果未知按预约编号重读详情比对状态；对象在发起时从点击的行记下，不另发请求 -->
     <NoticeBar v-if="checkInVerify" variant="warn" title="签到结果待核实">
+      <p>{{ checkInVerify.subject }}的签到，提交结果还没有核实。再查一次只做查询，不会重复签到。</p>
       <p v-if="checkInVerify.note === 'failed'">暂时无法确认签到结果，请稍后再查。</p>
       <p v-else>刚刚查询过，还没有查到已签到的记录。</p>
       <template #actions>
@@ -226,9 +227,12 @@ const activeFilters = computed(() => {
 })
 
 const emptyTitle = computed(() => (filtered.value ? '这个筛选条件下没有预约记录' : '还没有预约记录'))
-const emptyMessage = computed(() => (filtered.value
-  ? '换个状态或日期再查，或清除筛选查看全部。'
-  : '从课程安排里选一节有余位的课次预约，记录会显示在这里。'))
+const emptyMessage = computed(() => {
+  if (filtered.value) return '换个状态或日期再查，或清除筛选查看全部。'
+  const base = '从课程安排里选一节有余位的课次预约，记录会显示在这里。'
+  // 列表为空但还有预约或取消的待核实记录：先核实再决定是否重新预约，避免对着未知结果重复提交。
+  return pendingEntries.value.length > 0 ? `${base}刚提交的预约还没有核实，核实后再决定是否重新预约。` : base
+})
 
 function writeQuery(next: Partial<BookingListQuery>): void {
   void router.replace({ query: toBookingLocationQuery({ ...list.value, ...next }, 'member') })
@@ -481,7 +485,7 @@ async function confirmCheckIn(): Promise<void> {
     if (handledGlobally(caught)) return
     if (isUnknownOutcome(caught) || !(caught instanceof ApiError)) {
       // 结果未知：按预约编号重读详情比对状态，不重发签到。
-      startCheckInVerify(row.id)
+      startCheckInVerify(row)
       return
     }
     notice.value = { variant: 'err', text: bookingErrorText(caught) }
@@ -493,18 +497,24 @@ async function confirmCheckIn(): Promise<void> {
   checkInOpen.value = false
   // 2xx 但响应体不是合同形状的预约对象：结果按未知处理。
   if (!isBookingView(view)) {
-    startCheckInVerify(row.id)
+    startCheckInVerify(row)
     return
   }
   invalidateCheckIn(row.id)
   notice.value = { variant: 'ok', text: '已签到。' }
 }
 
-/** 签到没有请求编号，结果未知按预约编号重读详情比对 status === 'checked_in'。 */
-const checkInVerify = ref<{ bookingId: string; note: 'unchecked' | 'failed'; checking: boolean } | null>(null)
+/** 签到没有请求编号，结果未知按预约编号重读详情比对 status === 'checked_in'；subject 是发起时记下的对象描述。 */
+const checkInVerify = ref<{ bookingId: string; subject: string; note: 'unchecked' | 'failed'; checking: boolean } | null>(null)
 
-function startCheckInVerify(bookingId: string): void {
-  checkInVerify.value = { bookingId, note: 'unchecked', checking: false }
+function startCheckInVerify(row: BookingView): void {
+  const time = sessionTimeParts(row.session.startsAt, row.session.endsAt)
+  checkInVerify.value = {
+    bookingId: row.id,
+    subject: `课程《${row.session.courseName}》，时间 ${time.date} ${time.time}`,
+    note: 'unchecked',
+    checking: false,
+  }
   void verifyCheckIn()
 }
 

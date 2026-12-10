@@ -591,9 +591,11 @@ svg { display: block; }
 .booking-actions .btn { min-height: var(--ctl-h); }
 /* 课次详情页的预约动作区：提示条或按钮各自成块，块间留出间距 */
 .booking-panel { display: grid; gap: var(--s-2); margin-top: var(--s-3); }
+/* 主按钮按内容宽（与同页其余主按钮一致），提示条保持通栏；窄屏的通栏按钮在下方媒体查询里恢复 */
+.booking-panel > .btn { justify-self: start; }
 /* 前台预约办理的两栏：左栏（选会员与代预约）0.618、右栏（预约记录）1，比例取黄金分割；窄屏折成单列 */
 .booking-layout { display: grid; grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); gap: var(--s-4); align-items: start; }
-/* 右栏的预约表格六列定宽合计约 530px，两栏布局要到约 1200px 视口才放得下，1280 以下折成单列 */
+/* 右栏的预约表格五个定宽列（时间、会员、教练、状态、动作）合计约 488px，课程列弹性；1280 起的两栏里 7 字课名最多占两行，1280 以下折成单列 */
 @media (max-width: 1279px) { .booking-layout { grid-template-columns: minmax(0, 1fr); } }
 .booking-col { display: grid; gap: var(--s-3); min-width: 0; }
 /* 已选会员的上下文行：编号、姓名、有效状态同行，「更换会员」贴右端 */
@@ -602,13 +604,17 @@ svg { display: block; }
 /* 两页共用的筛选条：带标签的字段与按钮底对齐，编号与日期字段限宽，状态分段随内容 */
 .booking-filters { align-items: end; }
 .booking-filters .field { flex: 0 1 200px; }
+/* 日期输入限宽 320px（与课表筛选条同一宽度），起止日期保持在同一行 */
+.booking-filters .field--date { flex: 0 1 320px; }
+/* 六项分段的标签只有两三个字，78px 起步即可单行，1440 宽下分段与按钮组同放一行；窄屏由下方媒体查询收回起步宽 */
+.booking-filters .seg button { min-width: 78px; }
 /* 预约表格：时间、会员、教练、状态、动作定宽，课程名弹性；横向内边距收到 8px */
 .data.booking-table th, .data.booking-table td { padding: 0 var(--s-1); }
-.booking-table .c-time { width: 128px; }
-.booking-table .c-member { width: 112px; }
-.booking-table .c-coach { width: 104px; }
+.booking-table .c-time { width: 96px; }
+.booking-table .c-member { width: 96px; }
+.booking-table .c-coach { width: 88px; }
 .data.booking-table .c-status { width: 96px; }
-.booking-table .c-action { width: 132px; }
+.booking-table .c-action { width: 112px; }
 /* 时间单元格两行；课程名与会员名允许在单元格内折行 */
 .booking-table td.c-time { line-height: 1.25; }
 .booking-table td.c-time small { display: block; font-size: 13px; color: var(--text-2); }
@@ -616,8 +622,15 @@ svg { display: block; }
 
 @media (max-width: 719px) {
   .booking-filters { align-items: stretch; }
-  .booking-filters .field { flex: 1 1 auto; width: 100%; }
+  .booking-filters .field, .booking-filters .field--date { flex: 1 1 auto; width: 100%; }
   .booking-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 课次详情页的预约主按钮恢复窄屏通栏按钮的惯例（宽屏按内容宽的规则在上方） */
+  .booking-panel > .btn { justify-self: stretch; }
+  /* 六项状态分段折成两行三列，标签单行：390 宽每项约 119px、375 宽约 114px，三字标签放得下也不被裁切 */
+  .booking-filters .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .booking-filters .seg button { min-width: 0; white-space: nowrap; }
+  .booking-filters .seg button:nth-child(3n + 1) { border-left: 0; }
+  .booking-filters .seg button:nth-child(n + 4) { border-top: 1px solid var(--line); }
   /* 卡片第一行：时间 + 课程 + 状态；会员、教练通栏作灰色小字，前面带列名；动作按钮通栏 */
   .booking-table td.c-time { grid-column: 1; grid-row: 1; width: auto; white-space: normal; overflow-wrap: anywhere; }
   .booking-table td.c-name { grid-column: 2; grid-row: 1; }

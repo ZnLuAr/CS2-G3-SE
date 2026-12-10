@@ -21,8 +21,9 @@
       </template>
     </NoticeBar>
 
-    <!-- 签到没有请求编号，结果未知按预约编号重读详情比对状态 -->
+    <!-- 签到没有请求编号，结果未知按预约编号重读详情比对状态；对象在发起时从点击的行记下，不另发请求 -->
     <NoticeBar v-if="checkInVerify" variant="warn" title="签到结果待核实">
+      <p>{{ checkInVerify.subject }}的签到，提交结果还没有核实。再查一次只做查询，不会重复签到。</p>
       <p v-if="checkInVerify.note === 'failed'">暂时无法确认签到结果，请稍后再查。</p>
       <p v-else>刚刚查询过，还没有查到已签到的记录。</p>
       <template #actions>
@@ -43,6 +44,7 @@
         />
         <p v-else-if="memberLoading" class="loading" role="status">正在查询会员资料…</p>
         <form v-else class="sheet form booking-form" novalidate aria-label="代预约" @submit.prevent="openBookDialog">
+          <p class="form__legend">带 * 的为必填项</p>
           <div class="booking-context">
             <span class="num">{{ selectedMember.id }}</span>
             <span>{{ selectedMember.name }}</span>
@@ -129,7 +131,7 @@
               @input="clearFrontError('sessionId')"
             />
           </div>
-          <div class="field">
+          <div class="field field--date">
             <label class="field__label" for="booking-filter-start">开始日期</label>
             <input
               id="booking-filter-start"
@@ -140,7 +142,7 @@
               :aria-describedby="dateError ? 'booking-filter-date-error' : undefined"
             />
           </div>
-          <div class="field">
+          <div class="field field--date">
             <label class="field__label" for="booking-filter-end">结束日期</label>
             <input
               id="booking-filter-end"
@@ -247,7 +249,7 @@
       v-model:open="checkInOpen"
       title="确认到场签到？"
       :message="checkInMessage"
-      confirm-label="签到"
+      confirm-label="代签到"
       @confirm="confirmCheckIn"
     />
 
@@ -264,7 +266,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
@@ -359,7 +361,7 @@ const activeFilters = computed(() => {
 const emptyTitle = computed(() => (filtered.value ? '这个筛选条件下没有预约记录' : '还没有预约记录'))
 const emptyMessage = computed(() => (filtered.value
   ? '换个条件再查，或清除筛选查看全部。'
-  : '从左栏选一名会员办理预约，办好的记录会显示在这里。'))
+  : '先选一名会员，再办理预约；办好的记录会显示在这里。'))
 
 function writeQuery(next: Partial<BookingListQuery>): void {
   void router.replace({ query: toBookingLocationQuery({ ...list.value, ...next }, 'front') })
@@ -451,18 +453,24 @@ function refreshWaitlistQueue(): void {
 const selectedMember = ref<{ id: string; name: string; status: 'active' | 'archived' } | null>(null)
 const memberLoading = ref(false)
 
+// 选会员的资料查询在途时没有已选会员也没有草稿，离开确认不会拦，页面可能已卸载；
+// 作用域销毁时置位，迟到的续体不再写地址栏与任何页面状态。
+let memberScopeDisposed = false
+onScopeDispose(() => { memberScopeDisposed = true })
+
 /** 姓名关键字搜索，交给选人面板展示候选。 */
 async function searchMembers(keyword: string): Promise<MemberPickerOption[]> {
   const page = await memberApi.listMembers({ page: 1, pageSize: 10, ...(keyword === '' ? {} : { keyword }) })
   return page.items.map(member => ({ id: member.id, name: member.name, status: member.status }))
 }
 
-/** 从面板选会员（编号提交或搜索结果点「选择」）：按编号查资料回显姓名与状态，查不到不进入表单。 */
+/** 从面板选会员（编号提交或搜索结果点「选择」）：按编号查资料回显姓名与状态，查不到不进入表单；资料返回时页面已卸载就不再改写。 */
 async function selectMember(memberId: string): Promise<void> {
   if (memberLoading.value) return
   memberLoading.value = true
   try {
     const view = await memberApi.getMember(memberId)
+    if (memberScopeDisposed) return
     if (!isMemberView(view)) {
       notice.value = { variant: 'err', text: '会员资料格式不正确，请稍后再试。' }
       return
@@ -472,6 +480,7 @@ async function selectMember(memberId: string): Promise<void> {
     // 右栏列表跟随选中的会员：会员筛选写进地址栏并回到第 1 页；输入框草稿由已有的地址栏 watch 同步。
     writeQuery({ memberId: view.id, page: 1 })
   } catch (caught) {
+    if (memberScopeDisposed) return
     if (handledGlobally(caught)) return
     if (caught instanceof ApiError && caught.status === 404) {
       notice.value = { variant: 'err', text: '会员档案不存在，请核对编号。' }
@@ -479,7 +488,7 @@ async function selectMember(memberId: string): Promise<void> {
     }
     notice.value = { variant: 'err', text: loadFailureMessage(caught) }
   } finally {
-    memberLoading.value = false
+    if (!memberScopeDisposed) memberLoading.value = false
   }
 }
 
@@ -816,7 +825,7 @@ async function confirmCheckIn(): Promise<void> {
     if (handledGlobally(caught)) return
     if (isUnknownOutcome(caught) || !(caught instanceof ApiError)) {
       // 结果未知：按预约编号重读详情比对状态，不重发签到。
-      startCheckInVerify(row.id)
+      startCheckInVerify(row)
       return
     }
     notice.value = { variant: 'err', text: bookingErrorText(caught) }
@@ -828,18 +837,24 @@ async function confirmCheckIn(): Promise<void> {
   checkInOpen.value = false
   // 2xx 但响应体不是合同形状的预约对象：结果按未知处理。
   if (!isBookingView(view)) {
-    startCheckInVerify(row.id)
+    startCheckInVerify(row)
     return
   }
   invalidateCheckIn(row.id)
   notice.value = { variant: 'ok', text: '已签到。' }
 }
 
-/** 签到没有请求编号，结果未知按预约编号重读详情比对 status === 'checked_in'。 */
-const checkInVerify = ref<{ bookingId: string; note: 'unchecked' | 'failed'; checking: boolean } | null>(null)
+/** 签到没有请求编号，结果未知按预约编号重读详情比对 status === 'checked_in'；subject 是发起时记下的对象描述。 */
+const checkInVerify = ref<{ bookingId: string; subject: string; note: 'unchecked' | 'failed'; checking: boolean } | null>(null)
 
-function startCheckInVerify(bookingId: string): void {
-  checkInVerify.value = { bookingId, note: 'unchecked', checking: false }
+function startCheckInVerify(row: BookingView): void {
+  const time = sessionTimeParts(row.session.startsAt, row.session.endsAt)
+  checkInVerify.value = {
+    bookingId: row.id,
+    subject: `会员 ${row.memberName}，课程《${row.session.courseName}》，时间 ${time.date} ${time.time}`,
+    note: 'unchecked',
+    checking: false,
+  }
   void verifyCheckIn()
 }
 
