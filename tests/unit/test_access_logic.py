@@ -162,6 +162,12 @@ class AccessLogicTestBase(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
+    def tearDown(self):
+        """每次操作之后，Logic 开过的会话全部经由上下文管理器关闭。"""
+        for session in self.opened:
+            self.assertTrue(session.closed)
+        super().tearDown()
+
     def _logic(self, service):
         def session_factory():
             session = _FakeSession()

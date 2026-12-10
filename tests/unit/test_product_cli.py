@@ -924,6 +924,23 @@ class EntryCliTest(ProductCliTestBase):
         self.entitlement_logic.get_gym_membership.assert_called_once_with(self.actor, 7)
         self.entitlement_logic.get_gym_card.assert_called_with(self.actor, 810)
 
+    def test_check_entry_escapes_control_characters_in_card_name(self):
+        """卡名含控制字符时按转义后的字面形式输出，原始 ESC 不进输出。"""
+        self.access_logic.get_today_entry.side_effect = NotFoundError("该会员今日尚无入场记录")
+        self.entitlement_logic.get_gym_membership.return_value = GymMembershipView(
+            member_id=7, business_date=date(2026, 12, 8), is_member=True,
+            eligible_card_ids=(810,),
+        )
+        self.entitlement_logic.get_gym_card.return_value = _active_visit_card(
+            name="A\x1b[2JB",
+        )
+        self._input(["7"])
+
+        output = self._run(self.handler.check_entry)
+
+        self.assertIn("卡 810（A\\x1b[2JB，次卡，剩余 3 次）", output)
+        self.assertNotIn("\x1b", output)
+
     def test_check_entry_without_cards_reports_no_entry_and_no_card(self):
         self.access_logic.get_today_entry.side_effect = NotFoundError("该会员今日尚无入场记录")
         self.entitlement_logic.get_gym_membership.return_value = GymMembershipView(
