@@ -10,6 +10,7 @@ import { pendingSpecs } from '../../src/app/pendingOperations'
 import { createPendingCommandsStore } from '../../src/shared/pendingCommands'
 import { courseSessionApiKey, type CourseSessionApi, type CourseSessionView } from '../../src/features/courses/sessions/api'
 import { waitlistApiKey, type WaitlistApi } from '../../src/features/reservations/waitlist/api'
+import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 
 const COACH: Actor = { accountId: '7', role: 'coach', memberId: null, coachId: '13' }
@@ -151,5 +152,45 @@ describe('课次候补人数页（模拟响应）', () => {
 
     expect(page.find('.btn-primary').exists()).toBe(false)
     expect(page.findAll('button').map(button => button.text())).not.toContain('加入候补')
+  })
+
+  it('首次加载失败显示替换式错误态与服务端文案，重试成功后回到表格', async () => {
+    const listSessions = vi.fn()
+      .mockRejectedValueOnce(new ApiError({ message: '服务维护中', action: 'continue', errorType: 'HttpError', requestId: null, recordId: null }, 500))
+      .mockResolvedValueOnce({ items: [session()], total: 1, page: 1, pageSize: 20 })
+    const { page } = await mountCoachWaitlist({ listSessions })
+    const alert = page.get('[role="alert"]')
+    expect(alert.text()).toContain('课次加载失败')
+    expect(alert.text()).toContain('服务维护中')
+    // 首次加载就失败没有可保留的结果：表格撤掉，换成错误态。
+    expect(page.find('.waitlist-summary-table').exists()).toBe(false)
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(listSessions).toHaveBeenCalledTimes(2)
+    expect(page.find('.waitlist-summary-table').exists()).toBe(true)
+  })
+
+  it('空状态分支：日期筛选无结果按日期范围给说法，状态分支按所选状态给说法', async () => {
+    const empty = { items: [], total: 0, page: 1, pageSize: 20 }
+    const filtered = await mountCoachWaitlist({
+      query: { start: '2099-02-01', end: '2099-02-28' },
+      listSessions: vi.fn().mockResolvedValue(empty),
+    })
+    // 结束日期加一天后含 2 月 28 日当天。
+    expect(filtered.listSessions.mock.calls[0]![0]).toMatchObject({ start: '2099-02-01', end: '2099-03-01' })
+    const state = filtered.page.get('.state--empty')
+    expect(state.text()).toContain('这个日期范围内没有课次')
+    expect(state.text()).toContain('换个日期或状态再查，或清除筛选查看全部。')
+
+    sessionStorage.clear()
+    const completed = await mountCoachWaitlist({
+      query: { status: 'completed' },
+      listSessions: vi.fn().mockResolvedValue(empty),
+    })
+    expect(completed.listSessions.mock.calls[0]![0]).toEqual({ page: 1, pageSize: 20, status: 'completed' })
+    const statusState = completed.page.get('.state--empty')
+    expect(statusState.text()).toContain('没有已完成的课次')
+    expect(statusState.text()).toContain('完成的课次会显示在这里。')
   })
 })

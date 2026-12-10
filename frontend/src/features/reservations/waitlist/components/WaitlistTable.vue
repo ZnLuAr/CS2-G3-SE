@@ -14,7 +14,8 @@
       <tr v-for="row in rows" :key="row.id">
         <td v-if="mode === 'front'" class="c-member num" data-label="会员编号">{{ row.memberId }}</td>
         <td class="c-session">
-          <RouterLink class="name" :to="sessionDetailPath(row.sessionId)">课次 {{ row.sessionId }}</RouterLink>
+          <RouterLink v-if="mode === 'member'" class="name" :to="sessionDetailPath(row.sessionId)">课次 {{ row.sessionId }}</RouterLink>
+          <template v-else>课次 {{ row.sessionId }}</template>
         </td>
         <td class="c-joined num" data-label="加入时刻">{{ formatDateTime(row.joinedAt) || '—' }}</td>
         <td class="c-status"><WaitlistStatusBadge :status="row.status" /></td>
@@ -50,7 +51,8 @@ import WaitlistStatusBadge from './WaitlistStatusBadge.vue'
 
 /**
  * 候补表格，会员的我的候补与前台候补办理共用；动作按钮的文字按 mode 区分（退出候补/代退出）。
- * 课次编号链接到课次详情页；转正行的动作是查看正式预约的入口（取消预约在预约页处理，本页不重复实现）。
+ * 会员模式的课次编号链接到课次详情页，前台模式是纯文本（课次详情页只允许会员进入）；
+ * 转正行的动作是查看正式预约的入口（取消预约在预约页处理，本页不重复实现）。
  */
 defineProps<{ rows: WaitlistView[]; mode: 'member' | 'front' }>()
 const emit = defineEmits<{ leave: [row: WaitlistView] }>()

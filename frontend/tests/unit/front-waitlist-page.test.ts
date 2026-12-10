@@ -347,4 +347,65 @@ describe('候补办理页（模拟响应）', () => {
     expect(elements[0]!.get('a.btn-secondary').text()).toContain('501')
     expect(elements[1]!.find('button').exists()).toBe(false)
   })
+
+  it('前台模式下课次编号渲染为纯文本不是链接（课次详情页只允许会员进入）', async () => {
+    const { page } = await mountFront()
+    const cell = page.get('.waitlist-table tbody .c-session')
+    expect(cell.text()).toBe('课次 9001')
+    expect(cell.find('a').exists()).toBe(false)
+  })
+
+  it('选会员的资料在途时离开：离开确认先拦（资料在途也算没办完的事），确认放弃后卸载，迟到的返回不改写地址栏', async () => {
+    let resolveMember: (view: MemberView) => void = () => {}
+    const getMember = vi.fn().mockImplementation(() => new Promise<MemberView>((resolve) => { resolveMember = resolve }))
+    const harness = await mountFront({ getMember })
+    await harness.page.get('#picker-member-id').setValue('12')
+    await harness.page.get('.member-picker form').trigger('submit')
+    // 资料查询在途计入离开确认：站内离开先弹对话框，点「放弃」才放行。
+    const leaving = harness.router.push('/front/bookings')
+    await flushPromises()
+    expect(harness.router.currentRoute.value.path).toBe('/front/waitlist')
+    const dialog = harness.page.get('dialog[open]')
+    expect(dialog.get('.dialog__title').text()).toBe('放弃已填写的内容？')
+    expect(dialog.get('.dialog__message').text()).toBe('返回后未提交的代候补内容与待核实的记录会丢失。')
+    await dialogButton(harness.page, '放弃').trigger('click')
+    await leaving
+    await flushPromises()
+    expect(harness.router.currentRoute.value.path).toBe('/front/bookings')
+    expect(harness.page.exists()).toBe(false)
+    const replace = vi.spyOn(harness.router, 'replace')
+    const push = vi.spyOn(harness.router, 'push')
+    resolveMember(MEMBER)
+    await flushPromises()
+    expect(replace).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    expect(harness.router.currentRoute.value.path).toBe('/front/bookings')
+    expect(harness.router.currentRoute.value.query).toEqual({})
+  })
+
+  it('资料查询在途时改选另一名会员：迟到的旧结果不覆盖新选择', async () => {
+    const deferred: Array<(view: MemberView) => void> = []
+    const getMember = vi.fn().mockImplementation(() => new Promise<MemberView>((resolve) => { deferred.push(resolve) }))
+    const other: MemberView = { ...MEMBER, id: '13', name: '沈静仪' }
+    const { page, router, listWaitlist } = await mountFront({ getMember })
+    await page.get('#picker-member-id').setValue('12')
+    await page.get('.member-picker form').trigger('submit')
+    // 第一次查询还没回来就改选另一名会员：选人面板还在，可以再提交。
+    await page.get('#picker-member-id').setValue('13')
+    await page.get('.member-picker form').trigger('submit')
+    expect(getMember).toHaveBeenCalledTimes(2)
+    deferred[0]!(MEMBER)
+    await flushPromises()
+    // 旧选择的迟到返回被丢弃：地址栏与上下文都不落会员 12，右栏也不按会员 12 重查。
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(page.find('.booking-context').exists()).toBe(false)
+    expect(listWaitlist).toHaveBeenCalledTimes(1)
+    expect(listWaitlist.mock.calls.at(-1)![0]).toEqual({ page: 1, pageSize: 20 })
+    deferred[1]!(other)
+    await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ memberId: '13' })
+    const context = page.get('.booking-context')
+    expect(context.get('.num').text()).toBe('13')
+    expect(context.text()).toContain('沈静仪')
+  })
 })

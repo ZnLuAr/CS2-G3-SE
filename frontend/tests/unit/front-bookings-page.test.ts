@@ -117,6 +117,7 @@ async function mountFront(options: {
     history: createMemoryHistory(),
     routes: [
       { path: '/front/bookings', component: FrontBookingsPage },
+      { path: '/front/waitlist', component: { template: '<div>候补办理</div>' } },
       { path: '/front/members', component: { template: '<div>会员列表</div>' } },
       { path: '/sessions/:sessionId', component: { template: '<div>课次详情</div>' } },
       { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
@@ -324,7 +325,8 @@ describe('前台预约办理页（模拟响应）', () => {
     const panel = verifying.page.get('.notice--warn')
     expect(panel.text()).toContain('候补结果待核实')
     expect(panel.text()).toContain('还没有查到这次提交的结果')
-    expect(panel.findAll('button').map(button => button.text())).toEqual(['再查一次', '去候补队列查看'])
+    expect(panel.text()).toContain('在候补办理页按会员编号查看这条候补并核实')
+    expect(panel.findAll('button').map(button => button.text())).toEqual(['再查一次', '前往候补办理页'])
 
     await panel.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
     await flushPromises()
@@ -389,6 +391,37 @@ describe('前台预约办理页（模拟响应）', () => {
     const dialog = page.get('dialog[open]')
     expect(dialog.get('.dialog__title').text()).toBe('加入候补队列？')
     expect(dialog.get('.notice--err').text()).toBe('该课次尚有空位，请直接预约')
+  })
+
+  it('候补待核实面板的「前往候补办理页」：有待核实记录时站内跳转先弹离开确认，确认放弃后到达候补办理页', async () => {
+    const harness = await mountFront({
+      book: vi.fn().mockRejectedValueOnce(failure(409, '该课次已满', 'CapacityExceeded')),
+      joinWaitlist: vi.fn().mockRejectedValueOnce(new TypeError('adapter crashed')),
+      getWaitlistByRequest: vi.fn().mockRejectedValue(failure(404, '没有对应的候补结果', 'NotFound')),
+    })
+    const { page } = harness
+    await selectMember(harness)
+    await page.get('#front-session-id').setValue('9001')
+    await page.get('#front-package-id').setValue('77')
+    await page.get('form.booking-form').trigger('submit')
+    await flushPromises()
+    await dialogButton(page, '确认预约').trigger('click')
+    await flushPromises()
+    await dialogButton(page, '加入候补').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    const panel = page.get('.notice--warn')
+    const leaving = panel.findAll('button').find(button => button.text() === '前往候补办理页')!.trigger('click')
+    // 待核实记录也算没办完的事：离开确认先拦，点「放弃」才放行。
+    await flushPromises()
+    expect(harness.router.currentRoute.value.path).toBe('/front/bookings')
+    const confirmDialog = page.get('dialog[open]')
+    expect(confirmDialog.get('.dialog__title').text()).toBe('放弃已填写的内容？')
+    await dialogButton(page, '放弃').trigger('click')
+    await leaving
+    await flushPromises()
+    expect(harness.router.currentRoute.value.path).toBe('/front/waitlist')
+    expect(harness.page.exists()).toBe(false)
   })
 
   it('代预约结果未知：进本页内联面板（不写全局待核实存储），自动按编号核实一次；再查一次只发 GET，去列表查看失效列表缓存', async () => {

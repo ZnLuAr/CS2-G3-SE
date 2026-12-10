@@ -188,10 +188,22 @@ const activeFilters = computed(() => {
   return parts
 })
 
-const emptyTitle = computed(() => (filtered.value ? '这个日期范围内没有课次' : '现在没有已排课的课次'))
-const emptyMessage = computed(() => (filtered.value
-  ? '换个日期或状态再查，或清除筛选查看全部。'
-  : '有新的排课时会显示在这里。'))
+/** 空状态标题：有日期筛选是「这个日期范围内没有课次」；无筛选时按所选状态分支（与教练课表一致）。 */
+const emptyTitle = computed(() => {
+  if (filtered.value) return '这个日期范围内没有课次'
+  if (list.value.status === 'completed') return '没有已完成的课次'
+  if (list.value.status === 'cancelled') return '没有已取消的课次'
+  if (list.value.status === 'all') return '课表里还没有课次'
+  return '现在没有已排课的课次'
+})
+
+const emptyMessage = computed(() => {
+  if (filtered.value) return '换个日期或状态再查，或清除筛选查看全部。'
+  if (list.value.status === 'completed') return '完成的课次会显示在这里。'
+  if (list.value.status === 'cancelled') return '被取消的课次会显示在这里。'
+  if (list.value.status === 'all') return '有排课时会显示在这里。'
+  return '有新的排课时会显示在这里。'
+})
 
 function writeQuery(next: Partial<SessionListQuery>): void {
   void router.replace({ query: toSessionLocationQuery({ ...list.value, ...next }, 'coach') })

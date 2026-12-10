@@ -10,13 +10,15 @@
       :title="entry.operation === 'join_waitlist' ? '候补结果待核实' : entry.operation === 'book' ? '预约结果待核实' : '取消预约结果待核实'"
     >
       <p>{{ entry.subject }}，提交结果还没有核实。再查一次只做查询，不会重复提交。</p>
+      <!-- 候补的面板说明去向：候补办理页不会自动定位到这条记录，写明按会员编号查看 -->
+      <p v-if="entry.operation === 'join_waitlist'">在候补办理页按会员编号查看这条候补并核实。</p>
       <p v-if="entry.note === 'notFound'">刚刚查询过，还没有查到这次提交的结果，可以稍后再查。</p>
       <p v-else-if="entry.note === 'failed'">暂时无法查询，请稍后再试。</p>
       <template #actions>
         <button type="button" class="btn btn-secondary" :disabled="entry.checking" @click="verifyEntry(entry)">
           {{ entry.checking ? '正在查询…' : '再查一次' }}
         </button>
-        <button v-if="entry.operation === 'join_waitlist'" type="button" class="btn btn-secondary" @click="refreshWaitlistQueue">去候补队列查看</button>
+        <button v-if="entry.operation === 'join_waitlist'" type="button" class="btn btn-secondary" @click="goWaitlistPage">前往候补办理页</button>
         <button v-else type="button" class="btn btn-secondary" @click="refreshList">去列表查看</button>
       </template>
     </NoticeBar>
@@ -442,9 +444,10 @@ function refreshList(): void {
   void queryClient.invalidateQueries({ queryKey: ['bookings'] })
 }
 
-/** 候补待核实面板的「去候补队列查看」：只刷新候补列表缓存。 */
-function refreshWaitlistQueue(): void {
+/** 候补待核实面板的「前往候补办理页」：先失效候补列表缓存再跳转，那边的队列按会员编号可查到这笔结果。 */
+function goWaitlistPage(): void {
   void queryClient.invalidateQueries({ queryKey: ['waitlist'] })
+  void router.push('/front/waitlist')
 }
 
 // ===== 左栏：选会员与代预约 =====

@@ -311,4 +311,24 @@ describe('我的候补页（模拟响应）', () => {
     expect(settled.page.find('.notice--warn').exists()).toBe(false)
     expect(sessionStorage.getItem(pendingKey(MEMBER.accountId, record))).toBeNull()
   })
+
+  it('核实加入结果返回 409（编号被别的操作占用）：这份记录无法核实，清除待核实记录并显示服务端文案', async () => {
+    const record: PendingCommand = {
+      requestId: '0b9a3f1e-1111-4222-8333-444455556666',
+      operation: 'join_waitlist',
+      input: { memberId: '12', sessionId: '9001', lessonPackageId: '34' },
+      savedAt: '2026-12-09T10:00:00.000Z',
+    }
+    const { page, getWaitlistByRequest, joinWaitlist } = await mountWaitlist({
+      seed: [record],
+      getWaitlistByRequest: vi.fn().mockRejectedValue(failure(409, '该请求编号已用于其他操作', 'continue', 'ConflictError')),
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(getWaitlistByRequest).toHaveBeenCalledTimes(1)
+    expect(joinWaitlist).not.toHaveBeenCalled()
+    expect(page.get('.notice--err').text()).toBe('该请求编号已用于其他操作')
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(sessionStorage.getItem(pendingKey(MEMBER.accountId, record))).toBeNull()
+  })
 })

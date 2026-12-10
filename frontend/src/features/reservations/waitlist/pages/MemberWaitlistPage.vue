@@ -11,7 +11,7 @@
       :filters="activeFilters"
     />
 
-    <form class="filters waitlist-filters" aria-label="筛选候补记录" @submit.prevent>
+    <form class="filters" aria-label="筛选候补记录" @submit.prevent>
       <div class="seg" role="group" aria-label="候补状态">
         <button
           v-for="option in STATUS_OPTIONS"
