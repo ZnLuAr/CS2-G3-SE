@@ -114,6 +114,21 @@ interface Harness {
 interface MountOptions {
   seed?: PendingCommand[]
   sales?: Partial<Record<keyof SalesApi, ReturnType<typeof vi.fn>>>
+  /** 默认用 jsdom 的 sessionStorage；要模拟存储写入失败时换成自己的实现。 */
+  storage?: Storage
+}
+
+/** 只实现 Storage 接口，setItem 可以按需抛错。 */
+function throwingStorage(): Storage {
+  const map = new Map<string, string>()
+  return {
+    get length() { return map.size },
+    key: index => [...map.keys()][index] ?? null,
+    getItem: key => map.get(key) ?? null,
+    setItem: () => { throw new DOMException('QuotaExceededError') },
+    removeItem: key => { map.delete(key) },
+    clear: () => { map.clear() },
+  }
 }
 
 /** 挂载办理页：产品候选与销售接口都换成模拟，页面经 RouterView 渲染（路由守卫才挂得上）。 */
@@ -128,10 +143,11 @@ async function mountDesk(options: MountOptions = {}): Promise<Harness> {
   router.push('/front/sales')
   await router.isReady()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const storage = options.storage ?? sessionStorage
   for (const record of options.seed ?? []) {
-    sessionStorage.setItem(pendingKey(RECEPTIONIST.accountId, record), JSON.stringify(record))
+    storage.setItem(pendingKey(RECEPTIONIST.accountId, record), JSON.stringify(record))
   }
-  const pendingCommands = createPendingCommandsStore({ storage: sessionStorage, specs: pendingSpecs })(createPinia())
+  const pendingCommands = createPendingCommandsStore({ storage, specs: pendingSpecs })(createPinia())
   const api = {
     listSaleOrders: vi.fn(),
     getSaleOrder: vi.fn(),
@@ -586,5 +602,34 @@ describe('销售办理页（模拟响应）', () => {
     expect(waiting.router.currentRoute.value.path).toBe('/front/orders')
     expect(waiting.page.find('dialog').exists()).toBe(false)
     expect(storedKeys()).toEqual([pendingKey('3', STORED_CARD)])
+  })
+
+  it('浏览器存储不可用：提示恢复存储，不生成记录也不发请求，表单照常可编辑', async () => {
+    const storage = throwingStorage()
+    const sellGymCard = vi.fn()
+    const { page } = await mountDesk({ storage, sales: { sellGymCard } })
+    await fillForm(page)
+    await confirmSale(page)
+    expect(noticeText(page)).toContain('浏览器存储不可用')
+    expect(sellGymCard).not.toHaveBeenCalled()
+    expect(storage.length).toBe(0)
+    expect(storedKeys()).toHaveLength(0)
+    // 表单保留：会员、所选产品与付款方式不变，仍可再点「确认销售」。
+    expect(page.get('.sales-member__line').text()).toContain('顾清言')
+    expect((page.find('input[name="sales-product"]').element as HTMLInputElement).value).toBe('201')
+    expect(page.findAll('[aria-label="付款方式"] button').find(button => button.text() === '现金')!.attributes('aria-pressed')).toBe('true')
+    expect(page.get('.sales-submit').text()).toBe('确认销售')
+  })
+
+  it('提交返回 401：登录失效交给全局处理，停在待核实面板，记录保留且不自动核实、不重发', async () => {
+    const sellGymCard = vi.fn().mockRejectedValue(failure(401, '登录已失效', 'login'))
+    const { page, api } = await mountDesk({ sales: { sellGymCard } })
+    await fillForm(page)
+    await confirmSale(page)
+    expect(sellGymCard).toHaveBeenCalledTimes(1)
+    expect(api.verifyGymCardSale).not.toHaveBeenCalled()
+    expect(page.get('.notice--warn').text()).toContain('销售结果待核实')
+    expect(page.find('.sale-pending').exists()).toBe(true)
+    expect(storedKeys()).toHaveLength(1)
   })
 })
