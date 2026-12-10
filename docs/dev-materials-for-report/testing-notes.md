@@ -6,6 +6,13 @@
 ---
 
 ## 测试思路与策略
+### [2026-12-11] 门禁入场评审意见修正后的结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/gym-entry`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，集成用例与全套在专用测试环境（真实 MySQL）上运行。
+- **本地结果**（修正提交 `dd8a14f2` 与补期限卡用例的提交 `bd857b70`）：`python -B -X utf8 -m pytest tests/unit/test_access_service.py tests/unit/test_access_logic.py tests/unit/test_product_cli.py -q -p no:cacheprovider` 132 项通过（修正之前同一命令 127 项，新增 5 条用例）；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 284 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/integration/test_gym_entries.py --collect-only -q -p no:cacheprovider` 收集 15 条。
+- **集成用例的时钟**：入场服务的固定时钟由门店时间 10:00 挪到 08:00，早于取消时钟 08:30 与当天课次的开始时刻 09:00；15 条用例逐条读过，没有哪条依赖「入场发生在开课之后」，入场先提交的两条并发用例因此是课前入场。
+- **专用测试环境结果**（真实 MySQL；命令在服务器检出被测提交后的仓库根目录执行）：被测提交 `dd8a14f2`。子集：`PYTEST_ADDOPTS="tests/integration/test_gym_entries.py -q -p no:cacheprovider" python -B -X utf8 -m src.cmd.test mysql --config config.test.json`，15 项通过（80.15 秒；报告文件名 `20261210-115706-entry-cr-sub-dd8a14f-subset.log`）。全套：待回填。
+- **变异核对**：待回填。
+- **全量单元**：待回填。
 
 ### [2026-12-10] 门禁入场并入开发分支的器械页面头：合并核对与全套结果的沿用
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/gym-entry`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，全套在专用测试环境（真实 MySQL）上运行。
