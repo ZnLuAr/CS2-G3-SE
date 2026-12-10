@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-11] 销售办理页第一轮独立审计后的用例补充与全量验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-sales-desk`）；在最终头 `7a290c5f` 上做全量验证。前端命令在 `frontend/` 目录运行，单元与浏览器测试固定在 UTC+8；合同测试与替身路由测试在工作树根目录用项目虚拟环境运行，不连接数据库。
+- **用例补充**：`7a290c5f` 在 `sales-desk-page.test.ts` 末尾补两条。浏览器存储不可用：点「确认销售」后出现「浏览器存储不可用」的提示，销售接口没有被调用，存储里没有待核实记录，已选的会员、产品与付款方式保留。提交返回 401：停在待核实面板，待核实记录保留一条，核实接口没有被调用，也没有重发提交。产品代码不变。
+- **数字更正**：12-10 条目「销售办理页的本地验证」里「与相邻四个销售相关文件合计 49 项」应为「相邻三个」：49 项是 `sales-desk-page.test.ts` 15、`sales-api.test.ts` 13、`sales-pending.test.ts` 6 与 `pending-commands.test.ts` 运行 15 之和，办理页文件单列之后相邻的是后三个。补两条用例之后这四个文件合计 51 项。
+- **验证**（`7a290c5f`）：`pytest tests/contracts` 12 项通过；`pytest tests/api` 164 项通过。`frontend/` 下 `npx vitest run` 全量 31 个文件 428 项通过；`npm run build` 通过。开发服务器运行时 `frontend/` 下 `PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1` 全量 101 项通过、0 失败（约 1.9 分钟；按文件：`design-system.spec.ts` 46、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`sale-orders.spec.ts` 4、`sales.spec.ts` 5、`schedule.spec.ts` 10、`shell.spec.ts` 7）。
+- **遗留问题**：真实接口联调待执行；并入前面的分支之后在全量上再跑一遍。
+
 ### [2026-12-10] 销售办理页最终头的全量验证与类型修正
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-sales-desk`）；前端命令在 `frontend/` 目录串行运行，单元与浏览器测试固定在 UTC+8；后端替身路由测试用项目虚拟环境运行，不连接数据库。
@@ -20,7 +28,7 @@
 
 ### [2026-12-10] 销售办理页的本地验证
 - **环境**：Windows 11，独立工作树（分支 `feat/web-sales-desk`，起点并入销售订单分支后的合并提交）；前端依赖已安装，单元与浏览器测试固定在 UTC+8、串行运行。
-- **命令与结果**：在 `frontend/` 执行 Vitest——起点合并提交上全量 29 个文件 400 项通过；接口与待核实登记提交（`c949401`）后 `sales-api.test.ts`（追加 5 项）与 `sales-pending.test.ts`（6 项）通过；页面提交（`daaa295`）后 `sales-desk-page.test.ts` 15 项通过与相邻四个销售相关文件合计 49 项通过。Playwright 过滤集（`sales.spec.ts` 与 `design-system.spec.ts`）在浏览器用例提交 `5995fdc` 上通过：首轮 48 项通过、3 项失败（根因与修正见下，都在用例侧），修正后 51 项全部通过（本机浏览器测试脚本、Edge 通道、串行运行，约 1.2 分钟）。本轮不含 Python 改动，未运行 `pytest`。
+- **命令与结果**：在 `frontend/` 执行 Vitest——起点合并提交上全量 29 个文件 400 项通过；接口与待核实登记提交（`c949401`）后 `sales-api.test.ts`（追加 5 项）与 `sales-pending.test.ts`（6 项）通过；页面提交（`daaa295`）后 `sales-desk-page.test.ts` 15 项通过与相邻三个销售相关文件合计 49 项通过。Playwright 过滤集（`sales.spec.ts` 与 `design-system.spec.ts`）在浏览器用例提交 `5995fdc` 上通过：首轮 48 项通过、3 项失败（根因与修正见下，都在用例侧），修正后 51 项全部通过（本机浏览器测试脚本、Edge 通道、串行运行，约 1.2 分钟）。本轮不含 Python 改动，未运行 `pytest`。
 - **踩过的点**：
   - 确认对话框打开时的可见主按钮不是「确认」而是「再检查一下」：确认对话框的安全选项（取消）是主按钮、确认按钮非破坏性时是次按钮，对话框打开时页面自己的主按钮降为次按钮；设计系统用例改按「再检查一下」断言这一层级。
   - 提交网络中断与 503 `verify` 同样按结果未知处理：HTTP 适配把网络错误包成没有状态码的 `ApiError`，结果未知的判断对「没有状态码」同样成立，页面照样自动按编号核实；用例最初按「网络错误不自动核实」写，改为「核实一次、404 停在待核实面板、记录保留」后与实现一致。
