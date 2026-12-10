@@ -223,6 +223,10 @@ class LessonPackageProductView:
     updated_at: datetime
 
 
+# 赠卡规则奖励数量的业务上限：创建与替换规则时校验，销售时在锁定的规则上复核。
+MAX_GIFT_REWARD_QUANTITY = 100
+
+
 @dataclass(frozen=True, kw_only=True)
 class LessonPackageGiftRuleInput:
     trigger_product_id: int
