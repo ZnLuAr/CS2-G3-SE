@@ -35,18 +35,20 @@
         <p class="fault-target__meta">资产编号 <span class="num">{{ data.assetCode }}</span></p>
       </section>
 
-      <!-- 报修成功后的结果面板：只有服务端返回了维修记录才进入，优先于状态说明块显示 -->
+      <!-- 报修成功后的结果面板：提交成功、重试回放或核实查到维修记录才进入，优先于状态说明块显示 -->
       <section v-if="result" class="sheet result-block" aria-label="报修结果">
-        <NoticeBar variant="ok" title="报修已登记">器械已转为维修中，维修完成前不能再次报修。</NoticeBar>
+        <NoticeBar variant="ok" title="报修已登记">
+          {{ result.resolvedAt === null ? '器械已转为维修中，维修完成前不能再次报修。' : '这条维修记录已经完成。' }}
+        </NoticeBar>
         <dl class="kv">
           <dt>维修记录编号</dt>
-          <dd class="num">{{ result.record.id }}</dd>
+          <dd class="num">{{ result.id }}</dd>
           <dt>故障描述</dt>
-          <dd>{{ result.record.description }}</dd>
+          <dd>{{ result.description }}</dd>
           <dt>报修时间</dt>
-          <dd class="num">{{ formatDateTime(result.record.reportedAt) }}</dd>
+          <dd class="num">{{ formatDateTime(result.reportedAt) }}</dd>
           <dt>状态</dt>
-          <dd>未完成</dd>
+          <dd>{{ result.resolvedAt === null ? '未完成' : '已完成' }}</dd>
         </dl>
         <div class="form__actions">
           <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
@@ -54,7 +56,7 @@
         </div>
       </section>
 
-      <!-- 状态不可报修：不显示表单，说明原因并给返回入口（待核实面板在表单里，核对期间面板优先；
+      <!-- 状态不可报修：不显示表单，说明原因并给返回入口（接管了待核实记录时面板优先；
            409 被拒后的锁定期间同样保留表单，后端的拒绝说明与已填的描述都在表单里） -->
       <EmptyState v-else-if="data.status !== 'available' && !panel && !conflictLocked" :title="stateTitle" :message="stateMessage">
         <template #actions>
@@ -64,14 +66,13 @@
 
       <form v-else class="sheet form" novalidate aria-label="器械报修" @submit.prevent="submit">
         <NoticeBar v-if="panel" variant="warn" title="报修结果未确认">
-          <p>上次提交没有收到明确结果，这条报修是否登记无法确认。核对只查询器械状态，不会重复提交。</p>
-          <!-- 核对进行中只显示这一句：上一次的结论或失败说明等这次请求结束后再换 -->
-          <p v-if="phase === 'verifying'">正在查询器械当前状态…</p>
-          <p v-else-if="note === 'status' && data?.status === 'maintenance'">器械当前状态：维修中。这件器械已有未完成的报修，但不能确认是这一次提交，请管理员在器械详情的维修记录中核对。</p>
-          <p v-else-if="note === 'status' && data?.status === 'available'">器械当前状态：可用。如果刚才的报修已登记，维修也已经完成；需要报修请发起新报修。</p>
-          <p v-else-if="note === 'status' && data?.status === 'retired'">器械当前状态：已报废。不能再报修，如有需要请联系前台。</p>
-          <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
-          <p v-else>点“刷新状态”查询器械当前状态。</p>
+          <!-- 核实进行中只显示这一句：上一次的结论或失败说明等这次请求结束后再换 -->
+          <p v-if="phase === 'verifying'">正在按请求编号查询报修结果…</p>
+          <template v-else>
+            <p>上次提交没有收到明确结果，正在按请求编号核实；核实只查询，不会重复提交。</p>
+            <p v-if="note === 'notFound'">暂时查不到这次报修的结果，服务端可能还没有收到这次提交。可以稍后再查，或按原内容重试：重试用同一个请求编号，服务端已登记时返回原记录，不会重复报修。</p>
+            <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
+          </template>
         </NoticeBar>
         <NoticeBar v-else-if="formError" variant="err">
           <p>{{ formError }}</p>
@@ -100,12 +101,11 @@
         <div class="form__actions">
           <template v-if="panel">
             <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
-            <button type="button" class="btn btn-secondary" :disabled="busy || refreshing" @click="verify">
-              {{ phase === 'verifying' ? '正在核对…' : '刷新状态' }}
+            <button type="button" class="btn btn-secondary" :disabled="busy" @click="verify">
+              {{ phase === 'verifying' ? '正在查询…' : '再查一次' }}
             </button>
-            <!-- 「发起新报修」先重取详情，成功且器械仍可用才打开确认框；重取期间显示「正在刷新…」 -->
-            <button v-if="note === 'status' && data?.status === 'available'" type="button" class="btn btn-secondary" :disabled="busy || refreshing" @click="openNewFaultConfirm">
-              {{ refreshing ? '正在刷新…' : '发起新报修' }}
+            <button type="button" class="btn btn-secondary" :disabled="busy" @click="retry">
+              {{ phase === 'submitting' ? '正在提交…' : '按原内容重试' }}
             </button>
           </template>
           <template v-else>
@@ -126,16 +126,6 @@
       danger
       @confirm="leave.resolveLeave(true)"
     />
-    <!-- 「发起新报修」是显式的新提交：先说明后果，确认后表单才恢复可编辑 -->
-    <ConfirmDialog
-      v-if="confirmingNewFault"
-      v-model:open="confirmingNewFault"
-      title="作为新报修再提交？"
-      message="上一次提交的结果未确认。继续后描述保留、可以修改，按「提交报修」会登记一条新的报修。"
-      confirm-label="继续填写"
-      cancel-label="返回核对"
-      @confirm="startNewFault"
-    />
   </div>
 </template>
 <script setup lang="ts">
@@ -153,31 +143,29 @@ import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { formatDateTime } from '../../../shared/format'
-import { isEquipmentView, isMaintenanceView, useEquipmentApi, type MaintenanceView } from '../api'
+import type { PendingCommand } from '../../../shared/pendingCommands'
+import { newRequestId } from '../../../shared/requests'
+import { isMaintenanceView, useEquipmentApi, type MaintenanceView } from '../api'
 import { equipmentDetailPath } from '../listQuery'
-import { normalizeDescription, type EquipmentFormErrors } from '../validation'
+import { isFaultReportInput, normalizeDescription, type EquipmentFormErrors, type FaultReportInput } from '../validation'
 import { useLeaveGuard } from '../leaveGuard'
 import EquipmentStatusBadge from '../components/EquipmentStatusBadge.vue'
 
 const FROZEN_HINT = '核实期间这项不能修改。'
-
-/** 报修结果面板：只有服务端返回了维修记录（POST 2xx 且形状合法）才进入。 */
-interface FaultResult {
-  record: MaintenanceView
-}
+const STORAGE_ERROR = '浏览器存储不可用，无法记录本次报修的请求编号。请允许本站使用站点存储后刷新页面再试。'
 
 /**
- * 页面阶段：form 填写；submitting 正在发 POST；verifying 正在按器械状态核对；
- * pending 核对后仍未生效；success 已进入结果面板。
+ * 页面阶段：form 填写；submitting 正在发 POST；verifying 正在按请求编号查询；
+ * pending 查询后仍无结果，等用户再查或按原内容重试；success 已进入结果面板。
  */
 type Phase = 'form' | 'submitting' | 'verifying' | 'pending' | 'success'
-/** 待核实面板里的核对说明：unchecked 还没有核对结果，status 核对到器械当前状态，failed 核对本身失败。 */
-type Note = 'unchecked' | 'status' | 'failed'
+/** 待核实面板里的查询说明：unchecked 还没有查询结果，notFound 查不到这次报修，failed 查询本身失败。 */
+type Note = 'unchecked' | 'notFound' | 'failed'
 
 const api = useEquipmentApi()
 const queryClient = useQueryClient()
 const route = useRoute()
-const { auth } = useAppContext()
+const { auth, pendingCommands } = useAppContext()
 // 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页并清空缓存，所以账号与角色只在 setup 读一次。
 const owner = auth.actor?.accountId ?? 'anonymous'
 const isAdmin = auth.actor?.role === 'admin'
@@ -221,24 +209,21 @@ watch(description, () => { delete errors.description })
 
 const formError = ref<string | null>(null)
 const phase = ref<Phase>('form')
-/** 是否处于待核实面板：上次提交结果未知，页面只读器械状态核对，不再对同一次提交重发。 */
+/** 是否处于待核实面板：上次提交结果未知（或刷新后恢复了记录），页面只提供按编号查询与按原内容重试。 */
 const panel = ref(false)
 const note = ref<Note>('unchecked')
-/** 结果未知时记下的本次提交描述，核对路径以它为前提；「发起新报修」确认后清空。 */
-const frozenInput = ref<string | null>(null)
-const result = ref<FaultResult | null>(null)
+/** 接管的待核实记录：核实与按原内容重试都复用它的请求编号与输入。 */
+const record = ref<PendingCommand<FaultReportInput> | null>(null)
+/** 结果面板里的维修记录：提交成功、重试回放或核实查到时写入，resolvedAt 非空说明维修已完成。 */
+const result = ref<MaintenanceView | null>(null)
 /** 409「当前不能报修」后提交按钮禁用；输入与顶部提示保留。详情重新读到器械恢复可用时解除（见下方监听）。 */
 const conflictLocked = ref(false)
-/** 「发起新报修」的确认对话框是否打开。 */
-const confirmingNewFault = ref(false)
-/** 点「发起新报修」后正在重取详情：期间该按钮显示「正在刷新…」并禁用，「刷新状态」也禁用。 */
-const refreshing = ref(false)
 /**
- * 提交代号：开始一次提交或核对、换器械、卸载时自增；在途请求醒来后代号不一致就丢弃结果，
+ * 提交代号：开始一次提交或核实、换器械、卸载时自增；在途请求醒来后代号不一致就丢弃结果，
  * 不写页面状态（迟到的报修成功只让器械查询缓存失效）。
  */
 let attempt = 0
-/** 页面已卸载：之后请求才成功时只失效缓存。 */
+/** 页面已卸载：之后请求才成功时只失效缓存，记录保留给下次进入本页时核实。 */
 let unmounted = false
 
 // 409 被拒后的锁定期间，详情重新读到的状态决定锁定是否继续：器械恢复可用（如维修完成）时解除锁定并清掉
@@ -251,9 +236,10 @@ watch(() => data.value?.status, (status) => {
 
 const busy = computed(() => phase.value === 'submitting' || phase.value === 'verifying')
 const submitting = computed(() => phase.value === 'submitting')
-const frozen = computed(() => panel.value || submitting.value)
+/** 有待核实记录或正在提交时，描述冻结为原值，保证重试与首次提交用的是同一份输入。 */
+const frozen = computed(() => record.value !== null || submitting.value)
 /** 描述有未提交的内容且处于可编辑态时，离开页面要先确认；待核实与提交中直接离开。 */
-const dirty = computed(() => !panel.value && phase.value === 'form' && description.value.trim() !== '')
+const dirty = computed(() => record.value === null && phase.value === 'form' && description.value.trim() !== '')
 const leave = useLeaveGuard(dirty, '故障描述还没有提交，返回后需要重新填写。')
 
 /** 让当前账号名下的器械查询缓存（列表、详情、维修记录）全部失效。 */
@@ -266,82 +252,131 @@ function clearErrors(): void {
   formError.value = null
 }
 
+/** 本账号名下属于某件器械的最旧一条报修待核实记录；别的器械的记录不归本页处理（横幅指向它自己的报修页）。 */
+function findStoredFor(id: EntityId): PendingCommand | undefined {
+  return pendingCommands.listFor(owner).find(
+    item => item.operation === 'report_fault' && isFaultReportInput(item.input) && item.input.equipmentId === id)
+}
+
+/** 接管一条待核实记录：描述回填为记录里冻结的原值。 */
+function adopt(command: PendingCommand): boolean {
+  if (!isFaultReportInput(command.input)) return false
+  record.value = { ...command, input: command.input }
+  description.value = command.input.description
+  return true
+}
+
 async function submit(): Promise<void> {
   const id = equipmentId.value
-  if (!id || busy.value || conflictLocked.value) return
+  if (!id || busy.value || record.value || conflictLocked.value) return
+  // 存储里已有本账号本器械的待核实记录（如上一次提交在途时被取消）：接管它并转入待核实面板核实，不生成新编号。
+  const stored = findStoredFor(id)
+  if (stored && adopt(stored)) {
+    clearErrors()
+    void verify()
+    return
+  }
   clearErrors()
   const normalized = normalizeDescription(description.value)
-  // 前端校验不通过时不发请求。
+  // 前端校验不通过时不生成请求编号，也不发请求。
   if (!normalized.description) {
     Object.assign(errors, normalized.errors)
     return
   }
-  const mine = ++attempt
-  frozenInput.value = normalized.description
+  const command: PendingCommand<FaultReportInput> = {
+    requestId: newRequestId(),
+    operation: 'report_fault',
+    input: { equipmentId: id, description: normalized.description },
+    savedAt: new Date().toISOString(),
+  }
+  // 先存记录再发请求：存不下来就不发，避免结果未知时没有编号可查。
+  try {
+    pendingCommands.save(owner, command)
+  } catch {
+    formError.value = STORAGE_ERROR
+    return
+  }
+  record.value = command
   phase.value = 'submitting'
-  await send(id, normalized.description, mine)
+  await send(command)
 }
 
-async function send(id: EntityId, input: string, mine: number): Promise<void> {
-  let record: MaintenanceView
+/** 「按原内容重试」：复用记录里的请求编号与输入再发一次提交，服务端已登记时回放原维修记录。 */
+async function retry(): Promise<void> {
+  const command = record.value
+  if (!command || busy.value) return
+  phase.value = 'submitting'
+  await send(command)
+}
+
+async function send(command: PendingCommand<FaultReportInput>): Promise<void> {
+  const mine = ++attempt
+  let maintenance: MaintenanceView
   try {
-    record = await api.reportFault(id, input)
+    maintenance = await api.reportFault(command.input.equipmentId, command.input.description, command.requestId)
   } catch (error) {
     // 在途期间换器械或卸载：迟到的明确失败与结果未知都不再写页面状态。
     if (mine !== attempt) return
     // 请求被取消（会话清除时客户端中止旧请求）：这次请求没有结果，不算结果未知，
-    // 页面回到可提交状态，不进待核实面板、不发核对请求。
+    // 页面回到表单；已保存的记录保留，下次提交时接管它再核实。
     if (axios.isCancel(error)) {
       phase.value = 'form'
+      record.value = null
       return
     }
+    // 接口适配把请求失败都包成 ApiError；走到这里的是意料之外的异常，结果同样按未知处理：记录保留，停在待核实面板。
     if (!(error instanceof ApiError)) {
       enterPanel()
       return
     }
     if (error.status === 404) {
       // 提交期间器械被删除：详情查询键对应的缓存里还是旧状态，翻本地标志按「没有找到这件器械」处理。
+      forgetRecord()
       phase.value = 'form'
       panel.value = false
       saveNotFound.value = true
       return
     }
     if (error.status === 409) {
-      // 首次提交被明确拒绝：409 只说明服务端现有未完成的维修或状态不允许，不说明这次提交已登记。
+      // 首次提交或重试被明确拒绝：409 只说明服务端现有未完成的维修或状态不允许，不说明这次提交已登记。
+      forgetRecord()
       rejectConflict(error)
       return
     }
     if (isUnknownOutcome(error)) {
+      // 结果未知：记录保留，只按编号查询，不对同一次提交发第二次 POST。exit 时全局已跳到服务不可用页，记录留给下次进入再核实。
       if (error.payload.action === 'exit') {
-        // 服务要求先退出：全局退出处理器已取消请求并开始跳转，页面不再发请求，只进入待核实面板。
         enterPanel()
         return
       }
-      // 结果未知：只按器械状态核对，不对同一次提交发第二次 POST。
+      enterPanel()
       await verify()
       return
     }
     if (error.status === 401) {
-      // 401 由全局处理器回登录页。
+      // 401 由全局处理器回登录页，记录留给原账号重新登录后核实。
+      enterPanel()
       return
     }
+    forgetRecord()
     rejected(error)
     return
   }
   if (mine !== attempt) {
-    // 迟到的成功：结果仍算数，失效缓存；不再写页面状态。
+    // 迟到的成功：结果仍算数，失效缓存；记录保留，下次进入本页时按编号核实后进结果面板。
     invalidateEquipment()
     return
   }
-  // 2xx 但响应体不是维修记录（空串、null 等）：结果按未知处理，停在待核实面板。
-  if (!isMaintenanceView(record) || record.equipmentId !== id) {
+  // 2xx 但响应体不是维修记录（空串、null 等），或器械编号与提交对不上：结果按未知处理，进待核实面板并核实一次。
+  if (!isMaintenanceView(maintenance) || maintenance.equipmentId !== command.input.equipmentId) {
     enterPanel()
+    await verify()
     return
   }
-  confirmedRecord(record)
+  confirmedRecord(maintenance)
 }
 
-/** 明确被拒绝（422）：描述恢复可编辑，保留已填内容。 */
+/** 明确被拒绝（422）：记录清除，描述恢复可编辑，保留已填内容。 */
 function rejected(error: ApiError): void {
   phase.value = 'form'
   panel.value = false
@@ -350,7 +385,7 @@ function rejected(error: ApiError): void {
   else formError.value = error.payload.message
 }
 
-/** 409「当前不能报修」：提示条里已有后端原句与「查看器械详情」，同一句结论不再在字段下与脚注重复。 */
+/** 409「当前不能报修」：记录清除，提示条里显示后端原句与「查看器械详情」，锁定提交，输入保留。 */
 function rejectConflict(error: ApiError): void {
   phase.value = 'form'
   panel.value = false
@@ -359,6 +394,7 @@ function rejectConflict(error: ApiError): void {
   invalidateEquipment()
 }
 
+/** 进入待核实面板：停留在这里等用户再查或按原内容重试。 */
 function enterPanel(): void {
   phase.value = 'pending'
   panel.value = true
@@ -366,141 +402,105 @@ function enterPanel(): void {
 }
 
 /**
- * 结果未知后的核对：只读器械详情；器械状态与本次提交没有绑定关系，不能据此判「已登记」。
- * 核对到的视图写回详情缓存（键与详情查询一致），面板的状态结论与「发起新报修」按钮读这份缓存
- * 里的当前状态，顶部「报修对象」徽标随之更新。
- * 发请求前记下详情缓存的引用（查询库对内容相同的结果保留原引用）：核对期间缓存被别的查询写过时
- * （如同一键的后台重取取回了更新的状态），核对取回的视图可能更旧，不写入，等详情查询重新读取完成后
- * 再按读到的状态下结论（见 rereadThenConclude）。
- * 核对期间另有一个详情读取在途时，这个读取取数可能早于这次核对：写入核实视图之前先取消它，等取消结束后
- * 再查一次代号归属与缓存引用；不取消的话，它迟到后会把刚写入的核实视图盖回旧状态，面板结论与徽标跟着回旧值。
+ * 按请求编号查询报修结果；结果未知后的自动核实与面板里的「再查一次」都走这里，只发这一个查询。
  */
 async function verify(): Promise<void> {
-  const id = equipmentId.value
-  if (!id || frozenInput.value === null) return
+  const command = record.value
+  if (!command) return
   const mine = ++attempt
-  const detailKey = ['equipment', owner, 'detail', id] as const
-  const cachedBefore = queryClient.getQueryData(detailKey)
   panel.value = true
   phase.value = 'verifying'
   try {
-    const view = await api.getEquipment(id)
+    const found = await api.getFaultReportByRequest(command.requestId)
     if (mine !== attempt) {
-      // 迟到的核对结果：只失效缓存，不写页面状态。
+      // 迟到的核实成功：只失效缓存，不写页面状态，记录保留给下次进入本页时核实。
       invalidateEquipment()
       return
     }
-    if (!isEquipmentView(view)) {
-      // 核对拿到的视图形状不合法：与查询失败同样处理。
+    // 2xx 但响应体不是维修记录，或器械编号与记录对不上：这次查询不算数，按查询失败处理，记录保留。
+    if (!isMaintenanceView(found) || found.equipmentId !== command.input.equipmentId) {
       phase.value = 'pending'
       note.value = 'failed'
       return
     }
-    if (queryClient.getQueryData(detailKey) !== cachedBefore) {
-      // 缓存被别的查询写过：核对取回的视图可能更旧，不写入；等详情查询重新读取完成后再下结论。
-      await rereadThenConclude(mine)
-      return
-    }
-    // 写入之前先取消在途的详情读取（如窗口重新聚焦触发的后台重取）：它取数可能早于这次核对，迟到后会把
-    // 刚写入的核实视图盖回旧值，待核实面板的结论与「报修对象」徽标跟着回到旧状态。
-    await queryClient.cancelQueries({ queryKey: detailKey, exact: true })
-    // 等待取消期间页面可能已换器械或卸载：核实结果只让器械查询失效，不写缓存与页面状态。
-    if (mine !== attempt) {
-      invalidateEquipment()
-      return
-    }
-    if (queryClient.getQueryData(detailKey) !== cachedBefore) {
-      // 等待期间缓存又被别的查询写过：同样不写入，等详情查询重新读取完成后再下结论。
-      await rereadThenConclude(mine)
-      return
-    }
-    queryClient.setQueryData(detailKey, view)
-    phase.value = 'pending'
-    note.value = 'status'
+    confirmedRecord(found)
   } catch (error) {
+    // 迟到的失败不写页面状态。
     if (mine !== attempt) return
+    // 核实请求被取消（会话清除时客户端中止旧请求）：不算核实失败，待核实面板保留、说明不变。
+    if (axios.isCancel(error)) {
+      phase.value = 'pending'
+      return
+    }
+    if (error instanceof ApiError && error.status === 404) {
+      // 查不到这次提交：服务端可能还没有收到，记录保留，可再查或按原内容重试。
+      phase.value = 'pending'
+      note.value = 'notFound'
+      return
+    }
+    if (error instanceof ApiError && error.status === 409) {
+      // 编号已无法按原样核实：清掉记录回到表单，描述保留，表单顶部显示后端原句。
+      forgetRecord()
+      panel.value = false
+      phase.value = 'form'
+      formError.value = error.payload.message
+      return
+    }
+    if (error instanceof ApiError && error.status === 401) {
+      // 401 由全局处理器回登录页，记录留给原账号重新登录后核实。
+      return
+    }
+    // 其余失败（网络、5xx、403，含意料之外的非 ApiError 异常）：记录保留，面板说明暂时无法查询。
     phase.value = 'pending'
-    // 核对请求被取消（会话清除时客户端中止旧请求）：不算核对失败，待核实面板保留、核对说明不变。
-    if (!axios.isCancel(error)) note.value = 'failed'
-  }
-}
-
-/**
- * 核对期间详情缓存被别的查询写过：核对取回的视图可能更旧，不写入；让详情查询重新读取，读取期间保持核对中，
- * 读到结果后按缓存里的当前状态下结论。重新读取失败时缓存里的状态可能已经过期（如后台读取带回的是提交之前的
- * 「可用」，而核对读到的是「维修中」），不给状态结论、不提供「发起新报修」，只说明暂时无法查询。
- */
-async function rereadThenConclude(mine: number): Promise<void> {
-  const reread = await refetch()
-  if (mine !== attempt) return
-  phase.value = 'pending'
-  if (reread.isError || !isEquipmentView(reread.data)) {
     note.value = 'failed'
-    return
   }
-  note.value = 'status'
 }
 
-/** 报修成功（提交返回维修记录）：失效缓存并进入结果面板。 */
-function confirmedRecord(record: MaintenanceView): void {
+/** 报修结果确认（提交或重试返回维修记录、核实查到）：失效缓存并进入结果面板。 */
+function confirmedRecord(maintenance: MaintenanceView): void {
   invalidateEquipment()
+  // 请求还在途时页面已卸载：结果仍算数（缓存已失效），记录保留给下次进入本页时核实，不写页面状态。
   if (unmounted) return
+  forgetRecord()
   clearErrors()
-  result.value = { record }
+  result.value = maintenance
   phase.value = 'success'
   panel.value = false
   note.value = 'unchecked'
 }
 
-/**
- * 「发起新报修」：先重取详情，重取成功且器械仍是可用才打开确认框（先刷新、后开框）。重取失败时不开框、
- * 保留未确认结果面板，原因由页面上方既有的「器械资料刷新失败」提示给出；重取到不可报修的状态时也不开框，
- * 面板的结论句随缓存状态更新，「发起新报修」按钮按现有条件不再显示。
- * 代号在重取开始时自增：在途期间换器械或卸载后，迟到的重取结果不再开框。
- */
-async function openNewFaultConfirm(): Promise<void> {
-  const id = equipmentId.value
-  if (!id || busy.value || refreshing.value || data.value?.status !== 'available') return
-  const mine = ++attempt
-  refreshing.value = true
-  try {
-    const reread = await refetch()
-    if (mine !== attempt) return
-    if (reread.isError || data.value?.status !== 'available') return
-    confirmingNewFault.value = true
-  } finally {
-    if (mine === attempt) refreshing.value = false
-  }
+function forgetRecord(): void {
+  const current = record.value
+  if (current) pendingCommands.remove(owner, { operation: current.operation, requestId: current.requestId })
+  record.value = null
 }
 
-/**
- * 「发起新报修」确认后：回到可编辑表单，描述保留，再按「提交报修」登记的是一条新报修。
- * 确认时器械已经不能报修（确认框开着期间状态又变了）：面板保留，不恢复表单。
- */
-function startNewFault(): void {
-  confirmingNewFault.value = false
-  if (data.value?.status !== 'available') return
-  panel.value = false
-  phase.value = 'form'
-  frozenInput.value = null
-  note.value = 'unchecked'
+// 进入页面时已有本账号本器械的报修待核实记录（刷新、或从横幅进来）：接管后直接进待核实面板并自动核实一次。
+// 核实只按请求编号查询，不依赖器械详情：详情加载失败或 404 时照常核实。
+function adoptStoredForCurrent(): void {
+  const id = equipmentId.value
+  if (id === undefined) return
+  const stored = findStoredFor(id)
+  if (stored && adopt(stored)) void verify()
 }
+
+adoptStoredForCurrent()
 
 // 同一路由记录内手改地址栏直跳其他器械（组件不重挂载）时整体重置：描述、待核实面板与结果面板都不带进新器械。
 watch(equipmentId, () => {
-  // 代号自增：在途的提交与核对醒来后不再写状态（无在途时自增没有副作用）。
+  // 代号自增：在途的提交与核实醒来后不再写状态（无在途时自增没有副作用）。
   attempt += 1
   description.value = ''
   clearErrors()
   saveNotFound.value = false
   conflictLocked.value = false
-  confirmingNewFault.value = false
-  refreshing.value = false
   panel.value = false
   note.value = 'unchecked'
-  frozenInput.value = null
+  record.value = null
   result.value = null
   phase.value = 'form'
+  // 上一件器械的记录留在存储里；按新器械查找属于它的记录并接管。
+  adoptStoredForCurrent()
 })
 
 onBeforeUnmount(() => { unmounted = true; attempt += 1 })

@@ -28,6 +28,9 @@ const MAINTENANCE_URL = /\/api\/equipment\/\d+\/maintenance(\?|$)/
 const FAULTS_URL = /\/api\/equipment\/\d+\/faults$/
 const FINISH_URL = /\/api\/equipment\/\d+\/maintenance\/\d+\/finish$/
 const RETIRE_URL = /\/api\/equipment\/\d+\/retire$/
+// 按请求编号查报修：/api/equipment/faults/by-request/<UUID>（8-4-4-4-12）。
+const BY_REQUEST_URL = /\/api\/equipment\/faults\/by-request\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 function errorPayload(message: string, action: string, errorType: string, fields?: string[]) {
   return { message, action, errorType, requestId: null, recordId: null, ...(fields ? { fields } : {}) }
@@ -643,14 +646,22 @@ test('mock：会员提交报修后显示维修记录与状态', async ({ page })
   await expect(result).toContainText('36')
   await expect(result).toContainText('跑带打滑，速度调不上去。')
   await expect(result).toContainText('未完成')
-  expect(posts).toEqual([{ description: '跑带打滑，速度调不上去。' }])
+  // 请求体带 trim 后的描述与新生成的请求编号（小写标准 UUID）。
+  expect(posts).toHaveLength(1)
+  const requestId = (posts[0] as { requestId: string }).requestId
+  expect(requestId).toMatch(UUID_PATTERN)
+  expect(posts[0]).toEqual({ description: '跑带打滑，速度调不上去。', requestId })
 })
 
 test('mock：维修中的器械提交报修返回 409 并保留描述', async ({ page }) => {
   await signIn(page, MEMBER)
+  const posts: object[] = []
   // 详情还是可用（表单才显示）；提交时服务端按已有未完成维修拒绝。
   await page.route(DETAIL_URL, route => route.fulfill({ json: { ...DUMBBELL, status: 'available' } }))
-  await page.route(FAULTS_URL, route => route.fulfill({ status: 409, json: errorPayload('这件器械已有未完成的维修，不能重复报修', 'continue', 'InvalidState') }))
+  await page.route(FAULTS_URL, async route => {
+    posts.push(route.request().postDataJSON())
+    await route.fulfill({ status: 409, json: errorPayload('这件器械已有未完成的维修，不能重复报修', 'continue', 'InvalidState') })
+  })
   await page.goto('/equipment/6/fault-report')
   await page.locator('#equipment-description').fill('托架又松了')
   await page.getByRole('button', { name: '提交报修', exact: true }).click()
@@ -658,6 +669,11 @@ test('mock：维修中的器械提交报修返回 409 并保留描述', async ({
   await expect(notice).toContainText('这件器械已有未完成的维修，不能重复报修')
   await expect(page.locator('#equipment-description')).toHaveValue('托架又松了')
   await expect(page.getByRole('button', { name: '提交报修', exact: true })).toBeDisabled()
+  // 被拒的请求同样带描述与请求编号。
+  expect(posts).toHaveLength(1)
+  const requestId = (posts[0] as { requestId: string }).requestId
+  expect(requestId).toMatch(UUID_PATTERN)
+  expect(posts[0]).toEqual({ description: '托架又松了', requestId })
 })
 
 test('mock：完成维修确认后记录完成且器械恢复可用', async ({ page }) => {
@@ -795,58 +811,66 @@ test('mock：详情待核实时「修改资料」是禁用按钮并说明原因�
   await expect(page.getByRole('button', { name: '修改资料', exact: true })).toHaveCount(0)
 })
 
-test('mock：报修结果未知按状态核对，显示未确认与当前状态', async ({ page }) => {
+test('mock：报修结果未知自动按请求编号核实，查不到时停在待核实面板', async ({ page }) => {
   await signIn(page, MEMBER)
   const posts: object[] = []
-  let detail = TREADMILL
-  await page.route(DETAIL_URL, route => route.fulfill({ json: detail }))
+  const verifyIds: string[] = []
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
   await page.route(FAULTS_URL, async route => {
     posts.push(route.request().postDataJSON())
     await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
-    detail = { ...TREADMILL, status: 'maintenance' }
+  })
+  await page.route(BY_REQUEST_URL, async route => {
+    verifyIds.push(new URL(route.request().url()).pathname.split('/').pop()!)
+    await route.fulfill({ status: 404, json: errorPayload('报修记录不存在', 'continue', 'HttpError') })
   })
   await page.goto('/equipment/9007199254740993/fault-report')
   await page.locator('#equipment-description').fill('跑带打滑，速度调不上去。')
   await page.getByRole('button', { name: '提交报修', exact: true }).click()
   const warn = page.locator('.notice--warn')
   await expect(warn).toContainText('报修结果未确认')
-  await expect(warn).toContainText('核对只查询器械状态，不会重复提交。')
-  await expect(warn).toContainText('器械当前状态：维修中。这件器械已有未完成的报修，但不能确认是这一次提交')
-  // 器械状态不能证实这次提交：没有结果面板，也没有重发按钮；核对写回缓存后顶部徽标更新。
+  await expect(warn).toContainText('上次提交没有收到明确结果，正在按请求编号核实；核实只查询，不会重复提交。')
+  await expect(warn).toContainText('暂时查不到这次报修的结果')
+  await expect(warn).toContainText('重试用同一个请求编号，服务端已登记时返回原记录，不会重复报修')
+  // 查不到不能证实这次提交：没有结果面板，描述只读，面板提供「再查一次」与「按原内容重试」。
   await expect(page.locator('.result-block')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '重新提交' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '发起新报修' })).toHaveCount(0)
-  await expect(page.locator('.fault-target .badge')).toHaveText('维修中')
+  await expect(page.locator('#equipment-description')).toHaveAttribute('readonly')
+  await expect(page.getByRole('button', { name: '再查一次', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '按原内容重试' })).toBeVisible()
+  // 自动核实只按提交时的编号发一次 GET；没有第二次 POST。
   expect(posts).toHaveLength(1)
+  expect(verifyIds).toEqual([(posts[0] as { requestId: string }).requestId])
 })
 
-test('mock：报修结果未知且核对失败时不给发起新报修', async ({ page }) => {
+test('mock：再查一次失败时面板换成暂时无法查询，再查与按原内容重试都保留', async ({ page }) => {
   await signIn(page, MEMBER)
-  let detailCount = 0
-  await page.route(DETAIL_URL, async route => {
-    detailCount += 1
-    // 挂载与首次核对都给可用；再次核对时查询失败。
-    if (detailCount <= 2) await route.fulfill({ json: TREADMILL })
+  let verifyCount = 0
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
+  await page.route(FAULTS_URL, route => route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') }))
+  await page.route(BY_REQUEST_URL, async route => {
+    verifyCount += 1
+    // 自动核实查不到；手动「再查一次」时查询本身失败。
+    if (verifyCount === 1) await route.fulfill({ status: 404, json: errorPayload('报修记录不存在', 'continue', 'HttpError') })
     else await route.fulfill({ status: 503, json: errorPayload('暂时无法查询', 'continue', 'HttpError') })
   })
-  await page.route(FAULTS_URL, route => route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') }))
   await page.goto('/equipment/9007199254740993/fault-report')
   await page.locator('#equipment-description').fill('跑带打滑，速度调不上去。')
   await page.getByRole('button', { name: '提交报修', exact: true }).click()
-  // 首次核对到可用：面板给出可用结论与「发起新报修」。
   const warn = page.locator('.notice--warn')
-  await expect(warn).toContainText('器械当前状态：可用。')
-  await expect(page.getByRole('button', { name: '发起新报修' })).toBeVisible()
-  // 再次核对失败：结论回到暂时无法查询，结论与按钮都读当前核对结果，「发起新报修」不再提供。
-  await page.getByRole('button', { name: '刷新状态' }).click()
+  await expect(warn).toContainText('暂时查不到这次报修的结果')
+  await page.getByRole('button', { name: '再查一次', exact: true }).click()
+  // 查询失败只影响说明：换成暂时无法查询，上一次的查不到结论不再出现，两个动作仍可用。
   await expect(warn).toContainText('暂时无法查询，请稍后再试。')
-  await expect(page.getByRole('button', { name: '发起新报修' })).toHaveCount(0)
+  await expect(warn).not.toContainText('暂时查不到')
+  await expect(page.getByRole('button', { name: '再查一次', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '按原内容重试' })).toBeVisible()
+  expect(verifyCount).toBe(2)
 })
 
-test('mock：结果未知且器械可用时，发起新报修先确认，确认后描述保留并可提交', async ({ page }) => {
+test('mock：按原内容重试用同一个请求编号重发，成功后显示结果面板', async ({ page }) => {
   await signIn(page, MEMBER)
-  const posts: object[] = []
   const record = { ...OPEN_RECORD, id: '36', equipmentId: '9007199254740993', description: '跑带打滑，速度调不上去。' }
+  const posts: object[] = []
   let fulfilled = false
   await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
   await page.route(FAULTS_URL, async route => {
@@ -857,78 +881,110 @@ test('mock：结果未知且器械可用时，发起新报修先确认，确认�
       fulfilled = true
     }
   })
+  await page.route(BY_REQUEST_URL, route => route.fulfill({ status: 404, json: errorPayload('报修记录不存在', 'continue', 'HttpError') }))
   await page.goto('/equipment/9007199254740993/fault-report')
   await page.locator('#equipment-description').fill('跑带打滑，速度调不上去。')
   await page.getByRole('button', { name: '提交报修', exact: true }).click()
-  await expect(page.locator('.notice--warn')).toContainText('器械当前状态：可用。')
-  await page.getByRole('button', { name: '发起新报修' }).click()
-  const dialog = page.getByRole('dialog', { name: '作为新报修再提交？' })
-  await expect(dialog).toContainText('上一次提交的结果未确认。继续后描述保留、可以修改，按「提交报修」会登记一条新的报修。')
-  await dialog.getByRole('button', { name: '继续填写' }).click()
-  await expect(page.locator('.notice--warn')).toHaveCount(0)
-  await expect(page.locator('#equipment-description')).toHaveValue('跑带打滑，速度调不上去。')
-  await expect(page.locator('#equipment-description')).not.toHaveAttribute('readonly')
-  await page.getByRole('button', { name: '提交报修', exact: true }).click()
+  await expect(page.locator('.notice--warn')).toContainText('暂时查不到这次报修的结果')
+  // 按原内容重试：请求体与首次完全相同（同一描述、同一请求编号），服务端回放原维修记录。
+  await page.getByRole('button', { name: '按原内容重试' }).click()
   const result = page.getByRole('region', { name: '报修结果' })
   await expect(result).toContainText('报修已登记')
   await expect(result).toContainText('36')
-  expect(posts).toEqual([
-    { description: '跑带打滑，速度调不上去。' },
-    { description: '跑带打滑，速度调不上去。' },
-  ])
+  await expect(result).toContainText('跑带打滑，速度调不上去。')
+  await expect(page.locator('.notice--warn')).toHaveCount(0)
+  expect(posts).toHaveLength(2)
+  expect(posts[1]).toEqual(posts[0])
 })
 
-test('mock：发起新报修先重取详情，重取到器械已转维修中时不开确认框、保留未确认提示', async ({ page }) => {
+test('mock：核实返回 409 时清掉记录回到表单，顶部显示后端原句、描述保留', async ({ page }) => {
   await signIn(page, MEMBER)
-  // 挂载与结果未知后的自动核对回可用；点「发起新报修」后的重取回维修中。
-  let detail = TREADMILL
-  await page.route(DETAIL_URL, route => route.fulfill({ json: detail }))
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
   await page.route(FAULTS_URL, route => route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') }))
+  await page.route(BY_REQUEST_URL, route => route.fulfill({ status: 409, json: errorPayload('请求编号已被其他操作使用', 'continue', 'ConflictError') }))
   await page.goto('/equipment/9007199254740993/fault-report')
-  await page.locator('#equipment-description').fill('跑带打滑')
+  await page.locator('#equipment-description').fill('跑带打滑，速度调不上去。')
   await page.getByRole('button', { name: '提交报修', exact: true }).click()
-  await expect(page.locator('.notice--warn')).toContainText('器械当前状态：可用。')
-  detail = { ...TREADMILL, status: 'maintenance' }
-  await page.getByRole('button', { name: '发起新报修' }).click()
-  // 重取到维修中：确认框不打开，未确认提示保留并换成当前状态，「发起新报修」不再提供，描述仍只读。
-  await expect(page.locator('.notice--warn')).toContainText('报修结果未确认')
-  await expect(page.locator('.notice--warn')).toContainText('器械当前状态：维修中。')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '发起新报修' })).toHaveCount(0)
-  await expect(page.locator('#equipment-description')).toHaveAttribute('readonly')
-  await expect(page.locator('.fault-target .badge')).toHaveText('维修中')
+  // 核实 409：待核实面板消失，记录清掉，表单恢复可编辑，描述保留，顶部显示后端原句。
+  const notice = page.locator('.notice--err')
+  await expect(notice).toContainText('请求编号已被其他操作使用')
+  await expect(page.locator('.notice--warn')).toHaveCount(0)
+  await expect(page.locator('#equipment-description')).not.toHaveAttribute('readonly')
+  await expect(page.locator('#equipment-description')).toHaveValue('跑带打滑，速度调不上去。')
+  await expect(page.getByRole('button', { name: '提交报修', exact: true })).toBeEnabled()
 })
 
-test('mock：再次核对进行中只显示核对中的说明，不显示上一次的失败结论', async ({ page }) => {
+test('mock：再次核实进行中只显示查询中的说明，不显示上一次的结论', async ({ page }) => {
   await signIn(page, MEMBER)
-  let detailCount = 0
+  let verifyCount = 0
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
-  await page.route(DETAIL_URL, async route => {
-    detailCount += 1
-    // 挂载与自动核对回可用；第一次「刷新状态」失败；第二次挂起到放行为止，放行后回维修中。
-    if (detailCount <= 2) return route.fulfill({ json: TREADMILL })
-    if (detailCount === 3) return route.fulfill({ status: 503, json: errorPayload('暂时无法查询', 'continue', 'HttpError') })
-    await gate
-    return route.fulfill({ json: { ...TREADMILL, status: 'maintenance' } })
-  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
   await page.route(FAULTS_URL, route => route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') }))
+  await page.route(BY_REQUEST_URL, async route => {
+    verifyCount += 1
+    // 自动核实查不到；第一次「再查一次」查询失败；第二次挂起到放行为止，放行后查到原维修记录。
+    if (verifyCount === 1) return route.fulfill({ status: 404, json: errorPayload('报修记录不存在', 'continue', 'HttpError') })
+    if (verifyCount === 2) return route.fulfill({ status: 503, json: errorPayload('暂时无法查询', 'continue', 'HttpError') })
+    await gate
+    return route.fulfill({ json: { ...OPEN_RECORD, id: '36', equipmentId: '9007199254740993', description: '跑带打滑' } })
+  })
   await page.goto('/equipment/9007199254740993/fault-report')
   await page.locator('#equipment-description').fill('跑带打滑')
   await page.getByRole('button', { name: '提交报修', exact: true }).click()
-  await expect(page.locator('.notice--warn')).toContainText('器械当前状态：可用。')
-  await page.getByRole('button', { name: '刷新状态' }).click()
   const warn = page.locator('.notice--warn')
+  await expect(warn).toContainText('暂时查不到这次报修的结果')
+  await page.getByRole('button', { name: '再查一次', exact: true }).click()
   await expect(warn).toContainText('暂时无法查询，请稍后再试。')
-  // 再点一次：请求还没返回，提示条只显示核对中的说明，不再显示上一次的失败结论。
-  await page.getByRole('button', { name: '刷新状态' }).click()
-  await expect(warn).toContainText('正在查询器械当前状态…')
+  // 再点一次：请求还没返回，面板只显示查询中的说明，不带上一次的失败结论，按钮换成查询中并禁用。
+  await page.getByRole('button', { name: '再查一次', exact: true }).click()
+  await expect(warn).toContainText('正在按请求编号查询报修结果…')
   await expect(warn).not.toContainText('暂时无法查询')
-  await expect(page.getByRole('button', { name: '正在核对…' })).toBeDisabled()
-  // 请求返回后换成新的结论。
+  await expect(page.getByRole('button', { name: '正在查询…' })).toBeDisabled()
+  // 请求返回后查到维修记录，进入结果面板。
   release()
-  await expect(warn).toContainText('器械当前状态：维修中。')
-  await expect(warn).not.toContainText('正在查询器械当前状态…')
+  const result = page.getByRole('region', { name: '报修结果' })
+  await expect(result).toContainText('报修已登记')
+  await expect(result).toContainText('36')
+  await expect(page.locator('.notice--warn')).toHaveCount(0)
+  expect(verifyCount).toBe(3)
+})
+
+test('mock：报修结果未知后离开，别的页面顶部显示横幅，去处理回到报修页并恢复待核实面板', async ({ page }) => {
+  await signIn(page, MEMBER)
+  const posts: object[] = []
+  let verifyCount = 0
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
+  await page.route(FAULTS_URL, async route => {
+    posts.push(route.request().postDataJSON())
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
+  await page.route(BY_REQUEST_URL, async route => {
+    verifyCount += 1
+    await route.fulfill({ status: 404, json: errorPayload('报修记录不存在', 'continue', 'HttpError') })
+  })
+  await page.goto('/equipment/9007199254740993/fault-report')
+  await page.locator('#equipment-description').fill('跑带打滑，速度调不上去，运转时有异响，需要检修。')
+  await page.getByRole('button', { name: '提交报修', exact: true }).click()
+  await expect(page.locator('.notice--warn')).toContainText('报修结果未确认')
+  // 待核实状态直接离开：器械详情页（别的业务页）顶部显示横幅，按记录里的器械编号给出「去处理」地址。
+  await page.getByRole('link', { name: '查看器械详情' }).first().click()
+  await expect(page).toHaveURL(/\/equipment\/9007199254740993$/)
+  const banner = page.locator('.notice--warn')
+  await expect(banner).toContainText('报修结果待核实：器械 9007199254740993的报修（跑带打滑，速度调不上去，运转时有异响，需…）')
+  await banner.getByRole('link', { name: '去处理' }).click()
+  await expect(page).toHaveURL(/\/equipment\/9007199254740993\/fault-report$/)
+  // 回到报修页接管记录：描述回填，待核实面板恢复并自动核实一次；没有第二次 POST。
+  await expect(page.locator('.notice--warn')).toContainText('报修结果未确认')
+  await expect(page.locator('#equipment-description')).toHaveValue('跑带打滑，速度调不上去，运转时有异响，需要检修。')
+  await expect(page.locator('#equipment-description')).toHaveAttribute('readonly')
+  // 刷新后记录仍在：面板恢复，再核实一次。
+  await page.reload()
+  await expect(page.locator('.notice--warn')).toContainText('报修结果未确认')
+  await expect(page.locator('#equipment-description')).toHaveValue('跑带打滑，速度调不上去，运转时有异响，需要检修。')
+  await expect(page.locator('.notice--warn')).toContainText('暂时查不到这次报修的结果')
+  expect(posts).toHaveLength(1)
+  expect(verifyCount).toBe(3)
 })
 
 test('mock：表单有内容时离开先确认', async ({ page }) => {

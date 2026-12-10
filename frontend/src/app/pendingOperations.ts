@@ -2,6 +2,8 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { OperationSpecs } from '../shared/pendingCommands'
 import { CREATE_MEMBER_PATH } from '../features/members/listQuery'
 import { isMemberInput } from '../features/members/validation'
+import { FAULT_REPORT_PATH, faultReportPath, truncateCodePoints } from '../features/equipment/listQuery'
+import { isFaultReportInput } from '../features/equipment/validation'
 
 /**
  * 可核实操作在前端的登记：读回记录时校验输入形状，横幅据此说明是哪笔业务并给出处理页。
@@ -13,6 +15,18 @@ export const pendingSpecs: OperationSpecs = {
     label: '建档结果待核实',
     describe: input => (isMemberInput(input) ? input.name : ''),
     path: CREATE_MEMBER_PATH,
+  },
+  report_fault: {
+    validate: isFaultReportInput,
+    label: '报修结果待核实',
+    describe: input => {
+      if (!isFaultReportInput(input)) return ''
+      const description = truncateCodePoints(input.description, 20)
+      const overflow = Array.from(input.description).length > 20 ? '…' : ''
+      return `器械 ${input.equipmentId}的报修（${description}${overflow}）`
+    },
+    path: FAULT_REPORT_PATH,
+    href: input => (isFaultReportInput(input) ? faultReportPath(input.equipmentId) : '/equipment'),
   },
 }
 

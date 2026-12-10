@@ -131,27 +131,43 @@ describe('外壳的待核实横幅', () => {
     const record: PendingCommand = {
       requestId: '550e8400-e29b-41d4-a716-446655440000', operation: 'create_member', input: { name: '顾清言', phone: null }, savedAt: '2026-11-27T06:32:00.000Z',
     }
+    // 报修的待核实记录：描述超过 20 个码点时横幅只显示前 20 个并加省略号，「去处理」按记录里的器械编号拼出报修页地址。
+    const fault: PendingCommand = {
+      requestId: '0b1e8a5e-6f1d-4d2b-9c3a-7e5f1a2b3c4d', operation: 'report_fault',
+      input: { equipmentId: '9007199254740993', description: '跑带打滑，速度调不上去，运转时有异响，需要检修。' }, savedAt: '2026-11-27T06:40:00.000Z',
+    }
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
         { path: '/front/members/new', component: { template: '<div>建档页</div>' }, meta: { title: '会员建档', roles: ['receptionist'] } },
         { path: '/front/members', component: { template: '<div>会员列表</div>' }, meta: { title: '会员资料', roles: ['receptionist'] } },
+        { path: '/equipment/:equipmentId/fault-report', component: { template: '<div>报修页</div>' }, meta: { title: '器械报修', roles: ['receptionist'] } },
       ],
     })
     router.push('/front/members/new/')
     await router.isReady()
-    const wrapper = mount(App, { global: { plugins: [router], provide: contextFor(actor, [record]) } })
+    const wrapper = mount(App, { global: { plugins: [router], provide: contextFor(actor, [record, fault]) } })
     await flushPromises()
     // 地址栏多一个尾斜杠，仍然命中建档页这条路由记录；待核实面板由页面自己画，外壳不再叠一层横幅。
     expect(router.currentRoute.value.path).toBe('/front/members/new/')
     expect(wrapper.get('.content').text()).toBe('建档页')
     expect(wrapper.find('.notice--warn').exists()).toBe(false)
 
+    // 带参数的报修页路由记录同样按模式串识别为处理页，横幅不叠。
+    await router.push('/equipment/9007199254740993/fault-report')
+    await flushPromises()
+    expect(wrapper.get('.content').text()).toBe('报修页')
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+
     await router.push('/front/members')
     await flushPromises()
-    const banner = wrapper.get('.notice--warn')
-    expect(banner.text()).toContain('建档结果待核实：顾清言')
-    expect(banner.get('a').text()).toBe('去处理')
-    expect(banner.get('a').attributes('href')).toBe('/front/members/new')
+    const banners = wrapper.findAll('.notice--warn')
+    expect(banners).toHaveLength(2)
+    expect(banners[0]!.text()).toContain('建档结果待核实：顾清言')
+    expect(banners[0]!.get('a').text()).toBe('去处理')
+    expect(banners[0]!.get('a').attributes('href')).toBe('/front/members/new')
+    expect(banners[1]!.text()).toContain('报修结果待核实：器械 9007199254740993的报修（跑带打滑，速度调不上去，运转时有异响，需…），提交于')
+    expect(banners[1]!.get('a').text()).toBe('去处理')
+    expect(banners[1]!.get('a').attributes('href')).toBe('/equipment/9007199254740993/fault-report')
   })
 })

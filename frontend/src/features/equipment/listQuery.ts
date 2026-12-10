@@ -1,4 +1,5 @@
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
+import type { EntityId } from '../../shared/api/types'
 import type { EquipmentListParams, EquipmentStatus } from './api'
 
 export const PAGE_SIZES: readonly number[] = [20, 50, 100]
@@ -70,5 +71,12 @@ export function equipmentEditPath(equipmentId: string): string {
 }
 
 export function equipmentFaultReportPath(equipmentId: string): string {
+  return `/equipment/${equipmentId}/fault-report`
+}
+
+/** 报修页的路由模式串，与 routes.ts 里登记的路径逐字相同；待核实登记用它识别处理页。 */
+export const FAULT_REPORT_PATH = '/equipment/:equipmentId/fault-report'
+
+export function faultReportPath(equipmentId: EntityId): string {
   return `/equipment/${equipmentId}/fault-report`
 }

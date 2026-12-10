@@ -2,7 +2,7 @@
   <NoticeBar v-for="record in pending" :key="record.requestId" variant="warn">
     <p>{{ pendingSpecs[record.operation].label }}：{{ pendingSpecs[record.operation].describe(record.input) }}，提交于 <span class="num">{{ formatShortDateTime(record.savedAt) }}</span>。</p>
     <template #actions>
-      <RouterLink class="btn btn-secondary" :to="pendingSpecs[record.operation].path">去处理</RouterLink>
+      <RouterLink class="btn btn-secondary" :to="pendingSpecs[record.operation].href?.(record.input) ?? pendingSpecs[record.operation].path">去处理</RouterLink>
     </template>
   </NoticeBar>
 </template>
