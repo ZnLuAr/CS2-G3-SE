@@ -39,8 +39,9 @@ def _actor(role="receptionist"):
 
 def _payment(order_id, amount="1999.00"):
     return PaymentView(
-        id=600, sale_order_id=order_id, member_id=7,
+        id=600, sale_order_id=order_id, member_id=7, member_name="张三",
         amount=Decimal(amount), method="cash", paid_at=NOW, operator_id=10,
+        operator_name="前台一号",
     )
 
 
