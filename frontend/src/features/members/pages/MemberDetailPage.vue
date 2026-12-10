@@ -37,7 +37,7 @@
         <p v-if="pending.phase === 'verifying'">正在查询操作结果…</p>
         <p v-else>暂时无法确认这次{{ pendingAction }}是否成功，请点“刷新核对”核对结果后再决定是否重新{{ pendingAction }}。</p>
         <template #actions>
-          <button type="button" class="btn btn-secondary" :disabled="pending.phase === 'verifying'" @click="verifyOutcome">
+          <button type="button" class="btn btn-secondary" :disabled="pending.phase === 'verifying'" @click="verifyOutcome()">
             {{ pending.phase === 'verifying' ? '正在查询…' : '刷新核对' }}
           </button>
           <button type="button" class="btn btn-secondary" :disabled="pending.phase === 'verifying'" @click="resubmit">重新{{ pendingAction }}</button>
@@ -188,15 +188,46 @@ const isAdmin = role === 'admin'
 // commandError 与 commandNotice 是命令的一次性提示；pending 是结果待核实态。
 const confirming = ref(false)
 const busy = ref(false)
+// 命令在途时它作用的会员编号：页面卸载或原地切到另一名会员时按它让相关缓存过期；命令得出结论后清空。
+let busySubject: EntityId | null = null
 const commandError = ref<string | null>(null)
 const commandNotice = ref<string | null>(null)
 // 结果待核实：phase verifying 正在按编号查询；target 本次提交的目标状态；subject 命令作用的会员编号；
 // recordId 后端回填的编号，没有时刷新核对退化为按本页会员编号查询。
 const pending = reactive<{ active: boolean; phase: 'idle' | 'verifying'; target: MemberStatus; recordId: EntityId | null; subject: EntityId | null }>(
   { active: false, phase: 'idle', target: 'active', recordId: null, subject: null })
-// 页面卸载或路由参数切到另一名会员后，迟到的命令结果只写缓存，不再写页面状态。
+
+// 命令尝试序号：每次发起归档 / 恢复命令、路由参数切到另一名会员时各加一。每个异步流程（命令、核实、
+// 写缓存）在起点记下当时的序号，每次等待返回后序号仍是记下的那次，才说明这中间没有发生过卸载、切换
+// 或更新的命令。进入待核实态不改变序号（同一次命令），所以命令自己的收尾仍能清掉进行中。
+let attemptSeq = 0
+// 页面卸载或路由参数切到另一名会员后，迟到的命令结果只做缓存处理，不再写页面状态。
 let alive = true
-onUnmounted(() => { alive = false })
+
+/** 这次异步流程是否仍拥有页面状态：页面仍挂载、序号仍是自己记下的那次、命令作用的会员仍是页面当前会员。 */
+function owns(attempt: number, subject: EntityId): boolean {
+  return alive && attempt === attemptSeq && subject === memberId.value
+}
+
+/** 让命令作用的那名会员的详情缓存与会员列表缓存过期：命令在途或待核实态未解决就被放弃时用，下次进入页面时重查。 */
+function expireForAbandoned(subject: EntityId): void {
+  void queryClient.invalidateQueries({ queryKey: ['member', owner, subject] })
+  void queryClient.invalidateQueries({ queryKey: ['members', owner] })
+}
+
+/** 页面正要放弃的未解决命令（在途或待核实态）作用的会员编号；没有未解决的命令时为 null。 */
+function unresolvedSubject(): EntityId | null {
+  if (busy.value && busySubject !== null) return busySubject
+  if (pending.active && pending.subject !== null) return pending.subject
+  return null
+}
+
+onUnmounted(() => {
+  alive = false
+  // 带着未解决的命令离开：详情与列表缓存里可能还是命令前的旧状态，先让它们过期，30 秒内再进来也会重查。
+  const subject = unresolvedSubject()
+  if (subject !== null) expireForAbandoned(subject)
+})
 
 const confirmMessage = computed(() => {
   if (!data.value) return ''
@@ -222,40 +253,48 @@ async function submitStatus(explicit?: MemberStatus): Promise<void> {
   const target = explicit ?? (current.status === 'active' ? 'archived' : 'active')
   const subject = current.id
   confirming.value = false
+  // 发起命令时记下加一后的尝试序号：之后每次等待返回都以它判断这次命令是否仍拥有页面。
+  const attempt = ++attemptSeq
   busy.value = true
+  busySubject = subject
   commandError.value = null
   commandNotice.value = null
   try {
     const updated = await api.setMemberStatus(current.id, target)
     // 2xx 但响应体不是档案对象：结果按未知处理，没有编号可查。
-    if (!isMemberView(updated)) { enterPending(target, null, subject); return }
-    await applyResult(updated, subject)
+    if (!isMemberView(updated)) { enterPending(attempt, target, null, subject); return }
+    await applyResult(updated, attempt, subject)
   } catch (caught) {
-    if (!(caught instanceof ApiError)) { enterPending(target, null, subject); return }
+    if (!(caught instanceof ApiError)) { enterPending(attempt, target, null, subject); return }
     if (isUnknownOutcome(caught)) {
       // 结果未知：不重发命令，按后端回填的编号自动核实一次；exit 由全局处理跳服务不可用页。
-      enterPending(target, caught.payload.recordId, subject)
-      if (alive && subject === memberId.value && caught.payload.action !== 'exit') void verifyOutcome()
+      enterPending(attempt, target, caught.payload.recordId, subject)
+      if (owns(attempt, subject) && caught.payload.action !== 'exit') void verifyOutcome(attempt)
       return
     }
     if (caught.status === 404) {
       // 档案已不存在或不可见：重新拉详情，页面按既有 404 逻辑替换为「没有找到这名会员」。
-      commandError.value = null
-      if (alive && subject === memberId.value) void refetch()
+      if (owns(attempt, subject)) {
+        commandError.value = null
+        void refetch()
+      }
       return
     }
     // 401 由全局处理器回登录页；403 / 409 / 422 显示后端说明，数据与按钮状态不变。
-    if (caught.status !== 401 && alive && subject === memberId.value) commandError.value = loadFailureMessage(caught)
+    if (caught.status !== 401 && owns(attempt, subject)) commandError.value = loadFailureMessage(caught)
   } finally {
-    busy.value = false
+    // 只有仍拥有页面的命令才清进行中：另一名会员的新命令在途时，被替换的旧命令不能提前放开按钮。
+    if (owns(attempt, subject)) {
+      busy.value = false
+      busySubject = null
+    }
   }
 }
 
-/** 进入结果待核实态；页面已卸载或已切到另一名会员时只把相关缓存置为过期，下次进入页面时重查。 */
-function enterPending(target: MemberStatus, recordId: EntityId | null, subject: EntityId): void {
-  if (!alive || subject !== memberId.value) {
-    void queryClient.invalidateQueries({ queryKey: ['member', owner, subject] })
-    void queryClient.invalidateQueries({ queryKey: ['members', owner] })
+/** 进入结果待核实态；这次命令已不拥有页面时只让相关缓存过期，下次进入页面时重查。 */
+function enterPending(attempt: number, target: MemberStatus, recordId: EntityId | null, subject: EntityId): void {
+  if (!owns(attempt, subject)) {
+    expireForAbandoned(subject)
     return
   }
   pending.active = true
@@ -266,10 +305,11 @@ function enterPending(target: MemberStatus, recordId: EntityId | null, subject: 
 }
 
 /** 核实命令结果：查到的状态等于目标按成功处理；仍是原状态或查不到都停在待核实态，等用户选「刷新核对」或「重新归档 / 重新恢复」。 */
-async function verifyOutcome(): Promise<void> {
-  // 没有后端回填的编号时用本页会员编号（操作目标就是它）。
+async function verifyOutcome(attempt: number = attemptSeq): Promise<void> {
+  // 没有后端回填的编号时用本页会员编号（操作目标就是它）；目标状态在起点一并记下，等待期间它可能已被新命令改掉。
   const id = pending.recordId ?? memberId.value
   const subject = pending.subject ?? id
+  const target = pending.target
   if (!id || !subject || pending.phase === 'verifying') return
   pending.phase = 'verifying'
   try {
@@ -280,28 +320,43 @@ async function verifyOutcome(): Promise<void> {
       staleTime: 0,
       retry: false,
     })
+    // 被替换的那次核实（页面已卸载、切到另一名会员或新命令已接管）不改这次等待期间的页面状态；
+    // 查到目标状态的迟到核实由 applyResult 按迟到口径只失效缓存，仍是原状态的迟到核实什么都不用做。
     if (!isMemberView(view)) {
-      pending.phase = 'idle'
+      if (owns(attempt, subject)) pending.phase = 'idle'
       return
     }
-    if (view.status === pending.target) {
-      await applyResult(view, subject)
+    if (view.status === target) {
+      await applyResult(view, attempt, subject)
       return
     }
-    pending.phase = 'idle'
+    if (owns(attempt, subject)) pending.phase = 'idle'
   } catch {
-    pending.phase = 'idle'
+    if (owns(attempt, subject)) pending.phase = 'idle'
   }
 }
 
-/** 命令成功：写入详情缓存、失效会员列表缓存；页面还在原地时显示一次性提示。 */
-async function applyResult(view: MemberView, subject: EntityId): Promise<void> {
+/** 命令成功或核实查到目标状态：写详情缓存、失效会员列表缓存；页面还在原地时显示一次性提示。 */
+async function applyResult(view: MemberView, attempt: number, subject: EntityId): Promise<void> {
+  // 这次结果已不拥有页面（卸载、切到另一名会员或有更新的命令）：不写页面状态，也不把返回的档案写进
+  // 详情缓存（它可能盖掉这期间别的写入，例如保存的修改资料），只让命令作用的那名会员的缓存过期。
+  if (!owns(attempt, subject)) {
+    expireForAbandoned(subject)
+    return
+  }
+  // 页面仍在原地：先取消该会员在途的详情查询再写缓存——归档提交前发出的后台刷新可能在写缓存之后
+  // 才返回旧状态，把「已归档」盖回「有效」。取消是异步的，等待之后重新判断归属，再写缓存。
+  await queryClient.cancelQueries({ queryKey: ['member', owner, subject] })
+  if (!owns(attempt, subject)) {
+    expireForAbandoned(subject)
+    return
+  }
   // 详情缓存直接写入（键与详情页 useQuery 相同），状态徽标与归档时间随新数据更新。
-  queryClient.setQueryData(['member', owner, view.id], view)
-  // 列表缓存按账号整体失效：管理员回到 /admin/members 看到新状态。
+  queryClient.setQueryData(['member', owner, subject], view)
+  // 列表缓存按账号整体失效：管理员回到 /admin/members 看到新状态。失效也是异步的，等待之后重新判断
+  // 归属才写页面状态。
   await queryClient.invalidateQueries({ queryKey: ['members', owner] })
-  // 迟到的成功（页面已卸载或已切到另一名会员）只动缓存，不写页面状态。
-  if (!alive || subject !== memberId.value) return
+  if (!owns(attempt, subject)) return
   pending.active = false
   pending.phase = 'idle'
   pending.recordId = null
@@ -319,10 +374,15 @@ function resubmit(): void {
   void submitStatus(target)
 }
 
-// 路由参数原地切换（同一组件实例换目标会员）时清掉上一名会员的命令状态，旧命令的结果按迟到口径处理。
+// 路由参数原地切换（同一组件实例换目标会员）时：上一名会员还有命令在途或待核实态未解决的话，先让它的
+// 缓存过期，再把命令尝试序号加一（旧命令与它的核实从此不拥有页面），最后清掉命令状态。
 watch(memberId, () => {
+  const subject = unresolvedSubject()
+  if (subject !== null) expireForAbandoned(subject)
+  attemptSeq += 1
   confirming.value = false
   busy.value = false
+  busySubject = null
   commandError.value = null
   commandNotice.value = null
   pending.active = false
