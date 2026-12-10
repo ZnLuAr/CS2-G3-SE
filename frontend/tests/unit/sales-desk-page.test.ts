@@ -454,7 +454,7 @@ describe('销售办理页（模拟响应）', () => {
       expect(storedKeys()).toEqual([])
       // 表单保留：会员摘要、产品选择与付款方式还在，主按钮还是「确认销售」。
       expect(page.get('.sales-member__line').text()).toContain('顾清言')
-      expect((page.find('input[name="sales-product"]').element as HTMLInputElement).value).toBe('201')
+      expect((page.find('input[name="sales-product"]').element as HTMLInputElement).checked).toBe(true)
       expect(page.get('.sales-submit').text()).toBe('确认销售')
     }
   })
@@ -616,7 +616,7 @@ describe('销售办理页（模拟响应）', () => {
     expect(storedKeys()).toHaveLength(0)
     // 表单保留：会员、所选产品与付款方式不变，仍可再点「确认销售」。
     expect(page.get('.sales-member__line').text()).toContain('顾清言')
-    expect((page.find('input[name="sales-product"]').element as HTMLInputElement).value).toBe('201')
+    expect((page.find('input[name="sales-product"]').element as HTMLInputElement).checked).toBe(true)
     expect(page.findAll('[aria-label="付款方式"] button').find(button => button.text() === '现金')!.attributes('aria-pressed')).toBe('true')
     expect(page.get('.sales-submit').text()).toBe('确认销售')
   })
