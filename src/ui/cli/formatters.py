@@ -2,7 +2,7 @@
 
 
 from __future__ import annotations
-from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseTagRemovalView, CourseTagView, CourseView, EntryView, EquipmentView, GymCardSaleResultView, GymCardView, LessonPackageGiftRuleView, LessonPackageSaleResultView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, NotificationReadResultView, NotificationView, Page, PaymentView, RecommendedCourseView, RevenueView, ReviewView, RoomView, SessionStatsView, SessionView
+from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseTagRemovalView, CourseTagView, CourseView, DurationGymCardProductView, EntryView, EquipmentView, GiftGrantView, GymCardOriginView, GymCardProductView, GymCardSaleResultView, GymCardView, GymMembershipView, LessonPackageGiftRuleView, LessonPackageProductView, LessonPackageSaleResultView, LessonPackageView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, NotificationReadResultView, NotificationView, Page, PaymentView, PurchasedGymCardOriginView, RecommendedCourseView, RevenueView, ReviewView, RoomView, SaleOrderDetailView, SaleOrderView, SessionStatsView, SessionView, VisitGymCardProductView
 
 
 
@@ -634,4 +634,171 @@ def format_lesson_package_sale_result(
                 (f"赠卡{grant.sequence}有效期", f"{card.valid_from} 至 {card.valid_until}")
             )
         parts.append(_lines(gift_lines, timezone_name))
+    return "\n".join(parts)
+
+
+def _origin_text(origin: GymCardOriginView) -> str:
+    """把健身房卡来源转成中文说明：购买来源带订单编号，赠卡来源带赠予记录编号。"""
+    if isinstance(origin, PurchasedGymCardOriginView):
+        return f"购买（订单 {origin.sale_order_id}）"
+    return f"赠卡（赠予记录 {origin.gift_grant_id}）"
+
+
+def format_gym_card(card: GymCardView, *, timezone_name: str) -> str:
+    """返回单张健身房卡的中文展示文本：编号、归属、条款与来源行。"""
+    lines: list[tuple[str, object]] = [
+        ("编号", card.id),
+        ("会员编号", card.member_id),
+    ]
+    lines.extend(_card_lines(card))
+    lines.append(("来源", _origin_text(card.origin)))
+    return _lines(lines, timezone_name)
+
+
+def format_gym_cards(page: Page[GymCardView], *, timezone_name: str) -> str:
+    """返回健身房卡分页的中文展示文本。"""
+    return _page(page, format_gym_card, timezone_name)
+
+
+def format_lesson_package(view: LessonPackageView, *, timezone_name: str) -> str:
+    """返回单份私教课包的中文展示文本：编号、归属、余额、有效期与订单来源。"""
+    if view.valid_until is None:
+        valid_text = "长期有效"
+    else:
+        valid_text = f"{view.valid_from} 至 {view.valid_until}"
+    return _lines([
+        ("编号", view.id),
+        ("会员编号", view.member_id),
+        ("课包名称", view.name),
+        ("课时数", f"共 {view.total_lessons} 课时，剩余 {view.remaining_lessons} 课时"),
+        ("预约占用", f"{view.reserved_lessons} 课时，可用 {view.available_lessons} 课时"),
+        ("有效期", valid_text),
+        ("课包状态", _WORDS[view.status]),
+        ("购买订单编号", view.sale_order_id),
+    ], timezone_name)
+
+
+def format_lesson_packages(page: Page[LessonPackageView], *, timezone_name: str) -> str:
+    """返回私教课包分页的中文展示文本。"""
+    return _page(page, format_lesson_package, timezone_name)
+
+
+def format_gym_membership(view: GymMembershipView, *, timezone_name: str) -> str:
+    """返回会员资格的中文展示文本：业务日期、资格结论与命中的卡编号。"""
+    if view.eligible_card_ids:
+        cards_text = "，".join(str(card_id) for card_id in view.eligible_card_ids)
+    else:
+        cards_text = "无"
+    return _lines([
+        ("会员编号", view.member_id),
+        ("业务日期", view.business_date),
+        ("入场资格", "有效" if view.is_member else "无"),
+        ("命中的健身房卡", cards_text),
+    ], timezone_name)
+
+
+_PRODUCT_KIND_LABELS = {"duration": "期限卡", "visit": "入场次卡"}
+
+
+def format_product(
+    view: GymCardProductView | LessonPackageProductView, *, timezone_name: str,
+) -> str:
+    """返回单个产品（期限卡、次卡或私教课包）的中文展示文本。
+
+    课包产品视图没有 kind 字段，按无 kind 归入私教课包。"""
+    terms = view.terms
+    kind = getattr(view, "kind", None)
+    values: list[tuple[str, object]] = [
+        ("编号", view.id),
+        ("名称", terms.name),
+        ("类型", _PRODUCT_KIND_LABELS.get(kind, _WORDS["lesson_package"])),
+        ("价格", terms.price),
+    ]
+    if kind == "duration":
+        values.extend([
+            ("有效天数", terms.valid_days),
+            ("生效策略", _WORDS[terms.start_policy]),
+            ("可销售", view.is_sale_enabled),
+            ("允许赠送", view.is_gift_enabled),
+        ])
+    elif kind == "visit":
+        values.extend([
+            ("总入场次数", terms.total_entries),
+            ("可销售", view.is_sale_enabled),
+        ])
+    else:
+        values.append(("课节数", terms.lesson_credits))
+        values.append(
+            ("有效天数", "不限期" if terms.valid_days is None else terms.valid_days)
+        )
+        values.append(("可销售", view.is_sale_enabled))
+    values.extend([("创建时刻", view.created_at), ("更新时刻", view.updated_at)])
+    return _lines(values, timezone_name)
+
+
+def format_products(
+    page: Page[GymCardProductView | LessonPackageProductView], *, timezone_name: str,
+) -> str:
+    """返回产品分页的中文展示文本；条目按各自 kind 展示。"""
+    return _page(page, format_product, timezone_name)
+
+
+def format_sale_order(view: SaleOrderView, *, timezone_name: str) -> str:
+    """返回单笔销售订单的中文展示文本。"""
+    return _lines([
+        ("订单编号", view.id),
+        ("会员编号", view.member_id),
+        ("类型", _WORDS[view.kind]),
+        ("金额", view.total_amount),
+        ("售出时刻", view.sold_at),
+        ("操作员编号", view.operator_id),
+    ], timezone_name)
+
+
+def format_sale_orders(page: Page[SaleOrderView], *, timezone_name: str) -> str:
+    """返回销售订单分页的中文展示文本。"""
+    return _page(page, format_sale_order, timezone_name)
+
+
+def format_sale_order_detail(view: SaleOrderDetailView, *, timezone_name: str) -> str:
+    """返回订单详情：订单、付款、销售项目、本单卡、课包与赠送记录。"""
+    parts = [_lines([
+        ("订单编号", view.order.id),
+        ("会员编号", view.order.member_id),
+        ("类型", _WORDS[view.order.kind]),
+        ("金额", view.order.total_amount),
+        ("售出时刻", view.order.sold_at),
+        ("操作员编号", view.order.operator_id),
+    ], timezone_name)]
+    parts.append(format_payment(view.payment, timezone_name=timezone_name))
+    items = "\n\n".join(_lines([
+        ("项目编号", item.id),
+        ("类型", _WORDS[item.kind]),
+        ("产品", item.product_name),
+        ("单价", item.unit_price),
+        ("数量", item.quantity),
+        ("小计", item.line_amount),
+    ], timezone_name) for item in view.items)
+    parts.append("销售项目：\n" + (items or "无"))
+    cards = "\n\n".join(
+        format_gym_card(card, timezone_name=timezone_name) for card in view.gym_cards
+    )
+    parts.append("本单卡：\n" + (cards or "无"))
+    packages = "\n\n".join(
+        format_lesson_package(package, timezone_name=timezone_name)
+        for package in view.lesson_packages
+    )
+    parts.append("本单课包：\n" + (packages or "无"))
+    if view.gift_grants:
+        grants = "\n\n".join(_lines([
+            ("赠予记录编号", grant.id),
+            ("会员编号", grant.member_id),
+            ("触发订单编号", grant.trigger_sale_order_id),
+            ("赠卡编号", grant.gym_card_id),
+            ("序号", grant.sequence),
+            ("赠予时刻", grant.granted_at),
+        ], timezone_name) for grant in view.gift_grants)
+        parts.append("赠送记录：\n" + grants)
+    else:
+        parts.append("赠送记录：\n无")
     return "\n".join(parts)

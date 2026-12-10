@@ -127,12 +127,37 @@ def member_menu(handler: MemberHandler) -> list[MenuItem]:
 
 
 def product_menu(handler: ProductHandler) -> list[MenuItem]:
-    """产品与门禁子菜单：销售入口对前台和管理员开放，赠卡规则仅管理员。
+    """产品与门禁子菜单：产品与权益查询对会员开放，写入口按角色收窄。
 
-    菜单键 6～9 属赠卡规则，17、18 属销售办理；办理权限由服务按角色复核。"""
+    菜单键 1～5 属产品管理，6～9 属赠卡规则，10～16 属权益查询与作废，
+    17、18 属销售办理，19、20 属订单查询；办理权限由服务按角色复核。"""
+    role = handler.current_role
     items: list[MenuItem] = []
-    if handler.current_role == "admin":
+    if role in {"receptionist", "admin"}:
         items.extend([
+            MenuItem(
+                key="1", label="产品列表", operation=Operation.PRODUCT_QUERY.value,
+                action=handler.list_products,
+            ),
+            MenuItem(
+                key="2", label="产品详情", operation=Operation.PRODUCT_QUERY.value,
+                action=handler.get_product,
+            ),
+        ])
+    if role == "admin":
+        items.extend([
+            MenuItem(
+                key="3", label="新建产品", operation=Operation.PRODUCT_CREATE.value,
+                action=handler.create_product,
+            ),
+            MenuItem(
+                key="4", label="修改产品", operation=Operation.PRODUCT_UPDATE.value,
+                action=handler.update_product,
+            ),
+            MenuItem(
+                key="5", label="产品启停", operation=Operation.PRODUCT_SET_ACTIVE.value,
+                action=handler.set_product_active,
+            ),
             MenuItem(
                 key="6", label="赠卡规则列表", operation=Operation.GIFT_RULE_QUERY.value,
                 action=handler.list_gift_rules,
@@ -150,7 +175,43 @@ def product_menu(handler: ProductHandler) -> list[MenuItem]:
                 action=handler.set_gift_rule_active,
             ),
         ])
-    if handler.current_role in {"receptionist", "admin"}:
+    if role in {"member", "receptionist", "admin"}:
+        items.extend([
+            MenuItem(
+                key="10", label="会员卡列表", operation=Operation.GYM_CARD_QUERY.value,
+                action=handler.list_cards,
+            ),
+            MenuItem(
+                key="11", label="会员卡详情", operation=Operation.GYM_CARD_QUERY.value,
+                action=handler.get_card,
+            ),
+            MenuItem(
+                key="12", label="课包列表与余额",
+                operation=Operation.LESSON_PACKAGE_QUERY.value,
+                action=handler.list_packages,
+            ),
+            MenuItem(
+                key="13", label="课包详情", operation=Operation.LESSON_PACKAGE_QUERY.value,
+                action=handler.get_package,
+            ),
+            MenuItem(
+                key="14", label="会员资格查询",
+                operation=Operation.GYM_MEMBERSHIP_QUERY.value,
+                action=handler.show_membership,
+            ),
+        ])
+    if role == "admin":
+        items.extend([
+            MenuItem(
+                key="15", label="作废会员卡", operation=Operation.GYM_CARD_VOID.value,
+                action=handler.void_card,
+            ),
+            MenuItem(
+                key="16", label="作废课包", operation=Operation.LESSON_PACKAGE_VOID.value,
+                action=handler.void_package,
+            ),
+        ])
+    if role in {"receptionist", "admin"}:
         items.extend([
             MenuItem(
                 key="17", label="销售产品", operation=Operation.PRODUCT_SELL.value,
@@ -162,13 +223,25 @@ def product_menu(handler: ProductHandler) -> list[MenuItem]:
                 action=handler.get_sale_by_request,
             ),
         ])
+    if role in {"member", "receptionist", "admin"}:
+        items.extend([
+            MenuItem(
+                key="19", label="订单详情", operation=Operation.SALE_ORDER_QUERY.value,
+                action=handler.get_sale_order,
+            ),
+            MenuItem(
+                key="20", label="订单列表", operation=Operation.SALE_ORDER_QUERY.value,
+                action=handler.list_sale_orders,
+            ),
+        ])
     return items
 
 
 def course_menu(handler: CourseHandler) -> list[MenuItem]:
-    """课程菜单：管理员含教练、模板与场地的全部维护入口，其他角色只看查询项。
+    """课程菜单：管理员含教练、模板与场地的全部维护入口及排课收尾，其他角色只看查询项。
 
-    写操作只在 admin 登记编号 1～20；非管理员由服务复核权限，菜单只给查询。
+    写操作只在 admin 登记编号 1～23；结束课次对本课教练开放（编号 9），
+    排课与按请求编号核实只对 admin 显示；非管理员由服务复核权限，菜单只给查询。
     停用与恢复是同一处理器的两个入口，分别传 is_active 布尔值。"""
     if handler.current_role == "admin":
         return [
@@ -192,8 +265,11 @@ def course_menu(handler: CourseHandler) -> list[MenuItem]:
             MenuItem(key="18", label="场地列表", operation=Operation.ROOM_QUERY.value, action=handler.list_rooms),
             MenuItem(key="19", label="停用场地", operation=Operation.ROOM_DEACTIVATE.value, action=lambda: handler.set_room_active(False)),
             MenuItem(key="20", label="恢复场地", operation=Operation.ROOM_ACTIVATE.value, action=lambda: handler.set_room_active(True)),
+            MenuItem(key="21", label="排课", operation=Operation.SESSION_CREATE.value, action=handler.create_session),
+            MenuItem(key="22", label="按请求编号核实课次", operation=Operation.SESSION_QUERY.value, action=handler.get_session_by_request),
+            MenuItem(key="23", label="结束课次", operation=Operation.SESSION_COMPLETE.value, action=handler.complete_session),
         ]
-    return [
+    items = [
         MenuItem(key="1", label="教练详情", operation=Operation.COACH_QUERY.value, action=handler.get_coach),
         MenuItem(key="2", label="教练列表", operation=Operation.COACH_QUERY.value, action=handler.list_coaches),
         MenuItem(key="3", label="课程模板详情", operation=Operation.COURSE_QUERY.value, action=handler.get_course),
@@ -203,13 +279,51 @@ def course_menu(handler: CourseHandler) -> list[MenuItem]:
         MenuItem(key="7", label="场地详情", operation=Operation.ROOM_QUERY.value, action=handler.get_room),
         MenuItem(key="8", label="场地列表", operation=Operation.ROOM_QUERY.value, action=handler.list_rooms),
     ]
+    # 结束课次对本课教练开放；会员与前台在课程菜单里看不到该入口。
+    if handler.current_role == "coach":
+        items.append(MenuItem(
+            key="9", label="结束课次", operation=Operation.SESSION_COMPLETE.value,
+            action=handler.complete_session,
+        ))
+    return items
 
 
 def booking_menu(handler: BookingHandler) -> list[MenuItem]:
     """构造本模块的已实现菜单入口。
 
-    只返回界面菜单项；业务列表仍使用 Page。当前不注册可执行操作。"""
-    return []
+    创建与取消预约面向会员、前台和管理员（教练不可代约代取消）；预约详情、
+    按请求编号核实与预约列表对全部角色开放（范围由服务按身份收口）；
+    取消课次仅管理员可见。只返回界面菜单项；业务列表仍使用 Page。"""
+    items = [
+        MenuItem(
+            key="1", label="创建预约", operation=Operation.BOOKING_CREATE.value,
+            action=handler.book,
+        ),
+        MenuItem(
+            key="2", label="取消预约", operation=Operation.BOOKING_CANCEL.value,
+            action=handler.cancel,
+        ),
+        MenuItem(
+            key="3", label="预约详情", operation=Operation.BOOKING_QUERY.value,
+            action=handler.get_booking,
+        ),
+        MenuItem(
+            key="4", label="按请求编号核实预约", operation=Operation.BOOKING_QUERY.value,
+            action=handler.get_booking_by_request,
+        ),
+        MenuItem(
+            key="5", label="预约列表", operation=Operation.BOOKING_QUERY.value,
+            action=handler.list_bookings,
+        ),
+    ]
+    if handler.current_role not in {"member", "receptionist", "admin"}:
+        return items[2:]
+    if handler.current_role == "admin":
+        items.append(MenuItem(
+            key="6", label="取消课次", operation=Operation.SESSION_CANCEL.value,
+            action=handler.cancel_session,
+        ))
+    return items
 
 
 def attendance_menu(handler: AttendanceHandler) -> list[MenuItem]:
