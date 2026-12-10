@@ -36,13 +36,17 @@ test('mock：认证、刷新复核、越权导航和退出清理', async ({ page
     id: actor.memberId, name: '测试会员', phone: null, status: 'active', archivedAt: null,
     createdAt: '2026-10-19T02:00:00Z', updatedAt: '2026-10-19T02:00:00Z',
   } }))
+  // 登录后落在课程安排页，会请求 /api/sessions，拦下并返回合同形状的空页（走「现在没有可约的课次」空态）。
+  await page.route(/\/api\/sessions(\?|$)/, route => route.fulfill({ json: {
+    items: [], total: 0, page: 1, pageSize: 20,
+  } }))
   await page.goto('/login')
   await page.getByLabel('账号', { exact: true }).fill('Member_7')
   await page.getByLabel('密码', { exact: true }).fill('Pass_123')
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page).toHaveURL('/sessions')
   await expect(page.getByRole('heading', { name: '课程安排' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '相关功能未实现' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: '现在没有可约的课次' })).toBeVisible()
   await page.reload()
   await expect(page.getByRole('heading', { name: '课程安排' })).toBeVisible()
   expect(verified).toBe(true)
@@ -88,6 +92,10 @@ test('mock：退出返回exit时清理身份并保留服务不可用反馈', asy
     status: 503,
     json: { message: '服务正在恢复，请稍后重试。', action: 'exit', errorType: 'StorageError', requestId: null, recordId: null },
   }))
+  // 打开的 /sessions 是课表页，会请求 /api/sessions，拦下返回空页，避免真实请求打到本机代理。
+  await page.route(/\/api\/sessions(\?|$)/, route => route.fulfill({ json: {
+    items: [], total: 0, page: 1, pageSize: 20,
+  } }))
   await page.goto('/sessions')
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page).toHaveURL('/service-unavailable')
@@ -134,4 +142,45 @@ test('mock：窄屏抽屉打开期间背景不可聚焦，Tab 与 Shift+Tab 只�
   await page.keyboard.press('Escape')
   await expect(menu).toBeFocused()
   expect(await main.evaluate(element => element.hasAttribute('inert'))).toBe(false)
+})
+
+test('mock：抽屉打开期间弹出离开确认对话框时，Esc 只关对话框、抽屉不动，再按 Esc 才关抽屉', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, { accountId: '1', role: 'receptionist', memberId: null, coachId: null })
+  const created = '2026-10-19T02:00:00Z'
+  await page.route(/\/api\/members(\?|$)/, route => route.fulfill({
+    json: { items: [{ id: '12', name: 'Alice', phone: '18212340014', status: 'active', archivedAt: null, createdAt: created, updatedAt: created }], total: 1, page: 1, pageSize: 20 },
+  }))
+  // 建档页填了内容后离开会弹「放弃已填写的内容？」确认对话框（原生 <dialog> 的模态模式）。
+  await page.goto('/front/members/new')
+  await page.locator('#member-name').fill('林晓棠')
+
+  const menu = page.locator('#menu-button')
+  const main = page.locator('.app__main')
+  const app = page.locator('.app')
+  const isOpen = () => app.evaluate(element => element.classList.contains('is-open'))
+  const isInert = () => main.evaluate(element => element.hasAttribute('inert'))
+  const link = page.locator('#app-sidebar a[href]').nth(1)
+
+  // 抽屉打开后点一条离开建档页的侧栏链接：离开确认对话框弹出，路由没变，抽屉还开着。
+  await menu.click()
+  expect(await isInert()).toBe(true)
+  await link.click()
+  const dialog = page.getByRole('dialog', { name: '放弃已填写的内容？' })
+  await expect(dialog).toBeVisible()
+  expect(await isOpen()).toBe(true)
+
+  // 第一次 Esc 只关对话框：焦点回到点开它的那条侧栏链接，抽屉与主区 inert 都不动。
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(await isOpen(), '对话框关闭后抽屉仍打开').toBe(true)
+  expect(await isInert(), '对话框关闭后主区仍 inert').toBe(true)
+  expect(await page.evaluate(() => document.activeElement === document.body), '焦点不在 BODY').toBe(false)
+  await expect(link).toBeFocused()
+
+  // 对话框不在时原行为不变：再按一次 Esc 关抽屉，焦点还给菜单按钮。
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  expect(await isInert()).toBe(false)
+  expect(await isOpen()).toBe(false)
 })

@@ -1,4 +1,5 @@
 import { authRoutes } from './auth/routes'
+import { accountRoutes } from './accounts/routes'
 import { memberRoutes } from './members/routes'
 import { productRoutes } from './products/routes'
 import { salesRoutes } from './sales/routes'
@@ -13,7 +14,7 @@ import { notificationRoutes } from './notifications/routes'
 import { recommendationRoutes } from './recommendations/routes'
 
 export const featureRoutes = [
-  ...authRoutes, ...memberRoutes, ...productRoutes, ...salesRoutes, ...courseRoutes,
+  ...authRoutes, ...accountRoutes, ...memberRoutes, ...productRoutes, ...salesRoutes, ...courseRoutes,
   ...reservationRoutes, ...attendanceRoutes, ...reviewRoutes, ...measurementRoutes,
   ...equipmentRoutes, ...reportRoutes, ...notificationRoutes, ...recommendationRoutes,
 ]

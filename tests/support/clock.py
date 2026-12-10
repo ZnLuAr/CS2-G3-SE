@@ -19,3 +19,18 @@ class UtcClock(datetime):
     @classmethod
     def now(cls, tz=None):
         return datetime(2026, 1, 1, tzinfo=tz) if tz is not None else NAIVE_NOW
+
+
+def utc_clock_at(instant: datetime) -> type[datetime]:
+    """构造 now() 恒等于给定时刻的 datetime 替身类，供固定服务时钟的用例使用。
+
+    与 UtcClock 同一约定：带时区调用 now() 返回原时刻，不带时区调用返回
+    去掉时区信息的同一时刻。要求传入带时区的时刻。
+    """
+
+    class _FrozenClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant if tz is not None else instant.replace(tzinfo=None)
+
+    return _FrozenClock

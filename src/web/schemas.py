@@ -3,20 +3,27 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Generic, Literal, TypeVar
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
 
 from src.errors.base import ErrorAction
 from src.models.contracts import (
+    AccountView,
     Actor,
+    CoachView,
+    CourseKind,
     CourseTagRemovalView,
     CourseTagView,
+    CourseView,
     MemberStatus,
     MemberView,
     Page,
     Role,
+    RoomView,
+    SessionStatus,
+    SessionView,
 )
 
 
@@ -212,6 +219,76 @@ class LogoutResponse(ApiModel):
     logged_out: Literal[True] = True
 
 
+class AccountResponse(ApiModel):
+    """`AccountView` 的公共字段；编号为字符串，未关联的档案编号为 null。"""
+
+    id: BusinessId
+    username: str
+    role: Role
+    is_active: bool
+    member_id: BusinessId | None
+    coach_id: BusinessId | None
+
+    @classmethod
+    def from_view(cls, view: AccountView) -> AccountResponse:
+        return cls(
+            id=str(view.id),
+            username=view.username,
+            role=view.role,
+            is_active=view.is_active,
+            member_id=None if view.member_id is None else str(view.member_id),
+            coach_id=None if view.coach_id is None else str(view.coach_id),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[AccountView]) -> AccountPageResponse:
+        return AccountPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+AccountPageResponse = PageResponse[AccountResponse]
+
+
+class AccountCreateRequest(ApiModel):
+    """创建账号请求；用户名与密码规则与登录一致（合同 9.3）。"""
+
+    username: str
+    password: SecretStr = Field(min_length=6, max_length=32, repr=False)
+    role: Role
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if re.fullmatch(r"[a-z0-9_]{3,50}", normalized) is None:
+            raise ValueError("用户名格式不正确")
+        return normalized
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_format(cls, value: SecretStr) -> SecretStr:
+        if re.fullmatch(r"[A-Za-z0-9_-]{6,32}", value.get_secret_value()) is None:
+            raise ValueError("密码格式不正确")
+        return value
+
+
+class AccountActiveRequest(ApiModel):
+    """停用或恢复账号请求；`is_active` 只接受布尔值，字符串与数字按 422 报在该字段上。"""
+
+    is_active: StrictBool
+
+
+class AccountLinkRequest(ApiModel):
+    """档案关联请求；`memberId` 与 `coachId` 必须恰好提供一个，由路由函数判断。"""
+
+    member_id: BusinessId | None = None
+    coach_id: BusinessId | None = None
+
+
 class ApiErrorResponse(ApiModel):
     """全部 HTTP 失败共用的安全字段和恢复动作。"""
 
@@ -220,3 +297,138 @@ class ApiErrorResponse(ApiModel):
     error_type: str
     request_id: str | None = None
     record_id: BusinessId | None = None
+
+
+def _parse_course_session_date(value: str) -> date:
+    """把 YYYY-MM-DD 解析成公历日期；正则先挡住 date.fromisoformat 还接受的其他写法。"""
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("日期格式不正确") from exc
+
+
+CourseSessionDate = Annotated[
+    str,
+    StringConstraints(strict=True, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    AfterValidator(_parse_course_session_date),
+]
+
+
+class CourseSessionCoachResponse(ApiModel):
+    """课次里内嵌的教练。课次列表与详情都不展示联系方式，所以不带 phone。"""
+
+    id: BusinessId
+    name: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: CoachView) -> "CourseSessionCoachResponse":
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+class CourseSessionCourseResponse(ApiModel):
+    """课次里内嵌的课程模板；description 可为空。"""
+
+    id: BusinessId
+    name: str
+    description: str | None
+    kind: CourseKind
+    duration_minutes: int
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: CourseView) -> "CourseSessionCourseResponse":
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            description=view.description,
+            kind=view.kind,
+            duration_minutes=view.duration_minutes,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+class CourseSessionRoomResponse(ApiModel):
+    """课次里内嵌的场地；location 可为空。"""
+
+    id: BusinessId
+    name: str
+    location: str | None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: RoomView) -> "CourseSessionRoomResponse":
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            location=view.location,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+class CourseSessionResponse(ApiModel):
+    """SessionView 的 HTTP 表示：编号转字符串，时间转 UTC，内嵌对象不带联系方式。"""
+
+    id: BusinessId
+    course: CourseSessionCourseResponse
+    coach: CourseSessionCoachResponse
+    room: CourseSessionRoomResponse
+    course_name: str
+    kind: CourseKind
+    duration_minutes: int
+    starts_at: datetime
+    ends_at: datetime
+    capacity: int
+    occupied_count: int
+    available_count: int
+    status: SessionStatus
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: SessionView) -> "CourseSessionResponse":
+        return cls(
+            id=str(view.id),
+            course=CourseSessionCourseResponse.from_view(view.course),
+            coach=CourseSessionCoachResponse.from_view(view.coach),
+            room=CourseSessionRoomResponse.from_view(view.room),
+            course_name=view.course_name,
+            kind=view.kind,
+            duration_minutes=view.duration_minutes,
+            starts_at=to_utc(view.starts_at),
+            ends_at=to_utc(view.ends_at),
+            capacity=view.capacity,
+            occupied_count=view.occupied_count,
+            available_count=view.available_count,
+            status=view.status,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[SessionView]) -> "CourseSessionPageResponse":
+        return CourseSessionPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+CourseSessionPageResponse = PageResponse[CourseSessionResponse]

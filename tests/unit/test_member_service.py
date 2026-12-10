@@ -549,6 +549,24 @@ class ListMembersTest(MemberServiceTestBase):
                 service.list_members(None, _actor(), query)
         self.assertIsNone(_FakeMemberRepo.last_query)
 
+    def test_rejects_overlong_keyword_before_touching_repository(self):
+        """关键词去首尾空白后最多 100 字；超长在触库前按输入不合法拒绝，不截断。"""
+        service = MemberService(_FakeAuth())
+        for keyword in ("张" * 101, "  " + "张" * 101 + "  "):
+            with self.subTest(length=len(keyword)), self.assertRaises(InvalidInputError) as caught:
+                service.list_members(None, _actor(), MemberQuery(keyword=keyword, paging=PageRequest()))
+            self.assertEqual(str(caught.exception), "搜索关键词最多 100 字")
+        self.assertIsNone(_FakeMemberRepo.last_query)
+
+    def test_keyword_within_limit_is_passed_through_untouched(self):
+        """恰好 100 字、或只因首尾空白而总长超过 100 字的关键词照常下传，不被截断或改写。"""
+        _FakeMemberRepo.list_result = ([_member(7)], 1)
+        service = MemberService(_FakeAuth())
+        for keyword in ("张" * 100, "  " + "张" * 100 + "  "):
+            with self.subTest(length=len(keyword)):
+                service.list_members(None, _actor(), MemberQuery(keyword=keyword, paging=PageRequest()))
+                self.assertEqual(_FakeMemberRepo.last_query.keyword, keyword)
+
     def test_rejects_invalid_member_id_filter(self):
         """合同 12.8.1：按编号筛选同样校验 1 至 2^63-1 的整数并拒绝 bool，在触库前拒绝。"""
         service = MemberService(_FakeAuth())
