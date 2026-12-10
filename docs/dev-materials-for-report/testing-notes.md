@@ -14,7 +14,7 @@
 - **第一次真实 MySQL 运行的更正**：集成用例第一次在真实 MySQL 上运行时两条失败，都是用例自己的问题：关联了会员档案的前台账号，操作者显示名称应为档案姓名，断言写成了用户名；会员与教练身份读取报表前要复核身份，种子数据缺这两类账号的档案关联行。按合同的取值规则改期望值，补上账号 3 与会员 10、账号 4 与一名教练的关联；被测代码不变。
 - **审计后的修正**：第一轮独立审计通过（阻塞 0、应修 0、建议 3、界外 0）。建议 1 采纳：补单元用例钉住操作者显示名称按关联会员档案优先的取值顺序（见下一条目）；建议 2 不采纳：姓名空串被建表脚本的 CHECK 约束挡住，「是否为 None」的逐级判断与 `or` 连接在业务路径与约束下等价，现实现正确；建议 3 采纳：功能清单 PAY-01、PAY-02 的开发备注补一句视图带姓名。
 - **本地结果**（审计修正之后的工作树）：`pytest tests/unit/db/test_payment_repo.py tests/unit/db/test_report_repo.py tests/unit/db/test_report_service.py tests/unit/db/test_sale_order_repo.py -q -p no:cacheprovider` 62 项通过；`pytest tests/unit/test_sales_service.py tests/unit/test_sales_logic.py tests/unit/test_report_cli.py tests/unit/test_product_cli.py tests/unit/test_menu_operations.py -q -p no:cacheprovider` 191 项通过；`pytest tests/contracts tests/api -q -p no:cacheprovider` 211 项通过（1 条警告）；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过。
-- **待回填**：修正提交落地之后的最终头会在专用测试环境重跑全套，结果另行回填。
+- **修正之后的全套结果**（头 `77baa67`，专用测试环境 `all` 模式）：收集 2420 项，2419 项通过、1 项失败，201 条警告，1168.51 秒。失败的是已知基线 `test_mysql_cli_reaches_login_and_exits`（周期任务回调仍是占位）。审计后补的单元用例在其中通过。报告文件名 `20261210-070354-payment-query-77baa67-77baa67.log`。本条回填只改记录与功能清单，全套结果按被测提交 `77baa67` 沿用。
 
 ### [2026-12-10] 收款单元用例钉住操作者显示名称的取值顺序
 - **环境**：Windows 11，独立工作树（分支 `feat/payment-query`，合并开发分支之后的头 `91c98cd`），用主检出的虚拟环境解释器在工作树根目录运行；本机无 MySQL。
