@@ -7,6 +7,15 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 预约分支并入会员列表关键词上限分支之后的合并提交与全套结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/booking`），用主检出的虚拟环境解释器在工作树根目录运行；全套在专用测试环境（真实 MySQL）上运行，被测提交 `109f55e`（并入会员列表关键词上限分支的最终提交 `8cc3bbe` 之后的合并提交，合并基 `17f959d`）。
+- **合并提交**：`109f55e` 并入会员列表关键词上限分支（PR #73）的最终提交 `8cc3bbe`。冲突四个文件：三份开发记录两边条目都保留；`tests/api/test_members.py` 两边各自改了同一行导入（本分支加 `LessonPackageNotEligible`，另一侧加 `InvalidInputError`），两个名字都保留。其余文件自动合并；会员服务的列表关键词长度上限校验与它的单元用例、接口用例随该分支带入，本分支没有新的功能改动。
+- **合并提交的差异核对**：合并结果相对两个父提交各做一次比较（增删行按多重集合，开发记录按条目）。相对本分支的 `c7f62a0`，只多出另一侧带入的内容；相对另一侧的 `8cc3bbe`，只多出本分支的内容。开发日志有一处错位：顶部两条同日条目（本分支的「取消课次回放前核对三项」与另一侧的「会员列表关键词加上长度上限」）都以「遗留问题：无。」结尾，冲突块把这一行留在块外，解决冲突后这一行成了下一条的末行，上一条少了它；记录格式检查没有报出来，是按条目逐条比较时发现的。其后的提交 `939d4a5` 补回这一行，补回后三份记录的条目逐条等于各自一侧的父提交，条目数等于两边条目数之和减去合并基的条目数（设计决策 119、开发日志 160、测试笔记 160，不含本条），没有重复标题，两边条目的先后次序都是合并结果的子序列。
+- **合并提交上的本地验证**：`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`pytest tests/contracts tests/api -q -p no:cacheprovider` 178 项通过（并入前 176，另一侧带入 2 条）；`pytest tests/unit/test_member_service.py -q -p no:cacheprovider` 63 项通过。
+- **模块比对**：相对上一次被测的合并提交 `2bcbb18`，改动的 Python 文件 3 个：`src/services/member_service.py`（命令行入口与依赖 MySQL 的测试的依赖闭包内），`tests/api/test_members.py` 与 `tests/unit/test_member_service.py`（闭包外）；数据库输入没有变化，建表脚本没有改动。导入闭包有变化，所以全套在合并提交上重跑。其后的 `939d4a5` 与本条所在的提交只改开发记录，闭包与 `109f55e` 相同（155 个模块），全套结果沿用。
+- **命令**：专用测试环境的 `all` 模式（`python -B -X utf8 -m src.cmd.test all --config <专用测试配置路径>`）。
+- **全套**：收集 2375 条，2374 passed、1 failed、201 warnings，1224.49 秒；服务器报告文件名 `20261209-220240-booking-mkw-109f55e.log`。唯一失败是 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，即 `AGENTS.md`「测试环境」写明的已知基线项（周期任务回调占位），不是本分支引入。本分支的三个集成文件在该次全部通过：`test_bookings.py` 18 项、`test_course_cancellation.py` 9 项、`test_course_sessions.py` 14 项。
+
 ### [2026-12-10] 预约分支并入权益命令行分支之后的合并提交与全套结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/booking`），用主检出的虚拟环境解释器在工作树根目录运行；全套在专用测试环境（真实 MySQL）上运行，被测提交 `2bcbb18`（并入开发分支 `17f959d` 之后的头，合并基 `94f5134`）。
 - **合并提交**：`2bcbb18` 并入开发分支的 `17f959d`，其中已含建档页刷新拦截、共用组件与权益命令行三个分支的合并。冲突五个文件：三份开发记录两边条目都保留；`src/db/booking_repo.py` 里 `has_open_for_package` 是两个分支各自新增的，两边只差说明里的一行，取开发分支的那一行，本分支新增的 `lock_view` 保留；`tests/unit/db/test_booking_repo.py` 也是两个分支各自新建的，两边新增的用例都保留，本分支的替身会话改名 `_RowSession`，以免与开发分支的同名类冲突。其余文件自动合并。
