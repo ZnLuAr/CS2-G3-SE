@@ -2364,12 +2364,14 @@ class AccessService:
 
 异常：
 
-- GymCardNotEligible：卡归属、状态或日期不满足。
-- BookingEntryNotEligible：预约归属、状态、日期或窗口不满足。
-- PermissionDenied、NotFoundError、InvalidState、ConflictError。
+- GymCardNotEligible：已确认归属的健身房卡状态或日期不满足。
+- BookingEntryNotEligible：已确认归属的预约状态、业务日期或窗口不满足。
+- 会员、健身房卡或预约不存在或不属于该会员时抛 `NotFoundError`（同 13.5.1，不泄露他人记录的存在）；另有 `PermissionDenied`、`InvalidState`、`ConflictError`。
 - OutcomeUnknownError 携带 request_id。
 
 健身房卡资格失败使用 `GymCardNotEligible`，预约入场资格失败使用 `BookingEntryNotEligible`。课包不适用预约时使用 `LessonPackageNotEligible`，课节不足使用 `InsufficientLessonCredits`。
+
+实现状态：`AccessService` 三个方法、`AccessLogic` 同名入口与命令行的「今日入场查询」「登记入场」「按请求编号核实在场记录」入口（菜单键 21～23）已按本节实现（`src/services/access_service.py`、`src/logic/access_logic.py`）。门店业务日期与当前时刻由构造注入的时区换算（`src/app.py` 装配 `timezone_name`），全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，两处命中都先核对操作类型、操作者与内容摘要，核对通过才读取入场行；锁定复核命中后的回放读与返回视图取 `GymEntryRepository.lock` 主键锁定读的返回值——胜者指向的入场行可能在等锁期间才提交，不在事务先前的一致性读快照里，取锁前的预查回放仍用普通读；同日唯一键与同预约唯一键的并发冲突以 1062 到达，Logic 回滚后换新事务按原请求编号核实回放；锁定复核与当日锁定读在记录不存在时于唯一索引间隙留间隙锁，空表或共享间隙上不同请求编号的并发登记可能互等成环、被 MySQL 以 1213 回滚其一，登记入口对 1213 用同一请求编号的新事务重试一次（与报修、评价创建同款）；提交结果未知的错误携带请求编号与入场编号。已知局限：同日重复登记所选来源与首次入场不同时，返回视图里首次入场所用次卡的剩余次数按普通读组装（入场行锁之后不能再取卡锁，见 12.4.2），只用于展示，事务的读快照早于那次扣减时是旧值；读快照早于那张卡售出的并发登记会因读不到卡以存储错误结束并整体回滚，不写入任何行，按请求编号核实后重新登记即可。查询入口不记成功日志。单元用例在 `tests/unit/test_access_service.py`、`tests/unit/test_access_logic.py` 与 `tests/unit/test_product_cli.py`，MySQL 集成用例在 `tests/integration/test_gym_entries.py`（15 条已在专用测试环境通过，其中并发用例 4 条与交叉并发用例 4 条各做过变异核对）。
 
 ### 12.4 事务、并发和锁顺序
 
@@ -2437,6 +2439,10 @@ class AccessService:
 #### 预约入场与取消预约并发
 
 两者采用同一会员、课次、预约锁顺序。锁内复查预约状态及授权是否存在，确保只有一个结果生效。
+
+#### 取消课次与预约入场并发
+
+两者同样采用会员、课次、预约的锁顺序，结果按提交先后确定。入场先提交时课次取消照常进行：该预约随课次取消、课包占用释放，入场记录保留（13.2.5）。入场记录不阻塞原本有效的取消，随课次取消的只有未结束的预约并释放其课包占用；取消课次自身仍受开课时刻的限制，到了开课时刻照常抛 `InvalidState`，与有没有入场记录无关。取消课次先提交时预约已随课次取消，之后取得行锁的入场在预约来源校验处抛 `BookingEntryNotEligible`，没有入场记录。
 
 #### 健身房卡入场与同日预约入场并发
 
@@ -3069,6 +3075,8 @@ class GymEntryRepository(Protocol):
 
     def get(self, entry_id: int) -> GymEntry | None: ...
 
+    def lock(self, entry_id: int) -> GymEntry | None: ...
+
     def get_by_booking(
         self, booking_id: int
     ) -> EntryAggregate | None: ...
@@ -3091,6 +3099,8 @@ class GymCardAggregate:
     visit: VisitGymCard | None
     origin: GymCardOriginView
 ```
+
+实现状态：本节方法已按合同实现（`src/db/gym_entry_repo.py`）。`lock` 按主键锁定当前读（`FOR UPDATE`），供锁定复核命中后的回放与视图组装使用——胜者指向的入场行可能在等锁期间才提交，不在事务先前的一致性读快照里；取锁前的预查回放仍用普通读 `get`。`get_by_booking` 与 `lock_by_booking` 按预约编号分别以普通读与锁定当前读装载聚合，供取消预约与登记入场对同一预约互斥。单元用例在 `tests/unit/db/test_gym_entry_repo.py`，MySQL 集成用例在 `tests/integration/test_gym_entries.py`（15 条已在专用测试环境通过，其中并发用例 4 条与交叉并发用例 4 条各做过变异核对）。
 
 #### 12.5.13 OperationRepository
 
@@ -4461,7 +4471,7 @@ def register_entry(
 - **异常**：来源类型非法抛 `InvalidInputError`；会员或资格记录不存在、所有权不匹配抛 `NotFoundError`；卡资格失败抛 `GymCardNotEligible`；预约资格失败抛 `BookingEntryNotEligible`；请求编号与输入冲突抛 `ConflictError`。
 - **数据变更**：首次期限卡或预约入场只创建 `gym_entries`；首次次卡入场同时原子扣减一次余额。同日重复返回首次记录，不再次扣次。每个成功处理的新请求都创建一条指向该入场记录的操作记录。
 
-本节复用第 12.3.7 节的完整事务、资格和锁序合同：先锁会员，再锁期限卡根表与子表、次卡根表与子表，或课次与预约；随后锁当日 `gym_entries` 记录或唯一键范围；取得全部业务锁后最后复核 `operation_records`。期限卡按日期校验，次卡按余额校验并仅在当日首次成功入场时扣一次，预约按课次业务日期和状态校验。归档会员拒绝卡来源，只允许归档前已经存在且仍为 `reserved/checked_in` 的预约来源。
+本节复用第 12.3.7 节的完整事务、资格和锁序合同：先锁会员，再锁期限卡根表与子表、次卡根表与子表，或课次与预约；随后锁当日 `gym_entries` 记录或唯一键范围；取得全部业务锁后最后复核 `operation_records`。期限卡按日期校验，次卡按余额校验并仅在当日首次成功入场时扣一次，预约按课次业务日期和状态校验。归档会员拒绝卡来源，只允许归档前已经存在且仍为 `reserved/checked_in` 的预约来源。锁定复核与当日 `gym_entries` 锁定读在记录不存在时于唯一索引间隙留间隙锁，空表或共享间隙上不同请求编号的并发登记可能互等成环、被 MySQL 以 1213 回滚其一；登记入口对 1213 用同一请求编号的新事务重试一次（与报修、评价创建同款）。
 
 #### 13.5.2 查询入场
 
@@ -4999,9 +5009,10 @@ CREATE TABLE schema_versions (
 | 最后一次次卡余额并发入场 | 只扣减一次，余额不为负，并发请求返回同一当日记录 |
 | 期限卡未生效、到期、作废或次卡余额耗尽 | `GymCardNotEligible` |
 | 当天有效预约入场 | 记录 `booking` 来源 |
-| archived 会员使用卡来源 | `GymCardNotEligible` |
+| archived 会员使用卡来源 | `InvalidState` |
 | archived 会员使用归档前既有开放预约 | 允许预约来源入场 |
 | 预约日期不符、已取消或缺席 | `BookingEntryNotEligible` |
+| 取消预约或取消课次先提交，入场随后取得行锁 | `BookingEntryNotEligible`，没有入场记录 |
 | 同会员同日并发两次登记 | 只有一条记录，返回同一首次结果 |
 | 来源类型非法或来源属于他人 | `InvalidInputError` 或 `NotFoundError` |
 
