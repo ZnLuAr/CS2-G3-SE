@@ -7,6 +7,13 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 课程标签分支重组后的两次合并核对与并入开发分支之后的全套结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/api-course-tags-only`）；本机无 MySQL，全套在专用测试环境（真实 MySQL）上运行，被测提交 `6dc465b`（并入开发分支 `57608a4` 并补用例之后的头）。
+- **合入预约分支（合并提交 `1ed2391`，七个文件手工解冲突）**：相对预约分支的最终提交 `3667719`，差异恰好是课程标签分支自己的 9 个文件（388 行新增、5 行删除）；相对本分支一侧的差异恰好是预约分支带来的内容；除七个冲突文件外的 440 个文件与不手工解冲突的合并结果逐字节相同。两份开发记录的条目数等于两边之和减合并基（开发日志 161 条、测试笔记 162 条），两边的先后都是合并结果的子序列。功能清单相对 `3667719` 只有 TAG-01～03 三行的开发备注一格不同。本地结果：`pytest tests/contracts tests/api -q -p no:cacheprovider` 207 项通过；`pytest tests/unit -q -p no:cacheprovider -k course_tag` 56 项通过。
+- **并入开发分支（合并提交 `24be536`）**：没有冲突，结果与只读预演的树相同；另一侧带来的 4 个文件相对两个父提交的差异都对得上，两份开发记录合并后的条目数是 162 与 164。
+- **补用例之后的本地结果（`6dc465b`）**：`pytest tests/api/test_course_tags.py -q -p no:cacheprovider` 30 项通过；`pytest tests/contracts tests/api -q -p no:cacheprovider` 208 项通过；合同单元测试 9 项通过。
+- **全套结果（`6dc465b`，专用测试环境 `all` 模式）**：收集 2407 项，2406 项通过、1 项失败、201 条警告，1153.26 秒。失败的是已知基线 `test_mysql_cli_reaches_login_and_exits`（周期任务回调仍是占位）。课程标签的三个测试文件全部通过：替身路由测试 30 项、单元 41 项、集成 10 项。服务器报告文件名 `20261210-004259-course-tags-rebuilt-6dc465b.log`。
+
 ### [2026-12-10] 课程标签接口的提交结果未知用例与并入开发分支之后的本地结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/api-course-tags-only`），用主检出的虚拟环境解释器在工作树根目录运行。
 - **用例的改动**：`tests/api/test_course_tags.py` 新增 `test_add_reports_unknown_outcome`：替身在新增标签时抛出不带编号的 `OutcomeUnknownError`，断言状态码 503、`action` 为 `verify`、`errorType` 为 `OutcomeUnknownError`、两个编号为 `null`、消息是合同固定的一句、异常自带的消息不在响应里。既有的 29 条用例保持不变。
