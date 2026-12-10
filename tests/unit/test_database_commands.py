@@ -21,8 +21,21 @@ from src.db.connection import (
     VERSION_ROW_MISSING_MESSAGE,
     check_schema,
     incomplete_schema_message,
+    missing_operation_check_values,
+    outdated_operation_check_message,
     version_mismatch_message,
 )
+
+# 数据库对 operation_records 操作约束报告的当前定义（专用测试环境上取到的真实文本）：
+# 列名带反引号，字符串带字符集前缀，每个单引号前有一个转义用的反斜杠。
+CURRENT_OPERATION_CHECK_CLAUSE = (
+    "(`operation` in (_utf8mb4\\'create_member\\',_utf8mb4\\'sell_gym_card\\',"
+    "_utf8mb4\\'sell_lesson_package\\',_utf8mb4\\'create_session\\',_utf8mb4\\'cancel_session\\',"
+    "_utf8mb4\\'book\\',_utf8mb4\\'cancel_booking\\',_utf8mb4\\'register_entry\\',"
+    "_utf8mb4\\'join_waitlist\\',_utf8mb4\\'report_fault\\'))"
+)
+# 用旧版脚本建成的库：约束取值里没有报修操作名。
+OUTDATED_OPERATION_CHECK_CLAUSE = CURRENT_OPERATION_CHECK_CLAUSE.replace(",_utf8mb4\\'report_fault\\'", "")
 
 
 class _InitResult:
@@ -62,6 +75,7 @@ class _InitConnection:
         schema_version: int | None = None,
         existing_objects: set[tuple[str, str]] | None = None,
         actual_tables: set[str] | None = None,
+        operation_check_clauses: list[str] | None = None,
     ):
         self.engine = SimpleNamespace(url=SimpleNamespace(database="gym_test"))
         self.fail_on = fail_on
@@ -70,6 +84,9 @@ class _InitConnection:
         self.schema_version = schema_version
         self.existing_objects = existing_objects or set()
         self.actual_tables = set(REQUIRED_SCHEMA_TABLES) if actual_tables is None else actual_tables
+        self.operation_check_clauses = (
+            [CURRENT_OPERATION_CHECK_CLAUSE] if operation_check_clauses is None else operation_check_clauses
+        )
         self.statements: list[str] = []
         self.committed = False
         self.invalidated = False
@@ -87,6 +104,8 @@ class _InitConnection:
         if "information_schema.table_constraints" in sql:
             key = (parameters["table_name"], parameters["object_name"])
             return _InitResult(row=(int(key in self.existing_objects),))
+        if "information_schema.check_constraints" in sql:
+            return _InitResult(rows=[(clause,) for clause in self.operation_check_clauses])
         if "information_schema.tables" in sql:
             if "SELECT table_name" in sql:
                 return _InitResult(rows=[(name,) for name in sorted(self.actual_tables)])
@@ -186,7 +205,7 @@ def test_init_database_reports_initial_script_read_failure(monkeypatch, script_e
 
 
 def test_check_database_schema_accepts_complete_v4_without_changing_schema():
-    """必需表和结构版本核对不执行 DDL。"""
+    """必需表、结构版本和操作约束的核对不执行 DDL。"""
     connection = _InitConnection(schema_version=4)
 
     result = check_database_schema(connection)
@@ -197,6 +216,8 @@ def test_check_database_schema_accepts_complete_v4_without_changing_schema():
     assert connection.statements == [
         "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'",
         "SELECT version FROM schema_versions ORDER BY version DESC LIMIT 1",
+        "SELECT check_clause FROM information_schema.check_constraints "
+        "WHERE constraint_schema = DATABASE() AND constraint_name = 'ck_operation_records_operation'",
     ]
 
 
@@ -326,20 +347,115 @@ def test_check_database_schema_names_both_versions_when_they_differ(schema_versi
     assert str(caught.value) == version_mismatch_message(schema_version, CURRENT_SCHEMA_VERSION)
 
 
+def test_missing_operation_check_values_only_accepts_quoted_literals():
+    """守护约束判定的纯函数：只认单引号里的字面量，不按子串算；取值齐全时返回空元组。"""
+    assert missing_operation_check_values([CURRENT_OPERATION_CHECK_CLAUSE]) == ()
+    assert missing_operation_check_values([OUTDATED_OPERATION_CHECK_CLAUSE]) == ("report_fault",)
+    assert missing_operation_check_values([]) == ("report_fault",)
+    # 前缀相同的操作名不算包含：缺少的取值按完整字面量比对。
+    substring_only = "(`operation` in (_utf8mb4\\'report_fault_x\\'))"
+    assert missing_operation_check_values([substring_only]) == ("report_fault",)
+    multiline = "(`operation` in (\n    _utf8mb4\\'create_member\\', _utf8mb4\\'report_fault\\'\n))"
+    assert missing_operation_check_values([multiline]) == ()
+
+
+def test_missing_operation_check_values_parses_clause_reported_by_mysql():
+    """守护对数据库真实报告文本的解析：单引号前带转义用的反斜杠时也认得出操作名。"""
+    reported = (
+        "(`operation` in (_utf8mb4\\'create_member\\',_utf8mb4\\'sell_gym_card\\',"
+        "_utf8mb4\\'sell_lesson_package\\',_utf8mb4\\'create_session\\',_utf8mb4\\'cancel_session\\',"
+        "_utf8mb4\\'book\\',_utf8mb4\\'cancel_booking\\',_utf8mb4\\'register_entry\\',"
+        "_utf8mb4\\'join_waitlist\\',_utf8mb4\\'report_fault\\'))"
+    )
+    assert "\\'" in reported
+    assert missing_operation_check_values([reported]) == ()
+    outdated = reported.replace(",_utf8mb4\\'report_fault\\'", "")
+    assert missing_operation_check_values([outdated]) == ("report_fault",)
+
+
+def test_outdated_operation_check_is_reported_by_check_and_startup():
+    """用旧脚本建成的 v4 库被拒绝：check 与启动用同一句提示，指向换全新数据库重新初始化。"""
+    message = outdated_operation_check_message(["report_fault"])
+
+    command_connection = _InitConnection(
+        schema_version=4, operation_check_clauses=[OUTDATED_OPERATION_CHECK_CLAUSE],
+    )
+    with pytest.raises(InvalidState) as command_error:
+        check_database_schema(command_connection)
+
+    startup_connection = _InitConnection(
+        schema_version=4, operation_check_clauses=[OUTDATED_OPERATION_CHECK_CLAUSE],
+    )
+    with pytest.raises(InvalidState) as startup_error:
+        check_schema(_SchemaEngine(startup_connection))
+
+    assert str(command_error.value) == str(startup_error.value) == message
+    assert message.endswith(f"；{FRESH_DATABASE_HINT}")
+    assert "请先运行" not in message
+    # 约束查询排在必需表与版本核对之后，是结构检查的第三条语句。
+    for connection in (command_connection, startup_connection):
+        assert len(connection.statements) == 3
+        assert connection.statements[2].startswith(
+            "SELECT check_clause FROM information_schema.check_constraints"
+        )
+
+
+def test_operation_constraint_query_failure_is_converted_to_storage_error():
+    """约束查询失败时转为安全存储错误：消息隐藏底层连接信息，原因保留驱动异常。"""
+    driver_error = OperationalError(
+        "SELECT check_clause", None, Exception(2013, "private connection detail"),
+    )
+
+    class FailingOnConstraintConnection:
+        def __init__(self):
+            self.statements: list[str] = []
+
+        def execute(self, statement):
+            sql = str(statement).strip()
+            self.statements.append(sql)
+            if "information_schema.tables" in sql:
+                return _InitResult(rows=[(name,) for name in REQUIRED_SCHEMA_TABLES])
+            if sql.startswith("SELECT version FROM schema_versions"):
+                return _InitResult(row=(4,))
+            raise driver_error
+
+    command_connection = FailingOnConstraintConnection()
+    with pytest.raises(StorageError) as command_error:
+        check_database_schema(command_connection)
+
+    startup_connection = FailingOnConstraintConnection()
+    with pytest.raises(StorageError) as startup_error:
+        check_schema(_SchemaEngine(startup_connection))
+
+    assert str(command_error.value) == str(startup_error.value) == SCHEMA_CHECK_FAILED_MESSAGE
+    assert "private connection detail" not in str(command_error.value)
+    assert command_error.value.__cause__ is driver_error
+    assert startup_error.value.__cause__ is driver_error
+    assert len(command_connection.statements) == 3
+    assert command_connection.statements[2].startswith(
+        "SELECT check_clause FROM information_schema.check_constraints"
+    )
+
+
 def _schema_states():
-    """结构检查的五种失败状态：未初始化、部分表且无版本表、缺表、版本记录缺失、版本不符。"""
+    """结构检查的六种失败状态：未初始化、部分表且无版本表、缺表、版本记录缺失、版本不符、
+    操作约束过旧（用旧脚本建成的库缺少登记的操作名）。"""
     return [
         _InitConnection(actual_tables=set()),
         _InitConnection(schema_version=None, actual_tables={"accounts"}),
         _InitConnection(schema_version=4, actual_tables=set(REQUIRED_SCHEMA_TABLES) - {"reviews"}),
         _InitConnection(schema_version=None),
         _InitConnection(schema_version=3),
+        _InitConnection(schema_version=4, operation_check_clauses=[OUTDATED_OPERATION_CHECK_CLAUSE]),
     ]
 
 
 @pytest.mark.parametrize(
     "state", _schema_states(),
-    ids=["uninitialized", "partial-tables-no-version-table", "missing-table", "no-version-row", "version-mismatch"],
+    ids=[
+        "uninitialized", "partial-tables-no-version-table", "missing-table",
+        "no-version-row", "version-mismatch", "outdated-operation-check",
+    ],
 )
 def test_check_command_and_startup_share_the_same_messages(state):
     """check 命令与普通启动（seed 也走同一函数）对同一状态给出逐字相同的提示。"""
@@ -354,6 +470,7 @@ def test_check_command_and_startup_share_the_same_messages(state):
         incomplete_schema_message(["reviews"]),
         VERSION_ROW_MISSING_MESSAGE,
         version_mismatch_message(3, CURRENT_SCHEMA_VERSION),
+        outdated_operation_check_message(["report_fault"]),
     }
 
 

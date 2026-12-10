@@ -41,6 +41,8 @@ async function mountGuarded(url = '/admin/things/7/edit'): Promise<Harness> {
     history: createMemoryHistory(),
     routes: [
       { path: '/admin/things/:id/edit', component: GuardedForm },
+      // 带重复参数的路由：同一条记录上 a%2Fb（一段）与 a/b（两段）用来测参数比较。
+      { path: '/repeat/:chunks*', component: GuardedForm },
       { path: '/admin/things/:id', component: { template: '<div>详情 {{ $route.params.id }}</div>' } },
       { path: '/admin/things', component: { template: '<div>列表</div>' } },
       { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
@@ -193,5 +195,52 @@ describe('离开确认（useLeaveGuard）', () => {
     await confirmDialog(host, '放弃')
     await second
     expect(router.currentRoute.value.path).toBe('/admin/things/8/edit')
+  })
+
+  it('表单变干净后的放行把上一次没回答的请求按「继续填写」收场', async () => {
+    const { host, router, dirty, guard } = await mountGuarded()
+    dirty.value = true
+    const first = router.push('/admin/things/8/edit')
+    await flushPromises()
+    expect(guard.confirming.value).toBe(true)
+    dirty.value = false
+    // 第二次是同一条路由的参数更新：组件不卸载，若放行前不了结上一次请求，对话框会留到新记录上。
+    await router.push('/admin/things/9/edit')
+    expect(router.currentRoute.value.path).toBe('/admin/things/9/edit')
+    expect(guard.confirming.value).toBe(false)
+    expect(host.get('dialog').attributes('open')).toBeUndefined()
+    await first
+  })
+
+  it('参数导航等待确认时表单变干净，随后的只改 query 的更新直接放行，并把等待确认的请求按「继续填写」收场', async () => {
+    const { host, router, dirty, guard } = await mountGuarded()
+    dirty.value = true
+    const first = router.push('/admin/things/8/edit')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/things/7/edit')
+    expect(guard.confirming.value).toBe(true)
+    dirty.value = false
+    // 只改 query 的更新复用同一个组件：若放行前不了结上一次请求，对话框会留到放行后的页面上，第一次导航的 promise 也一直挂着。
+    await router.push('/admin/things/7/edit?tab=basic')
+    expect(guard.confirming.value).toBe(false)
+    expect(host.get('dialog').attributes('open')).toBeUndefined()
+    // 第一次导航按「继续填写」了结：没有切到另一条记录，地址是原记录加新的 query。
+    await first
+    expect(router.currentRoute.value.fullPath).toBe('/admin/things/7/edit?tab=basic')
+    expect(router.currentRoute.value.params.id).toBe('7')
+  })
+
+  it('重复参数先比个数再逐项比较：/repeat/a%2Fb 与 /repeat/a/b 是不同参数，要走确认', async () => {
+    // a%2Fb 解码后是一段参数 ['a/b']，a/b 是两段 ['a', 'b']：拼成路径比较会误判成相同而直接放行。
+    const { host, router, dirty, guard } = await mountGuarded('/repeat/a%2Fb')
+    dirty.value = true
+    const moving = router.push('/repeat/a/b')
+    await flushPromises()
+    expect(router.currentRoute.value.params.chunks).toEqual(['a/b'])
+    expect(guard.confirming.value).toBe(true)
+    expect(host.get('dialog').attributes('open')).toBeDefined()
+    guard.resolveLeave(false)
+    await moving
+    expect(router.currentRoute.value.params.chunks).toEqual(['a/b'])
   })
 })

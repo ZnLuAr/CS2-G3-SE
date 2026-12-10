@@ -1,8 +1,9 @@
-"""器械 CLI 隔离回归：菜单角色过滤、交互链路、取消与展示。"""
+"""器械 CLI 隔离回归：菜单角色过滤、交互链路、取消、请求编号与展示。"""
 
+import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import ANY, Mock, call
 
 import pytest
 
@@ -18,6 +19,7 @@ COACH = Actor(account_id=3, role="coach", member_id=None, coach_id=20)
 ADMIN = Actor(account_id=5, role="admin", member_id=None, coach_id=None)
 RECEPTIONIST = Actor(account_id=6, role="receptionist", member_id=None, coach_id=None)
 NOW = datetime(2026, 12, 6, 8, 0, 0, tzinfo=timezone.utc)
+REQUEST_ID = "6f1c1c2a-8f8f-4f6a-9d2b-2a7f4c0f5e11"
 
 EQUIPMENT_VIEW = EquipmentView(
     id=7, asset_code="EQ-1", name="跑步机", location="一楼", status="available",
@@ -41,16 +43,18 @@ def handler(logic, actor=ADMIN):
 
 
 @pytest.mark.parametrize("actor,keys", [
-    (MEMBER, ["1", "2", "3"]),
-    (COACH, ["1", "2", "3"]),
-    (RECEPTIONIST, ["1", "2", "3"]),
-    (ADMIN, ["1", "2", "3", "4", "5", "6", "7", "8"]),
+    (MEMBER, ["1", "2", "3", "4"]),
+    (COACH, ["1", "2", "3", "4"]),
+    (RECEPTIONIST, ["1", "2", "3", "4"]),
+    (ADMIN, ["1", "2", "3", "4", "5", "6", "7", "8", "9"]),
 ])
 def test_role_specific_equipment_menu(actor, keys):
     menu = equipment_menu(handler(Mock(spec=EquipmentLogic), actor))
     assert [item.key for item in menu] == keys
     assert menu[0].label == "器械列表"
     assert menu[0].operation == "equipment.query"
+    assert menu[3].label == "按请求编号核实报修"
+    assert menu[3].operation == "equipment.query"
 
 
 # ---- 完整导航链路 ----
@@ -75,12 +79,12 @@ def test_cli_navigation_create_report_finish_retire(monkeypatch, capsys):
         )},
     )
     cli = GymCLI(handlers, lambda: ADMIN, lambda: None)
-    # 主菜单 7 进器械子菜单：5 新增、3 报修、7 完成维修、8 报废，各步操作后 0 返回主菜单，最后退出程序。
+    # 主菜单 7 进器械子菜单：6 新增、3 报修、8 完成维修、9 报废，各步操作后 0 返回主菜单，最后退出程序。
     answers = iter((
-        "7", "5", "EQ-1", "跑步机", "一楼", "y", "0",
+        "7", "6", "EQ-1", "跑步机", "一楼", "y", "0",
         "7", "3", "7", "跑带异响", "y", "0",
-        "7", "7", "30", "y", "0",
-        "7", "8", "7", "y", "0",
+        "7", "8", "30", "y", "0",
+        "7", "9", "7", "y", "0",
         "0",
     ))
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
@@ -92,7 +96,8 @@ def test_cli_navigation_create_report_finish_retire(monkeypatch, capsys):
     assert logic.create_equipment.call_args == call(
         ADMIN, EquipmentInput(asset_code="EQ-1", name="跑步机", location="一楼"),
     )
-    assert logic.report_fault.call_args == call(ADMIN, 7, "跑带异响")
+    assert logic.report_fault.call_args == call(ADMIN, 7, "跑带异响", ANY)
+    uuid.UUID(logic.report_fault.call_args.args[3])
     logic.finish_maintenance.assert_called_once_with(ADMIN, 30)
     logic.retire_equipment.assert_called_once_with(ADMIN, 7)
 
@@ -157,6 +162,56 @@ def test_cli_input_cancelled_propagates(monkeypatch):
     with pytest.raises(InputCancelled):
         handler(logic).get_equipment()
     assert not logic.mock_calls
+
+
+# ---- 报修请求编号 ----
+
+
+def test_cli_report_fault_prints_request_id_before_submit(monkeypatch, capsys):
+    """确认后先生成并打印请求编号与核实提示，再带编号调用用例层。"""
+    logic = Mock(spec=EquipmentLogic)
+    logic.report_fault.return_value = MAINTENANCE_OPEN
+    output_when_called = {}
+
+    def capture_output_at_call(actor, equipment_id, description, request_id):
+        output_when_called["out"] = capsys.readouterr().out
+        return MAINTENANCE_OPEN
+
+    logic.report_fault.side_effect = capture_output_at_call
+    answers = iter(("7", "跑带异响", "y"))
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    handler(logic).report_fault()
+    call_args = logic.report_fault.call_args
+    assert call_args.args[:3] == (ADMIN, 7, "跑带异响")
+    request_id = call_args.args[3]
+    uuid.UUID(request_id)
+    before_call = output_when_called["out"]
+    assert f"本次报修请求编号：{request_id}" in before_call
+    assert "如提交后未显示结果，请用该编号在器械菜单中核实。" in before_call
+    assert "未修复" in capsys.readouterr().out
+
+
+def test_cli_report_fault_declined_prints_no_request_id(monkeypatch, capsys):
+    logic = Mock(spec=EquipmentLogic)
+    answers = iter(("7", "跑带异响", "n"))
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    handler(logic).report_fault()
+    assert "请求编号" not in capsys.readouterr().out
+    logic.report_fault.assert_not_called()
+
+
+def test_cli_get_fault_report_by_request(monkeypatch, capsys):
+    logic = Mock(spec=EquipmentLogic)
+    logic.get_fault_report_by_request.return_value = MAINTENANCE_DONE
+    answers = iter((REQUEST_ID,))
+    prompts_seen = []
+    monkeypatch.setattr(
+        "builtins.input", lambda prompt: (prompts_seen.append(prompt), next(answers))[1],
+    )
+    handler(logic).get_fault_report_by_request()
+    assert prompts_seen == ["报修请求编号（q 取消）："]
+    logic.get_fault_report_by_request.assert_called_once_with(ADMIN, REQUEST_ID)
+    assert "已修复" in capsys.readouterr().out
 
 
 # ---- 列表与筛选 ----
