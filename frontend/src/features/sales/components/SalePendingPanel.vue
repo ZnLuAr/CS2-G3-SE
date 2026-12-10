@@ -9,7 +9,7 @@
     <dl class="kv sale-summary">
       <dt>会员编号</dt>
       <dd class="num">{{ record.input.memberId }}</dd>
-      <template v-if="record.operation === 'sell_gym_card'">
+      <template v-if="isGymCardSaleInput(record.input)">
         <dt>产品</dt>
         <dd>健身房卡 <span class="num">{{ record.input.gymCardProductId }}</span></dd>
       </template>
@@ -42,6 +42,7 @@ import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import type { PendingCommand } from '../../../shared/pendingCommands'
 import { METHOD_LABELS } from '../types'
 import type { GymCardSaleInput, LessonPackageSaleInput } from '../types'
+import { isGymCardSaleInput } from '../validation'
 
 /**
  * 销售办理页的待核实面板：上次提交结果未知（或刷新后恢复了记录）时替代表单区。

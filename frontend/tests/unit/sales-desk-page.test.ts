@@ -289,7 +289,11 @@ describe('销售办理页（模拟响应）', () => {
     expect(panelText).toContain('现金')
     expect(page.get('a.btn-primary').attributes('href')).toBe('/front/orders/5001')
     expect(storedKeys()).toEqual([])
-    const invalidated = invalidate.mock.calls.map(call => call[0]!.queryKey)
+    // invalidateQueries 的过滤条件允许传函数形态（惰性求值）：按两种形态分别取出 queryKey。
+    const invalidated = invalidate.mock.calls.map(([filters]) => {
+      const applied = typeof filters === 'function' ? filters() : filters
+      return applied!.queryKey
+    })
     for (const key of [['saleOrders', '3'], ['saleOrder', '3'], ['gym-cards', '3'], ['lesson-packages', '3'], ['gym-membership', '3'], ['member', '3']]) {
       expect(invalidated).toContainEqual(key)
     }

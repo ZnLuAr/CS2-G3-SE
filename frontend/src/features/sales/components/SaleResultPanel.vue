@@ -70,8 +70,8 @@
           <li v-for="grant in outcome.giftGrants" :key="grant.id">
             <span class="gift-list__seq num">{{ grant.sequence }}</span>
             <span class="gift-list__card">{{ giftCardOf(grant.gymCardId)?.name ?? '—' }}</span>
-            <span v-if="giftCardOf(grant.gymCardId)?.kind === 'duration'" class="gift-list__term num">
-              {{ giftCardOf(grant.gymCardId)!.validFrom }} 至 {{ giftCardOf(grant.gymCardId)!.validUntil }}
+            <span v-if="giftCardTerm(grant.gymCardId)" class="gift-list__term num">
+              {{ giftCardTerm(grant.gymCardId) }}
             </span>
           </li>
         </ul>
@@ -102,5 +102,11 @@ const emit = defineEmits<{ again: [] }>()
 /** 赠送记录对应的赠卡：在 giftedCards 里按编号找；对应不上时名称留占位。 */
 function giftCardOf(gymCardId: string): LessonPackageSaleResult['giftedCards'][number] | undefined {
   return 'giftedCards' in props.outcome ? props.outcome.giftedCards.find(card => card.id === gymCardId) : undefined
+}
+
+/** 赠卡的生效期文字：期限卡返回「起 至 止」，次卡没有生效期（返回 undefined 不渲染）。 */
+function giftCardTerm(gymCardId: string): string | undefined {
+  const card = giftCardOf(gymCardId)
+  return card !== undefined && card.kind === 'duration' ? `${card.validFrom} 至 ${card.validUntil}` : undefined
 }
 </script>

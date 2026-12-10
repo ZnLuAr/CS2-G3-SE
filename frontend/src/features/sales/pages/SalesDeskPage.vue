@@ -289,9 +289,10 @@ watch(productKind, () => {
 
 /** 候选产品的条款摘要：期限卡按天数与生效策略，次卡按次数，课包按课节数与有效期。 */
 function productTerms(product: GymCardProduct | LessonPackageProduct): string {
+  // 课包产品视图没有种类字段（合同里只有卡产品以 kind 判别）：按课包独有的 lessonCredits 先分出课包，再在卡产品内按 kind 收窄。
+  if ('lessonCredits' in product) return `${product.lessonCredits} 节 · ${product.validDays === null ? '长期' : `有效期 ${product.validDays} 天`}`
   if (product.kind === 'duration') return `${product.validDays} 天 · ${POLICY_LABELS[product.startPolicy]}`
-  if (product.kind === 'visit') return `共 ${product.totalEntries} 次`
-  return `${product.lessonCredits} 节 · ${product.validDays === null ? '长期' : `有效期 ${product.validDays} 天`}`
+  return `共 ${product.totalEntries} 次`
 }
 
 const busy = computed(() => phase.value === 'submitting' || phase.value === 'verifying')
