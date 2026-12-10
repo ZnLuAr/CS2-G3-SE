@@ -44,6 +44,20 @@
 - **原因**：说明与实现不符。原句漏了读结果行这一步：操作记录只存结果的编号，回放必须再读结果行。这一句起初写成「读结果行也用锁定当前读」，把报修一处的做法写成了唯一要求；独立审计指出后改为写不变量。预约、取消预约、排课、两个销售入口与取消课次在锁定复核命中后的回放回读是普通读，都满足这个条件：带预查的入口在身份复核里先锁账号行、之后才读账号关联和预查，回放先核对操作者、操作名与内容摘要，三项一致时胜者的账号行锁持有到提交；取消课次的写事务取得课次行锁之后才做第一次普通读，胜者的课次行锁持有到提交。报修的回放读维修记录用的是锁定当前读（`FOR UPDATE`），PR #69 的自动审计指出了原句的不符。取舍见设计决策同日条目。
 - **测试**：纯文档提交，未改代码与用例。合同测试读取这份文档：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过，`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 181 项通过。
 
+### [2026-12-10] 课程标签分支重组：合入预约分支的最终提交并并入开发分支（TAG-01～03）
+- **变更内容**：课程标签的 Web 路由改在新分支 `feat/api-course-tags` 上交付：原来的三个提交以 `e1e38a0` 为起点重新落地（`eca9dd8`），先合入预约分支的最终提交 `3667719`（合并提交 `1ed2391`），再并入开发分支 `57608a4`（合并提交 `24be536`，没有冲突）；分支里不再带器械线的内容。合入预约分支时七个文件冲突：`src/web/main.py` 的路由注册与 `src/web/schemas.py` 的导入名字清单取两侧的并集；功能清单里器械七行取预约分支一侧、课程标签三行取本分支一侧；两份架构文档的现状句把两侧的信息合在一句里；两份开发记录两边的条目都保留。
+- **原因**：原分支混入了器械线的内容，不能单独交付；开发分支已经前进，并入之后才能与基础分支一起验证。
+- **测试**：见测试笔记同日条目。合入预约分支的合并提交经过独立审计，通过。
+- **说明同步**：合同 17.2 与 17.4 的现状句、前端架构文档第 1 节的现状句、功能清单 TAG-01～03 的开发备注。
+- **遗留问题**：无。
+
+### [2026-12-10] 课程标签接口补提交结果未知的用例，路由接入状态补课次查询与账号（TAG-01～03）
+- **变更内容**：`tests/api/test_course_tags.py` 新增一条用例，守课程标签新增接口在提交结果未知时的响应（503、`action` 为 `verify`、请求编号与记录编号为 `null`、消息是合同固定的一句、异常自带的消息不进响应）；合同 17.4 的「路由接入状态」补课次查询与账号两行，都是随预约分支并入的路由。
+- **原因**：课程标签路由族此前没有用例守提交结果未知的响应；路由接入状态清单缺预约分支已接入的两个路由族，与 17.2 的现状句不一致。
+- **测试**：见测试笔记同日条目。
+- **说明同步**：合同 17.4 的路由接入状态。
+- **遗留问题**：无。
+
 ### [2026-12-09] 后端合同补齐会员状态与教练、场地启停的异常说明
 - **变更内容**：`docs/architecture/backend.md` 12.3.1 的 `set_member_status` 异常行由「NotFoundError、PermissionDenied、InvalidState」改为「NotFoundError、PermissionDenied、InvalidInputError、StorageError、OutcomeUnknownError」；13.2.1 末段的异常覆盖补上 `InvalidState`、`StorageError` 和 `OutcomeUnknownError`，并写明 `InvalidState` 在 Web 层对应 409（见 17.5）。
 - **原因**：两处与实现不一致。`MemberService.set_member_status` 在档案已是目标状态时返回当前视图，不抛 `InvalidState`；编号或状态值不合法抛 `InvalidInputError`，用例层把数据库错误转成 `StorageError`，提交结果未知抛 `OutcomeUnknownError`，与同节 `update_member` 的异常行写法一致。停用仍有未结束课次的教练或场地时 `CoachService.set_coach_active` 与 `RoomService.set_room_active` 抛 `InvalidState`，Web 层的错误处理把它转成 409，原句漏列。本节的九个写入口（教练、课程模板、场地各自的创建、修改与启停）都在 `CourseLogic` 里把数据库错误转成 `StorageError`、把提交结果未知上报为 `OutcomeUnknownError`，原句同样漏列，与 12.3.1 写方法的异常行口径不一。
@@ -226,6 +240,13 @@
 - **原因**：该方法是 REPEATABLE READ 下的事务，开头的普通读建立快照；返回视图此前用锁前快照组装根记录，等锁期间另一事务提交的停售或改名会以旧的销售状态与更新时刻返回，子表条款没有这个问题（已是锁定回读）。同文件 `update_gym_card_product` 已按同一口径改过回读。
 - **测试**：新增替身单元用例 4 条（按启用、无引用停用、锁定复核时引用已消失的停用、幂等分支四条路径断言视图根记录字段取锁定行）；新增 MySQL 并发用例 1 条（并发停售先提交，之后的停赠返回视图与数据库都反映停售），在专用测试环境（真实 MySQL）通过（1 passed / 15 deselected，30.77 秒）；变异核对把 `GymCardProductService._set_gift` 的视图根记录改回锁前的普通读后，同一子集该用例失败于 `assert disabled.is_sale_enabled is False`；对提交 `cfdce6f` 跑全套（并入 dev 的登录页合并之前）：1560 passed / 1 failed / 201 warnings，5099.41 秒，唯一失败是已知基线 `test_mysql_cli_reaches_login_and_exits`；登录页合并只改前端与文档，`src` 与 `tests` 不变，全套结果沿用。
 
+
+### [2026-12-07] 课程标签的 Web 路由接入（TAG-01～03）
+
+- **变更内容**：新增 `src/web/routers/course_tags.py`，把 `RecommendationLogic` 的三个标签入口接进 HTTP 适配层：`GET /api/courses/{course_id}/tags`（按课程分页查标签）、`POST /api/courses/{course_id}/tags`（添加，仅管理员）、`POST /api/courses/{course_id}/tags/remove`（移除，仅管理员，重复移除返回 `removed=false`）；`src/web/schemas.py` 追加 `CourseTagResponse`、`CourseTagRemovalResponse` 与两个请求模型（camelCase 别名、禁止额外字段、编号输出字符串、时间输出 UTC）；`src/web/main.py` 在会员路由之后注册。权限、标签格式与重复校验全部留在服务层，路由只做类型转换和调用。
+- **原因**：课程标签的查询、添加与移除此前只有命令行入口；按后端合同 17.4 的路由表补 Web 适配，供前端课程标签页（FE-TAG-01～03）接入真实 API。
+- **测试**：`tests/api/test_course_tags.py` 新增 29 项（成功路径与序列化、传给用例层的参数、401/403/404/409 映射、路径与查询与请求体的 422 校验），`pytest tests/api` 81 项通过；契约测试 unittest 9 项、pytest 12 项通过；全量单元 968 项通过。
+- **遗留问题**：推荐查询 `GET /recommendations` 的 Web 路由未接入，随推荐查询的接入单元交付；本单元无数据库改动。
 
 ### [2026-12-08] 按独立审计结论更正登录页的文档描述
 - **变更内容**：前端合同第 5 节登录页窄屏句更正为两档口径（720～1023 表单面板限宽居中，719 及以下占满视口宽、靠内边距留白）；前端测试说明登录段末句写明深色核对的辖域（1440 / 1024 与 390 的用例在两主题下核对，768 宽的留白只在浅色量测）；设计决策里本分支新标题前补一个空行；测试笔记补审计结论条目。
