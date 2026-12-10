@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Sequence
 
 from sqlalchemy import Numeric, bindparam, text
 
@@ -24,6 +24,12 @@ if TYPE_CHECKING:
 
 _ITEM_COLUMNS = (
     "id, sale_order_id, member_id, kind, product_name, quantity, unit_price, line_amount"
+)
+
+# 批量查询把 sale_items 别名为 si，列名逐个限定以免歧义。
+_ITEM_COLUMNS_QUALIFIED = (
+    "si.id, si.sale_order_id, si.member_id, si.kind, si.product_name, "
+    "si.quantity, si.unit_price, si.line_amount"
 )
 
 
@@ -140,6 +146,19 @@ class SaleItemRepository:
             text(f"SELECT {_ITEM_COLUMNS} FROM sale_items "
                  "WHERE sale_order_id = :order_id ORDER BY id"),
             {"order_id": order_id},
+        ).mappings().all()
+        return [_item(dict(row)) for row in rows]
+
+    def list_by_ids(self, sale_item_ids: Sequence[int]) -> list[SaleItem]:
+        """按销售项目编号批量读取，按 id 升序返回；空输入返回空列表。"""
+        if not sale_item_ids:
+            return []
+        statement = text(
+            f"SELECT {_ITEM_COLUMNS_QUALIFIED} FROM sale_items si "
+            "WHERE si.id IN :sale_item_ids ORDER BY si.id"
+        ).bindparams(bindparam("sale_item_ids", expanding=True))
+        rows = self._session.execute(
+            statement, {"sale_item_ids": list(sale_item_ids)},
         ).mappings().all()
         return [_item(dict(row)) for row in rows]
 

@@ -373,7 +373,7 @@ class BookingRepository:
     def has_open_for_package(self, lesson_package_id: int, member_id: int) -> bool:
         """课包已加锁后，以锁定当前读检查该会员在该课包上的 reserved/checked_in 预约。
 
-        member_id 与 lesson_package_id 一起给出是为了使用会员预约索引；不得沿用等锁前的一致性读快照。
+        member_id 与 lesson_package_id 一起给出以缩小扫描范围：表上没有以这两列开头的索引，实际走外键自动索引（lesson_package_id 前导）还是会员状态索引（member_id 前导）由优化器决定；不命中行时会留下间隙锁，阻塞的至多是同一会员的新预约插入。不得沿用等锁前的一致性读快照。
         返回固定 bool，不提交事务。"""
         row = self._session.execute(text("""
             SELECT 1 FROM bookings

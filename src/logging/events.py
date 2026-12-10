@@ -51,6 +51,8 @@ class Operation(str, Enum):
     PRODUCT_SELL = "product.sell"
     SALE_ORDER_QUERY = "sale_order.query"
     SALE_REQUEST_QUERY = "sale_request.query"
+    PRODUCT_QUERY = "product.query"
+    PRODUCT_SET_ACTIVE = "product.set_active"
 
     # 产品管理（健身房卡产品与私教课包产品的写入口；启停按方向记）
     PRODUCT_CREATE = "product.create"
@@ -67,6 +69,13 @@ class Operation(str, Enum):
     GIFT_RULE_SET_ACTIVE = "gift_rule.set_active"
     GIFT_RULE_ACTIVATE = "gift_rule.activate"
     GIFT_RULE_DEACTIVATE = "gift_rule.deactivate"
+
+    # 权益
+    GYM_CARD_QUERY = "gym_card.query"
+    GYM_CARD_VOID = "gym_card.void"
+    LESSON_PACKAGE_QUERY = "lesson_package.query"
+    LESSON_PACKAGE_VOID = "lesson_package.void"
+    GYM_MEMBERSHIP_QUERY = "gym_membership.query"
 
     # 入场
     ENTRY_REGISTER = "entry.register"
