@@ -13,6 +13,12 @@
 - **命令**：`PYTEST_ADDOPTS="tests/integration/test_member_idempotency.py tests/integration/test_member_profile.py" python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`；本机 `pytest tests/contracts tests/api tests/unit/test_member_service.py -q -p no:cacheprovider`。
 - **结果**：专用测试环境 12 项通过、0 失败，54.53 秒，报告 `20261209-202332-memberkw-m2-2ed9161-subset.log`；本机 239 项通过。
 
+### [2026-12-10] 会员列表关键词上限在已推送头上的全套验证
+- **环境**：Windows 11，独立工作树（分支 `fix/member-keyword-limit`）；本机无 MySQL，全套在专用测试环境（真实 MySQL）上运行，被测提交 `0035180`（已推送到协作远端的头，比上一条的 `2ed9161` 只多测试笔记的 6 行）。
+- **处理**：上一条在并入开发分支之后只重跑了会员相关的两个集成文件，不满足 `tests/README.md`「推送前的数据库测试」对全套结果的要求：并入带来 10 个内容不同的模块，之前的全套结果不能沿用。首轮评审指出后，对同一个提交补跑全套。此后并入开发分支或修正代码之后，导入闭包有变化的提交都先在最终提交上跑全套再推送。
+- **命令**：专用测试环境，`all` 模式（`python -B -X utf8 -m src.cmd.test all --config <专用测试配置路径>`）。
+- **结果**：收集 2091 项，2090 项通过、1 项失败，用时 1055.01 秒。失败的是 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，原因仍是周期任务回调占位，属于 `AGENTS.md`「测试环境」写明的已知项。报告：`20261209-212006-memberkw-full-0035180.log`。
+
 ### [2026-12-10] 关键词上限理由的措辞更正：比对注释改动前后的字节码
 - **环境**：Windows 11，本机；不连接数据库。独立工作树（分支 `fix/member-keyword-limit`）。
 - **处理**：`src/services/member_service.py` 的一行注释与开发日志、设计决策各一处，把「更长的关键词匹配不到任何姓名（档案）」改成「更长的关键词没有检索意义」。原说法依赖数据库比较时不忽略任何字符；`members` 表建表时没有指定排序规则，UCA 系排序规则会给软连字符这类字符零权重，所以这句话不严格成立。新说法只依赖姓名自身的长度上限。
