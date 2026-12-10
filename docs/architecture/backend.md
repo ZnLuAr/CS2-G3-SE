@@ -1906,6 +1906,7 @@ class MemberService:
 #### list_members
 
 - 权限：会员只能得到自己的档案；前台、管理员可按条件分页。
+- 输入：`keyword` 去首尾空白后不超过 100 字（与姓名长度上限一致），超出抛 `InvalidInputError`，不静默截断。
 - 返回：按 id 升序稳定分页；空结果返回空 Page。
 - 异常：PermissionDenied 教练或缺少关联档案的会员身份；InvalidInputError 筛选或分页参数不合法；数据库读取失败抛 `StorageError`。
 - 数据变更：无。
@@ -2289,6 +2290,8 @@ AttendanceService.mark_no_show 执行：
 - 不创建消费记录。
 
 课包日期资格按课次发生日期判断。合法预约事后消课时，即使课包在结算当天已到期，也可以完成原预约的扣课。
+
+实现状态：`BookingService.book/cancel/get_booking/get_booking_by_request/list_bookings` 与 `cancel_for_session` 已按本节实现，重复处理已取消记录时以锁定当前读回读并返回当前结果（`reserve_for_waitlist` 随候补单元交付）；`book` 按本节步骤锁序 `member -> course_session -> lesson_package` 执行，占用经 `LessonPackageRepository.reserve_one` 条件更新并复核余额；`cancel` 以 `lock_by_booking` 锁定当前读检查入场事实后经 `release_one` 释放占用。MySQL 集成用例见 `tests/integration/test_bookings.py`，运行结果记入测试笔记。
 
 #### 12.3.7 AccessService
 
@@ -3106,6 +3109,63 @@ class OperationRepository(Protocol):
 ```
 
 `get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`get_by_request_for_update` 取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务回放其结果且不再取得其他业务锁。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
+
+#### 12.5.14 BookingRepository
+
+```python
+# src/db/booking_repo.py
+class BookingRepository(Protocol):
+    def __init__(self, session: Session) -> None: ...
+
+    def get(self, booking_id: int) -> BookingView | None: ...
+
+    def find_lock_targets(self, booking_id: int) -> tuple[int, int] | None: ...
+
+    def list(
+        self,
+        query: BookingQuery,
+        *,
+        scope_member_id: int | None,
+        scope_coach_id: int | None,
+    ) -> Page[BookingView]: ...
+
+    def find_for_member_session(self, member_id: int, session_id: int) -> Booking | None: ...
+
+    def has_open_for_member(self, member_id: int) -> bool: ...
+
+    def list_open_for_session(self, session_id: int) -> tuple[Booking, ...]: ...
+
+    def has_open_for_session(self, session_id: int) -> bool: ...
+
+    def create(self, data: BookingInput, booked_at: datetime) -> BookingView: ...
+
+    def set_state(
+        self,
+        booking_id: int,
+        *,
+        status: BookingStatus,
+        checked_in_at: datetime | None,
+        closed_at: datetime | None,
+    ) -> BookingView: ...
+
+    def count_occupied(self, session_id: int) -> int: ...
+
+    def count_open_for_session(self, session_id: int) -> int: ...
+
+    def has_member_conflict(self, member_id: int, window: DateWindow) -> bool: ...
+
+    def has_current_coaching_booking(
+        self, member_id: int, coach_id: int, *, at: datetime,
+    ) -> bool: ...
+
+    def lock(self, booking_id: int) -> Booking | None: ...
+
+    def lock_view(self, booking_id: int) -> BookingView | None: ...
+
+    def has_open_for_package(self, lesson_package_id: int, member_id: int) -> bool: ...
+```
+
+`get`、`find_lock_targets` 与 `list` 使用普通一致性读；`list` 的总数与当前页使用同一组过滤条件、按关联课次 `starts_at` 降序与预约主键降序稳定分页。`find_for_member_session`、`has_open_for_member`、`has_open_for_session`、`count_occupied`、`has_member_conflict` 与 `has_open_for_package` 是锁定当前读（`FOR UPDATE`），调用方必须已经按第 12.4.2 节的锁序取得对应资源锁，不得沿用取锁前的一致性读快照；`count_open_for_session` 保持共享锁定读供签到与更正统计。「未取消预约」的口径统一为状态属于 `reserved`、`checked_in`。`create` 以状态 `reserved` 写入单表并回读详情，`booked_at` 由应用按 UTC 生成；`uq_booking_member_session` 与复合外键 `(lesson_package_id, member_id)` 由数据库兜底并发与归属。`set_state` 与 `lock` 只作用于已锁定的行。`lock_view` 以锁定当前读回读预约自身字段并组装详情视图（会员姓名与课次视图沿用事务快照的普通读），供随课次取消的幂等分支取当前状态。
 
 ### 12.6 SQL 表、字段、约束和索引
 
@@ -4131,6 +4191,8 @@ def create_session(
 - **数据变更**：创建一条 `course_sessions`，保存课程名称、类型、时长和固定容量快照；创建一条 `operation_records`，`result_id=course_sessions.id`。
 - **事务**：验证身份后锁教练、课程模板、场地；同类资源按 ID 升序。全部锁取得后生成一次 UTC 当前时刻，重查启用状态、课程时长和冲突，再创建课次。
 
+实现状态：已按本节实现。起止时间差为整分钟的校验在输入预校验完成（超过 150 分钟、非整分钟差抛 `InvalidInputError`），与模板时长的秒级相等复核以锁内读到的时长为准；请求编号在数据库会话开启前规范化，提交结果未知时带 `request_id` 与 `record_id` 重抛。
+
 #### 13.2.3 课次查询
 
 ```python
@@ -4147,7 +4209,7 @@ def get_session_by_request(
 - `SessionView.occupied_count` 统计 `reserved` 与 `checked_in`；`available_count` 仅对 `scheduled` 课次计算，否则为 0。
 - 列表按 `starts_at ASC, id ASC` 稳定分页。
 
-实现状态：`get_session` 与 `list_sessions` 已按本节实现；会员与教练的范围过滤在服务层应用，仓储列表接收 `scope_coach_id` 与 `bookable_after` 范围参数；教练传入的 `coach_id` 查询条件被覆盖为本人编号，结果恒为本人课表。`get_session_by_request` 仍为占位，随排课单元交付。
+实现状态：`get_session` 与 `list_sessions` 已按本节实现；会员与教练的范围过滤在服务层应用，仓储列表接收 `scope_coach_id` 与 `bookable_after` 范围参数；教练传入的 `coach_id` 查询条件被覆盖为本人编号，结果恒为本人课表。`get_session_by_request` 已实现，核实 `create_session` 与 `cancel_session` 两类操作记录并回放结果。
 
 #### 13.2.4 `CourseService.complete_session`
 
@@ -4159,7 +4221,9 @@ def complete_session(self, session: Session, actor: Actor, session_id: int) -> S
 - **返回**：完成后的 `SessionView`；课次已经完成时返回当前 View。
 - **异常**：课次不存在或教练越权抛 `NotFoundError`；尚未到 `ends_at`、课次已取消或仍有 `reserved/checked_in` 预约抛 `InvalidState`。
 - **数据变更**：仅把 `course_sessions.status` 改为 `completed`。
-- **事务**：锁课次，锁后生成当前时刻，再以锁定当前读检查开放预约。仓储不提交事务。
+- **事务**：锁课次，锁后生成当前时刻，再以锁定当前读检查开放预约。仓储不提交事务。课次已完成时，返回视图的状态与更新时间取锁定行、占用数取开放预约的锁定当前读（`BookingRepository.count_open_for_session`），关联资料沿用事务快照；正常完成时占用数取锁内开放预约检查的结论，不沿用快照回读。
+
+实现状态：已按本节实现；开放预约检查使用 `BookingRepository.has_open_for_session`（统计 `reserved` 与 `checked_in`），结束课次不带请求编号，靠状态复核幂等。
 
 #### 13.2.5 `ReservationLogic.cancel_session` 与 `CourseService.cancel_session`
 
@@ -4185,6 +4249,8 @@ def cancel_session(
 6. 批量更新课包和预约，把仍为 `waiting` 的候补改为 `closed`，再更新课次并写操作记录；最后为每条关闭记录插入 `waitlist_closed` 通知并提交。
 
 候选为空时仍锁课次并完成取消。领域服务按同一 UTC 时刻更新各自记录，通知最后写入；Logic 统一提交。提交阶段结果未知时，调用方使用原 `request_id` 调用 `CourseLogic.get_session_by_request` 核实。
+
+实现状态：编排已按本节步骤实现。步骤 5 的「重查课次状态」落地为：取得课次锁后先以锁定读复核操作记录，命中同一请求且操作名、操作者与内容摘要一致时返回当前 View——空课次的并发同编号取消不走候选漂移重开，这是「同一请求重试返回当前 View」在该场景的落地（见设计决策）。课次取消的预查与并发回放两处同样核对操作名、操作者与内容摘要，任一不同抛 `ConflictError`、不回放。本单元边界：候选含 `waiting` 候补时按 `InvalidState` 拒绝取消，候补关闭与 `waitlist_closed` 通知的接入点已留，随候补单元交付。Logic 的漂移重开最多三次、1213 死锁独立重开一次、1062 回放与 `OutcomeUnknownError` 携带 `record_id` 均已实现。MySQL 集成用例见 `tests/integration/test_course_cancellation.py`，运行结果记入测试笔记。
 
 ### 13.3 预约与取消预约
 
@@ -4215,6 +4281,8 @@ def book(
 
 课包有效期只按课次开始日期判断，因此未来生效的课包可以提前预约其有效期内课次；健身房卡状态和有效期不参与预约资格判断。
 
+实现状态：`book` 已按本节事务步骤实现；教练角色抛 `PermissionDenied`（教练不能代会员预约）；步骤 6 的重复检查以锁定读覆盖任何状态的历史预约，步骤 7 的容量计数与撞期扫描都用锁定当前读。幂等预查、锁内复核、1062 回放与 1213 死锁重试一次由 `ReservationLogic` 承接。CLI 入口在预约菜单（会员用本人档案，员工可代约）；MySQL 集成用例见 `tests/integration/test_bookings.py`，运行结果记入测试笔记。
+
 #### 13.3.2 预约查询
 
 ```python
@@ -4232,6 +4300,8 @@ def list_bookings(
 - `BookingQuery.lesson_package_id` 对会员仍受本人范围限制，不能用编号扩大范围。
 - 列表按关联课次 `starts_at DESC, booking.id DESC` 稳定分页；空结果返回 `Page(items=[], total=0, ...)`。
 
+实现状态：三个查询入口已按本节实现。详情与按请求编号核实的越权统一抛 `NotFoundError`；按请求编号核实接受 `book` 与 `cancel_booking` 两类操作记录（12.7.1）；列表的范围过滤在 SQL 计数与分页前应用，总数与当前页同一快照。CLI 的预约列表对会员与教练不询问会员编号（服务强制收口到本人），对前台与管理员提供可选筛选。
+
 #### 13.3.3 `BookingService.cancel`
 
 ```python
@@ -4247,6 +4317,8 @@ def cancel(
 - **事务**：先读取定位键，再按 `member -> course_session -> lesson_package -> booking` 加锁；同类按 ID 升序。锁后复核所有权、状态、课包关联和当前时刻，并以锁定当前读检查是否有 `gym_entries.booking_id=booking_id`。递补由 `ReservationLogic` 开启独立事务，按第 12.4.2 节全局锁序执行。
 
 会员已经凭该预约登记入场后，不能再自行或由前台代为取消，以免先取得入场资格再释放课节占用。管理员执行的课次取消不受此限制，因为它处理的是场馆侧取消，且保留入场审计记录。
+
+实现状态：`cancel` 已按本节实现；权限按本节列表收紧为会员本人、前台与管理员（教练角色一律抛 `NotFoundError`，不泄露记录存在性）；入场事实检查只用 `lock_by_booking` 的锁定当前读，命中抛 `InvalidState`，释放占用经 `release_one` 条件更新并复核余额。递补（数据变更条款末句的独立事务）随候补单元交付，其余数据变更完整。CLI 入口先展示预约再确认取消，提交前打印请求编号与核实提示；MySQL 集成用例见 `tests/integration/test_bookings.py`，运行结果记入测试笔记。
 
 ### 13.4 签到、消课与缺席
 
@@ -4977,7 +5049,7 @@ CREATE TABLE schema_versions (
 跨领域内部方法由已装配的 Logic 调用，和用户用例分别声明。它们使用 Logic 传入的同一 Session、锁定资源与 UTC 操作时刻；用户路由连接第 4.5 节的入口。
 
 - `BookingService.reserve_for_waitlist(session, data, booked_at)` 接收会员、课次和课包，返回 `BookingView`。Logic 已按全局顺序取得全部资源锁并复核队首；服务复用普通预约的会员状态、课次、课包、历史预约、容量和时段资格规则，创建预约并增加课节占用。系统递补的重复处理由候补状态与 `booking_id` 关联核实。
-- `BookingService.cancel_for_session(session, booking_id, closed_at)` 返回 `BookingView`。Logic 已取得稳定候选集及全部锁；服务将开放预约改为 `cancelled` 并释放课包占用，重复处理已取消记录返回当前结果，已完成或缺席记录抛 `InvalidState`。
+- `BookingService.cancel_for_session(session, booking_id, closed_at)` 返回 `BookingView`。Logic 已取得稳定候选集及全部锁；服务将开放预约改为 `cancelled` 并释放课包占用，重复处理已取消记录时以锁定当前读回读并返回当前结果，已完成或缺席记录抛 `InvalidState`。
 - `WaitlistService.has_waiting_for_member_session` 使用锁定当前读复核互斥条件；调用前已持有会员、课次、课包及预约锁，返回固定布尔值。
 - `NotificationService.create_waitlist_notification` 接收会员、课次、固定通知种类和操作时刻，返回 `NotificationView`。服务生成固定的安全标题与正文，调用通知仓储写入；它和触发通知的候补状态变更共用事务。错误会员或课次抛 `NotFoundError`，种类或时间非法抛 `InvalidInputError`。
 
@@ -5381,7 +5453,7 @@ Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独
 
 ### 16.6 新领域仓储合同
 
-以下 Repository 接收调用方 Session，构造函数保存引用。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定；SQL 失败由仓储原样传播，调用方 Logic 映射为 `StorageError`，事务也由 Logic 提交和回滚。`NotificationRepository` 与 `RecommendationRepository` 的方法已实现并通过 MySQL 用例；`WaitlistRepository` 的方法当前仍为占位，实现状态以功能清单为准。
+以下 Repository 接收调用方 Session，构造函数保存引用。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定；SQL 失败由仓储原样传播，调用方 Logic 映射为 `StorageError`，事务也由 Logic 提交和回滚。`NotificationRepository` 与 `RecommendationRepository` 的方法已实现并通过 MySQL 用例；`WaitlistRepository` 仅有取消课次互斥与候选读取使用的两个只读方法（`find_waiting_for_member_session`、`list_waiting_for_session`）已实现，其余方法仍为占位，实现状态以功能清单为准。
 
 ```python
 # src/db/notification_repo.py
