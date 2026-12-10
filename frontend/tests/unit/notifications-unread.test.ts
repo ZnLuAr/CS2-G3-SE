@@ -68,9 +68,6 @@ describe('未读数轮询（模拟响应）', () => {
     await vi.advanceTimersByTimeAsync(UNREAD_REFRESH_MS)
     await flushPromises()
     expect(api.listNotifications).toHaveBeenCalledTimes(2)
-
-    // 加载中（查询键换账号后重新拉取）时计数为 null。
-    // 直接换一个新键验证：身份为空时计数回落 null。
   })
 
   it('非会员身份不发请求，未读数为未知', async () => {
@@ -87,7 +84,7 @@ describe('未读数轮询（模拟响应）', () => {
     expect(result.unreadCount.value).toBeNull()
   })
 
-  it('身份为空（退出后）计数未知；查询缓存由既有 clearSession → clearPrivateState 链清理', async () => {
+  it('退出时清空查询缓存后没有残留的查询', async () => {
     const api = makeApi(2)
     const { result, queryClient } = await mountComposable(api as unknown as NotificationApi, MEMBER)
     expect(result.unreadCount.value).toBe(2)
