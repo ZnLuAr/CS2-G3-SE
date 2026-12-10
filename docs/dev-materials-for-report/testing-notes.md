@@ -7,6 +7,17 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 销售办理页最终头的全量验证与类型修正
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-sales-desk`）；前端命令在 `frontend/` 目录串行运行，单元与浏览器测试固定在 UTC+8；后端替身路由测试用项目虚拟环境运行，不连接数据库。
+- **处理**：文档提交 `fb5efc0` 上全量验证失败：生产构建（含 `vue-tsc --noEmit`）报 15 处类型错误，全量 Vitest 2 项失败（导航守卫与外壳的用例把 `/front/sales` 当作未实现入口），全量浏览器测试 101 项里 1 项失败（会员列表页用例对销售办理链接的变暗样式断言）。修正提交 `80049d3`（5 个文件，新增 22 行、删除 7 行）与 `a67f8af`（3 个文件，新增 3 行、删除 3 行）之后重跑，全部通过。
+- **命令与结果**（均在 `a67f8af`）：
+  - 工作树根目录 `pytest tests/api -q -rs -p no:cacheprovider`：164 项通过（本单元不改 Python 代码）。
+  - `frontend/` 下 `npx vitest run`：31 个文件 426 项通过。
+  - `frontend/` 下 `npm run build`：类型检查与打包通过。
+  - `frontend/` 下先启动开发服务器（`npx vite --host 127.0.0.1 --port 5173 --strictPort`），再运行 `PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1`：101 项通过、0 项失败，约 2 分钟。按文件：`design-system.spec.ts` 46、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`sale-orders.spec.ts` 4、`sales.spec.ts` 5、`schedule.spec.ts` 10、`shell.spec.ts` 7。
+- **说明**：`members-list.spec.ts`、`navigation.test.ts`、`shell.test.ts` 的更正只是把销售办理从「未实现入口」名单里拿掉，用例条数不变。真实接口联调待执行。
+
 ### [2026-12-10] 销售办理页的本地验证
 - **环境**：Windows 11，独立工作树（分支 `feat/web-sales-desk`，起点并入销售订单分支后的合并提交）；前端依赖已安装，单元与浏览器测试固定在 UTC+8、串行运行。
 - **命令与结果**：在 `frontend/` 执行 Vitest——起点合并提交上全量 29 个文件 400 项通过；接口与待核实登记提交（`c949401`）后 `sales-api.test.ts`（追加 5 项）与 `sales-pending.test.ts`（6 项）通过；页面提交（`daaa295`）后 `sales-desk-page.test.ts` 15 项通过与相邻四个销售相关文件合计 49 项通过。Playwright 过滤集（`sales.spec.ts` 与 `design-system.spec.ts`）在浏览器用例提交 `5995fdc` 上通过：首轮 48 项通过、3 项失败（根因与修正见下，都在用例侧），修正后 51 项全部通过（本机浏览器测试脚本、Edge 通道、串行运行，约 1.2 分钟）。本轮不含 Python 改动，未运行 `pytest`。
