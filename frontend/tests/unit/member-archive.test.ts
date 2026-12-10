@@ -183,7 +183,7 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功')
     const invalidatedBefore = invalidate.mock.calls.length
     const memberExpiryCalls = () => invalidate.mock.calls
-      .filter(call => JSON.stringify(call[0]?.queryKey) === JSON.stringify(['member', '4', '1043'])).length
+      .filter((call: [{ queryKey?: unknown }]) => JSON.stringify(call[0]?.queryKey) === JSON.stringify(['member', '4', '1043'])).length
     // 重新提交被明确拒绝：错误说明照常显示，上一条待核实记录放回，两个动作按钮仍在。
     await wrapper.get('.notice__actions').findAll('button')[1]!.trigger('click')
     await flushPromises()
