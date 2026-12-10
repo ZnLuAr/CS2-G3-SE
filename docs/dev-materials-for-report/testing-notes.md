@@ -7,6 +7,26 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 候补分支并入门禁入场分支的当前头：合并核对
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/waitlist`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL。
+- **合并提交**：`5079271` 并入门禁入场分支的 `8fc1e29`。冲突八个文件，解法见开发日志同日条目。git 不报冲突的语义冲突一处：开发分支一侧删掉了 `tests/unit/db/test_waitlist_repo.py` 里当时未使用的 `from_db_utc` 导入，本分支一侧新增了使用它的用例，合并后定向测试里 `test_from_db_utc_helper_keeps_utc` 报 `NameError`；在这个文件里补回导入，随合并提交一起提交，该文件与并入前本分支的版本逐字节相同。
+- **合并核对**：三份开发记录按标题逐条对照合并结果与两个父提交。条目数（合并结果 / 本分支 / 并入一侧 / 合并基）：开发日志 178 / 112 / 176 / 110，设计决策 126 / 93 / 124 / 91，测试笔记 178 / 105 / 176 / 103；合并结果里没有重复标题，两个父提交的条目先后各是合并结果的子序列。两边同标题而正文不同的条目（开发日志 4 条、设计决策 2 条、测试笔记 10 条）都是本分支一侧与合并基相同、并入一侧改过的，全部取并入一侧的版本。相对并入一侧，三份记录只有新增行（开发日志 13 行、设计决策 14 行、测试笔记 12 行）；功能清单与并入一侧相同。`tests/unit/test_reservation_logic.py` 里并入一侧的 `test_cancel_session_rejects_when_waitlist_waiting` 在本分支已随行为变化删除（取消课次改为同事务关闭候补，由 `tests/unit/test_reservation_logic_waitlist.py` 覆盖），合并结果保持删除。
+- **本地结果**：`python -B -X utf8 -m pytest tests/unit/test_reservation_logic.py tests/unit/test_reservation_logic_waitlist.py tests/unit/test_booking_service.py tests/unit/test_waitlist_service.py tests/unit/db/test_waitlist_repo.py tests/unit/test_booking_cli.py tests/unit/test_menu_operations.py -q -p no:cacheprovider` 418 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 212 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/integration/test_waitlist.py tests/integration/test_course_cancellation.py tests/integration/test_bookings.py --collect-only -q -p no:cacheprovider` 收集 50 条（22 / 10 / 18）；`python -B -X utf8 -m src.cmd.test unit` 2476 项通过、315 项未选中（MySQL 标记）。
+- **专用测试环境结果**：待回填（本分支改了后端，最终头的全套结果另行回填）。
+
+### [2026-12-09] 候补的 MySQL 集成用例与变异核对
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/waitlist`），本机没有 MySQL；集成用例在专用测试环境（真实 MySQL）上运行，命令在该环境检出被测提交后的仓库根目录执行。被测提交 `053acc2`（当时基于预约分支的 `18ec6dc`，尚未并入开发分支）。
+- **用例**：`tests/integration/test_waitlist.py` 22 条——17 条串行（入队条件与各类拒绝、退出各状态、列表详情与人数查询的可见范围、递补同事务与失败回滚、没有空位不写入、队首资格失效关闭、核对任务关闭残留候补与单课次失败后继续）与 5 条并发（同号异人并发入队、同会员并发入队、取消预约与普通预约抢空位、两个递补争同一空位、递补与退出并发）；种子数据按建表脚本逐列插入。
+- **结果**：`PYTEST_ADDOPTS="tests/integration/test_waitlist.py tests/integration/test_course_cancellation.py tests/integration/test_bookings.py -q -p no:cacheprovider" python -B -X utf8 -m src.cmd.test mysql --config config.test.json` 50 项通过（三个文件依次 22、10、18），215.26 秒；报告文件名 `20261209-004627-wl-main-053acc2-subset.log`。`AGENTS.md`「测试环境」列出的已知基线项 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits` 在这个提交上单独运行通过（1 项，8.66 秒，报告文件名 `20261209-013755-wl-cli-053acc2-subset.log`）：候补核对入口已是实现，周期任务的回调不再是占位。
+- **变异核对**：变异对象是以 `053acc2` 为父的临时提交，各只改一个文件，不入分支；每次只跑被守护的那条用例。
+  - 入队回放核对去掉操作者与内容摘要的比对：`test_concurrent_join_same_request_conflict` 失败（1 failed、21 deselected，5.18 秒），后到的一方按先到一方的操作记录回放、回读不到自己的候补，以 `StorageError('原请求的候补记录不存在，无法重放结果')` 结束而不是 `ConflictError`。
+  - 等待中互斥检查的锁定读改成普通读：`test_concurrent_join_same_member_single_waiting` 失败（5.05 秒），后到的一方沿用等锁前的快照通过了互斥检查，没有抛 `ConflictError`。
+  - 预约资格复核去掉容量复核：`test_cancel_vs_booking_race_keeps_waitlist` 失败（5.21 秒），空位已被普通预约占走，候补仍被改成 `promoted`。
+  - 去掉同课次已有预约与容量两道检查：`test_concurrent_promotes_single_seat` 仍通过（1 passed，5.22 秒）——第二个递补被排在后面的撞期检查拦下，同样按资格失效关闭、不转正；对 `test_cancel_vs_booking_race_keeps_waitlist` 失败（5.68 秒）。
+  - 同课次已有预约、容量与撞期三道检查一起去掉：`test_concurrent_promotes_single_seat` 失败（10.21 秒），第二个递补落到预约表同会员同课次的唯一约束上，以 `StorageError('候补递补失败')` 结束。
+  - 递补写事务去掉锁到候补行后的状态判断与转正写入时的状态复核：`test_concurrent_promote_vs_leave_keeps_cancelled` 失败（4.90 秒），已退出的候补被改成 `promoted`。
+- **结论**：五条并发用例各自守护的判断点被去掉后都会失败；「两个递补争同一空位」由三道资格检查共同守护，去掉其中一两道时剩下的检查仍然挡住第二个递补，三道一起去掉才落到唯一约束上。
+
 ### [2026-12-10] 候补核实与回放可见范围的单元用例与变异核对
 - **环境**：Windows 11，独立工作树（分支 `feat/waitlist`）；本地虚拟环境解释器运行，一次一个 pytest 进程。
 - **用例**：`test_verify_hides_result_from_relinked_owner` 让账号 11 关联到会员档案 2 后按原请求编号核实属于会员档案 1 的候补，断言 `NotFoundError` 且文案与编号不存在相同；`test_replay_hides_result_from_relinked_owner` 让同一账号以同一编号重试，操作者、操作名与按档案 2 生成的内容摘要都对得上而候补行属于档案 1，断言 `NotFoundError` 且候补与操作记录各仍是 1 行。只加用例、未改实现时两条都失败于没有抛出异常。

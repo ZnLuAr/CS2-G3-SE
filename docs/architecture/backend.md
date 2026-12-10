@@ -4279,7 +4279,7 @@ class CourseService:
 
 候选为空时仍锁课次并完成取消。领域服务按同一 UTC 时刻更新各自记录，通知最后写入；Logic 统一提交。提交阶段结果未知时，调用方使用原 `request_id` 调用 `CourseLogic.get_session_by_request` 核实。
 
-实现状态：编排已按本节步骤实现。步骤 5 的「重查课次状态」落地为：取得课次锁后先以锁定读复核操作记录，命中同一请求且操作名、操作者与内容摘要一致时返回当前 View——空课次的并发同编号取消不走候选漂移重开，这是「同一请求重试返回当前 View」在该场景的落地（见设计决策）。课次取消的预查与并发回放两处同样核对操作名、操作者与内容摘要，任一不同抛 `ConflictError`、不回放。本单元边界：候选含 `waiting` 候补时按 `InvalidState` 拒绝取消，候补关闭与 `waitlist_closed` 通知的接入点已留，随候补单元交付。Logic 的漂移重开最多三次、1213 死锁独立重开一次、1062 回放与 `OutcomeUnknownError` 携带 `record_id` 均已实现。MySQL 集成用例见 `tests/integration/test_course_cancellation.py`，运行结果记入测试笔记。
+实现状态：编排已按本节步骤实现。步骤 5 的「重查课次状态」落地为：取得课次锁后先以锁定读复核操作记录，命中同一请求且操作名、操作者与内容摘要一致时返回当前 View——空课次的并发同编号取消不走候选漂移重开，这是「同一请求重试返回当前 View」在该场景的落地（见设计决策）。课次取消的预查与并发回放两处同样核对操作名、操作者与内容摘要，任一不同抛 `ConflictError`、不回放。候选含 `waiting` 候补时在同一事务里关闭并写 `waitlist_closed` 通知，已随候补功能交付。Logic 的漂移重开最多三次、1213 死锁独立重开一次、1062 回放与 `OutcomeUnknownError` 携带 `record_id` 均已实现。MySQL 集成用例见 `tests/integration/test_course_cancellation.py`，运行结果记入测试笔记。
 
 ### 13.3 预约与取消预约
 
@@ -5076,7 +5076,7 @@ CREATE TABLE schema_versions (
 | 推荐服务（`recommendation_service`） | 管理课程标签、生成课程推荐 | `recommendation_repo`、课程与预约 Repository |
 | 后台任务（`src/tasks/worker.py`） | 刷新推荐快照、核对候补状态 | 调用 `RecommendationLogic.refresh_snapshot` 和 `ReservationLogic.reconcile_waitlists` |
 
-目标实现中，`App` 装配通知、候补、推荐领域服务及对应 Logic，再把系统 Logic 入口交给 Worker。每次后台用例由 Logic 创建并关闭独立 Session；用户入口先复核身份，系统入口通过应用内部装配获得调用权。推荐业务数据使用普通一致性读，候补和通知写入由 Logic 统一管理事务。
+实现中，`App` 装配通知、候补、推荐领域服务及对应 Logic，再把系统 Logic 入口交给 Worker。每次后台用例由 Logic 创建并关闭独立 Session；用户入口先复核身份，系统入口通过应用内部装配获得调用权。推荐业务数据使用普通一致性读，候补和通知写入由 Logic 统一管理事务。
 
 跨领域内部方法由已装配的 Logic 调用，和用户用例分别声明。它们使用 Logic 传入的同一 Session、锁定资源与 UTC 操作时刻；用户路由连接第 4.5 节的入口。
 
@@ -5479,7 +5479,7 @@ CREATE TABLE course_tags (
 
 通知不设置清理任务。候补记录是可重建的持久状态；进程在取消预约提交后退出时，下一轮核对会从数据库找到空位和 `waiting` 记录并继续递补。关闭已开课候补时，候补状态和通知在同一事务提交。两个 Worker 同时处理同一课次时，由课次锁、容量复核和候补状态转移保证至多创建一条预约。
 
-Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独立 Session，并负责异常时回滚和关闭。跨线程传递的是不可变配置与完整快照引用。单个任务失败时只记录任务名称和异常类型，随后等待下一周期重试；推荐快照只在完整构建成功后替换，候补处理依赖数据库中的候补状态。实现状态：推荐刷新入口 `RecommendationLogic.refresh_snapshot` 已实现，候补核对入口 `ReservationLogic.reconcile_waitlists` 仍为占位方法。
+Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独立 Session，并负责异常时回滚和关闭。跨线程传递的是不可变配置与完整快照引用。单个任务失败时只记录任务名称和异常类型，随后等待下一周期重试；推荐快照只在完整构建成功后替换，候补处理依赖数据库中的候补状态。实现状态：推荐刷新入口 `RecommendationLogic.refresh_snapshot` 与候补核对入口 `ReservationLogic.reconcile_waitlists` 均已实现；候补核对每轮最多开始处理 100 个课次、用时预算 5 秒，单个课次失败只记日志并继续。
 
 `App.close` 先设置停止事件，Worker 在任务之间检查该事件，停止开始新的周期任务，并等待当前回调完成，最多等待 30 秒。Worker 停止后才释放 Logic、服务、会话工厂和数据库引擎；超时抛 `ResourceError` 并保留这些资源引用，允许再次执行关停。
 
@@ -5487,7 +5487,7 @@ Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独
 
 ### 16.6 新领域仓储合同
 
-以下 Repository 接收调用方 Session，构造函数保存引用。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定；SQL 失败由仓储原样传播，调用方 Logic 映射为 `StorageError`，事务也由 Logic 提交和回滚。`NotificationRepository` 与 `RecommendationRepository` 的方法已实现并通过 MySQL 用例；`WaitlistRepository` 仅有取消课次互斥与候选读取使用的两个只读方法（`find_waiting_for_member_session`、`list_waiting_for_session`）已实现，其余方法仍为占位，实现状态以功能清单为准。
+以下 Repository 接收调用方 Session，构造函数保存引用。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定；SQL 失败由仓储原样传播，调用方 Logic 映射为 `StorageError`，事务也由 Logic 提交和回滚。`NotificationRepository` 与 `RecommendationRepository` 的方法已实现并通过 MySQL 用例；`WaitlistRepository` 的方法已实现，SQL 行为由内存 SQLite 单元与 MySQL 集成用例覆盖。
 
 ```python
 # src/db/notification_repo.py
@@ -5521,6 +5521,7 @@ class WaitlistRepository:
         self, waitlist_id: int, *, status: WaitlistStatus,
         booking_id: int | None, closed_at: datetime,
     ) -> WaitlistView: ...
+    def has_closed_for_member_session(self, member_id: int, session_id: int) -> bool: ...
 
 # src/db/recommendation_repo.py
 class RecommendationRepository:
