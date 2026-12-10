@@ -585,6 +585,54 @@ svg { display: block; }
   .order-items .c-qty, .order-items .c-price, .order-cards .c-card, .order-packages .c-card, .order-grants .c-grant-card { width: auto; }
 }
 
+/* ---------- 销售与订单：办理页的分栏、三步表单与候选产品单选 ---------- */
+/* 左辅列（所选摘要、待核实笔数）与右主列（表单流）取黄金比例（0.618 : 1）；窄屏折成单列 */
+.sales-desk { display: grid; grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); gap: var(--s-3); align-items: start; }
+.sales-aside { position: sticky; top: var(--s-3); display: grid; gap: var(--s-3); }
+.sales-main { min-width: 0; display: grid; gap: var(--s-3); align-content: start; }
+/* 辅列纸面：键值摘要与待核实笔数 */
+.sales-box { display: grid; gap: var(--s-2); padding: var(--s-3); }
+.sales-box__line { margin: 0; font-size: 14px; }
+.sales-box__hint { margin: 0; font-size: 13px; color: var(--text-3); }
+/* 三步表单：步骤区之间留白，小标题与内容对齐 */
+.sales-form { display: grid; gap: var(--s-4); padding: var(--s-3); align-content: start; }
+.sales-step { display: grid; gap: var(--s-2); }
+/* 已选会员行：摘要与「更换会员」同行底对齐 */
+.sales-member { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
+.sales-member__line { margin: 0; font-size: 14px; }
+/* 候选产品单选列表：整行可点，触控高度 44，选中行换底色 */
+.sales-products { display: grid; gap: var(--s-1); margin: 0; padding: 0; border: 0; }
+.sales-products__item { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); min-height: 44px; padding: var(--s-1) var(--s-2); border: 1px solid var(--line); border-radius: var(--r-s); cursor: pointer; }
+.sales-products__item:has(.sales-products__radio:checked) { border-color: var(--line-control); background: var(--bg); }
+.sales-products__radio { width: 18px; height: 18px; margin: 0; align-self: center; }
+.sales-products__name { font-weight: 600; }
+.sales-products__terms { font-size: 13px; color: var(--text-2); }
+.sales-products__price { font-size: 13px; color: var(--text-2); }
+/* 金额展示与付款方式分段之间留白 */
+.sales-amount { margin: 0; }
+
+/* ---------- 销售与订单：办理页的待核实面板与结果面板 ---------- */
+/* 待核实面板：提示条、冻结摘要与动作按钮 */
+.sale-pending { display: grid; gap: var(--s-3); padding: var(--s-3); }
+.sale-pending .sale-summary { margin: 0; }
+.sale-pending .form__actions { margin: 0; }
+.sale-pending .footnote { margin: 0; }
+/* 结果面板：订单与付款左右并排，产生的权益接在后面 */
+.sale-result { display: grid; gap: var(--s-3); padding: var(--s-3); }
+.sale-result__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-3); }
+.sale-result .kv { margin: 0; }
+/* 赠卡列表：序号、名称与生效期同一行 */
+.gift-list { display: grid; gap: var(--s-1); margin: 0; padding: 0; list-style: none; }
+.gift-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); padding: var(--s-1) var(--s-2); border: 1px solid var(--line); border-radius: var(--r-s); font-size: 14px; }
+.gift-list__seq { color: var(--text-3); }
+.gift-list__card { font-weight: 600; }
+.gift-list__term { font-size: 13px; color: var(--text-2); }
+
+@media (max-width: 1023px) {
+  .sales-desk { grid-template-columns: minmax(0, 1fr); }
+  .sales-aside { position: static; }
+}
+
 /* ---------- 共用会员选择器 ---------- */
 /* 选会员：表单工作面在上，搜索状态与候选表在下，两者间距 24 */
 .member-picker { display: grid; gap: var(--s-3); }

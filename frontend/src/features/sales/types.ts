@@ -218,3 +218,8 @@ export interface LessonPackageProduct {
   createdAt: string
   updatedAt: string
 }
+
+/** 订单种类、付款方式与生效策略的显示文字：办理页、待核实面板与结果面板共用同一份。 */
+export const KIND_LABELS: Record<OrderKind, string> = { gym_card: '健身房卡', lesson_package: '私教课包' }
+export const METHOD_LABELS: Record<PaymentMethod, string> = { cash: '现金', card: '刷卡', transfer: '转账' }
+export const POLICY_LABELS: Record<GymCardStartPolicy, string> = { immediate: '立即生效', append: '并入现有有效期' }

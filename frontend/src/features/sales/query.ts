@@ -134,3 +134,17 @@ export const saleOrderListPlaceholder = keepPreviousData
 export function orderDetailPath(orderId: string, mode: SaleOrderListMode): string {
   return mode === 'member' ? `/orders/${orderId}` : `/front/orders/${orderId}`
 }
+
+/** 销售定论（提交成功或核实成功）后要失效的查询键：按各查询页实际使用的键名取前缀。
+ *  订单列表与详情是本功能的键；卡、课包、健身资格与会员详情是权益查询单元的键，
+ *  在本分支上可能还没有查询在用，失效没有副作用。 */
+export function saleDeskInvalidateKeys(owner: string): unknown[][] {
+  return [
+    ['saleOrders', owner],
+    ['saleOrder', owner],
+    ['gym-cards', owner],
+    ['lesson-packages', owner],
+    ['gym-membership', owner],
+    ['member', owner],
+  ]
+}
