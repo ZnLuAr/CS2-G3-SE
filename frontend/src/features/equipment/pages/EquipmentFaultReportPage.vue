@@ -8,6 +8,97 @@
         <RouterLink class="btn btn-secondary" :to="exitTo">{{ exitLabel }}</RouterLink>
       </template>
     </ErrorState>
+    <!-- 核实只按请求编号查询，不依赖器械详情：结果面板与待核实面板都照常显示，详情读不到时在上方补失败提示 -->
+    <template v-else-if="result">
+      <ErrorState
+        v-if="isError"
+        :title="data ? '器械资料刷新失败' : '器械资料加载失败'"
+        :message="loadFailureMessage(error)"
+        retryable
+        retry-label="重试"
+        @retry="refetch()"
+      />
+      <section v-if="data" class="sheet fault-target" aria-label="报修对象">
+        <EquipmentStatusBadge :status="data.status" />
+        <p class="fault-target__name">{{ data.name }}</p>
+        <p class="fault-target__meta">资产编号 <span class="num">{{ data.assetCode }}</span></p>
+      </section>
+      <section class="sheet result-block" aria-label="报修结果">
+        <NoticeBar variant="ok" title="报修已登记">
+          {{ result.resolvedAt === null ? '器械已转为维修中，维修完成前不能再次报修。' : '这条维修记录已经完成。' }}
+        </NoticeBar>
+        <dl class="kv">
+          <dt>维修记录编号</dt>
+          <dd class="num">{{ result.id }}</dd>
+          <dt>故障描述</dt>
+          <dd>{{ result.description }}</dd>
+          <dt>报修时间</dt>
+          <dd class="num">{{ formatDateTime(result.reportedAt) }}</dd>
+          <dt>状态</dt>
+          <dd>{{ result.resolvedAt === null ? '未完成' : '已完成' }}</dd>
+        </dl>
+        <div class="form__actions">
+          <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
+          <RouterLink class="btn btn-secondary" :to="exitTo">{{ exitLabel }}</RouterLink>
+        </div>
+      </section>
+    </template>
+
+    <template v-else-if="panel">
+      <ErrorState
+        v-if="isError"
+        :title="data ? '器械资料刷新失败' : '器械资料加载失败'"
+        :message="loadFailureMessage(error)"
+        retryable
+        retry-label="重试"
+        @retry="refetch()"
+      />
+      <section v-if="data" class="sheet fault-target" aria-label="报修对象">
+        <EquipmentStatusBadge :status="data.status" />
+        <p class="fault-target__name">{{ data.name }}</p>
+        <p class="fault-target__meta">资产编号 <span class="num">{{ data.assetCode }}</span></p>
+      </section>
+      <form class="sheet form" novalidate aria-label="器械报修" @submit.prevent="submit">
+        <NoticeBar variant="warn" title="报修结果未确认">
+          <!-- 核实进行中只显示这一句：上一次的结论或失败说明等这次请求结束后再换 -->
+          <p v-if="phase === 'verifying'">正在按请求编号查询报修结果…</p>
+          <template v-else>
+            <p>上次提交没有收到明确结果，正在按请求编号核实；核实只查询，不会重复提交。</p>
+            <p v-if="note === 'notFound'">暂时查不到这次报修的结果，服务端可能还没有收到这次提交。可以稍后再查，或按原内容重试：重试用同一个请求编号，服务端已登记时返回原记录，不会重复报修。</p>
+            <p v-else-if="note === 'rejected'">按原内容重试被拒绝：{{ rejection }}。最初那次提交的结果仍待核实，可以稍后再查一次。</p>
+            <p v-else-if="note === 'failed'">暂时无法查询，请稍后再试。</p>
+          </template>
+        </NoticeBar>
+
+        <p class="form__legend">带 * 的为必填项</p>
+        <FormField id="equipment-description" label="故障描述" required :hint="FROZEN_HINT" :error="errors.description">
+          <template #default="{ id, invalid, required, describedby }">
+            <textarea
+              :id="id"
+              v-model="description"
+              class="input input--area"
+              name="description"
+              autocomplete="off"
+              :readonly="frozen"
+              :aria-invalid="invalid"
+              :aria-required="required"
+              :aria-describedby="describedby"
+            />
+          </template>
+        </FormField>
+
+        <div class="form__actions">
+          <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
+          <button type="button" class="btn btn-secondary" :disabled="busy" @click="verify">
+            {{ phase === 'verifying' ? '正在查询…' : '再查一次' }}
+          </button>
+          <button v-if="note !== 'rejected'" type="button" class="btn btn-secondary" :disabled="busy" @click="retry">
+            {{ phase === 'submitting' ? '正在提交…' : '按原内容重试' }}
+          </button>
+        </div>
+      </form>
+    </template>
+
     <LoadingState v-else-if="isPending" message="正在加载器械资料…" />
     <ErrorState
       v-else-if="isError && !data"
@@ -35,30 +126,9 @@
         <p class="fault-target__meta">资产编号 <span class="num">{{ data.assetCode }}</span></p>
       </section>
 
-      <!-- 报修成功后的结果面板：提交成功、重试回放或核实查到维修记录才进入，优先于状态说明块显示 -->
-      <section v-if="result" class="sheet result-block" aria-label="报修结果">
-        <NoticeBar variant="ok" title="报修已登记">
-          {{ result.resolvedAt === null ? '器械已转为维修中，维修完成前不能再次报修。' : '这条维修记录已经完成。' }}
-        </NoticeBar>
-        <dl class="kv">
-          <dt>维修记录编号</dt>
-          <dd class="num">{{ result.id }}</dd>
-          <dt>故障描述</dt>
-          <dd>{{ result.description }}</dd>
-          <dt>报修时间</dt>
-          <dd class="num">{{ formatDateTime(result.reportedAt) }}</dd>
-          <dt>状态</dt>
-          <dd>{{ result.resolvedAt === null ? '未完成' : '已完成' }}</dd>
-        </dl>
-        <div class="form__actions">
-          <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
-          <RouterLink class="btn btn-secondary" :to="exitTo">{{ exitLabel }}</RouterLink>
-        </div>
-      </section>
-
       <!-- 状态不可报修：不显示表单，说明原因并给返回入口（接管了待核实记录时面板优先；
            409 被拒后的锁定期间同样保留表单，后端的拒绝说明与已填的描述都在表单里） -->
-      <EmptyState v-else-if="data.status !== 'available' && !panel && !conflictLocked" :title="stateTitle" :message="stateMessage">
+      <EmptyState v-if="data.status !== 'available' && !conflictLocked" :title="stateTitle" :message="stateMessage">
         <template #actions>
           <RouterLink class="btn btn-primary" :to="backToDetail">查看器械详情</RouterLink>
         </template>
@@ -159,8 +229,8 @@ const STORAGE_ERROR = '浏览器存储不可用，无法记录本次报修的请
  * pending 查询后仍无结果，等用户再查或按原内容重试；success 已进入结果面板。
  */
 type Phase = 'form' | 'submitting' | 'verifying' | 'pending' | 'success'
-/** 待核实面板里的查询说明：unchecked 还没有查询结果，notFound 查不到这次报修，failed 查询本身失败。 */
-type Note = 'unchecked' | 'notFound' | 'failed'
+/** 待核实面板里的查询说明：unchecked 还没有查询结果，notFound 查不到这次报修，failed 查询本身失败，rejected 按原内容重试被明确拒绝。 */
+type Note = 'unchecked' | 'notFound' | 'failed' | 'rejected'
 
 const api = useEquipmentApi()
 const queryClient = useQueryClient()
@@ -212,6 +282,8 @@ const phase = ref<Phase>('form')
 /** 是否处于待核实面板：上次提交结果未知（或刷新后恢复了记录），页面只提供按编号查询与按原内容重试。 */
 const panel = ref(false)
 const note = ref<Note>('unchecked')
+/** 按原内容重试被明确拒绝时后端返回的原句；只在 rejected 说明期间显示，核实后清空。 */
+const rejection = ref<string | null>(null)
 /** 接管的待核实记录：核实与按原内容重试都复用它的请求编号与输入。 */
 const record = ref<PendingCommand<FaultReportInput> | null>(null)
 /** 结果面板里的维修记录：提交成功、重试回放或核实查到时写入，resolvedAt 非空说明维修已完成。 */
@@ -298,7 +370,7 @@ async function submit(): Promise<void> {
   }
   record.value = command
   phase.value = 'submitting'
-  await send(command)
+  await send(command, false)
 }
 
 /** 「按原内容重试」：复用记录里的请求编号与输入再发一次提交，服务端已登记时回放原维修记录。 */
@@ -306,10 +378,10 @@ async function retry(): Promise<void> {
   const command = record.value
   if (!command || busy.value) return
   phase.value = 'submitting'
-  await send(command)
+  await send(command, true)
 }
 
-async function send(command: PendingCommand<FaultReportInput>): Promise<void> {
+async function send(command: PendingCommand<FaultReportInput>, retried: boolean): Promise<void> {
   const mine = ++attempt
   let maintenance: MaintenanceView
   try {
@@ -338,9 +410,15 @@ async function send(command: PendingCommand<FaultReportInput>): Promise<void> {
       return
     }
     if (error.status === 409) {
-      // 首次提交或重试被明确拒绝：409 只说明服务端现有未完成的维修或状态不允许，不说明这次提交已登记。
-      forgetRecord()
-      rejectConflict(error)
+      // 首次提交被明确拒绝：409 只说明服务端现有未完成的维修或状态不允许，不说明这次提交已登记。
+      if (!retried) {
+        forgetRecord()
+        rejectConflict(error)
+        return
+      }
+      // 按原内容重试被拒只拒绝这一次重发：最初那次提交的结果仍待核实，记录与编号必须保留，
+      // 否则它之后登记成功时就失去核实入口；器械状态已经变了，让缓存失效。
+      retryRejected(error)
       return
     }
     if (isUnknownOutcome(error)) {
@@ -394,11 +472,26 @@ function rejectConflict(error: ApiError): void {
   invalidateEquipment()
 }
 
+/** 按原内容重试被 409 拒绝：保留待核实记录，面板里显示拒绝原句并收起重试入口，等用户再查一次。 */
+function retryRejected(error: ApiError): void {
+  phase.value = 'pending'
+  panel.value = true
+  note.value = 'rejected'
+  rejection.value = error.payload.message
+  invalidateEquipment()
+}
+
 /** 进入待核实面板：停留在这里等用户再查或按原内容重试。 */
 function enterPanel(): void {
   phase.value = 'pending'
   panel.value = true
-  note.value = 'unchecked'
+  showNote('unchecked')
+}
+
+/** 切换待核实面板的查询说明：换了说明就不再显示上一次重试被拒的原句。 */
+function showNote(value: Note): void {
+  note.value = value
+  rejection.value = null
 }
 
 /**
@@ -420,7 +513,7 @@ async function verify(): Promise<void> {
     // 2xx 但响应体不是维修记录，或器械编号与记录对不上：这次查询不算数，按查询失败处理，记录保留。
     if (!isMaintenanceView(found) || found.equipmentId !== command.input.equipmentId) {
       phase.value = 'pending'
-      note.value = 'failed'
+      showNote('failed')
       return
     }
     confirmedRecord(found)
@@ -435,7 +528,7 @@ async function verify(): Promise<void> {
     if (error instanceof ApiError && error.status === 404) {
       // 查不到这次提交：服务端可能还没有收到，记录保留，可再查或按原内容重试。
       phase.value = 'pending'
-      note.value = 'notFound'
+      showNote('notFound')
       return
     }
     if (error instanceof ApiError && error.status === 409) {
@@ -452,7 +545,7 @@ async function verify(): Promise<void> {
     }
     // 其余失败（网络、5xx、403，含意料之外的非 ApiError 异常）：记录保留，面板说明暂时无法查询。
     phase.value = 'pending'
-    note.value = 'failed'
+    showNote('failed')
   }
 }
 
@@ -466,7 +559,7 @@ function confirmedRecord(maintenance: MaintenanceView): void {
   result.value = maintenance
   phase.value = 'success'
   panel.value = false
-  note.value = 'unchecked'
+  showNote('unchecked')
 }
 
 function forgetRecord(): void {
@@ -495,7 +588,7 @@ watch(equipmentId, () => {
   saveNotFound.value = false
   conflictLocked.value = false
   panel.value = false
-  note.value = 'unchecked'
+  showNote('unchecked')
   record.value = null
   result.value = null
   phase.value = 'form'

@@ -446,21 +446,33 @@ describe('器械报修页（模拟响应）', () => {
     expect(storedKeys()).toEqual([])
   })
 
-  it('核实 404 后「按原内容重试」被 409 明确拒绝：记录清除、锁定提示、描述保留', async () => {
+  it('核实 404 后「按原内容重试」被 409 拒绝：记录保留、面板显示拒绝原句并收起重试；再查一次 404 后重试入口重新出现', async () => {
     const reportFault = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
       .mockRejectedValueOnce(failure(409, '这件器械已有未完成的维修，不能重复报修'))
     const getFaultReportByRequest = vi.fn().mockRejectedValue(failure(404, '报修记录不存在'))
     const { page } = await mountFault({ reportFault, getFaultReportByRequest })
     await submit(page, '跑带打滑')
+    expect(page.get('.notice--warn').text()).toContain('暂时查不到这次报修的结果')
+
+    // 重试被拒只拒绝这一次重发：最初那次提交的结果仍待核实，记录不能清掉，器械状态已变所以缓存失效。
     await page.findAll('button').find(button => button.text() === '按原内容重试')!.trigger('click')
     await flushPromises()
-    const notice = page.get('.notice--err')
-    expect(notice.text()).toContain('这件器械已有未完成的维修，不能重复报修')
-    expect(notice.get('a').text()).toBe('查看器械详情')
-    expect(page.get('button[type="submit"]').attributes('disabled')).toBeDefined()
-    expect((page.get('#equipment-description').element as HTMLTextAreaElement).value).toBe('跑带打滑')
-    expect(storedKeys()).toEqual([])
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('按原内容重试被拒绝：这件器械已有未完成的维修，不能重复报修')
+    expect(warn.text()).toContain('最初那次提交的结果仍待核实，可以稍后再查一次')
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect(page.findAll('button').find(button => button.text() === '按原内容重试')).toBeUndefined()
+    expect(page.findAll('button').find(button => button.text() === '再查一次')!.attributes('disabled')).toBeUndefined()
+    expect(storedKeys()).toHaveLength(1)
+
+    // 再查一次仍查不到：面板换成查不到的说明，拒绝原句不再显示，「按原内容重试」重新出现。
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(warn.text()).toContain('暂时查不到这次报修的结果')
+    expect(warn.text()).not.toContain('按原内容重试被拒绝')
+    expect(page.findAll('button').find(button => button.text() === '按原内容重试')).toBeDefined()
+    expect(storedKeys()).toHaveLength(1)
   })
 
   it('核实 409：记录清除、表单恢复可编辑、描述保留，表单顶部显示后端原句', async () => {
@@ -566,6 +578,43 @@ describe('器械报修页（模拟响应）', () => {
       getFaultReportByRequest: vi.fn().mockReturnValue(deferred<MaintenanceView>().promise),
     })
     expect(missing.getFaultReportByRequest).toHaveBeenCalledTimes(1)
+  })
+
+  it('接管了待核实记录而详情读取失败、核实查到：结果面板与读取失败提示同时可见，记录清除', async () => {
+    const gate = deferred<MaintenanceView>()
+    const { page } = await mountFault({
+      getEquipment: vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')),
+      seed: [STORED],
+      getFaultReportByRequest: vi.fn().mockReturnValue(gate.promise),
+    })
+    expect(page.get('.notice--warn').text()).toContain('正在按请求编号查询报修结果…')
+    gate.resolve(RECORD)
+    await flushPromises()
+    // 核实查到维修记录：结果面板照常显示，器械详情读不到只在上方补一条失败提示，不再盖住面板。
+    const result = page.get('.result-block')
+    expect(result.get('.notice--ok').text()).toContain('报修已登记')
+    const alert = page.findAll('[role="alert"]').find(item => item.text().includes('器械资料加载失败'))
+    expect(alert).toBeDefined()
+    expect(alert!.get('button').text()).toBe('重试')
+    expect(page.find('.fault-target').exists()).toBe(false)
+    expect(storedKeys()).toEqual([])
+  })
+
+  it('接管了待核实记录而详情读取失败、核实 404：待核实面板可见，再查与按原内容重试都可用，记录保留', async () => {
+    const { page } = await mountFault({
+      getEquipment: vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')),
+      seed: [STORED],
+      getFaultReportByRequest: vi.fn().mockRejectedValue(failure(404, '报修记录不存在')),
+    })
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('暂时查不到这次报修的结果')
+    expect(page.get('form').attributes('aria-label')).toBe('器械报修')
+    expect(page.findAll('button').find(button => button.text() === '再查一次')!.attributes('disabled')).toBeUndefined()
+    expect(page.findAll('button').find(button => button.text() === '按原内容重试')!.attributes('disabled')).toBeUndefined()
+    const alert = page.findAll('[role="alert"]').find(item => item.text().includes('器械资料加载失败'))
+    expect(alert).toBeDefined()
+    expect(alert!.get('button').text()).toBe('重试')
+    expect(storedKeys()).toHaveLength(1)
   })
 
   it('别的器械的报修记录不接管、不发查询；别的账号的记录读不到', async () => {
