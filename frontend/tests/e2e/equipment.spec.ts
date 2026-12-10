@@ -789,22 +789,32 @@ test('mock：报废结果未知按详情核对后显示已报废', async ({ page
   await expect(page.locator('dl.kv .badge')).toHaveText('已报废')
 })
 
-test('mock：详情待核实时「修改资料」是禁用按钮并说明原因，核实完成后恢复为链接', async ({ page }) => {
+test('mock：详情提交在途与待核实时「修改资料」是禁用按钮并说明原因，核实完成后恢复为链接', async ({ page }) => {
   await signIn(page, ADMIN)
   let detail = TREADMILL
+  let releaseRetire!: () => void
+  const retireGate = new Promise<void>(resolve => { releaseRetire = resolve })
   await page.route(DETAIL_URL, route => route.fulfill({ json: detail }))
-  // 报废请求答结果未知；应答之后详情仍是可用，自动核对停在待核实面板。
-  await page.route(RETIRE_URL, route => route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') }))
+  // 报废请求先挂起（提交在途），放行后答结果未知；应答之后详情仍是可用，自动核对停在待核实面板。
+  await page.route(RETIRE_URL, async route => {
+    await retireGate
+    await route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
   await page.route(MAINTENANCE_URL, route => route.fulfill({ json: listPage([DONE_RECORD]) }))
   await page.goto('/equipment/9007199254740993')
   await expect(page.getByRole('link', { name: '修改资料' })).toHaveAttribute('href', '/admin/equipment/9007199254740993/edit')
   await page.getByRole('button', { name: '报废', exact: true }).click()
   await page.getByRole('dialog', { name: '报废这件器械？' }).getByRole('button', { name: '确认报废' }).click()
-  await expect(page.locator('.notice--warn')).toContainText('结果待核实')
-  // 待核实期间「修改资料」换成禁用按钮，经说明关联指向动作栏底部那句共用说明；页面上没有进修改页的链接。
+  // 提交在途期间「修改资料」先换成禁用按钮，共用说明写的是在途那一句。
   const edit = page.getByRole('button', { name: '修改资料', exact: true })
   await expect(edit).toBeDisabled()
   await expect(edit).toHaveAttribute('aria-describedby', 'equipment-actions-note')
+  await expect(page.locator('#equipment-actions-note')).toHaveText('正在提交或核对，完成前不能修改资料、报修或报废。')
+  await expect(page.getByRole('link', { name: '修改资料' })).toHaveCount(0)
+  releaseRetire()
+  await expect(page.locator('.notice--warn')).toContainText('结果待核实')
+  // 待核实期间共用说明换成待核实那一句；页面上没有进修改页的链接。
+  await expect(edit).toBeDisabled()
   await expect(page.locator('#equipment-actions-note')).toHaveText('上次操作结果待核实，核实完成前不能修改资料、报修或报废，请先刷新核对。')
   await expect(page.getByRole('link', { name: '修改资料' })).toHaveCount(0)
   // 核实到已报废后按报废完成展示，「修改资料」恢复为进入修改页的链接。

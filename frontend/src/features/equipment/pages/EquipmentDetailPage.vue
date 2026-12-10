@@ -72,11 +72,12 @@
               <dd class="num">{{ formatDateTime(data.updatedAt) || '—' }}</dd>
             </dl>
             <div class="detail-actions">
-              <!-- 待核实期间动作全部禁用：「修改资料」换成禁用的次按钮并引用共用说明（跟进去会卸载详情页、
-                   丢掉待核实状态），提示条里的「刷新核对」是主按钮；不是待核实时仍是进入修改页的链接 -->
+              <!-- 提交或核对在途以及待核实期间动作全部禁用：「修改资料」换成禁用的次按钮并引用共用说明
+                   （在途时跟进去会丢掉这次提交的核对时机，待核实时会卸载详情页、丢掉待核实状态），
+                   提示条里的「刷新核对」是主按钮；不是这些状态时仍是进入修改页的链接 -->
               <div v-if="isAdmin" class="action">
                 <button
-                  v-if="pending"
+                  v-if="actionsLocked"
                   type="button"
                   class="btn btn-secondary"
                   disabled
@@ -105,8 +106,11 @@
                 >报废</button>
                 <p v-if="!canRetire && retireNote" id="equipment-retire-note" class="action-note">{{ retireNote }}</p>
               </div>
-              <!-- 待核实期间三枚按钮都指这句说明；任何状态下都不渲染空的说明节点 -->
-              <p v-if="actionsLocked" id="equipment-actions-note" class="action-note">上次操作结果待核实，核实完成前不能修改资料、报修或报废，请先刷新核对。</p>
+              <!-- 三枚禁用按钮都指这句说明；任何状态下都不渲染空的说明节点。按状态二选一：
+                   提交或核对在途时说明动作锁到这次操作结束，待核实时说明要先刷新核对。 -->
+              <p v-if="actionsLocked" id="equipment-actions-note" class="action-note">
+                {{ busy ? '正在提交或核对，完成前不能修改资料、报修或报废。' : '上次操作结果待核实，核实完成前不能修改资料、报修或报废，请先刷新核对。' }}
+              </p>
             </div>
           </div>
         </div>
@@ -391,7 +395,12 @@ async function retire(): Promise<void> {
     }
     retiredDone(view)
   } catch (error) {
-    if (mine !== attempt) return
+    // 迟到的失败：不写页面状态；结果未知（含取消之外的非 ApiError 异常）时结果可能已在服务端生效，
+    // 让器械查询缓存失效，明确拒绝与取消对服务端没有影响，照旧直接返回。
+    if (mine !== attempt) {
+      if (!axios.isCancel(error) && (!(error instanceof ApiError) || isUnknownOutcome(error))) invalidateEquipment()
+      return
+    }
     submitting.value = null
     // 会话清除（退出、登录失效、切换账号）会中止在途请求：取消不代表结果未知，不进待核实、不发核对。
     if (axios.isCancel(error)) return
@@ -447,7 +456,12 @@ async function finish(maintenanceId?: EntityId): Promise<void> {
     }
     finishDone(view)
   } catch (error) {
-    if (mine !== attempt) return
+    // 迟到的失败：不写页面状态；结果未知时结果可能已在服务端生效，让器械查询缓存失效，
+    // 明确拒绝与取消照旧直接返回。
+    if (mine !== attempt) {
+      if (!axios.isCancel(error) && (!(error instanceof ApiError) || isUnknownOutcome(error))) invalidateEquipment()
+      return
+    }
     submitting.value = null
     // 会话清除（退出、登录失效、切换账号）会中止在途请求：取消不代表结果未知，不进待核实、不发核对。
     if (axios.isCancel(error)) return
@@ -612,7 +626,12 @@ async function resubmitPending(): Promise<void> {
     }
     retiredDone(view)
   } catch (error) {
-    if (mine !== attempt) return
+    // 迟到的失败：不写页面状态；结果未知时结果可能已在服务端生效，让器械查询缓存失效，
+    // 明确拒绝与取消照旧直接返回。
+    if (mine !== attempt) {
+      if (!axios.isCancel(error) && (!(error instanceof ApiError) || isUnknownOutcome(error))) invalidateEquipment()
+      return
+    }
     submitting.value = null
     // 会话清除（退出、登录失效、切换账号）会中止在途请求：取消不代表结果未知，不进待核实、不发核对。
     if (axios.isCancel(error)) return
