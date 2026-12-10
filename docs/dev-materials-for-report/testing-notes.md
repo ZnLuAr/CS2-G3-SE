@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 器械第二轮独立审计（页面与测试部分）修正后的全量验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-equipment-r6`，已并入 dev `a60f307` 与文档勘误分支的最终头 `818a33a`）；后端替身测试、Vitest 与生产构建在本机运行，浏览器用例用模拟响应、不连数据库；前端命令在 `frontend/` 目录串行运行。
+- **用例的改动**：`equipment-fault-report-page.test.ts` 的「整页刷新拦截」一条补上结果面板的一段（挂载前先清掉上一段留下的待核实记录，否则页面会接管它并自动核实，直接进入结果面板）；`equipment.spec.ts` 的「核实返回 409」一条把提交报修的 503 替身改成带请求编号的写法；`equipment-detail-page.test.ts` 一条用例的标题去掉后半句。三处都只改测试，用例条数不变（报修页单元测试 44 条、详情页单元测试 45 条、浏览器用例 161 条）。
+- **变异核对**：把报修页的整页刷新拦截临时改成结果面板下也拦截，报修页单元测试 44 条里只有「整页刷新拦截」一条失败（1 失败、43 通过），失败在补上的那段断言上；核对后页面文件恢复成提交里的内容。
+- **验证**（提交 `4d35218`）：工作树根目录 `pytest tests/contracts -q -rs -p no:cacheprovider` 15 项通过；`pytest tests/api -q -rs -p no:cacheprovider` 269 项通过；`frontend/` 下 `npx vitest run` 38 个文件 649 项通过；`npm run build` 通过；全量浏览器测试 161 项通过、0 失败（按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 55、`equipment.spec.ts` 43、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7）。本条所在的提交只改文档，代码与测试逐字相同。
+- **专用测试环境结果沿用**：沿用被测提交 `d590271` 的全套结果。命令行入口与依赖 MySQL 的测试的依赖闭包（155 个模块）与被测提交逐个相同，修正提交相对它的差异只在前端目录、文档与不依赖数据库的替身路由测试、单元测试、合同测试里。
+
 ### [2026-12-10] 器械报修页独立审计修正的验证与两次并入后的合并结果复核
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-equipment-r6`）；后端替身测试、Vitest 与生产构建在本机运行，浏览器用例用模拟响应、不连数据库；前端命令在 `frontend/` 目录串行运行。
