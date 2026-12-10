@@ -429,6 +429,17 @@ def test_leave_storage_error_exits_with_503(client):
     assert body["requestId"] is None and body["recordId"] is None
 
 
+def test_leave_unknown_outcome_reports_record_id_for_verification(client):
+    """退出候补没有请求编号：结果未知时响应只带候补编号，客户端按编号重读详情核实。"""
+    logic().error = OutcomeUnknownError("退出结果未知", record_id=5001)
+    response = client.post("/api/waitlist/5001/leave", headers=auth(MEMBER))
+    assert response.status_code == 503
+    body = response.json()
+    assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
+    assert body["message"] == "请求结果尚未确认，请查询原请求"
+    assert body["requestId"] is None and body["recordId"] == "5001"
+
+
 # ===== 按请求编号核实 =====
 
 

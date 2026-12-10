@@ -188,4 +188,33 @@ describe('外壳的待核实横幅', () => {
     expect(wrapper.find('.notice--warn').exists()).toBe(false)
     expect(wrapper.get('.content').text()).toBe('我的预约')
   })
+
+  it('加入候补的待核实记录说明课次并指向 /waitlist；我的候补页是处理页，横幅不再重复显示', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+    const actor: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+    const record: PendingCommand = {
+      requestId: '550e8400-e29b-41d4-a716-446655440000', operation: 'join_waitlist', input: { memberId: '12', sessionId: '9001', lessonPackageId: '34' }, savedAt: '2026-12-09T10:00:00.000Z',
+    }
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/waitlist', component: { template: '<div>我的候补</div>' }, meta: { title: '我的候补', roles: ['member'] } },
+        { path: '/sessions', component: { template: '<div>课程安排</div>' }, meta: { title: '课程安排', roles: ['member'] } },
+      ],
+    })
+    router.push('/sessions')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router], provide: contextFor(actor, [record]) } })
+    await flushPromises()
+    const banner = wrapper.get('.notice--warn')
+    expect(banner.text()).toContain('候补结果待核实：课次 9001')
+    expect(banner.get('a').text()).toBe('去处理')
+    expect(banner.get('a').attributes('href')).toBe('/waitlist')
+
+    // 处理页不显示横幅，面板由页面自己画。
+    await router.push('/waitlist')
+    await flushPromises()
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    expect(wrapper.get('.content').text()).toBe('我的候补')
+  })
 })
