@@ -29,6 +29,7 @@ const ALICE: MemberView = { id: '1043', name: '林晓棠', phone: '13900000002',
 const ARCHIVED_ALICE: MemberView = { ...ALICE, status: 'archived', archivedAt: ARCHIVED }
 const EVE: MemberView = { id: '14', name: 'Eve', phone: null, status: 'archived', archivedAt: ARCHIVED, createdAt: CREATED, updatedAt: UPDATED }
 const WANG: MemberView = { id: '2044', name: '王大力', phone: null, status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: UPDATED }
+const ARCHIVED_WANG: MemberView = { ...WANG, status: 'archived', archivedAt: ARCHIVED }
 
 function failure(status: number | null, message: string, errorType = 'NetworkError', action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', recordId: string | null = null) {
   return new ApiError({ message, action, errorType, requestId: null, recordId }, status)
@@ -256,7 +257,7 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
   })
 
-  it('迟到结果：页面卸载后命令返回，成功只写缓存不提示，明确失败不提示也不动缓存', async () => {
+  it('迟到结果：页面卸载时相关缓存已过期，迟到的成功不写页面状态也不写详情缓存，明确失败不提示不动缓存', async () => {
     // 幕一：迟到的成功。
     const first = deferred<MemberView>()
     const { wrapper, queryClient, invalidate } = await mountDetail(
@@ -264,10 +265,14 @@ describe('会员归档与恢复（模拟响应）', () => {
     )
     await confirmDialog(wrapper, '.btn-danger')
     wrapper.unmount()
+    // 卸载时命令在途：详情与列表缓存立刻过期，30 秒内再进来也会重查。
+    expect(queryClient.getQueryState(['member', '4', '1043'])?.isInvalidated).toBe(true)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['members', '4'] })
     first.resolve(ARCHIVED_ALICE)
     await flushPromises()
-    expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(ARCHIVED_ALICE)
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['members', '4'] })
+    // 迟到的成功不写页面状态（页面已不在），也不写详情缓存——这份档案可能盖掉这期间别的写入（例如保存的修改资料）。
+    expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(ALICE)
+    expect(queryClient.getQueryState(['member', '4', '1043'])?.isInvalidated).toBe(true)
 
     // 幕二：迟到的 403。
     const second = deferred<MemberView>()
@@ -276,6 +281,7 @@ describe('会员归档与恢复（模拟响应）', () => {
     )
     await confirmDialog(harness.wrapper, '.btn-danger')
     harness.wrapper.unmount()
+    expect(harness.queryClient.getQueryState(['member', '4', '1043'])?.isInvalidated).toBe(true)
     second.reject(failure(403, '当前角色不能归档或恢复会员', 'PermissionDenied'))
     await flushPromises()
     expect(harness.queryClient.getQueryData(['member', '4', '1043'])).toEqual(ALICE)
@@ -308,7 +314,7 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
   })
 
-  it('命令在途时路由参数切到另一名会员：旧命令返回成功后新页面没有提示，旧会员的详情缓存已写入', async () => {
+  it('命令在途时路由参数切到另一名会员：新页面没有提示，旧会员的详情缓存被置为过期、没有写入', async () => {
     const first = deferred<MemberView>()
     const getMember = vi.fn()
       .mockResolvedValueOnce(ALICE)
@@ -319,12 +325,132 @@ describe('会员归档与恢复（模拟响应）', () => {
     await confirmDialog(wrapper, '.btn-danger')
     await router.push('/front/members/2044')
     await flushPromises()
+    // 切换时命令在途：旧会员的详情缓存被置为过期（列表缓存同样），不再保持 30 秒新鲜。
+    expect(queryClient.getQueryState(['member', '4', '1043'])?.isInvalidated).toBe(true)
     first.resolve(ARCHIVED_ALICE)
     await flushPromises()
     // 新会员页面没有成功提示，也没有被重新填上的待核实态。
     expect(wrapper.find('.notice').exists()).toBe(false)
     expect(wrapper.get('.member-card__name').text()).toBe('王大力')
-    // 迟到的结果写进了它作用的那名会员的详情缓存。
+    // 迟到的成功不写旧会员的详情缓存，只再失效一次。
+    expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(ALICE)
+    expect(queryClient.getQueryState(['member', '4', '1043'])?.isInvalidated).toBe(true)
+  })
+
+  it('A 的命令在途时切到 B 并发起 B 的命令，A 先返回：B 仍进行中不能再发，B 返回后正常进入成功态', async () => {
+    const first = deferred<MemberView>()
+    const second = deferred<MemberView>()
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(WANG)
+    const setMemberStatus = vi.fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    const { wrapper, router, queryClient } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    await router.push('/front/members/2044')
+    await flushPromises()
+    // 切换已清掉 A 的进行中，B 的命令可以发起；提交期间按钮禁用。
+    await confirmDialog(wrapper, '.btn-danger')
+    expect(wrapper.get('.member-detail-actions button').text()).toBe('正在归档…')
+    expect(wrapper.get('.member-detail-actions button').attributes('disabled')).toBeDefined()
+    // A 的命令先返回：清不掉 B 的进行中，按钮仍禁用，页面也没有 A 的提示。
+    first.resolve(ARCHIVED_ALICE)
+    await flushPromises()
+    expect(wrapper.get('.member-detail-actions button').text()).toBe('正在归档…')
+    expect(wrapper.get('.member-detail-actions button').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.notice').exists()).toBe(false)
+    // A 的迟到成功不写详情缓存（保持切换时失效后的旧值）。
+    expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(ALICE)
+    // B 的命令返回：正常进入成功态。
+    second.resolve(ARCHIVED_WANG)
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 王大力。')
+    expect(queryClient.getQueryData(['member', '4', '2044'])).toEqual(ARCHIVED_WANG)
+  })
+
+  it('被替换的核实返回后不改新一次核实的阶段：旧核实先返回仍停在查询中，新核实返回后转成功', async () => {
+    const oldVerify = deferred<MemberView>()
+    const newVerify = deferred<MemberView>()
+    // getMember 依次是：A 初始加载、A 的自动核实（挂起）、B 初始加载、B 的自动核实（挂起）。
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockReturnValueOnce(oldVerify.promise)
+      .mockResolvedValueOnce(WANG)
+      .mockReturnValueOnce(newVerify.promise)
+    const setMemberStatus = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '2044'))
+    const { wrapper, router } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    // A 的自动核实挂起中：停在「正在查询操作结果…」。
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
+    await router.push('/front/members/2044')
+    await flushPromises()
+    await confirmDialog(wrapper, '.btn-danger')
+    // B 的自动核实也挂起中。
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
+    // A 的旧核实先返回（原状态）：不改 B 的核实阶段，B 仍在查询中、两个动作按钮仍禁用。
+    oldVerify.resolve(ALICE)
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
+    const actions = wrapper.get('.notice__actions').findAll('button')
+    expect(actions.map(button => button.attributes('disabled'))).toEqual(['', ''])
+    // B 的核实返回目标状态：转成功。
+    newVerify.resolve(ARCHIVED_WANG)
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 王大力。')
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+  })
+
+  it('带待核实态卸载：该会员的详情缓存与会员列表缓存都置为过期', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockReturnValueOnce(deferred<MemberView>().promise)
+    const setMemberStatus = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+    const { wrapper, queryClient, invalidate } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    // 自动核实挂起中（待核实态未解决）卸载。
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
+    wrapper.unmount()
+    expect(queryClient.getQueryState(['member', '4', '1043'])?.isInvalidated).toBe(true)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '4', '1043'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['members', '4'] })
+  })
+
+  it('带在途命令卸载：同样让该会员的详情与列表缓存过期', async () => {
+    const post = deferred<MemberView>()
+    const { wrapper, queryClient, invalidate } = await mountDetail(
+      '/front/members/1043', ADMIN, vi.fn().mockResolvedValue(ALICE), vi.fn().mockReturnValue(post.promise),
+    )
+    await confirmDialog(wrapper, '.btn-danger')
+    wrapper.unmount()
+    expect(queryClient.getQueryState(['member', '4', '1043'])?.isInvalidated).toBe(true)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '4', '1043'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['members', '4'] })
+  })
+
+  it('归档成功先取消在途的详情查询再写缓存：挂起的旧响应随后返回，缓存仍是已归档', async () => {
+    const staleRefresh = deferred<MemberView>()
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockReturnValueOnce(staleRefresh.promise)
+    const { wrapper, queryClient } = await mountDetail(
+      '/front/members/1043', ADMIN, getMember, vi.fn().mockResolvedValue(ARCHIVED_ALICE),
+    )
+    // 窗口重新可见触发的后台刷新在归档提交前发出，挂起中。
+    const refreshing = queryClient.refetchQueries({ queryKey: ['member'] })
+    refreshing.catch(() => {})
+    await confirmDialog(wrapper, '.btn-danger')
+    // 归档成功：写缓存前先取消了在途的详情查询，缓存是已归档，成功提示照常。
     expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(ARCHIVED_ALICE)
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
+    // 挂起的旧响应（归档提交前读出的有效状态）随后返回：不再写进缓存。
+    staleRefresh.resolve(ALICE)
+    await flushPromises()
+    await refreshing.catch(() => {})
+    expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(ARCHIVED_ALICE)
+    expect(wrapper.get('.member-card .badge').text()).toBe('已归档')
   })
 })
