@@ -5577,7 +5577,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；课程标签路由族（`/api/courses/{course_id}/tags`）已按本节路由表接入对应 Logic；日志查询通过 CLI 交付，各业务域的 Web 路由接入进度见 17.4 的路由接入状态。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；课程标签路由族（`/api/courses/{course_id}/tags`）已按本节路由表接入对应 Logic；日志查询通过 CLI 交付，各业务域的 Web 路由接入进度见 17.4 的路由接入状态。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5622,7 +5622,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 到课 `ATT-01`～`ATT-04` | `POST /bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show` | BookingView 或 ConsumptionView，按操作固定 |
 | 评价 `REVIEW-01`、`REVIEW-02` | `/reviews` 创建、按角色范围查询 | ReviewView、Page |
 | 体测 `MEASURE-01`～`MEASURE-03` | `/measurements` 创建、列表、详情；`GET /measurements/compare` | MeasurementView、MeasurementComparison、Page |
-| 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/{id}/retire`；维修完成动作 | EquipmentView、MaintenanceView、Page |
+| 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/faults/by-request/{requestId}`（报修与按请求编号核实报修结果）、`/{id}/retire`；`/{id}/maintenance` 列表与 `/{id}/maintenance/{maintenanceId}/finish` | EquipmentView、MaintenanceView、Page |
 | 收款 `PAY-01`、`PAY-02` | `GET /payments` 和 `/{id}` | PaymentView、Page；收款写入由销售用例完成 |
 | 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`/export` | 固定报表 View 或 CsvExport |
 | 候补 `WAI-01`～`WAI-03` | `/waitlist` 加入、列表、详情；`POST /waitlist/{id}/leave`；`GET /sessions/{id}/waitlist-summary` | WaitlistView、Page；本课教练的人数查询返回 WaitlistSummaryView |
@@ -5637,6 +5637,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 - 已接入：课次查询 `GET /sessions`、`GET /sessions/{id}`、`GET /coaches/{id}/sessions`（课次的创建、取消与结束未接入）。
 - 已接入：账号 `/accounts`（列表、新建、详情、启停、档案关联与移交，见下文「账号路由细化」）。
 - 已接入：课程标签 `/courses/{id}/tags`（推荐查询 `/recommendations` 未接入）。
+- 已接入：器械 `/equipment`（列表、创建、详情、编辑、报修、按请求编号核实报修结果、维修记录列表、完成维修与报废）。
 
 `/measurements/compare` 等固定动作路由优先于 `/{id}` 匹配。路径的完整请求类型、返回类型和允许角色随对应 Logic 的字段与权限合同登记在路由声明中，OpenAPI 由同一类型声明生成。公开路由只连接用户用例；递补、关闭队列、快照刷新和 Worker 调度按系统用例执行。
 
@@ -5671,6 +5672,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 ### 17.5 请求恢复与错误响应
 
 `requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场、报修和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
+
+器械域里只有报修带 `requestId`：`POST /equipment/{equipmentId}/faults` 的请求体是 `{ description, requestId }`，幂等、重放与同编号内容不一致时的 `409` 按第 12.7.1 节，结果未知的响应同时带 `requestId`；核实走下表的 `/equipment/faults/by-request/{requestId}`。建档、修改、完成维修与报废不带 `requestId`（操作结果登记表只收固定操作名），也不提供按请求编号核实的路由；提交结果未知时 `recordId` 携带对应业务编号——修改、完成维修与报废在开启事务时传入器械或维修记录编号，建档与报修的主键在服务返回后才确定、由 Logic 在提交未知时补进错误。
 
 结果核实按资源分别提供路由，各路由固定返回原用例的结果类型：
 
