@@ -1320,6 +1320,7 @@ def main(argv: list[str] | None = None) -> int: ...
 
 `python -m src.cmd.logs --config PATH` 按本机文件权限读取配置对应的日志目录并进入查询交互。正常退出返回 0，读取失败返回 1，参数错误返回 2。
 
+
 ## 12. 会员、产品、销售与权益领域
 
 本章功能分工见[功能清单](../feature-list.csv)，用例入口见第 4.5 节。
@@ -2236,6 +2237,7 @@ class BookingService:
         self, session: Session, booking_id: int, closed_at: datetime,
     ) -> BookingView: ...
 
+
 # src/services/attendance_service.py
 class AttendanceService:
     def check_in(
@@ -2464,6 +2466,7 @@ class PurchasedDurationGymCardCreate:
     valid_until: date
     status: GymCardStatus
 
+
 @dataclass(frozen=True, kw_only=True)
 class PurchasedVisitGymCardCreate:
     member_id: int
@@ -2473,6 +2476,7 @@ class PurchasedVisitGymCardCreate:
     total_entries: int
     remaining_entries: int
     status: GymCardStatus
+
 
 @dataclass(frozen=True, kw_only=True)
 class GiftedDurationGymCardCreate:
@@ -2485,6 +2489,7 @@ class GiftedDurationGymCardCreate:
     valid_from: date
     valid_until: date
     status: GymCardStatus
+
 
 @dataclass(frozen=True, kw_only=True)
 class LessonPackageCreate:
@@ -2499,13 +2504,16 @@ class LessonPackageCreate:
     valid_until: date | None
     status: LessonPackageStatus
 
+
 @dataclass(frozen=True, kw_only=True)
 class GymCardSaleItemProductSnapshot:
     product_name: str
 
+
 @dataclass(frozen=True, kw_only=True)
 class LessonPackageSaleItemProductSnapshot:
     product_name: str
+
 
 @dataclass(frozen=True, kw_only=True)
 class GiftRuleSnapshot:
@@ -2513,6 +2521,7 @@ class GiftRuleSnapshot:
     reward_gym_card_product_id: int
     version: int
     activation_policy: GiftActivationPolicy
+
 
 @dataclass(frozen=True, kw_only=True)
 class RewardGymCardProductSnapshot:
@@ -2924,6 +2933,7 @@ class SaleOrderRepository(Protocol):
     def list(
         self, query: SaleOrderQuery
     ) -> tuple[list[SaleOrder], int]: ...
+
 
 class SaleItemRepository(Protocol):
     def __init__(self, session: Session) -> None: ...
@@ -4826,6 +4836,7 @@ CREATE TABLE schema_versions (
 ```
 
 初始化按外键依赖顺序建表，完成结构校验后写入一条 `version=4`。MySQL DDL 会隐式提交；数据库命令按第 7 章记录已完成步骤和失败位置。
+
 
 ### 15.2 测试矩阵
 
