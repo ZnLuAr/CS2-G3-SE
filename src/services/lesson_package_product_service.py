@@ -31,6 +31,7 @@ from src.models.contracts import (
     LessonPackageGiftRuleView,
     LessonPackageProductTerms,
     LessonPackageProductView,
+    MAX_GIFT_REWARD_QUANTITY,
     NamedQuery,
     Page,
     PageRequest,
@@ -549,9 +550,15 @@ def _normalize_rule_id(rule_id: int) -> int:
 def _normalize_gift_policy(
     reward_gym_card_product_id: int, reward_quantity: int, activation_policy: str
 ) -> tuple[int, int, str]:
-    """校验奖励产品编号、数量与激活策略；immediate 时数量必须为 1。"""
+    """校验奖励产品编号、数量与激活策略。
+
+    奖励数量取 1 到 MAX_GIFT_REWARD_QUANTITY 的整数，不接受 bool；
+    激活策略为 immediate 时数量必须为 1。
+    """
     reward_id = _normalize_product_id(reward_gym_card_product_id)
-    quantity = _normalize_positive_int(reward_quantity, "奖励数量")
+    quantity = reward_quantity
+    if type(quantity) is not int or not 1 <= quantity <= MAX_GIFT_REWARD_QUANTITY:
+        raise InvalidInputError(f"奖励数量必须是 1 到 {MAX_GIFT_REWARD_QUANTITY} 的整数")
     if activation_policy not in ("immediate", "append"):
         raise InvalidInputError("激活策略不合法")
     if activation_policy == "immediate" and quantity != 1:

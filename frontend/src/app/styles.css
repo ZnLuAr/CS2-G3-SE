@@ -636,3 +636,51 @@ svg { display: block; }
   .session-table .c-time, .session-table .c-coach, .session-table .c-room, .session-table .c-seats, .data.session-table .c-status { width: auto; }
   .session-table td.c-status .badge { flex-shrink: 0; }
 }
+
+/* ===== 账号管理 ===== */
+/* 账号表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
+.data tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
+/* 账号详情面板：键值与动作纵向排布；复用 .sheet、.kv、.form__actions，只补面板自身的网格与间距 */
+/* 点行打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
+.account-panel, .account-create { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+.account-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* 关联面板：目标账号 / 旧关联 / 待选档案三段，段标题层级一致；搜索结果行与表格行同高 */
+.account-link { display: grid; gap: var(--s-3); padding-top: var(--s-2); border-top: 1px solid var(--line); }
+.account-link__title { margin: 0; font-size: 16px; font-weight: 600; }
+.account-link__section { margin: 0; }
+.account-link__picker { display: grid; gap: var(--s-2); }
+.account-link__picker .search { display: flex; gap: var(--s-2); }
+.account-link__results { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--r-s); overflow: hidden; }
+.account-link__results li { display: flex; align-items: center; gap: var(--s-2); min-height: 48px; padding: 0 var(--s-2); border-bottom: 1px solid var(--line); }
+.account-link__results li:last-child { border-bottom: 0; }
+/* 搜索结果行是一个整体「编号 · 姓名 · 状态」：编号不伸缩，姓名与状态放进可收缩的容器，宽屏姓名紧跟编号、窄屏长姓名只在这里折行，状态不折行 */
+.account-link__results .account-link__result-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.account-link__result-status { white-space: nowrap; }
+/* 编号直输：输入限宽、按钮按内容宽，不再横跨整个面板；窄屏同一行放不下时按钮折到下一行 */
+.account-link__manual { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.account-link__manual .input { flex: 1 1 160px; max-width: 320px; }
+.account-link__manual .btn { flex: 0 0 auto; }
+@media (max-width: 719px) {
+  /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
+  .account-panel, .account-create { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+  /* 详情面板的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
+  .account-panel__actions .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 折卡片后放开账号表格用户名格的禁折行：长用户名在这里折行，不盖住也不裁掉同行的状态徽标（限定账号表格，不动会员页） */
+  .account-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+  /* 账号表格在窄屏折卡片时，角色与关联档案整行铺开，跟既有 c-phone / c-created 的处理一致 */
+  .data td.c-role, .data td.c-link { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); }
+  .account-link__picker .search { flex-wrap: wrap; }
+}
+
+/* ---------- 共用会员选择器 ---------- */
+/* 选会员：表单工作面在上，搜索状态与候选表在下，两者间距 24 */
+.member-picker { display: grid; gap: var(--s-3); }
+.member-picker__btns { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.member-picker__btns .btn { min-height: var(--ctl-h); }
+.member-picker__search-state { margin: 0; font-size: 14px; color: var(--text-2); }
+.member-picker__results td.member-picker__action { text-align: right; }
+@media (max-width: 719px) {
+  .member-picker__btns .btn { flex: 1 1 auto; }
+  /* 卡片式下编号、姓名、状态在第一行，「选择」独占第二行并靠右 */
+  .data td.member-picker__action { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
+}

@@ -44,6 +44,7 @@ OperationName = Literal[
     "cancel_booking",
     "register_entry",
     "join_waitlist",
+    "report_fault",
 ]
 ErrorAction = Literal["continue", "login", "exit", "verify"]
 
@@ -220,6 +221,10 @@ class LessonPackageProductView:
     is_sale_enabled: bool
     created_at: datetime
     updated_at: datetime
+
+
+# 赠卡规则奖励数量的业务上限：创建与替换规则时校验，销售时在锁定的规则上复核。
+MAX_GIFT_REWARD_QUANTITY = 100
 
 
 @dataclass(frozen=True, kw_only=True)
