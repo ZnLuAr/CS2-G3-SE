@@ -47,7 +47,7 @@ describe('侧栏与占位页', () => {
     expect(members.classes()).not.toContain('todo')
     const sales = links[1]!
     expect(sales.text()).toBe('销售办理')
-    expect(sales.classes()).toContain('todo')
+    expect(sales.classes()).not.toContain('todo')
     expect(sales.attributes('aria-current')).toBeUndefined()
     await sales.trigger('click')
     await flushPromises()
