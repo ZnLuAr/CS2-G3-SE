@@ -20,7 +20,6 @@ from src.models.contracts import (
     Actor, CoachStatsView, CsvExport, DateWindow, MembershipStats, Page, PageRequest,
     PaymentQuery, PaymentView, RevenueView, SessionQuery, SessionStatsView,
 )
-from src.models.payment import Payment
 from src.services.auth_service import AuthService
 from src.services.validation import MAX_ID, require_positive_id
 from src.errors.storage import StorageError
@@ -90,14 +89,6 @@ def _session_query(query: SessionQuery, *, paging: bool = True) -> None:
         _paging(query.paging)
 
 
-def _payment_view(payment: Payment) -> PaymentView:
-    return PaymentView(
-        id=payment.id, sale_order_id=payment.sale_order_id, member_id=payment.member_id,
-        amount=payment.amount, method=payment.method, paid_at=payment.paid_at,
-        operator_id=payment.operator_id,
-    )
-
-
 def _export_resources(method):
     @wraps(method)
     def export(self, *args, **kwargs):
@@ -129,7 +120,7 @@ class ReportService:
         payment = PaymentRepository(session).get(payment_id)
         if payment is None:
             raise NotFoundError("收款记录不存在")
-        return _payment_view(payment)
+        return payment
 
     def list_payments(self, session: Session, actor: Actor, query: PaymentQuery) -> Page[PaymentView]:
         """前台或管理员筛选流水；返回稳定分页，空结果为 Page。"""
@@ -137,7 +128,7 @@ class ReportService:
         _payment_query(query)
         records, total = PaymentRepository(session).list(query)
         return Page(
-            items=[_payment_view(record) for record in records], total=total,
+            items=records, total=total,
             page=query.paging.page, page_size=query.paging.page_size,
         )
 

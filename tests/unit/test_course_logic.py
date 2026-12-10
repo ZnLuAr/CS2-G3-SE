@@ -210,7 +210,7 @@ class WriteEntryTest(CourseLogicTestBase):
         self.assertEqual(len(self.transactions), 1)
         self.assertTrue(self.transactions[0].entered)
         self.assertEqual(self.transactions[0].exited_with, None)
-        # 本单元写操作不带 request_id（操作记录表只覆盖九个幂等操作名）。
+        # 本单元写操作不带 request_id（操作记录表只覆盖合同 12.7.1 列出的幂等操作名）。
         self.assertIsNone(self.transactions[0].request_id)
         self.assertTrue(self.opened[0].closed)
         self.assertEqual(len(self.logged), 1)

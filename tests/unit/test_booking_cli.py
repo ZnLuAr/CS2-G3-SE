@@ -7,7 +7,6 @@ logic 用 Mock 替身；输入用 builtins.input 的脚本序列，请求编号�
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -644,6 +643,8 @@ def test_cancel_session_confirms_scope_and_displays_result(monkeypatch, capsys, 
     assert "关闭该课次的候补" in prompts_seen
     output = capsys.readouterr().out
     assert f"本次取消课次请求编号：{FIXED_RID}" in output
+    # 核实提示指向能查到取消课次记录的入口：课程菜单的「按请求编号核实课次」。
+    assert "课程菜单的「按请求编号核实课次」" in output
     assert "状态：已取消" in output
 
 

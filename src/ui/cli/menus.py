@@ -127,10 +127,131 @@ def member_menu(handler: MemberHandler) -> list[MenuItem]:
 
 
 def product_menu(handler: ProductHandler) -> list[MenuItem]:
-    """构造本模块的已实现菜单入口。
+    """产品与门禁子菜单：产品与权益查询对会员开放，写入口按角色收窄。
 
-    只返回界面菜单项；业务列表仍使用 Page。当前不注册可执行操作。"""
-    return []
+    菜单键 1～5 属产品管理，6～9 属赠卡规则，10～16 属权益查询与作废，
+    17、18 属销售办理，19、20 属订单查询，21～23 属门禁入场；
+    办理权限由服务按角色复核。"""
+    role = handler.current_role
+    items: list[MenuItem] = []
+    if role in {"receptionist", "admin"}:
+        items.extend([
+            MenuItem(
+                key="1", label="产品列表", operation=Operation.PRODUCT_QUERY.value,
+                action=handler.list_products,
+            ),
+            MenuItem(
+                key="2", label="产品详情", operation=Operation.PRODUCT_QUERY.value,
+                action=handler.get_product,
+            ),
+        ])
+    if role == "admin":
+        items.extend([
+            MenuItem(
+                key="3", label="新建产品", operation=Operation.PRODUCT_CREATE.value,
+                action=handler.create_product,
+            ),
+            MenuItem(
+                key="4", label="修改产品", operation=Operation.PRODUCT_UPDATE.value,
+                action=handler.update_product,
+            ),
+            MenuItem(
+                key="5", label="产品启停", operation=Operation.PRODUCT_SET_ACTIVE.value,
+                action=handler.set_product_active,
+            ),
+            MenuItem(
+                key="6", label="赠卡规则列表", operation=Operation.GIFT_RULE_QUERY.value,
+                action=handler.list_gift_rules,
+            ),
+            MenuItem(
+                key="7", label="创建赠卡规则", operation=Operation.GIFT_RULE_CREATE.value,
+                action=handler.create_gift_rule,
+            ),
+            MenuItem(
+                key="8", label="替换赠卡规则", operation=Operation.GIFT_RULE_REPLACE.value,
+                action=handler.replace_gift_rule,
+            ),
+            MenuItem(
+                key="9", label="赠卡规则启停", operation=Operation.GIFT_RULE_SET_ACTIVE.value,
+                action=handler.set_gift_rule_active,
+            ),
+        ])
+    if role in {"member", "receptionist", "admin"}:
+        items.extend([
+            MenuItem(
+                key="10", label="会员卡列表", operation=Operation.GYM_CARD_QUERY.value,
+                action=handler.list_cards,
+            ),
+            MenuItem(
+                key="11", label="会员卡详情", operation=Operation.GYM_CARD_QUERY.value,
+                action=handler.get_card,
+            ),
+            MenuItem(
+                key="12", label="课包列表与余额",
+                operation=Operation.LESSON_PACKAGE_QUERY.value,
+                action=handler.list_packages,
+            ),
+            MenuItem(
+                key="13", label="课包详情", operation=Operation.LESSON_PACKAGE_QUERY.value,
+                action=handler.get_package,
+            ),
+            MenuItem(
+                key="14", label="会员资格查询",
+                operation=Operation.GYM_MEMBERSHIP_QUERY.value,
+                action=handler.show_membership,
+            ),
+        ])
+    if role == "admin":
+        items.extend([
+            MenuItem(
+                key="15", label="作废会员卡", operation=Operation.GYM_CARD_VOID.value,
+                action=handler.void_card,
+            ),
+            MenuItem(
+                key="16", label="作废课包", operation=Operation.LESSON_PACKAGE_VOID.value,
+                action=handler.void_package,
+            ),
+        ])
+    if role in {"receptionist", "admin"}:
+        items.extend([
+            MenuItem(
+                key="17", label="销售产品", operation=Operation.PRODUCT_SELL.value,
+                action=handler.sell_product,
+            ),
+            MenuItem(
+                key="18", label="按请求编号核实销售",
+                operation=Operation.SALE_REQUEST_QUERY.value,
+                action=handler.get_sale_by_request,
+            ),
+        ])
+    if role in {"member", "receptionist", "admin"}:
+        items.extend([
+            MenuItem(
+                key="19", label="订单详情", operation=Operation.SALE_ORDER_QUERY.value,
+                action=handler.get_sale_order,
+            ),
+            MenuItem(
+                key="20", label="订单列表", operation=Operation.SALE_ORDER_QUERY.value,
+                action=handler.list_sale_orders,
+            ),
+            MenuItem(
+                key="21", label="今日入场查询", operation=Operation.ENTRY_QUERY.value,
+                action=handler.check_entry,
+            ),
+        ])
+    if role in {"receptionist", "admin"}:
+        items.extend([
+            MenuItem(
+                key="22", label="登记入场", operation=Operation.ENTRY_REGISTER.value,
+                action=handler.register_entry,
+            ),
+            MenuItem(
+                key="23", label="按请求编号核实在场记录",
+                operation=Operation.ENTRY_REQUEST_QUERY.value,
+                action=handler.get_entry_by_request,
+            ),
+        ])
+    return items
 
 
 def course_menu(handler: CourseHandler) -> list[MenuItem]:
@@ -294,21 +415,22 @@ def review_menu(handler: ReviewHandler) -> list[MenuItem]:
 
 
 def equipment_menu(handler: EquipmentHandler) -> list[MenuItem]:
-    """所有角色可查询器械与提交报修；管理员额外看到维修明细与台账维护入口。
+    """所有角色可查询器械、提交报修并按请求编号核实报修；管理员额外看到维修明细与台账维护入口。
 
     菜单只控制可见性，业务权限仍由服务按复核后的身份兜底拒绝。"""
     items = [
         MenuItem(key="1", label="器械列表", operation=Operation.EQUIPMENT_QUERY.value, action=handler.list_equipment),
         MenuItem(key="2", label="器械详情", operation=Operation.EQUIPMENT_QUERY.value, action=handler.get_equipment),
         MenuItem(key="3", label="提交报修", operation=Operation.EQUIPMENT_REPORT_FAULT.value, action=handler.report_fault),
+        MenuItem(key="4", label="按请求编号核实报修", operation=Operation.EQUIPMENT_QUERY.value, action=handler.get_fault_report_by_request),
     ]
     if handler.current_role == "admin":
         items.extend([
-            MenuItem(key="4", label="维修历史", operation=Operation.EQUIPMENT_QUERY.value, action=handler.list_maintenance),
-            MenuItem(key="5", label="新增器械", operation=Operation.EQUIPMENT_CREATE.value, action=handler.create_equipment),
-            MenuItem(key="6", label="修改器械资料", operation=Operation.EQUIPMENT_UPDATE.value, action=handler.update_equipment),
-            MenuItem(key="7", label="完成维修", operation=Operation.EQUIPMENT_FINISH_MAINTENANCE.value, action=handler.finish_maintenance),
-            MenuItem(key="8", label="报废器械", operation=Operation.EQUIPMENT_RETIRE.value, action=handler.retire_equipment),
+            MenuItem(key="5", label="维修历史", operation=Operation.EQUIPMENT_QUERY.value, action=handler.list_maintenance),
+            MenuItem(key="6", label="新增器械", operation=Operation.EQUIPMENT_CREATE.value, action=handler.create_equipment),
+            MenuItem(key="7", label="修改器械资料", operation=Operation.EQUIPMENT_UPDATE.value, action=handler.update_equipment),
+            MenuItem(key="8", label="完成维修", operation=Operation.EQUIPMENT_FINISH_MAINTENANCE.value, action=handler.finish_maintenance),
+            MenuItem(key="9", label="报废器械", operation=Operation.EQUIPMENT_RETIRE.value, action=handler.retire_equipment),
         ])
     return items
 

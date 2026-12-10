@@ -1,7 +1,6 @@
-"""课程目录（教练、课程模板、场地）、课次只读查询与排课收尾的 CLI 交互。
+"""课程目录（教练、课程模板、场地）、课次只读查询、排课、按请求编号核实与结束课次的命令行交互。
 
-排课、按请求编号核实与结束课次由排课单元交付；取消课次属于后续单元，仍为占位；
-取消输入（q/Q）不调用业务用例，异常交给 CLI 操作边界统一处理。
+取消课次的入口在预约处理器；取消输入（q/Q）不调用业务用例，异常交给 CLI 操作边界统一处理。
 """
 
 from __future__ import annotations
@@ -411,13 +410,6 @@ class CourseHandler:
             return
         result = self._logic.complete_session(actor, session_id)
         print(formatters.format_session(result, timezone_name=self._timezone_name))
-
-    def cancel_session(self) -> None:
-        """组织 CourseService.cancel_session 的交互步骤。
-
-        输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.cancel_session 尚未实现")
 
 
 def replace_query(query: NamedQuery, *, paging) -> NamedQuery:

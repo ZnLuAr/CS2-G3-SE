@@ -29,6 +29,7 @@ from src.errors import (
 from src.logging import Operation
 from src.models.contracts import Actor, BookingInput, BookingQuery
 from src.logic.reservation_logic import ReservationLogic, _CandidatesChanged
+from src.services.course_service import _cancel_session_payload_hash
 
 RID = str(uuid.uuid4())
 SESSION_ID = 5
@@ -91,6 +92,16 @@ def _waitlist_entry(
 def _scheduled_session() -> SimpleNamespace:
     """课次替身的默认行：仍在可预约状态且未开课。"""
     return SimpleNamespace(starts_at=SESSION_START, status="scheduled")
+
+
+def _cancel_record(
+    operation="cancel_session", actor_id=16, session_id=SESSION_ID,
+) -> SimpleNamespace:
+    """取消课次的操作记录替身；内容摘要按合同 12.7.1 由课次编号算出。"""
+    return SimpleNamespace(
+        operation=operation, actor_id=actor_id,
+        payload_hash=_cancel_session_payload_hash(session_id), result_id=session_id,
+    )
 
 
 class _Duplicate(Exception):
@@ -349,14 +360,22 @@ class _FakeBookingRepo(_FakeLockRepo):
 
 
 class _FakeOperationRepo:
-    def __init__(self, record=None, error=None):
+    """操作记录仓储替身；later_record 是第二次及以后按编号读取时返回的记录。
+
+    并发场景里胜者在本事务预查之后才提交：第一次读到空，并发冲突后的回放读到胜者记录。
+    """
+
+    def __init__(self, record=None, error=None, later_record=None):
         self._record = record
+        self._later_record = record if later_record is None else later_record
         self._error = error
+        self._reads = 0
 
     def get_by_request(self, request_id):
         if self._error is not None:
             raise self._error
-        return self._record
+        self._reads += 1
+        return self._record if self._reads == 1 else self._later_record
 
     def get_by_request_for_update(self, request_id):
         return None
@@ -863,7 +882,7 @@ class CancelSessionOrchestrationTest(ReservationLogicTestBase):
 
     def test_cancel_session_same_request_replays_without_write(self):
         booking, course, _ = self._wire(replay_outcomes=[_session_view(SESSION_ID)])
-        operation = _FakeOperationRepo(record=SimpleNamespace())
+        operation = _FakeOperationRepo(record=_cancel_record())
         self._wire_repos(operation=operation)
 
         result = self.logic.cancel_session(ADMIN, SESSION_ID, RID)
@@ -875,12 +894,62 @@ class CancelSessionOrchestrationTest(ReservationLogicTestBase):
         self.assertEqual(course.cancel_calls, [])
         self.assertEqual(course.replay_calls, [(RID,)])
 
+    def test_cancel_session_reused_id_of_other_operation_rejected_before_candidates(self):
+        """同编号记录是别的操作（如排课）时抛冲突：不读候选、不开写事务、不记日志。"""
+        _, course, waitlist = self._wire(replay_outcomes=[_session_view(SESSION_ID)])
+        self._wire_repos(operation=_FakeOperationRepo(
+            record=_cancel_record(operation="create_session", session_id=SESSION_ID + 1),
+        ))
+
+        with self.assertRaises(ConflictError) as ctx:
+            self.logic.cancel_session(ADMIN, SESSION_ID, RID)
+
+        self.assertEqual(str(ctx.exception), "该请求编号已用于其他内容，请使用新的请求编号")
+        self.assertEqual(waitlist.calls, [])
+        self.assertEqual(course.cancel_calls, [])
+        self.assertEqual(course.replay_calls, [])
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual(self.logged, [])
+
+    def test_cancel_session_reused_id_of_other_actor_rejected_before_candidates(self):
+        """同编号记录属于另一个账号时抛冲突：不回放他人请求的结果，课次不被取消。"""
+        _, course, waitlist = self._wire(replay_outcomes=[_session_view(SESSION_ID)])
+        self._wire_repos(operation=_FakeOperationRepo(record=_cancel_record(actor_id=17)))
+
+        with self.assertRaises(ConflictError) as ctx:
+            self.logic.cancel_session(ADMIN, SESSION_ID, RID)
+
+        self.assertEqual(str(ctx.exception), "该请求编号已用于其他内容，请使用新的请求编号")
+        self.assertEqual(waitlist.calls, [])
+        self.assertEqual(course.cancel_calls, [])
+        self.assertEqual(course.replay_calls, [])
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual(self.logged, [])
+
+    def test_cancel_session_reused_id_of_other_session_rejected_before_candidates(self):
+        """同编号记录取消的是别的课次（内容摘要不同）时抛冲突，指定的课次不被取消。"""
+        _, course, waitlist = self._wire(replay_outcomes=[_session_view(SESSION_ID + 1)])
+        self._wire_repos(operation=_FakeOperationRepo(
+            record=_cancel_record(session_id=SESSION_ID + 1),
+        ))
+
+        with self.assertRaises(ConflictError) as ctx:
+            self.logic.cancel_session(ADMIN, SESSION_ID, RID)
+
+        self.assertEqual(str(ctx.exception), "该请求编号已用于其他内容，请使用新的请求编号")
+        self.assertEqual(waitlist.calls, [])
+        self.assertEqual(course.cancel_calls, [])
+        self.assertEqual(course.replay_calls, [])
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual(self.logged, [])
+
     def test_cancel_session_1062_plays_back_via_get_session_by_request(self):
         _, course, _ = self._wire(
             cancel_outcomes=[_duplicate_key_error()],
             replay_outcomes=[_session_view(SESSION_ID)],
         )
-        self._wire_repos()
+        # 预查时没有记录，写事务因胜者提交而 1062；回放前读到的胜者记录就是本请求。
+        self._wire_repos(operation=_FakeOperationRepo(later_record=_cancel_record()))
 
         result = self.logic.cancel_session(ADMIN, SESSION_ID, RID)
 
@@ -894,7 +963,8 @@ class CancelSessionOrchestrationTest(ReservationLogicTestBase):
             cancel_outcomes=[_duplicate_key_error()],
             replay_outcomes=[NotFoundError("该请求编号没有对应的课次结果")],
         )
-        self._wire_repos()
+        # 胜者记录属于本请求，但回放时读不到原请求的课次：按并发提交失败处理。
+        self._wire_repos(operation=_FakeOperationRepo(later_record=_cancel_record()))
 
         with self.assertRaises(StorageError) as ctx:
             self.logic.cancel_session(ADMIN, SESSION_ID, RID)
@@ -905,11 +975,45 @@ class CancelSessionOrchestrationTest(ReservationLogicTestBase):
             cancel_outcomes=[_duplicate_key_error()],
             replay_outcomes=[SQLAlchemyError("boom")],
         )
-        self._wire_repos()
+        self._wire_repos(operation=_FakeOperationRepo(later_record=_cancel_record()))
 
         with self.assertRaises(StorageError) as ctx:
             self.logic.cancel_session(ADMIN, SESSION_ID, RID)
         self.assertEqual(str(ctx.exception), "取消课次失败")
+
+    def test_cancel_session_1062_record_of_other_request_rejected(self):
+        """并发冲突后读到的胜者记录是别的请求（取消了另一节课次）时抛冲突，不回放、不记日志。"""
+        _, course, _ = self._wire(
+            cancel_outcomes=[_duplicate_key_error()],
+            replay_outcomes=[_session_view(SESSION_ID + 1)],
+        )
+        self._wire_repos(operation=_FakeOperationRepo(
+            later_record=_cancel_record(session_id=SESSION_ID + 1),
+        ))
+
+        with self.assertRaises(ConflictError) as ctx:
+            self.logic.cancel_session(ADMIN, SESSION_ID, RID)
+
+        self.assertEqual(str(ctx.exception), "该请求编号已用于其他内容，请使用新的请求编号")
+        self.assertEqual(course.replay_calls, [])
+        self.assertEqual(self.logged, [])
+
+    def test_cancel_session_1062_winner_record_missing_maps_to_storage(self):
+        """并发冲突后仍读不到胜者记录时按并发提交失败处理（合同 12.7.3 第 5 步）。
+
+        不回放、不记日志。
+        """
+        self._wire(
+            cancel_outcomes=[_duplicate_key_error()], replay_outcomes=[_session_view(SESSION_ID)],
+        )
+        self._wire_repos()
+
+        with self.assertRaises(StorageError) as ctx:
+            self.logic.cancel_session(ADMIN, SESSION_ID, RID)
+
+        self.assertEqual(str(ctx.exception), "同一请求编号并发提交，请按原编号核实结果")
+        self.assertEqual(len(self.opened), 3)
+        self.assertEqual(self.logged, [])
 
     def test_cancel_session_replay_read_error_maps_to_storage(self):
         self._wire(replay_outcomes=[])
@@ -923,7 +1027,7 @@ class CancelSessionOrchestrationTest(ReservationLogicTestBase):
 
     def test_cancel_session_replay_entry_error_maps_to_storage(self):
         self._wire(replay_outcomes=[SQLAlchemyError("boom")])
-        operation = _FakeOperationRepo(record=SimpleNamespace())
+        operation = _FakeOperationRepo(record=_cancel_record())
         self._wire_repos(operation=operation)
 
         with self.assertRaises(StorageError) as ctx:

@@ -1,7 +1,6 @@
-"""课程模板与课次服务：模板增改查启停、排课、按请求编号核实与课次只读查询。
+"""课程模板与课次服务：模板增改查启停、排课、取消课次、按请求编号核实与课次只读查询。
 
 权限在服务层校验；写操作不提交：数据变更由调用方 Logic 在本次事务中提交或回滚。
-取消课次由后续单元实现。
 """
 
 from __future__ import annotations
@@ -393,11 +392,7 @@ class CourseService:
         操作名、操作者与内容摘要任一不一致说明该编号被其他请求占用；
         原课次已被删除属于存储不一致，抛 StorageError。
         """
-        if (
-            record.operation != "cancel_session"
-            or record.actor_id != current.account_id
-            or record.payload_hash != payload_hash
-        ):
+        if not _is_same_cancel_session_request(record, current.account_id, payload_hash):
             raise ConflictError("该请求编号已用于其他内容，请使用新的请求编号")
         view = SessionRepository(session).get(session_id)
         if view is None:
@@ -461,6 +456,21 @@ def _cancel_session_payload_hash(session_id: int) -> str:
     """
     encoded = json.dumps({"session_id": session_id}, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _is_same_cancel_session_request(
+    record: OperationRecord, actor_id: int, payload_hash: str,
+) -> bool:
+    """判断请求记录是否就是这一次取消课次请求（合同 12.7.2 的四项匹配）。
+
+    请求编号由查询条件给定，这里核对其余三项：操作名、操作者与内容摘要。
+    服务内锁定读命中后的回放与用例层回放前的核对共用这一判断。
+    """
+    return (
+        record.operation == "cancel_session"
+        and record.actor_id == actor_id
+        and record.payload_hash == payload_hash
+    )
 
 
 def _payload_hash(data: SessionInput, *, starts_at: datetime, ends_at: datetime) -> str:

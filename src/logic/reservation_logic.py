@@ -39,6 +39,9 @@ from src.errors import (
 from src.logging import Operation, Outcome, log_event
 from src.logging.events import log_failure, report_log_failure
 from src.models.contracts import BookingInput
+from src.services.course_service import (
+    _cancel_session_payload_hash, _is_same_cancel_session_request,
+)
 from src.services.member_service import normalize_request_id
 from src.services.validation import require_positive_id
 
@@ -56,7 +59,6 @@ if TYPE_CHECKING:
         WaitlistSummaryView,
         WaitlistView,
     )
-    from src.models.operation import OperationRecord
     from src.services.booking_service import BookingService
     from src.services.course_service import CourseService
     from src.services.notification_service import NotificationService
@@ -254,12 +256,14 @@ class ReservationLogic:
         """取消课次并同事务取消其全部开放预约、释放课包占用、关闭候补并写关闭通知。
 
         请求编号的格式校验在开启会话前完成。编排：短只读事务核对请求记录并读
-        候选快照；写事务按锁序锁候选会员与课次后，用普通一致性读重取候选集合，
-        与快照不一致说明等锁期间有预约或候补变化，整体回滚后从只读步骤重开，
-        最多三次；集合稳定后依次锁课包、预约与候补记录，全部锁取得后生成同一
-        当前时刻，复核开课边界，逐预约释放占用并关闭，逐条关闭仍为等待中的候补，
-        再由课程服务写课次状态与操作记录，最后逐条写候补的关闭通知。并发同编号
-        的胜者已提交时（1062）不盲跑，直接按编号回放当前课次结果。
+        候选快照，编号已有记录时按合同 12.7.2 核对操作名、操作者与内容摘要，
+        一致直接回放当前课次结果，不一致抛 ConflictError、不读候选；写事务按
+        锁序锁候选会员与课次后，用普通一致性读重取候选集合，与快照不一致说明
+        等锁期间有预约或候补变化，整体回滚后从只读步骤重开，最多三次；集合
+        稳定后依次锁课包、预约与候补记录，全部锁取得后生成同一当前时刻，复核
+        开课边界，逐预约释放占用并关闭，逐条关闭仍为等待中的候补，再由课程
+        服务写课次状态与操作记录，最后逐条写候补的关闭通知。并发同编号的胜者
+        已提交时（1062）不盲跑，按同样三项核对胜者记录后回放。
         """
         canonical_request_id = normalize_request_id(request_id)
         require_positive_id(session_id, "课次编号")
@@ -268,7 +272,7 @@ class ReservationLogic:
         while True:
             try:
                 replay, booking_ids, member_ids, waitlist_ids = self._read_candidates(
-                    session_id, canonical_request_id,
+                    actor, session_id, canonical_request_id,
                 )
             except SQLAlchemyError as exc:
                 raise StorageError("取消课次失败") from exc
@@ -295,7 +299,9 @@ class ReservationLogic:
                 if not is_duplicate_key(exc):
                     raise StorageError("取消课次失败") from exc
                 try:
-                    result = self._get_session_by_request(actor, canonical_request_id)
+                    result = self._replay_committed_cancel_session(
+                        actor, session_id, canonical_request_id,
+                    )
                 except NotFoundError as exc:
                     # 胜者记录尚不可见或本身份不可见：按并发提交失败处理。
                     raise StorageError("同一请求编号并发提交，请按原编号核实结果") from exc
@@ -317,21 +323,27 @@ class ReservationLogic:
             return result
 
     def _read_candidates(
-        self, session_id: int, request_id: str,
+        self, actor: Actor, session_id: int, request_id: str,
     ) -> tuple[bool, tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
-        """短只读事务核对请求记录并读候选快照；命中时返回重放信号。
+        """短只读事务核对请求记录并读候选快照；命中且就是本请求时返回重放信号。
 
         候选保存预约主键、候选会员与候补主键（合同 13.2.5 步骤 1）：写事务在
         重取集合（它的第一次普通一致性读）之前只能加锁读，候选会员的编号必须
         来自本快照。候选会员是预约会员与候补会员的并集，去重后按 member_id
         升序：关闭候补要写通知，通知内部在课次锁之后还会锁会员行，这些会员的
         行锁必须在课次锁之前取得，所以候补会员也在这里一并进入候选。预约按
-        锁定次序、候补按队列次序保存主键元组，供写事务比对。
+        锁定次序、候补按队列次序保存主键元组，供写事务比对。请求编号已有
+        记录时按合同 12.7.2 核对操作名、操作者与内容摘要：一致才重放，任一
+        不同说明编号已被别的请求占用，抛 ConflictError 且不读候选。
         """
         with self._session_factory() as session:
             with transaction(session):
                 record = OperationRepository(session).get_by_request(request_id)
                 if record is not None:
+                    if not _is_same_cancel_session_request(
+                        record, actor.account_id, _cancel_session_payload_hash(session_id),
+                    ):
+                        raise ConflictError("该请求编号已用于其他内容，请使用新的请求编号")
                     return True, (), (), ()
                 bookings = BookingRepository(session).list_open_for_session(session_id)
                 waitlist = self._waitlist_service.list_waiting_for_session(session, session_id)
@@ -346,9 +358,31 @@ class ReservationLogic:
                 )
 
     def _get_session_by_request(self, actor: Actor, request_id: str) -> SessionView:
-        """新会话按请求编号回放课次结果；操作者、操作名或摘要不符抛 ConflictError。"""
+        """新会话按请求编号回放课次结果；这里由课程服务复核身份、可见范围与操作类型。
+
+        记录是否属于本请求（操作名、操作者与内容摘要）由调用方读记录时核对。
+        """
         with self._session_factory() as session:
             with transaction(session):
+                return self._course_service.get_session_by_request(session, actor, request_id)
+
+    def _replay_committed_cancel_session(
+        self, actor: Actor, session_id: int, request_id: str,
+    ) -> SessionView:
+        """并发同编号的胜者已提交时（1062），新会话核对胜者记录后回放课次结果。
+
+        记录读不到抛 NotFoundError（合同 12.7.3 第 5 步，调用方转存储失败）；
+        操作名、操作者与内容摘要任一不同抛 ConflictError。
+        """
+        with self._session_factory() as session:
+            with transaction(session):
+                record = OperationRepository(session).get_by_request(request_id)
+                if record is None:
+                    raise NotFoundError("该请求编号没有对应的课次结果")
+                if not _is_same_cancel_session_request(
+                    record, actor.account_id, _cancel_session_payload_hash(session_id),
+                ):
+                    raise ConflictError("该请求编号已用于其他内容，请使用新的请求编号")
                 return self._course_service.get_session_by_request(session, actor, request_id)
 
     def _cancel_session_once(

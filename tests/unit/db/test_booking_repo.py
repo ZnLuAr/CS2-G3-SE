@@ -1,10 +1,31 @@
-"""BookingRepository 单元测试：列表过滤与分页、写入回读与锁定读的 SQL 文本。
+"""预约仓储单元测试：按课包查开放预约的 SQL 形状、参数与会话使用约束；列表过滤与分页、写入回读与锁定读的 SQL 文本。
 
+`has_open_for_package` 是字面 SQL 语句，断言依赖字面 SQL（与销售项目
+仓储测试同一替身写法）；SQL 与数据库行为的一致性由 MySQL 集成用例兜底。
 行为用内存 SQLite 验证；FOR UPDATE 的锁定读在 SQLite 上不可执行，
 用替身会话记录语句检查 SQL 文本与参数，真实锁行为由 MySQL 集成用例覆盖。
 """
 
 from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+for _parent in pathlib.Path(__file__).resolve().parents:
+    _support = _parent / "tests" / "support"
+    if _support.is_dir():
+        if str(_support) not in sys.path:
+            sys.path.insert(0, str(_support))
+        break
+else:  # pragma: no cover
+    raise RuntimeError("找不到 tests/support")
+
+from sqlalchemy_stub import install_sqlalchemy_stub  # noqa: E402
+
+install_sqlalchemy_stub()
+
+from src.db.booking_repo import BookingRepository  # noqa: E402
 
 from datetime import datetime, timedelta, timezone
 
@@ -12,10 +33,58 @@ import pytest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session
 
-from src.db.booking_repo import BookingRepository
-from src.errors.storage import StorageError
 from src.models.contracts import BookingInput, BookingQuery, DateWindow, PageRequest
 from src.db.support import to_db_utc
+
+class _Result:
+    def __init__(self, rows=None) -> None:
+        self._rows = rows or []
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return self._rows[0] if self._rows else None
+
+    def all(self):
+        return list(self._rows)
+
+
+class _FakeSession:
+    def __init__(self, responses=None):
+        self.calls: list[tuple[str, dict | None]] = []
+        self.responses = list(responses or [])
+
+    def execute(self, statement, params=None):
+        self.calls.append((_statement_text(statement), params))
+        return self.responses.pop(0) if self.responses else _Result()
+
+
+class _GuardSession(_FakeSession):
+    """execute 之外的会话方法调用都记录下来，供仓储契约检查使用。"""
+
+    def __init__(self, responses=None):
+        super().__init__(responses)
+        self.extra_calls: list[str] = []
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        self.extra_calls.append(name)
+
+        def _not_allowed(*args, **kwargs):
+            raise AssertionError(f"仓储不应调用会话的 {name}")
+
+        return _not_allowed
+
+
+def _statement_text(statement) -> str:
+    """取字面 SQL：真实 TextClause 用 .text，替身用 .sql，其余退回 str()。"""
+    for attribute in ("text", "sql"):
+        value = getattr(statement, attribute, None)
+        if isinstance(value, str):
+            return value
+    return str(statement)
 
 START = datetime(2026, 11, 8, 8, tzinfo=timezone.utc)
 BOOKED_AT = datetime(2026, 11, 7, 8, tzinfo=timezone.utc)
@@ -100,7 +169,7 @@ class _FakeResult:
         return self._scalar
 
 
-class _FakeSession:
+class _RowSession:
     """记录语句与参数，按语句形状返回预设结果。"""
 
     def __init__(self, row=None, scalar=None) -> None:
@@ -237,7 +306,7 @@ class TestOpenCandidates:
 
 class TestLockReadSql:
     def test_find_for_member_session_locks_and_maps_row(self):
-        session = _FakeSession(row=_booking_row())
+        session = _RowSession(row=_booking_row())
         booking = BookingRepository(session).find_for_member_session(1, 1)
         sql, params = session.calls[0]
         assert "FROM bookings" in sql and "FOR UPDATE" in sql
@@ -246,31 +315,31 @@ class TestLockReadSql:
         assert booking.booked_at == BOOKED_AT
 
     def test_find_for_member_session_returns_none_when_missing(self):
-        assert BookingRepository(_FakeSession(row=None)).find_for_member_session(1, 1) is None
+        assert BookingRepository(_RowSession(row=None)).find_for_member_session(1, 1) is None
 
     def test_has_open_for_member_uses_locking_read(self):
-        session = _FakeSession(row=(1,))
+        session = _RowSession(row=(1,))
         assert BookingRepository(session).has_open_for_member(1) is True
         sql, params = session.calls[0]
         assert "FOR UPDATE" in sql and params == {"member_id": 1}
-        assert BookingRepository(_FakeSession(row=None)).has_open_for_member(1) is False
+        assert BookingRepository(_RowSession(row=None)).has_open_for_member(1) is False
 
     def test_has_open_for_session_uses_locking_read(self):
-        session = _FakeSession(row=(1,))
+        session = _RowSession(row=(1,))
         assert BookingRepository(session).has_open_for_session(5) is True
         sql, params = session.calls[0]
         assert "FOR UPDATE" in sql and params == {"session_id": 5}
 
     def test_count_occupied_locks_and_defaults_to_zero(self):
-        session = _FakeSession(scalar=3)
+        session = _RowSession(scalar=3)
         assert BookingRepository(session).count_occupied(5) == 3
         sql, params = session.calls[0]
         assert "COUNT(*)" in sql and "FOR UPDATE" in sql and params == {"session_id": 5}
-        assert BookingRepository(_FakeSession(scalar=None)).count_occupied(5) == 0
+        assert BookingRepository(_RowSession(scalar=None)).count_occupied(5) == 0
 
     def test_has_member_conflict_locks_half_open_window(self):
         window = DateWindow(start=START, end=START + timedelta(hours=1))
-        session = _FakeSession(row=(1,))
+        session = _RowSession(row=(1,))
         assert BookingRepository(session).has_member_conflict(1, window) is True
         sql, params = session.calls[0]
         assert "FOR UPDATE" in sql
@@ -279,11 +348,52 @@ class TestLockReadSql:
         assert params["member_id"] == 1
         assert params["window_start"] == to_db_utc(window.start)
         assert params["window_end"] == to_db_utc(window.end)
-        assert BookingRepository(_FakeSession(row=None)).has_member_conflict(1, window) is False
+        assert BookingRepository(_RowSession(row=None)).has_member_conflict(1, window) is False
 
     def test_has_open_for_package_locks_by_member_and_package(self):
-        session = _FakeSession(row=(1,))
+        session = _RowSession(row=(1,))
         assert BookingRepository(session).has_open_for_package(10, 1) is True
         sql, params = session.calls[0]
         assert "FOR UPDATE" in sql
         assert params == {"member_id": 1, "lesson_package_id": 10}
+
+class HasOpenForPackageTest(unittest.TestCase):
+    def test_returns_true_when_open_booking_exists(self):
+        session = _FakeSession([_Result(rows=[(1,)])])
+        self.assertTrue(BookingRepository(session).has_open_for_package(50, 10))
+
+    def test_returns_false_without_open_booking(self):
+        session = _FakeSession([_Result()])
+        self.assertFalse(BookingRepository(session).has_open_for_package(50, 10))
+
+    def test_uses_locking_current_read(self):
+        """会员与课包一起进条件以缩小扫描范围，并用 FOR UPDATE 锁定当前读。"""
+        session = _FakeSession([_Result()])
+        BookingRepository(session).has_open_for_package(50, 10)
+
+        sql, params = session.calls[0]
+        self.assertIn("FROM bookings", sql)
+        self.assertIn(
+            "WHERE member_id = :member_id "
+            "AND lesson_package_id = :lesson_package_id",
+            sql,
+        )
+        self.assertIn("status IN ('reserved', 'checked_in')", sql)
+        self.assertIn("LIMIT 1 FOR UPDATE", sql)
+        self.assertEqual(params, {"member_id": 10, "lesson_package_id": 50})
+
+
+class RepoContractTest(unittest.TestCase):
+    def test_repo_never_commits(self):
+        """仓储对公开方法只调用会话的 execute，不提交、不回滚。"""
+        repo = BookingRepository(_GuardSession([_Result(rows=[(1,)])]))
+
+        try:
+            repo.has_open_for_package(50, 10)
+        except Exception:
+            pass
+
+        self.assertEqual(repo._session.extra_calls, [])
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

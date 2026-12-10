@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -12,7 +14,7 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient
 
 from src.config import AppSettings, DatabaseConfig, WebConfig
-from src.errors.business import ConflictError, LessonPackageNotEligible, NotFoundError, PermissionDenied, SessionNotFull
+from src.errors.business import ConflictError, InvalidInputError, LessonPackageNotEligible, NotFoundError, PermissionDenied, SessionNotFull
 from src.errors.storage import OutcomeUnknownError
 from src.models.contracts import Actor, MemberInput, MemberQuery, MemberView, Page, PageRequest
 from src.web.main import create_app
@@ -136,6 +138,25 @@ def test_list_defaults_to_first_page_of_twenty_without_filters(client):
     assert logic().calls[-1][2] == MemberQuery()
 
 
+def test_list_passes_overlong_keyword_to_logic_without_truncation(client):
+    """路由层不截断关键词：超过上限的关键词原样交给用例层，由服务层按输入不合法拒绝。"""
+    keyword = "x" * 101
+    response = client.get(f"/api/members?keyword={keyword}", headers=auth(RECEPTIONIST))
+    assert response.status_code == 200
+    assert logic().calls[-1][2].keyword == keyword
+
+
+def test_list_overlong_keyword_rejected_by_service_maps_to_422_continue(client):
+    """服务层拒绝超长关键词时，接口返回 422、可继续，提示原样返回，不带字段清单。"""
+    logic().error = InvalidInputError("搜索关键词最多 100 字")
+    response = client.get(f"/api/members?keyword={'x' * 101}", headers=auth(RECEPTIONIST))
+    assert response.status_code == 422
+    body = response.json()
+    assert body["action"] == "continue" and body["errorType"] == "InvalidInputError"
+    assert body["message"] == "搜索关键词最多 100 字"
+    assert "fields" not in body
+
+
 @pytest.mark.parametrize(("query", "field"), [
     ("page=0", "page"), ("page=x", "page"), ("pageSize=0", "pageSize"), ("pageSize=101", "pageSize"),
     ("memberId=abc", "memberId"), ("memberId=01", "memberId"), ("memberId=9223372036854775808", "memberId"),
@@ -218,16 +239,33 @@ def test_create_maps_body_fields_and_request_id(client):
     assert data == MemberInput(name=" Alice ", phone=None) and request_id == REQUEST_ID
 
 
-def test_create_reports_unknown_outcome_with_identifiers(client):
+def test_create_reports_unknown_outcome_with_identifiers(client, caplog):
     logic().error = OutcomeUnknownError("提交结果未知", request_id=REQUEST_ID, record_id=12)
-    response = client.post(
-        "/api/members", headers=auth(ADMIN),
-        json={"name": "Alice", "phone": None, "requestId": REQUEST_ID},
-    )
+    # 给这个日志器挂一个只输出消息的处理器，核对实际写出的文本，而不是只看记录上的属性。
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    logger = logging.getLogger("src.web.errors")
+    logger.addHandler(handler)
+    try:
+        with caplog.at_level(logging.ERROR, logger="src.web.errors"):
+            response = client.post(
+                "/api/members", headers=auth(ADMIN),
+                json={"name": "Alice", "phone": None, "requestId": REQUEST_ID},
+            )
+    finally:
+        logger.removeHandler(handler)
     assert response.status_code == 503
     body = response.json()
     assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
     assert body["requestId"] == REQUEST_ID and body["recordId"] == "12"
+    assert body["message"] == "请求结果尚未确认，请查询原请求"
+    assert "提交结果未知" not in response.text
+    log_records = [record for record in caplog.records if record.name == "src.web.errors"]
+    assert len(log_records) == 1
+    assert log_records[0].levelno == logging.ERROR
+    assert stream.getvalue() == (
+        f"提交结果未知 request_id={REQUEST_ID} record_id=12 detail=提交结果未知\n"
+    )
 
 
 @pytest.mark.parametrize(("body", "fields"), [

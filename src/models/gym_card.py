@@ -6,7 +6,12 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
 
-from src.models.contracts import GymCardKind, GymCardStartPolicy, GymCardStatus
+from src.models.contracts import (
+    GymCardKind,
+    GymCardOriginView,
+    GymCardStartPolicy,
+    GymCardStatus,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -51,8 +56,13 @@ class VisitGymCard:
 
 @dataclass(frozen=True, kw_only=True)
 class GymCardAggregate:
-    """健身房卡根记录及其唯一匹配的类型详情。"""
+    """健身房卡根记录、唯一匹配的类型详情与唯一来源。
+
+    每张卡恰有一个来源（购买或赠送，根表的来源互斥检查保证），
+    因此 origin 为必填字段，取 PurchasedGymCardOriginView 或 GiftedGymCardOriginView。
+    """
 
     card: GymCard
     duration: DurationGymCard | None
     visit: VisitGymCard | None
+    origin: GymCardOriginView

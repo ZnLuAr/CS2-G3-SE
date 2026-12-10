@@ -199,20 +199,28 @@ class BookingService:
     def get_booking_by_request(self, session: Session, actor: Actor, request_id: str) -> BookingView:
         """按本人原预约或取消请求核实结果，返回当前 BookingView。
 
-        不写数据；无记录或不可见抛 NotFoundError，操作类型不匹配抛 ConflictError。
-        查不到不能证明原提交失败；原操作者直接可见，其他身份按详情的同一范围判断。
+        不写数据。核实先判原操作者与结果可见范围，再判操作类型：无记录或
+        不可见抛 NotFoundError，操作类型不匹配抛 ConflictError。非原操作者
+        拿别的操作的编号核实，得到与无记录相同的 NotFoundError，不泄露这个
+        编号是否存在于其他操作。查不到不能证明原提交失败；原操作者与其他身份
+        都按详情的同一范围判断，账号被管理员换绑到别的会员档案后，原操作者
+        不能再按原请求编号看到原会员档案的预约。
         """
         current = self._auth.verify_actor(session, actor)
         canonical_request_id = normalize_request_id(request_id)
         record = OperationRepository(session).get_by_request(canonical_request_id)
         if record is None:
             raise NotFoundError("该请求编号没有对应的预约结果")
-        if record.operation not in ("book", "cancel_booking"):
+        is_owner = record.actor_id == current.account_id
+        is_booking_operation = record.operation in ("book", "cancel_booking")
+        if not is_owner and not is_booking_operation:
+            raise NotFoundError("该请求编号没有对应的预约结果")
+        if not is_booking_operation:
             raise ConflictError("该请求编号对应其他操作")
         view = BookingRepository(session).get(record.result_id)
         if view is None:
             raise NotFoundError("原请求的预约不存在")
-        if record.actor_id != current.account_id and not self._visible(current, view):
+        if not self._visible(current, view):
             raise NotFoundError("该请求编号没有对应的预约结果")
         return view
 
@@ -394,7 +402,8 @@ class BookingService:
         """核对已存在的请求记录并返回原预约的当前 View；内容不同时抛冲突。
 
         操作名、操作者与内容摘要任一不一致说明该编号被其他请求占用；
-        原预约已被删除属于存储不一致，抛 StorageError。
+        原预约已被删除属于存储不一致，抛 StorageError。回放结果按详情的
+        可见范围判断，不可见抛 NotFoundError。
         """
         if (record.operation != operation
                 or record.actor_id != current.account_id
@@ -406,6 +415,10 @@ class BookingService:
         view = repo.get(record.result_id)
         if view is None:
             raise StorageError("原请求的预约不存在，无法重放结果")
+        # 回放结果同样按详情的可见范围判断：管理员给账号更换关联档案后，原操作者
+        # 已不属于原预约的会员，回放会把原会员的预约返回出去。
+        if not self._visible(current, view):
+            raise NotFoundError("预约不存在")
         return view
 
     def _visible(self, current: Actor, view: BookingView) -> bool:
