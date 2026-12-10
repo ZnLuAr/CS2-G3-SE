@@ -7,13 +7,22 @@
 
 ## 测试思路与策略
 
+### [2026-12-11] 会员详情页归档命令归属修正后的全量验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-member-archive`）；在代码最终头 `85af4f2d` 上做全量验证。前端命令在 `frontend/` 目录运行，单元与浏览器测试固定在 UTC+8；合同测试与替身路由测试在工作树根目录用项目虚拟环境运行，不连接数据库。
+- **用例补充**：`19e1fdb6` 在 `member-archive.test.ts` 补五条用例：A 的命令在途时切到 B 并发起 B 的命令，A 先返回时 B 仍进行中、不能再发，B 返回后正常进入成功态；被替换的核实先返回时不改新一次核实的阶段（两个动作按钮仍禁用），新核实返回后转成功；带待核实态卸载、带在途命令卸载时，该会员的详情缓存与会员列表缓存都置为过期；归档成功先取消在途的详情查询再写缓存，挂起的旧响应随后返回，缓存仍是已归档。两条既有用例按新口径改断言：卸载后迟到的成功不写页面状态也不写详情缓存；命令在途时切到另一名会员，旧会员的详情缓存被置为过期、没有写入。
+- **浏览器用例**：`85af4f2d` 把 `member-archive.spec.ts` 归档与恢复两条用例的请求体断言挪到成功提示断言之后，断言内容不变。
+- **验证**（`85af4f2d`）：`pytest tests/contracts` 15 项通过；`pytest tests/api` 285 项通过。`frontend/` 下 `npx vitest run` 全量 39 个文件 668 项通过；`npm run build` 通过。开发服务器运行时 `frontend/` 下 `PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1` 全量 169 项通过、0 失败（约 3.9 分钟；按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 57、`equipment.spec.ts` 43、`member-archive.spec.ts` 6、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7）。本条所在的提交只改文档，代码与测试逐字相同。
+- **专用测试环境结果沿用**：本次修正只改 `frontend/` 与文档。命令行入口与依赖 MySQL 的后端源码相对被测提交 `77baa67` 没有变化，依赖闭包逐字相同（155 个模块）；被测提交到本头在 `frontend/`、`docs/`、`src/web/`、`tests/api/`、`tests/unit/`、`tests/contracts/` 之外没有差异。沿用 12-10 条目记录的那份全套结果。
+- **遗留问题**：并入入场修正之后的开发分支头之后再跑一遍全量；真实接口联调待执行。
+
 ### [2026-12-10] 会员归档分支并入开发分支（器械管理合入之后）：合并核对与全量验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-member-archive`）；合同测试、后端替身路由测试、Vitest、生产构建与浏览器用例在本机运行，浏览器用例用模拟响应、不连数据库；前端命令在 `frontend/` 目录串行运行。
 - **并入开发分支的合并核对**（`ebf39e19`，父提交 `db073ac9` 与 dev `ed741c8f`，合并基 `69ef7b1`）：冲突文件只有三份开发记录，以并入对象的版本为底，只加入本分支新增的条目；合并提交与 git 自动合并的结果相比没有多删的非空行；三份开发记录相对并入对象只有新增行（设计决策 24 行、开发日志 32 行、测试笔记 33 行），条目数 130 / 201 / 198；功能清单相对并入对象只有 FE-MEM-06 一行不同（状态与开发备注两格）。
 - **沿用专用测试环境结果的两条核对**（被测提交 `77baa67`）：命令行入口与依赖 MySQL 的测试的依赖闭包（155 个模块）与被测提交逐字相同；`frontend/`、`docs/`、`src/web/`、`tests/api/`、`tests/unit/`、`tests/contracts/` 之外没有差异。
 - **验证**（合并提交 `ebf39e19`）：工作树根目录 `pytest tests/contracts -q -rs -p no:cacheprovider` 15 项通过；`pytest tests/api -q -rs -p no:cacheprovider` 285 项通过；`frontend/` 下 `npx vitest run` 39 个文件 663 项通过；`npm run build` 通过；`PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1`（Edge 通道，开发服务器运行在 5173 端口）169 项通过、0 失败。本条所在的提交只改文档，代码与测试逐字相同。
-- **专用测试环境结果沿用**：沿用被测提交 `77baa67` 的全套结果（收集 2420 项、2419 项通过，唯一失败是已知基线项 `test_mysql_cli_reaches_login_and_exits`；报告 `20261210-070354-payment-query-77baa67-77baa67.log`），依据是上面两条核对。本分支对后端的改动只在 `src/web/` 的 HTTP 适配与 `tests/api/` 的替身路由测试，不在上面那条依赖闭包里，已由本机的合同测试与替身路由测试覆盖；前端部分由上面的本机验证覆盖。
+- **专用测试环境结果沿用**：沿用被测提交 `77baa67` 的全套结果（收集 2420 项、2419 项通过，唯一失败是已知基线项 `test_mysql_cli_reaches_login_and_exits`；报告 `20261210-070354-payment-query-77baa67-77baa67.log`），依据是上面两条核对。命令行入口与依赖 MySQL 的后端源码没有变化，依赖闭包与被测提交逐字相同；本分支对后端的改动只在 `src/web/` 的 HTTP 适配与 `tests/api/` 的替身路由测试，由本机的合同测试与替身路由测试覆盖；前端部分由上面的本机验证覆盖。
 
 ### [2026-12-10] 器械修正分支并入开发分支（收款查询合入之后）：合并核对、重跑的检查与全套结果的沿用
 
