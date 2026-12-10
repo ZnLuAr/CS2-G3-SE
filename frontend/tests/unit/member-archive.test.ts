@@ -403,6 +403,78 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(wrapper.find('.notice--warn').exists()).toBe(false)
   })
 
+  it('被替换的核实以形状不符的响应返回时不改新一次核实的阶段', async () => {
+    const oldVerify = deferred<unknown>()
+    const newVerify = deferred<MemberView>()
+    // getMember 依次是：A 初始加载、A 的自动核实（挂起）、B 初始加载、B 的自动核实（挂起）。
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockReturnValueOnce(oldVerify.promise as unknown as MemberView)
+      .mockResolvedValueOnce(WANG)
+      .mockReturnValueOnce(newVerify.promise)
+    const setMemberStatus = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '2044'))
+    const { wrapper, router } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    // A 的自动核实挂起中：停在「正在查询操作结果…」。
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
+    await router.push('/front/members/2044')
+    await flushPromises()
+    await confirmDialog(wrapper, '.btn-danger')
+    // B 的自动核实也挂起中。
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
+    // A 的旧核实以形状不符的响应（不是会员对象）返回：这个分支在归属不成立时不能把新核实的阶段
+    // 改回空闲，否则 B 的「正在查询操作结果…」会提前换成两个可用的动作按钮。
+    oldVerify.resolve({})
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
+    const actions = wrapper.get('.notice__actions').findAll('button')
+    expect(actions.map(button => button.attributes('disabled'))).toEqual(['', ''])
+    expect(wrapper.find('.notice--ok').exists()).toBe(false)
+    // B 的核实返回目标状态：照常转成功。
+    newVerify.resolve(ARCHIVED_WANG)
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 王大力。')
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+  })
+
+  it('被替换的核实以异常结束时（网络错误或超时）不改新一次核实的阶段', async () => {
+    const oldVerify = deferred<MemberView>()
+    const newVerify = deferred<MemberView>()
+    // getMember 依次是：A 初始加载、A 的自动核实（挂起）、B 初始加载、B 的自动核实（挂起）。
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockReturnValueOnce(oldVerify.promise)
+      .mockResolvedValueOnce(WANG)
+      .mockReturnValueOnce(newVerify.promise)
+    const setMemberStatus = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '2044'))
+    const { wrapper, router } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    // A 的自动核实挂起中：停在「正在查询操作结果…」。
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
+    await router.push('/front/members/2044')
+    await flushPromises()
+    await confirmDialog(wrapper, '.btn-danger')
+    // B 的自动核实也挂起中。
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
+    // A 的旧核实以异常结束（网络错误或超时，fetchQuery 拒绝）：这个分支在归属不成立时不能把新核实
+    // 的阶段改回空闲，否则 B 的「正在查询操作结果…」会提前换成两个可用的动作按钮。
+    oldVerify.reject(failure(null, '暂时无法连接服务，请稍后重试。'))
+    await flushPromises()
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
+    const actions = wrapper.get('.notice__actions').findAll('button')
+    expect(actions.map(button => button.attributes('disabled'))).toEqual(['', ''])
+    expect(wrapper.find('.notice--ok').exists()).toBe(false)
+    // B 的核实返回目标状态：照常转成功。
+    newVerify.resolve(ARCHIVED_WANG)
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 王大力。')
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+  })
+
   it('带待核实态卸载：该会员的详情缓存与会员列表缓存都置为过期', async () => {
     const getMember = vi.fn()
       .mockResolvedValueOnce(ALICE)
