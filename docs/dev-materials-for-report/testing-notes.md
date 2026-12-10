@@ -6,6 +6,15 @@
 ---
 
 ## 测试思路与策略
+### [2026-12-11] 会员归档分支追加用例与第二次并入开发分支的验证
+
+- **补充用例**：提交 `9597ee75` 给 `member-archive.test.ts` 补两条用例：会员 A 的自动核实在途时切到会员 B 并发起 B 的归档，A 的旧核实随后以形状不符的响应返回（一条）或以异常结束（一条），B 仍停在「正在查询操作结果…」、两个动作按钮仍禁用，B 的核实返回后转成功。被替换核实的三个分支里，此前只有「仍是原状态」有用例守护。变异核对：临时去掉形状不符分支的归属判断，只有第一条新用例失败；临时去掉异常分支的归属判断，只有第二条新用例失败；还原后该文件 21 项通过。
+- **本机验证**：追加修正头 `9597ee75` 上 `frontend/` 下全量 `npx vitest run` 39 个文件 670 项通过、`npm run build` 通过；全量浏览器测试沿用 `85af4f2d` 的 169 项通过、0 失败（之后只新增单元用例，产品代码与浏览器用例不变）。并入开发分支的头 `1d48acf4`（提交 `d2c859a6`）之后 `frontend/` 目录与 `9597ee75` 逐字节相同；在 `d2c859a6` 上工作树根目录 `pytest tests/contracts` 15 项通过、`pytest tests/api` 285 项通过，其后的提交只改文档。
+- **专用测试环境结果沿用**：并入 `1d48acf4` 之后两条沿用核对改以入场修正头 `dd8a14f2` 为被测提交，沿用它的全套结果（收集 2610 项、2609 项通过，唯一失败是已知基线项 `test_mysql_cli_reaches_login_and_exits`；服务器报告文件名 `20261210-115836-entry-cr-full-dd8a14f.log`）：依赖闭包逐字相同（156 个模块）；被测提交到本头在 `frontend/`、`docs/`、`src/web/`、`tests/api/`、`tests/unit/`、`tests/contracts/` 之外没有差异。本分支对后端的改动只在 `src/web/` 的 HTTP 适配与 `tests/api/` 的替身路由测试，由本机的合同测试与替身路由测试覆盖；前端部分由上面的本机验证覆盖。
+- **记录更正**：修正后的复核指出三处记录与修正前的代码或自动审计意见的条数不符，随本条提交更正：设计决策的背景句改为修正前的实际判断条件；「此后迟到的结果只把这两个缓存置为过期」改准为迟到的成功、结果未知与查到目标状态的核实（前端合同同一段同步）；开发日志的「原因」补上第五条意见（迟到的归档响应盖掉较新的会员数据）。
+- **已知局限**：切换会员时缓存失效的先后依赖查询库监听器的触发顺序，当前查询库 5.104.5、Vue 3.5.44 下成立（由全量单元测试通过反推），升级查询库后需要重验；其余「命令已不拥有页面」的分支（迟到的进入待核实态、403 / 409 / 422、404、离开后再切回同一名会员）没有单独的用例，已逐行核对，行为正确。
+- **遗留问题**：真实接口联调待执行。
+
 ### [2026-12-11] 门禁入场评审意见修正后的结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/gym-entry`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，集成用例与全套在专用测试环境（真实 MySQL）上运行。
 - **本地结果**（修正提交 `dd8a14f2` 与补期限卡用例的提交 `bd857b70`）：`python -B -X utf8 -m pytest tests/unit/test_access_service.py tests/unit/test_access_logic.py tests/unit/test_product_cli.py -q -p no:cacheprovider` 132 项通过（修正之前同一命令 127 项，新增 5 条用例）；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 284 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/integration/test_gym_entries.py --collect-only -q -p no:cacheprovider` 收集 15 条。
@@ -51,7 +60,7 @@
 - **并入开发分支的合并核对**（`ebf39e19`，父提交 `db073ac9` 与 dev `ed741c8f`，合并基 `69ef7b1`）：冲突文件只有三份开发记录，以并入对象的版本为底，只加入本分支新增的条目；合并提交与 git 自动合并的结果相比没有多删的非空行；三份开发记录相对并入对象只有新增行（设计决策 24 行、开发日志 32 行、测试笔记 33 行），条目数 130 / 201 / 198；功能清单相对并入对象只有 FE-MEM-06 一行不同（状态与开发备注两格）。
 - **沿用专用测试环境结果的两条核对**（被测提交 `77baa67`）：命令行入口与依赖 MySQL 的测试的依赖闭包（155 个模块）与被测提交逐字相同；`frontend/`、`docs/`、`src/web/`、`tests/api/`、`tests/unit/`、`tests/contracts/` 之外没有差异。
 - **验证**（合并提交 `ebf39e19`）：工作树根目录 `pytest tests/contracts -q -rs -p no:cacheprovider` 15 项通过；`pytest tests/api -q -rs -p no:cacheprovider` 285 项通过；`frontend/` 下 `npx vitest run` 39 个文件 663 项通过；`npm run build` 通过；`PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1`（Edge 通道，开发服务器运行在 5173 端口）169 项通过、0 失败。本条所在的提交只改文档，代码与测试逐字相同。
-- **专用测试环境结果沿用**：沿用被测提交 `77baa67` 的全套结果（收集 2420 项、2419 项通过，唯一失败是已知基线项 `test_mysql_cli_reaches_login_and_exits`；报告 `20261210-070354-payment-query-77baa67-77baa67.log`），依据是上面两条核对。命令行入口与依赖 MySQL 的后端源码没有变化，依赖闭包与被测提交逐字相同；本分支对后端的改动只在 `src/web/` 的 HTTP 适配与 `tests/api/` 的替身路由测试，由本机的合同测试与替身路由测试覆盖；前端部分由上面的本机验证覆盖。
+- **专用测试环境结果沿用**：沿用被测提交 `77baa67` 的全套结果（收集 2420 项、2419 项通过，唯一失败是已知基线项 `test_mysql_cli_reaches_login_and_exits`；报告 `20261210-070354-payment-query-77baa67-77baa67.log`），依据是上面两条核对；之后并入开发分支的头 `1d48acf4` 时这两条核对对 `77baa67` 不再成立，改用入场修正头 `dd8a14f2` 的全套结果，见上面的最新条目。专用测试那条依赖闭包内的后端源码相对被测提交没有变化，依赖闭包逐字相同；本分支对后端的改动只在 `src/web/` 的 HTTP 适配与 `tests/api/` 的替身路由测试，由本机的合同测试与替身路由测试覆盖；前端部分由上面的本机验证覆盖。
 
 ### [2026-12-10] 器械修正分支并入开发分支（收款查询合入之后）：合并核对、重跑的检查与全套结果的沿用
 
