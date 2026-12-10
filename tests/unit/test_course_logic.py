@@ -210,7 +210,7 @@ class WriteEntryTest(CourseLogicTestBase):
         self.assertEqual(len(self.transactions), 1)
         self.assertTrue(self.transactions[0].entered)
         self.assertEqual(self.transactions[0].exited_with, None)
-        # 本单元写操作不带 request_id（操作记录表只覆盖九个幂等操作名）。
+        # 本单元写操作不带 request_id（操作记录表只覆盖合同 12.7.1 列出的幂等操作名）。
         self.assertIsNone(self.transactions[0].request_id)
         self.assertTrue(self.opened[0].closed)
         self.assertEqual(len(self.logged), 1)
@@ -417,16 +417,9 @@ class ReadEntryTest(CourseLogicTestBase):
                     call()
 
     def test_unimplemented_entries_raise_not_implemented(self):
-        for call in (
-            lambda: self.logic.create_session(ADMIN, None, "rid"),
-            lambda: self.logic.get_session_by_request(ADMIN, "rid"),
-            lambda: self.logic.complete_session(ADMIN, 1),
-        ):
-            with self.subTest(entry=call):
-                with self.assertRaises(NotImplementedError):
-                    call()
-        self.assertEqual(self.opened, [])
-        self.assertEqual(self.transactions, [])
+        # 排课与按请求编号核实已实现，用例见 test_course_session_logic.py；
+        # 结束课次实现后本类无剩余占位入口。
+        self.assertTrue(hasattr(CourseLogic, "complete_session"))
 
 
 if __name__ == "__main__":
