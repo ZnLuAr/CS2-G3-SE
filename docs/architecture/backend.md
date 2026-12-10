@@ -5346,6 +5346,8 @@ class RecommendationService:
 
 只有管理员维护标签。会员只能为本人查询推荐；前台和管理员可指定会员查询；教练抛 `PermissionDenied`。课程或会员越权按 `NotFoundError` 处理。`top_n` 取 1～20，结果按 `score DESC, course_id ASC` 排序并返回 `Page[RecommendedCourseView]`，`page=1`、`page_size=top_n`；`Page.total` 是过滤后可推荐的课程模板总数。每项最多附上按 `starts_at, id` 升序排列的 3 个可约课次。课程标签是 1～32 位小写 ASCII 标识符，只允许字母、数字、下划线和短横线，首字符必须是字母。
 
+实现状态：课程标签的查询、添加与移除已按本节合同交付命令行与 Web 路由（`/api/courses/{course_id}/tags` 路由族），API 用例通过；推荐查询（`recommend_courses`）已交付命令行，Web 路由尚未接入。
+
 #### 16.4.2 推荐信号与排序
 
 每个会员在一个课程模板上的信号只计一次：已完成预约权重为 `1.0`，已签到但未完成的预约权重为 `0.5`；取消和缺席不产生信号。同一会员多次上过同一课程时取最高状态权重，避免重复课次扩大偏好。
@@ -5544,7 +5546,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；课程标签路由族（`/api/courses/{course_id}/tags`）已按本节路由表接入对应 Logic；日志查询通过 CLI 交付，各业务域的 Web 路由接入进度见 17.4 的路由接入状态。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5596,6 +5598,14 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 通知 `NOTIFY-01`～`NOTIFY-03` | `GET /notifications`；`POST /notifications/{id}/read`、`/read-all` | NotificationView、NotificationReadResultView、Page |
 | 标签与推荐 `TAG-01`～`TAG-03`、`REC-01` | `GET/POST /courses/{id}/tags` 查询及添加；`POST /courses/{id}/tags/remove`，请求体含 `tag`；`GET /recommendations?memberId=...` | CourseTagView、CourseTagRemovalView、推荐 Page |
 | 日志 `LOG-04` | `POST /log-snapshots`；`GET /log-snapshots/{snapshotId}/entries` | 快照标识与 Page[LogEntry] |
+
+路由接入状态（逐域追加）：
+
+- 已接入：认证（17.2）。
+- 已接入：会员 `/members`。
+- 已接入：课次查询 `GET /sessions`、`GET /sessions/{id}`、`GET /coaches/{id}/sessions`（课次的创建、取消与结束未接入）。
+- 已接入：账号 `/accounts`（列表、新建、详情、启停、档案关联与移交，见下文「账号路由细化」）。
+- 已接入：课程标签 `/courses/{id}/tags`（推荐查询 `/recommendations` 未接入）。
 
 `/measurements/compare` 等固定动作路由优先于 `/{id}` 匹配。路径的完整请求类型、返回类型和允许角色随对应 Logic 的字段与权限合同登记在路由声明中，OpenAPI 由同一类型声明生成。公开路由只连接用户用例；递补、关闭队列、快照刷新和 Worker 调度按系统用例执行。
 

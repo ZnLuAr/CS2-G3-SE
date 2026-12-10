@@ -7,6 +7,19 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 课程标签分支重组后的两次合并核对与并入开发分支之后的全套结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/api-course-tags`）；本机无 MySQL，全套在专用测试环境（真实 MySQL）上运行，被测提交 `6dc465b`（并入开发分支 `57608a4` 并补用例之后的头）。
+- **合入预约分支（合并提交 `1ed2391`，七个文件手工解冲突）**：相对预约分支的最终提交 `3667719`，差异恰好是课程标签分支自己的 9 个文件（388 行新增、5 行删除）；相对本分支一侧的差异恰好是预约分支带来的内容；除七个冲突文件外的 440 个文件与不手工解冲突的合并结果逐字节相同。两份开发记录的条目数等于两边之和减合并基（开发日志 161 条、测试笔记 162 条），两边的先后都是合并结果的子序列。功能清单相对 `3667719` 只有 TAG-01～03 三行的开发备注一格不同。本地结果：`pytest tests/contracts tests/api -q -p no:cacheprovider` 207 项通过；`pytest tests/unit -q -p no:cacheprovider -k course_tag` 56 项通过。
+- **并入开发分支（合并提交 `24be536`）**：没有冲突，结果与只读预演的树相同；另一侧带来的 4 个文件相对两个父提交的差异都对得上，两份开发记录合并后的条目数是 162 与 164。
+- **补用例之后的本地结果（`6dc465b`）**：`pytest tests/api/test_course_tags.py -q -p no:cacheprovider` 30 项通过；`pytest tests/contracts tests/api -q -p no:cacheprovider` 208 项通过；合同单元测试 9 项通过。
+- **全套结果（`6dc465b`，专用测试环境 `all` 模式）**：收集 2407 项，2406 项通过、1 项失败、201 条警告，1153.26 秒。失败的是已知基线 `test_mysql_cli_reaches_login_and_exits`（周期任务回调仍是占位）。课程标签的三个测试文件全部通过：替身路由测试 30 项、单元 56 项、集成 10 项。服务器报告文件名 `20261210-004259-course-tags-rebuilt-6dc465b.log`。
+
+### [2026-12-10] 课程标签接口的提交结果未知用例与并入开发分支之后的本地结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/api-course-tags`），用主检出的虚拟环境解释器在工作树根目录运行。
+- **用例的改动**：`tests/api/test_course_tags.py` 新增 `test_add_reports_unknown_outcome`：替身在新增标签时抛出不带编号的 `OutcomeUnknownError`，断言状态码 503、`action` 为 `verify`、`errorType` 为 `OutcomeUnknownError`、两个编号为 `null`、消息是合同固定的一句、异常自带的消息不在响应里。既有的 29 条用例保持不变。
+- **否定自查**：在导出副本里把统一错误处理中提交结果未知的状态码与动作临时改成 500 与 `exit`，这条用例失败于 `assert response.status_code == 503`；副本用后即弃，工作树源码没有改动。
+- **本地结果**：`pytest tests/api/test_course_tags.py -q -p no:cacheprovider` 30 项通过（原有 29 项加新增 1 项）；`pytest tests/contracts tests/api -q -p no:cacheprovider` 208 项通过；`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；开发记录格式检查无输出、退出码 0。
+
 ### [2026-12-10] 器械页面自动审计修正的验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-equipment-r6`）；后端替身测试、Vitest 与生产构建在本机运行，浏览器用例用模拟响应、不连数据库；前端命令在 `frontend/` 目录串行运行。
@@ -448,6 +461,13 @@
 - **MySQL 并发用例**：`test_gift_disable_view_reflects_concurrent_sale_toggle`——固定窗口助手 `_lock_after_snapshot_window` 加 `repo_class` 参数并包装 `GymCardProductRepository.get`（原三条用例的规则仓储窗口行为不变）：停赠线程在首次普通读（快照建立）后宣布并等放行，停售线程（OTHER_ADMIN）等宣布后停售产品 7 并提交，提交后在 `finally` 放行。断言两头：停赠返回视图 `is_sale_enabled is False` 且 `is_gift_enabled is False`；新连接查库根表销售状态与子表赠送状态都关闭。等待全部带 60 秒超时，超时抛 `AssertionError` 并写明是哪一步。
 - **结果**：定向单元 170 条通过；新增的 MySQL 并发用例 `test_gift_disable_view_reflects_concurrent_sale_toggle` 在专用测试环境（真实 MySQL）通过（对提交 `e7ea14b` 运行 `tests/integration/test_gift_rules.py -k gift_disable_view_reflects`，1 passed / 15 deselected，30.77 秒）；变异核对用临时提交把 `GymCardProductService._set_gift` 的视图根记录改回锁前的普通读（`return _to_view(locked_root, child)` 改成 `return _to_view(products.get(target_id), child)`），同一子集 1 failed / 15 deselected，30.09 秒，失败于 `tests/integration/test_gift_rules.py:797` 的 `assert disabled.is_sale_enabled is False`（实际值 `True`），并发用例抓住了变异，临时提交不入历史；对提交 `cfdce6f` 跑全套：1560 passed / 1 failed / 201 warnings，5099.41 秒，唯一失败是已知基线 `test_mysql_cli_reaches_login_and_exits`，其中 `tests/integration/test_gift_rules.py` 16 条全部通过；之后并入 dev 的登录页合并（只改前端与文档），`src` 与 `tests` 不变，沿用这次全套结果。
 
+
+### [2026-12-07] 课程标签 Web 路由验证（TAG-01～03）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/api-course-tags`，基于 `e1e38a0`）；解释器为项目虚拟环境；本单元只改 HTTP 适配层，不改 SQL，无 MySQL 集成用例。
+- **API 用例**：`pytest tests/api` 81 项通过（基线 52，新增 `tests/api/test_course_tags.py` 29 项）。覆盖：三条路由成功路径的 camelCase 字段、字符串编号与分页结构 `{items, total, page, pageSize}`；管理员、前台、教练、会员四种操作者原样传入用例层；前台添加被替身 `PermissionDenied` 拒绝得 403；`NotFoundError` 404、重复标签 `ConflictError` 409、未登录 401；路径编号非法（非数字、前导零、0、负数、小数、超 BIGINT 上界）在触达用例层前 422；查询 `page`/`pageSize` 越界 422；请求体缺 `tag`、非字符串 `tag`、未知字段 422 且错误响应不回显输入值；无时区 `created_at` 按 UTC 输出 `Z` 后缀。
+- **契约与全量**：`tests/contracts` unittest 9 项、pytest 12 项通过；`python -m src.cmd.test unit` 全量 968 项通过、100 项按标记跳过。
+- **发现与修正**：bigint 编号用例初版断言替身的共享预设分页，条目仍是替身初始化的小编号课程——替身的返回值是按用例替换的对象，共享预设不会随路径编号变；用例里先替换 `logic.page` 再请求后通过。
 
 ### [2026-12-08] 课表页 PR #59 第一轮自动审计四条意见的处理
 - **环境**：Windows 11，独立工作树（分支 `feat/web-schedule`）；四条审计意见先逐条用现有代码复现，再按复现结果修正。
@@ -1579,3 +1599,13 @@
 - **后端**：`pytest tests/api` 162 项通过（本轮不改后端，确认路由替身不受影响）。
 - **专用测试环境**：全套在 `c80bfd3` 上实跑（真实 MySQL，模式 `all`，服务器上执行 `src.cmd.test all`），结果 1681 通过、1 失败、201 警告，用时 770.82 秒；唯一失败 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`（断言 `not result.stderr` 不成立，标准错误输出「后台任务执行失败」），是仓库说明里的已知基线（周期任务回调占位，占位交付后恢复全量通过要求），不是本分支引入；报告文件 `20261209-001242-acct-full-r2-c80bfd3.log`（服务器报告目录）。之后的修正提交只改前端、测试与文档，不改闭包内的 Python 文件，结果沿用这一次。
 - **导入闭包**：本轮只改前端与文档，被测提交 `c80bfd3` 的后端闭包不变。
+
+
+### [2026-12-10] 课程标签无时区时间戳序列化用例的修正
+
+- **环境**：本机虚拟环境（无 MySQL，路由替身测试）；独立工作树、分支 `feat/api-course-tags`。
+- **问题**：课程标签路由第一轮自动审计指出 `test_naive_created_at_is_serialized_as_utc` 没有经过无时区时间戳的归一化——用例把无时区的 `created_at` 视图放在添加接口的替身结果上，实际发的却是列表请求；列表返回替身 `page` 里带时区的时间戳，断言不覆盖归一化路径。
+- **修正**：无时区时间戳的视图改放进列表的替身 `page`，仍走列表请求并断言同一输出。
+- **本地结果**：`tests/api/test_course_tags.py` 30 项通过；`tests/api` 全目录 196 项通过。
+- **变异核对**：临时把 `CourseTagResponse.from_view` 里的 `to_utc(view.created_at)` 改为直接使用 `view.created_at`，该用例失败，`createdAt` 实际输出 `2026-10-19T02:00:00`（无 Z 后缀）；按字节还原后复跑通过。
+- **范围**：本轮只改测试文件与测试笔记，后端导入闭包不变；专用测试环境的结果沿用本分支并入开发分支之后的头上的全套。
