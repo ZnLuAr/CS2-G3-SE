@@ -13,21 +13,39 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
-from src.errors.business import ConflictError, InputCancelled
+from src.errors.business import (
+    ConflictError,
+    InputCancelled,
+    InvalidInputError,
+    InvalidState,
+    NotFoundError,
+)
+from src.logging import Operation
 from src.models.contracts import (
     Actor,
+    DurationGymCardProductTerms,
+    DurationGymCardProductView,
     DurationGymCardView,
     GiftGrantView,
     GymCardSaleResultView,
+    GymMembershipView,
+    LessonPackageProductTerms,
+    LessonPackageProductView,
     LessonPackageSaleResultView,
     LessonPackageView,
+    Page,
+    PageRequest,
     PaymentView,
     PurchasedGymCardOriginView,
     SaleItemView,
+    SaleOrderDetailView,
     SaleOrderView,
+    VisitGymCardProductTerms,
+    VisitGymCardProductView,
     VisitGymCardView,
 )
 from src.ui.cli.handlers.product import ProductHandler
+from src.ui.cli.menus import product_menu
 
 REQUEST_ID = "6f1c1c2a-8f8f-4f6a-9d2b-2a7f4c0f5e11"
 NOW = datetime(2026, 12, 8, 3, 0, 0, tzinfo=timezone.utc)
@@ -35,6 +53,10 @@ NOW = datetime(2026, 12, 8, 3, 0, 0, tzinfo=timezone.utc)
 
 def _actor(role="receptionist"):
     return Actor(account_id=10, role=role, member_id=None, coach_id=None)
+
+
+def _member_actor(member_id=7):
+    return Actor(account_id=11, role="member", member_id=member_id, coach_id=None)
 
 
 def _payment(order_id, amount="1999.00"):
@@ -109,13 +131,59 @@ def _gift_card(card_id=801, order_id=901):
     )
 
 
+def _duration_product(product_id=1, name="年卡", is_sale_enabled=True, is_gift_enabled=True):
+    return DurationGymCardProductView(
+        kind="duration", id=product_id,
+        terms=DurationGymCardProductTerms(
+            kind="duration", name=name, price=Decimal("1999.00"),
+            valid_days=365, start_policy="append",
+        ),
+        is_sale_enabled=is_sale_enabled, is_gift_enabled=is_gift_enabled,
+        created_at=NOW, updated_at=NOW,
+    )
+
+
+def _visit_product(product_id=2, name="次卡"):
+    return VisitGymCardProductView(
+        kind="visit", id=product_id,
+        terms=VisitGymCardProductTerms(
+            kind="visit", name=name, price=Decimal("50.00"), total_entries=20,
+        ),
+        is_sale_enabled=True, created_at=NOW, updated_at=NOW,
+    )
+
+
+def _package_product(product_id=4, name="私教课包10节", valid_days=180, is_sale_enabled=True):
+    return LessonPackageProductView(
+        id=product_id,
+        terms=LessonPackageProductTerms(
+            name=name, price=Decimal("3000.00"), lesson_credits=10, valid_days=valid_days,
+        ),
+        is_sale_enabled=is_sale_enabled, created_at=NOW, updated_at=NOW,
+    )
+
+
+def _void_duration_card():
+    return DurationGymCardView(
+        kind="duration", id=800, member_id=7, product_id=1, name="年卡",
+        valid_days=365, start_policy="append", valid_from=date(2026, 12, 8),
+        valid_until=date(2027, 12, 8), status="void",
+        origin=PurchasedGymCardOriginView(sale_order_id=900, sale_item_id=500),
+        created_at=NOW, updated_at=NOW,
+    )
+
+
 class ProductCliTestBase(unittest.TestCase):
     def setUp(self):
-        self.logic = Mock()
+        self.product_logic = Mock()
+        self.sales_logic = Mock()
+        self.entitlement_logic = Mock()
+        self.access_logic = Mock()
+        self.logic = self.sales_logic
         self.actor = _actor()
         self.handler = ProductHandler(
-            Mock(), self.logic, Mock(), Mock(), lambda: self.actor,
-            timezone_name="Asia/Shanghai",
+            self.product_logic, self.sales_logic, self.entitlement_logic,
+            self.access_logic, lambda: self.actor, timezone_name="Asia/Shanghai",
         )
 
     def _input(self, values):
@@ -242,6 +310,596 @@ class GetSaleByRequestCliTest(ProductCliTestBase):
         self._input(["1", REQUEST_ID])
         with self.assertRaises(ConflictError):
             self.handler.get_sale_by_request()
+
+
+class ProductCreateCliTest(ProductCliTestBase):
+    def test_creates_duration_product_with_gift_hint(self):
+        self.product_logic.create_gym_card_product.return_value = _duration_product()
+        self._input(["1", "年卡", "365", "1", "365", "y"])
+
+        output = self._run(self.handler.create_product)
+
+        args, _ = self.product_logic.create_gym_card_product.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(
+            args[1],
+            DurationGymCardProductTerms(
+                kind="duration", name="年卡", price=Decimal("365"),
+                valid_days=365, start_policy="immediate",
+            ),
+        )
+        self.assertIn("赠送开关默认开启", output)
+        self.assertIn("类型：期限卡", output)
+
+    def test_creates_visit_product(self):
+        self.product_logic.create_gym_card_product.return_value = _visit_product()
+        self._input(["2", "次卡", "50", "20", "y"])
+
+        output = self._run(self.handler.create_product)
+
+        args, _ = self.product_logic.create_gym_card_product.call_args
+        self.assertEqual(
+            args[1],
+            VisitGymCardProductTerms(
+                kind="visit", name="次卡", price=Decimal("50"), total_entries=20,
+            ),
+        )
+        self.assertIn("总入场次数：20", output)
+
+    def test_creates_lesson_package_without_valid_days(self):
+        self.product_logic.create_lesson_package_product.return_value = _package_product(
+            valid_days=None
+        )
+        self._input(["3", "私教课包10节", "3000", "10", "", "y"])
+
+        output = self._run(self.handler.create_product)
+
+        args, _ = self.product_logic.create_lesson_package_product.call_args
+        terms = args[1]
+        self.assertEqual(terms.name, "私教课包10节")
+        self.assertEqual(terms.lesson_credits, 10)
+        self.assertIsNone(terms.valid_days)
+        self.assertIn("有效天数：不限期", output)
+
+    def test_invalid_package_valid_days_reprompts(self):
+        self.product_logic.create_lesson_package_product.return_value = _package_product()
+        self._input(["3", "私教课包10节", "3000", "10", "abc", "0", "180", "y"])
+
+        self._run(self.handler.create_product)
+
+        terms = self.product_logic.create_lesson_package_product.call_args.args[1]
+        self.assertEqual(terms.valid_days, 180)
+
+    def test_cancel_mid_collection_returns_to_menu(self):
+        self._input(["1", "年卡", "365", "1", "q"])
+
+        with self.assertRaises(InputCancelled):
+            self.handler.create_product()
+        self.product_logic.create_gym_card_product.assert_not_called()
+
+    def test_service_invalid_input_propagates(self):
+        self.product_logic.create_gym_card_product.side_effect = InvalidInputError(
+            "产品名称不合法"
+        )
+        self._input(["1", "年卡", "365", "1", "365", "y"])
+
+        with self.assertRaises(InvalidInputError):
+            self.handler.create_product()
+
+
+class ProductUpdateCliTest(ProductCliTestBase):
+    def test_updates_duration_with_same_kind_terms(self):
+        self.product_logic.get_gym_card_product.return_value = _duration_product()
+        self.product_logic.update_gym_card_product.return_value = _duration_product(
+            name="年卡B"
+        )
+        self._input(["1", "1", "y", "年卡B", "400", "2", "200"])
+
+        output = self._run(self.handler.update_product)
+
+        args, _ = self.product_logic.update_gym_card_product.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(args[1], 1)
+        self.assertEqual(
+            args[2],
+            DurationGymCardProductTerms(
+                kind="duration", name="年卡B", price=Decimal("400"),
+                valid_days=200, start_policy="append",
+            ),
+        )
+        self.assertIn("年卡B", output)
+        self.assertNotIn("总入场次数", output)
+
+    def test_declined_update_does_not_call_logic(self):
+        self.product_logic.get_gym_card_product.return_value = _duration_product()
+        self._input(["1", "1", "n"])
+
+        self._run(self.handler.update_product)
+
+        self.product_logic.update_gym_card_product.assert_not_called()
+
+    def test_updates_lesson_package_terms(self):
+        self.product_logic.get_lesson_package_product.return_value = _package_product()
+        self.product_logic.update_lesson_package_product.return_value = _package_product(
+            name="课包B"
+        )
+        self._input(["3", "4", "y", "课包B", "3200", "12", ""])
+
+        self._run(self.handler.update_product)
+
+        args, _ = self.product_logic.update_lesson_package_product.call_args
+        self.assertEqual(args[1], 4)
+        self.assertEqual(args[2].name, "课包B")
+        self.assertIsNone(args[2].valid_days)
+
+
+class ProductQueryCliTest(ProductCliTestBase):
+    def test_lists_gym_card_products_with_keyword(self):
+        self.product_logic.list_gym_card_products.return_value = Page(
+            items=[_duration_product()], total=1, page=1, page_size=20,
+        )
+        self._input(["1", "年卡", "0"])
+
+        output = self._run(self.handler.list_products)
+
+        args, _ = self.product_logic.list_gym_card_products.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(args[1].keyword, "年卡")
+        self.assertEqual(args[1].paging, PageRequest(page=1, page_size=20))
+        self.assertIn("第 1/1 页，共 1 条", output)
+        self.assertIn("年卡", output)
+
+    def test_empty_page_shows_placeholder(self):
+        self.product_logic.list_lesson_package_products.return_value = Page(
+            items=[], total=0, page=1, page_size=20,
+        )
+        self._input(["2", "", "0"])
+
+        output = self._run(self.handler.list_products)
+
+        self.assertEqual(self.product_logic.list_lesson_package_products.call_args.args[1].keyword, "")
+        self.assertIn("暂无记录。", output)
+
+    def test_pagination_advances_page(self):
+        first_page = Page(items=[_visit_product(i) for i in range(1, 21)], total=21, page=1, page_size=20)
+        second_page = Page(items=[_visit_product(21)], total=21, page=2, page_size=20)
+        self.product_logic.list_gym_card_products.side_effect = [first_page, second_page]
+        self._input(["1", "", "n", "0"])
+
+        output = self._run(self.handler.list_products)
+
+        second_call = self.product_logic.list_gym_card_products.call_args_list[1]
+        self.assertEqual(second_call.args[1].paging.page, 2)
+        self.assertIn("第 1/2 页，共 21 条", output)
+        self.assertIn("第 2/2 页，共 21 条", output)
+
+    def test_get_gym_card_product_detail(self):
+        self.product_logic.get_gym_card_product.return_value = _duration_product(product_id=3)
+        self._input(["1", "3"])
+
+        output = self._run(self.handler.get_product)
+
+        args, _ = self.product_logic.get_gym_card_product.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(args[1], 3)
+        self.assertIn("编号：3", output)
+        self.assertIn("允许赠送", output)
+
+    def test_get_lesson_package_product_detail(self):
+        self.product_logic.get_lesson_package_product.return_value = _package_product()
+        self._input(["2", "4"])
+
+        output = self._run(self.handler.get_product)
+
+        self.assertEqual(
+            self.product_logic.get_lesson_package_product.call_args.args[1], 4,
+        )
+        self.assertIn("类型：私教课包", output)
+        self.assertIn("有效天数：180", output)
+
+    def test_missing_product_propagates_not_found(self):
+        self.product_logic.get_lesson_package_product.side_effect = NotFoundError(
+            "产品不存在"
+        )
+        self._input(["2", "99"])
+
+        with self.assertRaises(NotFoundError):
+            self.handler.get_product()
+
+
+class ProductCardToggleCliTest(ProductCliTestBase):
+    def test_sets_duration_sale_and_skips_gift(self):
+        self.product_logic.get_gym_card_product.return_value = _duration_product()
+        self.product_logic.set_gym_card_product_sale_enabled.return_value = _duration_product()
+        self._input(["1", "1", "1", "y", "0"])
+
+        output = self._run(self.handler.set_product_active)
+
+        args, _ = self.product_logic.set_gym_card_product_sale_enabled.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(args[1], 1)
+        self.assertTrue(args[2])
+        self.product_logic.set_gym_card_product_gift_enabled.assert_not_called()
+        self.assertIn("允许赠送：是", output)
+
+    def test_sets_duration_gift_enabled(self):
+        self.product_logic.get_gym_card_product.return_value = _duration_product()
+        self.product_logic.set_gym_card_product_sale_enabled.return_value = _duration_product(
+            is_sale_enabled=False
+        )
+        self.product_logic.set_gym_card_product_gift_enabled.return_value = _duration_product(
+            is_sale_enabled=False, is_gift_enabled=True
+        )
+        self._input(["1", "1", "2", "y", "1", "y"])
+
+        output = self._run(self.handler.set_product_active)
+
+        sale_args, _ = self.product_logic.set_gym_card_product_sale_enabled.call_args
+        gift_args, _ = self.product_logic.set_gym_card_product_gift_enabled.call_args
+        self.assertFalse(sale_args[2])
+        self.assertTrue(gift_args[2])
+        self.assertIn("可销售：否", output)
+        self.assertIn("允许赠送：是", output)
+        self.assertIn("销售状态已单独提交", output)
+
+    def test_gift_failure_keeps_sale_result_output(self):
+        # 两步各自提交：赠送状态变更抛错时，错误照常抛出，
+        # 已提交的销售状态结果与两步提示都已在输出里。
+        self.product_logic.get_gym_card_product.return_value = _duration_product()
+        self.product_logic.set_gym_card_product_sale_enabled.return_value = _duration_product(
+            is_sale_enabled=False
+        )
+        self.product_logic.set_gym_card_product_gift_enabled.side_effect = InvalidState(
+            "赠送状态变更失败"
+        )
+        self._input(["1", "1", "1", "y", "1", "y"])
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            with self.assertRaises(InvalidState):
+                self.handler.set_product_active()
+        output = buffer.getvalue()
+        self.assertIn("可销售：否", output)
+        self.assertIn("销售状态已单独提交", output)
+
+    def test_visit_card_has_no_gift_prompt(self):
+        self.product_logic.get_gym_card_product.return_value = _visit_product()
+        self.product_logic.set_gym_card_product_sale_enabled.return_value = _visit_product(
+            name="次卡B"
+        )
+        self._input(["2", "2", "2", "y"])
+
+        self._run(self.handler.set_product_active)
+
+        sale_args, _ = self.product_logic.set_gym_card_product_sale_enabled.call_args
+        self.assertFalse(sale_args[2])
+        self.product_logic.set_gym_card_product_gift_enabled.assert_not_called()
+
+    def test_duration_entry_with_visit_product_skips_gift(self):
+        # 入口选了期限卡、编号却是次卡：以查到的产品种类为准，不询问赠送状态。
+        self.product_logic.get_gym_card_product.return_value = _visit_product()
+        self.product_logic.set_gym_card_product_sale_enabled.return_value = _visit_product(
+            name="次卡B"
+        )
+        self._input(["1", "2", "1", "y"])
+
+        output = self._run(self.handler.set_product_active)
+
+        sale_args, _ = self.product_logic.set_gym_card_product_sale_enabled.call_args
+        self.assertEqual(sale_args[1], 2)
+        self.assertTrue(sale_args[2])
+        self.product_logic.set_gym_card_product_gift_enabled.assert_not_called()
+        self.assertNotIn("销售状态已单独提交", output)
+
+    def test_visit_entry_with_duration_product_offers_gift(self):
+        # 入口选了次卡、编号却是期限卡：以查到的产品种类为准，销售状态提交后仍提供赠送状态。
+        self.product_logic.get_gym_card_product.return_value = _duration_product()
+        self.product_logic.set_gym_card_product_sale_enabled.return_value = _duration_product(
+            is_sale_enabled=False
+        )
+        self.product_logic.set_gym_card_product_gift_enabled.return_value = _duration_product(
+            is_sale_enabled=False, is_gift_enabled=False
+        )
+        self._input(["2", "1", "2", "y", "2", "y"])
+
+        output = self._run(self.handler.set_product_active)
+
+        gift_args, _ = self.product_logic.set_gym_card_product_gift_enabled.call_args
+        self.assertEqual(gift_args[1], 1)
+        self.assertFalse(gift_args[2])
+        self.assertIn("销售状态已单独提交", output)
+        self.assertIn("允许赠送：否", output)
+
+    def test_declined_sale_change_calls_nothing(self):
+        self.product_logic.get_gym_card_product.return_value = _duration_product()
+        self._input(["1", "1", "1", "n"])
+
+        self._run(self.handler.set_product_active)
+
+        self.product_logic.set_gym_card_product_sale_enabled.assert_not_called()
+        self.product_logic.set_gym_card_product_gift_enabled.assert_not_called()
+
+
+class ProductPackageToggleCliTest(ProductCliTestBase):
+    def test_sets_package_sale_status_only(self):
+        self.product_logic.get_lesson_package_product.return_value = _package_product()
+        self.product_logic.set_lesson_package_product_sale_enabled.return_value = (
+            _package_product(is_sale_enabled=False)
+        )
+        self._input(["3", "4", "2", "y"])
+
+        output = self._run(self.handler.set_product_active)
+
+        args, _ = self.product_logic.set_lesson_package_product_sale_enabled.call_args
+        self.assertEqual(args[1], 4)
+        self.assertFalse(args[2])
+        self.product_logic.set_gym_card_product_gift_enabled.assert_not_called()
+        self.assertIn("可销售：否", output)
+        self.assertNotIn("赠送状态", output)
+
+    def test_declined_package_change_calls_nothing(self):
+        self.product_logic.get_lesson_package_product.return_value = _package_product()
+        self._input(["3", "4", "1", "n"])
+
+        self._run(self.handler.set_product_active)
+
+        self.product_logic.set_lesson_package_product_sale_enabled.assert_not_called()
+
+
+class EntitlementCliTest(ProductCliTestBase):
+    def test_member_lists_own_cards_without_id_prompt(self):
+        self.actor = _member_actor()
+        self.entitlement_logic.list_gym_cards.return_value = Page(
+            items=[_purchased_duration_card()], total=1, page=1, page_size=20,
+        )
+        self._input(["0", "0", "0", "n", "n", "0"])
+
+        output = self._run(self.handler.list_cards)
+
+        args, _ = self.entitlement_logic.list_gym_cards.call_args
+        self.assertIs(args[0], self.actor)
+        query = args[1]
+        self.assertEqual(query.member_id, 7)
+        self.assertIsNone(query.kind)
+        self.assertIsNone(query.status)
+        self.assertEqual(query.paging, PageRequest(page=1, page_size=20))
+        self.assertIn("查询本人会员（编号 7）。", output)
+        self.assertIn("年卡", output)
+
+    def test_receptionist_filters_push_down_to_query(self):
+        self.entitlement_logic.list_gym_cards.return_value = Page(
+            items=[_purchased_duration_card()], total=1, page=1, page_size=20,
+        )
+        self._input(["5", "1", "1", "2", "y", "2026-12-08", "n", "0"])
+
+        self._run(self.handler.list_cards)
+
+        query = self.entitlement_logic.list_gym_cards.call_args.args[1]
+        self.assertEqual(query.member_id, 5)
+        self.assertEqual(query.kind, "duration")
+        self.assertEqual(query.status, "active")
+        self.assertEqual(query.origin_kind, "gift")
+        self.assertEqual(query.valid_on, date(2026, 12, 8))
+        self.assertIsNone(query.expires_before)
+
+    def test_get_card_renders_view(self):
+        self.entitlement_logic.get_gym_card.return_value = _purchased_duration_card()
+        self._input(["9"])
+
+        output = self._run(self.handler.get_card)
+
+        args, _ = self.entitlement_logic.get_gym_card.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(args[1], 9)
+        self.assertIn("编号：800", output)
+        self.assertIn("购买（订单 900）", output)
+
+    def test_get_card_missing_propagates_not_found(self):
+        self.entitlement_logic.get_gym_card.side_effect = NotFoundError("健身房卡不存在")
+        self._input(["9"])
+
+        with self.assertRaises(NotFoundError):
+            self.handler.get_card()
+
+    def test_list_packages_with_available_cap(self):
+        self.entitlement_logic.list_lesson_packages.return_value = Page(
+            items=[_lesson_package()], total=1, page=1, page_size=20,
+        )
+        self._input(["7", "1", "n", "n", "y", "3", "0"])
+
+        output = self._run(self.handler.list_packages)
+
+        query = self.entitlement_logic.list_lesson_packages.call_args.args[1]
+        self.assertEqual(query.member_id, 7)
+        self.assertEqual(query.status, "active")
+        self.assertIsNone(query.valid_on)
+        self.assertIsNone(query.expires_before)
+        self.assertEqual(query.available_lessons_at_most, 3)
+        self.assertIn("私教课包10节", output)
+
+    def test_show_membership_defaults_to_service_date(self):
+        self.entitlement_logic.get_gym_membership.return_value = GymMembershipView(
+            member_id=7, business_date=date(2026, 12, 8), is_member=True,
+            eligible_card_ids=(800,),
+        )
+        self._input(["7", "n"])
+
+        output = self._run(self.handler.show_membership)
+
+        args, _ = self.entitlement_logic.get_gym_membership.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(args[1], 7)
+        self.assertIsNone(args[2])
+        self.assertIn("入场资格：有效", output)
+        self.assertIn("命中的健身房卡：800", output)
+
+    def test_show_membership_with_business_date(self):
+        self.entitlement_logic.get_gym_membership.return_value = GymMembershipView(
+            member_id=7, business_date=date(2026, 12, 1), is_member=False,
+            eligible_card_ids=(),
+        )
+        self._input(["7", "y", "2026-12-01"])
+
+        output = self._run(self.handler.show_membership)
+
+        self.assertEqual(
+            self.entitlement_logic.get_gym_membership.call_args.args[2],
+            date(2026, 12, 1),
+        )
+        self.assertIn("入场资格：无", output)
+        self.assertIn("命中的健身房卡：无", output)
+
+    def test_void_card_requires_confirmation(self):
+        self.entitlement_logic.get_gym_card.return_value = _purchased_duration_card()
+        self._input(["9", "n"])
+
+        self._run(self.handler.void_card)
+
+        self.entitlement_logic.get_gym_card.assert_called_once()
+        self.entitlement_logic.void_gym_card.assert_not_called()
+
+    def test_void_card_confirms_and_renders_void(self):
+        self.entitlement_logic.get_gym_card.return_value = _purchased_duration_card()
+        self.entitlement_logic.void_gym_card.return_value = _void_duration_card()
+        self._input(["9", "y"])
+
+        output = self._run(self.handler.void_card)
+
+        args, _ = self.entitlement_logic.void_gym_card.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(args[1], 9)
+        self.assertIn("已作废", output)
+
+    def test_void_package_invalid_state_propagates(self):
+        self.entitlement_logic.get_lesson_package.return_value = _lesson_package()
+        self.entitlement_logic.void_lesson_package.side_effect = InvalidState(
+            "课包尚有预约占用的课节，不能作废"
+        )
+        self._input(["12", "y"])
+
+        with self.assertRaises(InvalidState):
+            self.handler.void_package()
+
+    def test_card_output_has_no_raw_phone(self):
+        self.entitlement_logic.get_gym_card.return_value = _purchased_duration_card()
+        self._input(["9"])
+
+        output = self._run(self.handler.get_card)
+
+        self.assertNotRegex(output, r"[0-9]{11}")
+
+
+class OrderCliTest(ProductCliTestBase):
+    def test_get_sale_order_renders_detail_sections(self):
+        self.sales_logic.get_sale_order.return_value = SaleOrderDetailView(
+            order=_order(901, "gym_card"),
+            items=(_item(901, "gym_card", "年卡", 1),),
+            payment=_payment(901),
+            gym_cards=(_purchased_duration_card(),),
+            lesson_packages=(),
+            gift_grants=(),
+        )
+        self._input(["901"])
+
+        output = self._run(self.handler.get_sale_order)
+
+        args, _ = self.sales_logic.get_sale_order.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(args[1], 901)
+        self.assertIn("销售项目：", output)
+        self.assertIn("本单卡：", output)
+        self.assertIn("本单课包：\n无", output)
+        self.assertIn("赠送记录：\n无", output)
+
+    def test_list_orders_with_filters_and_time_window(self):
+        self.sales_logic.list_sale_orders.return_value = Page(
+            items=[_order(901, "gym_card")], total=1, page=1, page_size=20,
+        )
+        self._input(["", "1", "", "y", "2026-12-01 00:00", "2026-12-08 00:00", "0"])
+
+        output = self._run(self.handler.list_sale_orders)
+
+        args, _ = self.sales_logic.list_sale_orders.call_args
+        self.assertIs(args[0], self.actor)
+        query = args[1]
+        self.assertIsNone(query.member_id)
+        self.assertEqual(query.kind, "gym_card")
+        self.assertIsNone(query.operator_id)
+        self.assertEqual(
+            query.window.start, datetime(2026, 11, 30, 16, 0, tzinfo=timezone.utc),
+        )
+        self.assertEqual(
+            query.window.end, datetime(2026, 12, 7, 16, 0, tzinfo=timezone.utc),
+        )
+        self.assertIn("第 1/1 页，共 1 条", output)
+
+    def test_member_lists_own_orders(self):
+        self.actor = _member_actor()
+        self.sales_logic.list_sale_orders.return_value = Page(
+            items=[_order(901, "lesson_package", "3000.00")], total=1, page=1, page_size=20,
+        )
+        self._input(["0", "", "n", "0"])
+
+        output = self._run(self.handler.list_sale_orders)
+
+        query = self.sales_logic.list_sale_orders.call_args.args[1]
+        self.assertEqual(query.member_id, 7)
+        self.assertIn("查询本人会员（编号 7）的订单。", output)
+        self.assertIn("私教课包", output)
+
+
+def _menu(role):
+    actor = Actor(
+        account_id=10, role=role,
+        member_id=7 if role == "member" else None, coach_id=None,
+    )
+    handler = ProductHandler(
+        Mock(), Mock(), Mock(), Mock(), lambda: actor, timezone_name="Asia/Shanghai",
+    )
+    return {item.key: item for item in product_menu(handler)}
+
+
+class ProductMenuTest(unittest.TestCase):
+    def test_admin_menu_contains_all_sections(self):
+        menu = _menu("admin")
+
+        self.assertEqual(
+            set(menu.keys()),
+            {str(k) for k in range(1, 21)},
+        )
+        self.assertEqual(menu["1"].operation, Operation.PRODUCT_QUERY.value)
+        self.assertEqual(menu["3"].operation, Operation.PRODUCT_CREATE.value)
+        self.assertEqual(menu["5"].operation, Operation.PRODUCT_SET_ACTIVE.value)
+        self.assertEqual(menu["10"].operation, Operation.GYM_CARD_QUERY.value)
+        self.assertEqual(menu["12"].operation, Operation.LESSON_PACKAGE_QUERY.value)
+        self.assertEqual(menu["14"].operation, Operation.GYM_MEMBERSHIP_QUERY.value)
+        self.assertEqual(menu["15"].operation, Operation.GYM_CARD_VOID.value)
+        self.assertEqual(menu["16"].operation, Operation.LESSON_PACKAGE_VOID.value)
+        self.assertEqual(menu["19"].operation, Operation.SALE_ORDER_QUERY.value)
+
+    def test_receptionist_menu_excludes_admin_only_keys(self):
+        menu = _menu("receptionist")
+
+        self.assertEqual(
+            set(menu.keys()),
+            {"1", "2", "10", "11", "12", "13", "14", "17", "18", "19", "20"},
+        )
+        self.assertNotIn("3", menu)
+        self.assertNotIn("4", menu)
+        self.assertNotIn("5", menu)
+        self.assertNotIn("15", menu)
+        self.assertNotIn("16", menu)
+
+    def test_member_menu_only_entitlement_and_orders(self):
+        menu = _menu("member")
+
+        self.assertEqual(
+            set(menu.keys()), {"10", "11", "12", "13", "14", "19", "20"},
+        )
+        self.assertEqual(menu["10"].operation, Operation.GYM_CARD_QUERY.value)
+        self.assertEqual(menu["20"].operation, Operation.SALE_ORDER_QUERY.value)
+
+    def test_coach_menu_is_empty(self):
+        self.assertEqual(_menu("coach"), {})
 
 
 if __name__ == "__main__":
