@@ -72,6 +72,7 @@ import LoadingState from '../../../../shared/components/LoadingState.vue'
 import NoticeBar from '../../../../shared/components/NoticeBar.vue'
 import { loadFailureMessage } from '../../../../shared/api/errors'
 import { formatDateTime } from '../../../../shared/format'
+import { isMemberView, useMemberApi } from '../../../members/api'
 import { memberDetailPath } from '../../../members/listQuery'
 import { packageListPath } from '../listQuery'
 import { invalidEntitlementResponse, isLessonPackageView, useEntitlementApi } from '../api'
@@ -101,9 +102,25 @@ const { data, isPending, isError, error, refetch } = useQuery({
 })
 const pkg = computed(() => data.value)
 
+// 课包详情只带会员编号：员工视角按编号另查会员详情取姓名，查询键与会员详情页和两个列表页共用。
+const memberApi = useMemberApi()
+const isStaff = actor?.role !== 'member'
+const scopedMemberId = computed(() => pkg.value?.memberId ?? '')
+const { data: memberData } = useQuery({
+  queryKey: ['member', owner, scopedMemberId],
+  queryFn: async ({ queryKey, signal }) => {
+    const memberId = queryKey[2] as string
+    const view = await memberApi.getMember(memberId, signal)
+    return isMemberView(view) ? view : null
+  },
+  enabled: computed(() => isStaff && scopedMemberId.value !== ''),
+})
+
 /** 持课会员的入口：员工视角链接会员详情，会员视角就是自己的资料页。 */
 const memberPath = computed(() => (actor?.role === 'member' ? '/profile' : memberDetailPath(pkg.value?.memberId ?? '')))
-const memberLabel = computed(() => `会员 ${pkg.value?.memberId ?? ''}`)
+/** 持课人一栏的文字：查到会员详情显示「姓名（编号）」，加载中、被拒（403 / 404 / 503）或响应形状不对时只显示编号；会员视角不另查，直接显示编号。 */
+const memberLabel = computed(() =>
+  memberData.value ? `${memberData.value.name}（编号 ${scopedMemberId.value}）` : `会员 ${scopedMemberId.value}`)
 
 /** 返回入口：会员视角回自己的课包列表，员工视角带定位的会员编号回同一会员的列表。 */
 const backPath = computed(() => (actor?.role === 'member' ? packageListPath() : packageListPath(pkg.value?.memberId ?? '')))
@@ -133,7 +150,9 @@ const { voidInFlight, voidOutcomeNotice, canReread, submitVoid, verifyByReread }
 const voidMessage = computed(() => {
   if (!pkg.value) return ''
   const view = pkg.value
-  return `将作废会员 ${view.memberId} 的「${view.name}」（编号 ${view.id}，剩余 ${view.availableLessons} 节可用课节）。`
+  // 查到姓名时写成「姓名（编号 N）的」，括号后不再空一格；没有姓名时沿用「会员 N 的」。
+  const memberPhrase = memberData.value ? `${memberLabel.value}的` : `会员 ${view.memberId} 的`
+  return `将作废会员 ${memberPhrase}「${view.name}」（编号 ${view.id}，剩余 ${view.availableLessons} 节可用课节）。`
     + '作废后这个课包不能再约课，历史记录保留。'
 })
 </script>

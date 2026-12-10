@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import GymCardDetailPage from '../../src/features/products/entitlements/pages/GymCardDetailPage.vue'
 import { appContextKey } from '../../src/app/context'
 import { entitlementApiKey, type EntitlementApi, type GymCardView } from '../../src/features/products/entitlements/api'
+import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 
@@ -22,6 +23,7 @@ const STAMP = '2026-11-01T02:00:00Z'
 const MEMBER: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
 const RECEPTIONIST: Actor = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
 const ADMIN: Actor = { accountId: '1', role: 'admin', memberId: null, coachId: null }
+const SCOPED_MEMBER: MemberView = { id: '12', name: '林晓棠', phone: '13800000000', status: 'active', archivedAt: null, createdAt: STAMP, updatedAt: STAMP }
 
 const DURATION: GymCardView = {
   kind: 'duration', id: '31', memberId: '12', productId: '5', name: '标准年卡',
@@ -53,6 +55,7 @@ interface Harness {
   queryClient: QueryClient
   getGymCard: ReturnType<typeof vi.fn>
   voidGymCard: ReturnType<typeof vi.fn>
+  getMember: ReturnType<typeof vi.fn>
 }
 
 async function mountDetail(
@@ -60,6 +63,7 @@ async function mountDetail(
   actor: Actor = MEMBER,
   getGymCard: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(DURATION),
   voidGymCard: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(VOIDED),
+  getMember: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(null),
 ): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -81,13 +85,14 @@ async function mountDetail(
           listGymCards: vi.fn(), getGymCard, voidGymCard,
           listPackages: vi.fn(), getPackage: vi.fn(), voidPackage: vi.fn(), getGymMembership: vi.fn(),
         } as unknown as EntitlementApi,
+        [memberApiKey as symbol]: { listMembers: vi.fn(), getMember } as unknown as MemberApi,
         // 应用上下文里 Pinia 的 store 会解包 actor；测试用 reactive 模拟同一形态。
         [appContextKey as symbol]: { auth: reactive({ actor }), fatalMessage: ref<string | null>(null) },
       },
     },
   })
   await flushPromises()
-  return { wrapper, router, queryClient, getGymCard, voidGymCard }
+  return { wrapper, router, queryClient, getGymCard, voidGymCard, getMember }
 }
 
 /** 点开作废确认并按下「确认作废」。 */
@@ -150,6 +155,39 @@ describe('健身卡详情页（模拟响应）', () => {
     await wrapper.get('.back').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/entitlements/cards?memberId=12')
+  })
+
+  it('员工视角查到会员详情：持卡人一栏显示「姓名（编号）」', async () => {
+    const { wrapper, getMember } = await mountDetail('31', RECEPTIONIST, undefined, undefined,
+      vi.fn().mockResolvedValue(SCOPED_MEMBER))
+    expect(getMember).toHaveBeenCalledWith('12', expect.any(AbortSignal))
+    expect(wrapper.findAll('dl.kv dd').map(dd => dd.text())[3]).toBe('林晓棠（编号 12）')
+    expect(wrapper.get('dl.kv a').attributes('href')).toBe('/front/members/12')
+  })
+
+  it('员工视角会员详情查询被拒（403）：回落只显示编号，链接与页面其余内容不变', async () => {
+    const { wrapper } = await mountDetail('31', RECEPTIONIST, undefined, undefined,
+      vi.fn().mockRejectedValue(failure(403, '当前角色不能查询会员资料', 'PermissionDenied')))
+    expect(wrapper.findAll('dl.kv dd').map(dd => dd.text())[3]).toBe('会员 12')
+    expect(wrapper.get('dl.kv a').attributes('href')).toBe('/front/members/12')
+    expect(wrapper.get('dl.kv dd').text()).toBe('31')
+    expect(wrapper.get('.badge').text()).toBe('生效中')
+  })
+
+  it('会员视角不另查会员详情：持卡人只显示编号，链接到自己的资料页', async () => {
+    const { wrapper, getMember } = await mountDetail('31', MEMBER, undefined, undefined,
+      vi.fn().mockResolvedValue(SCOPED_MEMBER))
+    expect(getMember).not.toHaveBeenCalled()
+    expect(wrapper.findAll('dl.kv dd').map(dd => dd.text())[3]).toBe('会员 12')
+    expect(wrapper.get('dl.kv a').attributes('href')).toBe('/profile')
+  })
+
+  it('管理员打开作废确认：查到会员详情时正文写「姓名（编号）」', async () => {
+    const { wrapper } = await mountDetail('31', ADMIN, undefined, undefined,
+      vi.fn().mockResolvedValue(SCOPED_MEMBER))
+    await wrapper.get('.btn-danger').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('dialog .dialog__message').text()).toContain('林晓棠（编号 12）的「标准年卡」')
   })
 
   it('管理员确认作废：对话框写明目标与影响，确认后失效列表与资格缓存并显示已作废', async () => {

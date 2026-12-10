@@ -148,6 +148,8 @@ test('mock：卡详情显示期限与来源明细，购买与赠送两形各一'
 test('mock：管理员经确认对话框作废健身卡，成功后显示已作废', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.route(CARD_DETAIL_URL, route => route.fulfill({ json: DURATION_PURCHASE }))
+  // 员工视角的详情页按持卡人编号另查会员详情：作废正文因此带姓名。
+  await page.route(MEMBER_DETAIL_URL, route => route.fulfill({ json: { ...DETAIL_MEMBER, id: '12' } }))
   const voidCalls: Array<{ url: string; method: string }> = []
   await page.route(CARD_VOID_URL, async route => {
     voidCalls.push({ url: route.request().url(), method: route.request().method() })
@@ -159,7 +161,7 @@ test('mock：管理员经确认对话框作废健身卡，成功后显示已作�
   const dialog = page.locator('dialog')
   await expect(dialog).toBeVisible()
   await expect(dialog.locator('.dialog__title')).toHaveText('作废健身卡')
-  await expect(dialog.locator('.dialog__message')).toContainText('会员 12 的「季卡」')
+  await expect(dialog.locator('.dialog__message')).toContainText('林晓棠（编号 12）的「季卡」')
   await expect(dialog.locator('.dialog__message')).toContainText('编号 31')
   await expect(dialog.locator('.dialog__message')).toContainText('2026-11-01～2027-01-30')
   await expect(dialog.locator('.dialog__message')).toContainText('不能再作为入场来源')
@@ -246,6 +248,8 @@ test('mock：员工视角的课包标题不带「我的」，卡详情返回仍�
   await page.goto('/entitlements/cards?memberId=12')
   await page.locator('tbody .name').click()
   await expect(page).toHaveURL(/\/entitlements\/cards\/31$/)
+  // 详情页的持卡人一栏同样另查会员详情：文字带姓名，链接仍指向同一会员的详情页。
+  await expect(page.locator('dl.kv').getByRole('link', { name: '林晓棠（编号 12）' })).toHaveAttribute('href', '/front/members/12')
   await page.getByRole('link', { name: '返回健身卡' }).click()
   await expect(page).toHaveURL(/\/entitlements\/cards\?memberId=12$/)
 })
