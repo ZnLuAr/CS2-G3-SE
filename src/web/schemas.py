@@ -91,6 +91,12 @@ class MemberUpdateRequest(ApiModel):
     phone: str | None
 
 
+class MemberStatusRequest(ApiModel):
+    """归档或恢复会员请求；status 只接受 active 与 archived。"""
+
+    status: MemberStatus
+
+
 class MemberResponse(ApiModel):
     """`MemberView` 的公共字段。"""
 
