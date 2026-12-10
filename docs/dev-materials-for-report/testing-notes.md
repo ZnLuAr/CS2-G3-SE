@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-11] 赠卡规则请求模型的合同一致性修正与全量验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-gift-rules`）；在修正后的头 `ae2832f1` 上做全量验证。合同测试与替身路由测试在工作树根目录用项目虚拟环境运行，不连接数据库；前端命令在 `frontend/` 目录运行，单元与浏览器测试固定在 UTC+8。
+- **修正**：`src/web/schemas.py` 删掉新定义的 `ProductStartPolicy` 与 `GiftRulePolicy`，五个字段改用合同数据类里已有的 `GymCardStartPolicy` 与 `GiftActivationPolicy`，取值不变。修正前 `pytest tests/contracts` 有 1 项失败（`test_public_fields_defaults_and_literals_match_design`，提示设计缺少 `ProductStartPolicy`）。
+- **为什么之前没发现**：这项测试解析后端合同里的代码块，要求源码里每个顶层字面量类型别名都登记在某个代码块里。分支单独的头上只跑过替身路由测试，合同测试到并入开发分支的头（合并提交 `6baa259d`）之后才跑；两轮独立审计都没有覆盖到这个类型别名。此后合同测试在并入开发分支之后都会重跑一遍。
+- **验证**（`ae2832f1`）：`pytest tests/contracts` 12 项通过；`pytest tests/api` 238 项通过。`frontend/` 下 `npx vitest run` 全量 43 个文件 589 项通过；`npm run build` 通过；`PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1` 全量 139 项通过、0 失败（约 2.6 分钟；按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 50、`gift-rules.spec.ts` 12、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`products.spec.ts` 14、`schedule.spec.ts` 10、`shell.spec.ts` 7）。相对 12-10 条目的数字（单元 574 项、浏览器 138 项）多出的部分来自并入开发分支带进来的其他单元的用例，本单元自己的用例数不变。本条所在的提交只改文档，代码与测试逐字相同。
+- **遗留问题**：并入产品管理分支的后续提交之后再跑一遍全量；真实接口联调待执行。
+
 ### [2026-12-10] 会员资格查询档案校验与分页类型校验的修正验证
 
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/entitlement-cli`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，集成用例在专用测试环境（真实 MySQL）上运行，被测提交 `9e70d1f`。
