@@ -171,13 +171,15 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(wrapper.find('.notice--warn').exists()).toBe(false)
   })
 
-  it('待核实态下重新提交被明确拒绝（409）：待核实记录放回，缓存过期处理仍在', async () => {
+  it('待核实态下重新提交被明确拒绝（403）：待核实记录放回，缓存过期处理仍在', async () => {
+    // 第三次及以后的读取（放回触发的详情重读）返回原档案，页面停在正常的资料态。
     const getMember = vi.fn()
       .mockResolvedValueOnce(ALICE)
       .mockResolvedValueOnce(ALICE)
+      .mockResolvedValue(ALICE)
     const setMemberStatus = vi.fn()
       .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
-      .mockRejectedValueOnce(failure(409, '该会员已归档', 'InvalidState'))
+      .mockRejectedValueOnce(failure(403, '当前角色不能归档或恢复会员', 'PermissionDenied'))
     const { wrapper, invalidate } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
     await confirmDialog(wrapper, '.btn-danger')
     expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功')
@@ -187,9 +189,11 @@ describe('会员归档与恢复（模拟响应）', () => {
     // 重新提交被明确拒绝：错误说明照常显示，上一条待核实记录放回，两个动作按钮仍在。
     await wrapper.get('.notice__actions').findAll('button')[1]!.trigger('click')
     await flushPromises()
-    expect(wrapper.get('.notice--err').text()).toContain('该会员已归档')
+    expect(wrapper.get('.notice--err').text()).toContain('当前角色不能归档或恢复会员')
     expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功')
     expect(wrapper.get('.notice__actions').findAll('button').map(button => button.text())).toEqual(['刷新核对', '重新归档'])
+    // 放回触发的详情重读拿到原档案，页面不进「会员资料刷新失败」。
+    expect(wrapper.text()).not.toContain('会员资料刷新失败')
     // 放回的同时让该会员的详情与列表缓存过期。
     expect(invalidate.mock.calls.length).toBeGreaterThan(invalidatedBefore)
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '4', '1043'] })
