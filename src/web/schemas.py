@@ -22,6 +22,7 @@ from src.models.contracts import (
     EquipmentView,
     MaintenanceView,
     DurationGymCardProductView,
+    GymCardStartPolicy,
     GymCardProductView,
     LessonPackageProductView,
     MemberStatus,
@@ -614,7 +615,6 @@ ProductPrice = Annotated[
 ]
 
 ProductCount = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
-ProductStartPolicy = Literal["immediate", "append"]
 
 
 class GymCardProductRequest(ApiModel):
@@ -624,7 +624,7 @@ class GymCardProductRequest(ApiModel):
     name: str = Field(min_length=1, max_length=100)
     price: ProductPrice
     valid_days: ProductCount | None = None
-    start_policy: ProductStartPolicy | None = None
+    start_policy: GymCardStartPolicy | None = None
     total_entries: ProductCount | None = None
 
 
@@ -651,7 +651,7 @@ class DurationGymCardProductResponse(ApiModel):
     name: str
     price: str
     valid_days: int
-    start_policy: ProductStartPolicy
+    start_policy: GymCardStartPolicy
     is_sale_enabled: bool
     is_gift_enabled: bool
     created_at: datetime
