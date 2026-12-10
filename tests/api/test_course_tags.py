@@ -207,7 +207,13 @@ def test_add_reports_unknown_outcome(client):
 
 
 def test_naive_created_at_is_serialized_as_utc(client):
-    logic().view = CourseTagView(course_id=7, tag="strength", created_at=datetime(2026, 10, 19, 2, 0, 0))
+    # 列表路由经 from_page 逐项调用 from_view：无时区的 created_at 按 UTC 解释，输出带 Z 后缀。
+    logic().page = Page(
+        items=[CourseTagView(course_id=7, tag="strength", created_at=datetime(2026, 10, 19, 2, 0, 0))],
+        total=1,
+        page=1,
+        page_size=20,
+    )
     response = client.get("/api/courses/7/tags", headers=auth(RECEPTIONIST))
     assert response.status_code == 200
     assert response.json()["items"][-1]["createdAt"] == "2026-10-19T02:00:00Z"
