@@ -313,13 +313,10 @@ async function verifyOutcome(attempt: number = attemptSeq): Promise<void> {
   if (!id || !subject || pending.phase === 'verifying') return
   pending.phase = 'verifying'
   try {
-    // 核实用独立查询键：404 与查询失败只意味着「暂时无法确认」，不把页面详情翻成错误态。
-    const view = await queryClient.fetchQuery({
-      queryKey: ['member-verify', owner, id],
-      queryFn: ({ signal }) => api.getMember(id, signal),
-      staleTime: 0,
-      retry: false,
-    })
+    // 核实直接读接口、不经过查询缓存：查询库对同一个键已有在途请求时会直接复用它，同一会员新一次命令的核实
+    // 就会等到新命令之前发出的旧读取；直接读取同样不会把页面详情查询翻成错误态，404 与读取失败只意味着
+    // 「暂时无法确认」。
+    const view = await api.getMember(id)
     // 被替换的那次核实（页面已卸载、切到另一名会员或新命令已接管）不改这次等待期间的页面状态；
     // 查到目标状态的迟到核实由 applyResult 按迟到口径只失效缓存，仍是原状态的迟到核实什么都不用做。
     if (!isMemberView(view)) {
