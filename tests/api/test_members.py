@@ -14,7 +14,7 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient
 
 from src.config import AppSettings, DatabaseConfig, WebConfig
-from src.errors.business import ConflictError, InvalidState, NotFoundError, PermissionDenied
+from src.errors.business import ConflictError, InvalidInputError, InvalidState, LessonPackageNotEligible, NotFoundError, PermissionDenied
 from src.errors.storage import OutcomeUnknownError
 from src.models.contracts import Actor, MemberInput, MemberQuery, MemberView, Page, PageRequest
 from src.web.main import create_app
@@ -142,6 +142,25 @@ def test_list_defaults_to_first_page_of_twenty_without_filters(client):
     assert logic().calls[-1][2] == MemberQuery()
 
 
+def test_list_passes_overlong_keyword_to_logic_without_truncation(client):
+    """路由层不截断关键词：超过上限的关键词原样交给用例层，由服务层按输入不合法拒绝。"""
+    keyword = "x" * 101
+    response = client.get(f"/api/members?keyword={keyword}", headers=auth(RECEPTIONIST))
+    assert response.status_code == 200
+    assert logic().calls[-1][2].keyword == keyword
+
+
+def test_list_overlong_keyword_rejected_by_service_maps_to_422_continue(client):
+    """服务层拒绝超长关键词时，接口返回 422、可继续，提示原样返回，不带字段清单。"""
+    logic().error = InvalidInputError("搜索关键词最多 100 字")
+    response = client.get(f"/api/members?keyword={'x' * 101}", headers=auth(RECEPTIONIST))
+    assert response.status_code == 422
+    body = response.json()
+    assert body["action"] == "continue" and body["errorType"] == "InvalidInputError"
+    assert body["message"] == "搜索关键词最多 100 字"
+    assert "fields" not in body
+
+
 @pytest.mark.parametrize(("query", "field"), [
     ("page=0", "page"), ("page=x", "page"), ("pageSize=0", "pageSize"), ("pageSize=101", "pageSize"),
     ("memberId=abc", "memberId"), ("memberId=01", "memberId"), ("memberId=9223372036854775808", "memberId"),
@@ -186,6 +205,20 @@ def test_business_errors_keep_the_shared_contract(client):
     conflict = client.get(f"/api/members/by-request/{REQUEST_ID}", headers=auth(RECEPTIONIST))
     assert conflict.status_code == 409
     assert conflict.json()["errorType"] == "ConflictError"
+
+
+@pytest.mark.parametrize(("message",), [
+    ("课包已作废，不能预约",),
+    ("课包在该课次的上课日期不适用",),
+])
+def test_lesson_package_not_eligible_maps_to_409(client, message):
+    logic().error = LessonPackageNotEligible(message)
+    response = client.get("/api/members", headers=auth(RECEPTIONIST))
+    assert response.status_code == 409
+    assert response.json()["action"] == "continue"
+    assert response.json()["errorType"] == "LessonPackageNotEligible"
+    assert response.json()["message"] == message
+    assert response.json()["requestId"] is None and response.json()["recordId"] is None
 
 
 def test_create_maps_body_fields_and_request_id(client):
