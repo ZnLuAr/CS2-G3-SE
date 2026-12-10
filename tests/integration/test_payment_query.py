@@ -30,7 +30,7 @@ WINDOW = DateWindow(start=START, end=START + timedelta(days=1))
 ADMIN = Actor(account_id=1, role="admin", member_id=None, coach_id=None)
 FRONT = Actor(account_id=2, role="receptionist", member_id=None, coach_id=None)
 MEMBER = Actor(account_id=3, role="member", member_id=10, coach_id=None)
-COACH = Actor(account_id=4, role="coach", member_id=None, coach_id=11)
+COACH = Actor(account_id=4, role="coach", member_id=None, coach_id=13)
 
 
 def _seed(engine):
@@ -49,14 +49,18 @@ def _seed(engine):
             "INSERT INTO members (id, name) VALUES "
             "(10, 'Query member'), (12, 'Linked profile')"
         ))
-        connection.execute(text("INSERT INTO coaches (id, name) VALUES (11, 'Linked coach')"))
+        connection.execute(text(
+            "INSERT INTO coaches (id, name) VALUES (11, 'Linked coach'), (13, 'Query coach')"
+        ))
         connection.execute(text(
             "INSERT INTO member_account_links "
-            "(account_id, member_id, linked_at, linked_by) VALUES (6, 12, '2026-01-01 00:00:00', 1)"
+            "(account_id, member_id, linked_at, linked_by) VALUES "
+            "(3, 10, '2026-01-01 00:00:00', 1), (6, 12, '2026-01-01 00:00:00', 1)"
         ))
         connection.execute(text(
             "INSERT INTO coach_account_links "
-            "(account_id, coach_id, linked_at, linked_by) VALUES (5, 11, '2026-01-01 00:00:00', 1)"
+            "(account_id, coach_id, linked_at, linked_by) VALUES "
+            "(4, 13, '2026-01-01 00:00:00', 1), (5, 11, '2026-01-01 00:00:00', 1)"
         ))
 
 
@@ -129,12 +133,12 @@ def test_views_carry_names_from_links_or_username(initialized_mysql_database):
 
     listed = logic.list_payments(ADMIN, PaymentQuery(paging=PageRequest(page_size=10)))
     assert [(item.member_name, item.operator_name) for item in listed.items] == [
-        ("Query member", "front_member_link"),
+        ("Query member", "Linked profile"),
         ("Query member", "Linked coach"),
         ("Query member", "query_front"),
     ]
     for payment, expected in ((by_username, "query_front"), (by_coach, "Linked coach"),
-                              (by_member, "front_member_link")):
+                              (by_member, "Linked profile")):
         detail = logic.get_payment(ADMIN, payment.id)
         assert (detail.member_name, detail.operator_name) == ("Query member", expected)
 
