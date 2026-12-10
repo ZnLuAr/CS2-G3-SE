@@ -7,6 +7,19 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 按原请求编号核实与同编号重放的修正提交上的全套结果
+- **环境**：Windows 11，独立工作树（分支 `feat/booking`）；本机无 MySQL，全套在专用测试环境（真实 MySQL）上运行，被测提交 `d590271`。
+- **处理**：修正改了 `src/services/booking_service.py`，它在命令行入口与依赖 MySQL 的测试的依赖闭包内，并入会员列表关键词上限分支之后的全套结果（被测提交 `109f55e`）不能沿用，所以在修正提交上重跑全套。
+- **命令**：专用测试环境，`all` 模式（`python -B -X utf8 -m src.cmd.test all --config <专用测试配置路径>`）。
+- **结果**：收集 2377 项，2376 项通过、1 项失败，用时 1171.67 秒。失败的是 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，原因仍是周期任务回调占位，属于 `AGENTS.md`「测试环境」写明的已知项。报告：`20261209-233851-booking-vis-d590271.log`。
+
+### [2026-12-10] 按原请求编号核实与同编号重放的可见范围：新增单元用例与本地结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/booking`），用主检出的虚拟环境解释器在工作树根目录运行。
+- **用例的改动**：新增两条单元用例，共用一个「账号被换绑后」的身份常量（账号编号不变、仍是原操作者，会员档案换成 2）。`test_verify_hides_result_from_relinked_owner` 守按原请求编号核实：换绑后的原操作者得到与不可见一致的 `NotFoundError`；`test_cancel_replay_hides_result_from_relinked_owner` 守取消的同编号重放：同样拒绝，且课包占用未重复释放、请求记录未新增。既有的原操作者照常看到当前结果与照常回放的用例保持不变。
+- **先加用例后改实现**：只加用例时 `tests/unit/test_booking_service.py` 实测 87 通过、2 失败，失败的正是两条新用例（均为「DID NOT RAISE NotFoundError」）；改完实现后同一命令 89 通过。
+- **本地结果**：`pytest tests/unit -k "booking or member or course_session or cancellation"` 472 通过、1455 未选中；`pytest tests/contracts tests/api` 178 通过；`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；开发记录格式检查无输出。
+- **专用测试环境**：结果记在同日随后的全套记录里。
+
 ### [2026-12-10] 预约分支并入会员列表关键词上限分支之后的合并提交与全套结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/booking`），用主检出的虚拟环境解释器在工作树根目录运行；全套在专用测试环境（真实 MySQL）上运行，被测提交 `109f55e`（并入会员列表关键词上限分支的最终提交 `8cc3bbe` 之后的合并提交，合并基 `17f959d`）。
 - **合并提交**：`109f55e` 并入会员列表关键词上限分支（PR #73）的最终提交 `8cc3bbe`。冲突四个文件：三份开发记录两边条目都保留；`tests/api/test_members.py` 两边各自改了同一行导入（本分支加 `LessonPackageNotEligible`，另一侧加 `InvalidInputError`），两个名字都保留。其余文件自动合并；会员服务的列表关键词长度上限校验与它的单元用例、接口用例随该分支带入，本分支没有新的功能改动。
