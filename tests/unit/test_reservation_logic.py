@@ -803,7 +803,7 @@ class CancelSessionOrchestrationTest(ReservationLogicTestBase):
             cancel_outcomes=[_duplicate_key_error()],
             replay_outcomes=[NotFoundError("该请求编号没有对应的课次结果")],
         )
-        # 胜者记录属于本请求，但课次结果对当前身份不可见：按并发提交失败处理。
+        # 胜者记录属于本请求，但回放时读不到原请求的课次：按并发提交失败处理。
         self._wire_repos(operation=_FakeOperationRepo(later_record=_cancel_record()))
 
         with self.assertRaises(StorageError) as ctx:
