@@ -19,6 +19,14 @@
 
 ## 决策记录
 
+### [2026-12-09] 离开确认与会员选择器先加共享副本，后去重
+
+- **背景**：表单页的离开确认（`useLeaveGuard`）与员工选会员的面板（`MemberPicker`）此前只在几条尚未合入 dev 的分支里，各自放在功能域内部：器械管理与产品管理分支各有一份离开确认，课程推荐分支有一份会员选择器，它直接调用会员功能域的接口。销售办理与订单、赠卡规则、权益查询三条正在并行开发的分支也都要用。本项目约定功能域之间不互相 import，共用代码放 `frontend/src/shared/`。
+- **选项**：一是等来源分支合入 dev 后再把实现上提到 `shared/`，同一次改完所有引用；二是先在 `shared/` 加一份共享副本，不改任何既有页面的引用，来源分支合入后再把各功能域里的用法改为引用 `shared/`。
+- **决定**：选二。离开确认以器械管理分支的 `useLeaveGuard` 为准（只依赖 `vue` 与 `vue-router`；产品管理那份是较简单的版本）；会员选择器以课程推荐分支的为底，去掉对功能域的依赖——搜索函数改为必填 prop `searchMembers`，候选结构在组件内声明并导出为 `MemberPickerOption`，会员视图类型满足它即可传入；`truncateCodePoints` 加进 `shared/format.ts`；提交按钮文字做成 prop `submitLabel`。
+- **理由**：并行开发的分支不必等来源分支合入就能引用同一份实现；先加副本不改既有引用，来源分支合入后改引用是独立的另一步，每一步都可以单独回滚；来源分支没合入时直接上提，要和那些分支各自的功能域改动一起解决冲突。
+- **影响**：`frontend/src/shared/leaveGuard.ts`、`frontend/src/shared/components/MemberPicker.vue`、`frontend/src/shared/format.ts`、`frontend/src/app/styles.css` 文末“共用会员选择器”一节与两个单元测试文件；`docs/architecture/frontend.md` 第 5 节、`frontend/tests/README.md`。去重（器械管理、产品管理、课程推荐三处改为引用 `shared/`）等来源分支合入 dev 后进行。
+
 ### [2026-12-09] 赠卡规则奖励数量的业务上限定为 100
 - **背景**：合同 12.3.3 只规定 `append` 策略的 `reward_quantity>=1`、`immediate` 策略固定为 1，建表语句的检查约束只要求大于 0；命令行输入提示的上限借用了列的整数上限（2147483647）。奖励数量决定一笔销售事务里逐张生成的赠卡行数，没有业务上限时，一条规则就能让一笔销售写出大量赠卡并长时间占着会员与产品的锁。评审意见指出缺少上限；合同没有写明取值范围，按业务常理补足。
 - **选项**：
@@ -28,6 +36,7 @@
 - **决定**：上限 100，`reward_quantity` 取值 1 到 100，「立即生效」策略仍固定为 1。常量 `MAX_GIFT_REWARD_QUANTITY` 只在合同模型 `src/models/contracts.py` 定义一处，规则创建与替换的校验、命令行输入提示与销售时的锁内复核都引用它；创建与替换超限抛 `InvalidInputError`；销售时在锁定的规则上复核，上限实行前存下的规则超过上限时抛 `InvalidState`，不写任何数据。
 - **理由**：100 张留足余量，又不让一个事务里的循环与它占着的锁失控。常量放合同模型，是因为命令行界面不直接依赖服务模块。存量规则不做回填，复核放在锁内，按销售时实际读到的规则拒绝；超限的规则是已存数据的状态问题，所以抛 `InvalidState` 而不是输入错误。规则校验所在的文件原本不在本轮改动内，它与销售侧的锁内复核互相依赖，作为同一条业务上限一起交付。
 - **影响**：`src/models/contracts.py`、`src/services/lesson_package_product_service.py`、`src/services/sales_service.py`、`src/ui/cli/handlers/product.py`；合同 12.3.3 与 12.3.5；单元用例 `tests/unit/test_lesson_package_product_service.py`、`tests/unit/test_gift_rule_cli.py`、`tests/unit/test_sales_service.py`。
+
 
 ### [2026-12-09] 包在存储错误里的死锁沿异常原因链识别
 - **背景**：「销售写入口对数据库死锁（1213）用同一请求编号重试一次」只拦截原始的 `OperationalError`。付款等仓储会把 `SQLAlchemyError` 包成 `StorageError` 并以 `from` 保留原异常，包在里面的 1213 到不了重试分支。可达的成环点在不包装的操作记录仓储，现有 MySQL 集成用例没有暴露。

@@ -34,3 +34,8 @@ export function maskPhone(phone: string | null): string {
   if (!phone) return '—'
   return /^\d{11}$/.test(phone) ? `${phone.slice(0, 3)}****${phone.slice(7)}` : '****'
 }
+
+/** 按 Unicode 码点截断字符串（不按 UTF-16 单元）：搜索关键字超长时在发请求前截断。 */
+export function truncateCodePoints(value: string, limit: number): string {
+  return Array.from(value).slice(0, limit).join('')
+}
