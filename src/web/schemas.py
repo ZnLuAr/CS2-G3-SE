@@ -268,9 +268,10 @@ class EquipmentUpdateRequest(ApiModel):
 
 
 class EquipmentFaultRequest(ApiModel):
-    """器械报修请求。"""
+    """器械报修请求；`requestId` 转为 Python `request_id`（合同 17.5）。"""
 
     description: str = Field(min_length=1, max_length=1000)
+    request_id: str
 
 
 class EquipmentResponse(ApiModel):
