@@ -4913,7 +4913,7 @@ CREATE TABLE schema_versions (
 | 最后一次次卡余额并发入场 | 只扣减一次，余额不为负，并发请求返回同一当日记录 |
 | 期限卡未生效、到期、作废或次卡余额耗尽 | `GymCardNotEligible` |
 | 当天有效预约入场 | 记录 `booking` 来源 |
-| archived 会员使用卡来源 | `GymCardNotEligible` |
+| archived 会员使用卡来源 | `InvalidState` |
 | archived 会员使用归档前既有开放预约 | 允许预约来源入场 |
 | 预约日期不符、已取消或缺席 | `BookingEntryNotEligible` |
 | 同会员同日并发两次登记 | 只有一条记录，返回同一首次结果 |
