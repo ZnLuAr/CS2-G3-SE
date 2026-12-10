@@ -13,7 +13,7 @@
 - **并入开发分支的合并核对**（`ebf39e19`，父提交 `db073ac9` 与 dev `ed741c8f`，合并基 `69ef7b1`）：冲突文件只有三份开发记录，以并入对象的版本为底，只加入本分支新增的条目；合并提交与 git 自动合并的结果相比没有多删的非空行；三份开发记录相对并入对象只有新增行（设计决策 24 行、开发日志 32 行、测试笔记 33 行），条目数 130 / 201 / 198；功能清单相对并入对象只有 FE-MEM-06 一行不同（状态与开发备注两格）。
 - **沿用专用测试环境结果的两条核对**（被测提交 `77baa67`）：命令行入口与依赖 MySQL 的测试的依赖闭包（155 个模块）与被测提交逐字相同；`frontend/`、`docs/`、`src/web/`、`tests/api/`、`tests/unit/`、`tests/contracts/` 之外没有差异。
 - **验证**（合并提交 `ebf39e19`）：工作树根目录 `pytest tests/contracts -q -rs -p no:cacheprovider` 15 项通过；`pytest tests/api -q -rs -p no:cacheprovider` 285 项通过；`frontend/` 下 `npx vitest run` 39 个文件 663 项通过；`npm run build` 通过；`PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1`（Edge 通道，开发服务器运行在 5173 端口）169 项通过、0 失败。本条所在的提交只改文档，代码与测试逐字相同。
-- **专用测试环境结果沿用**：沿用被测提交 `77baa67` 的全套结果（收集 2420 项、2419 项通过，唯一失败是已知基线项 `test_mysql_cli_reaches_login_and_exits`；报告 `20261210-070354-payment-query-77baa67-77baa67.log`），依据是上面两条核对。本分支不涉及后端源码，前端部分由上面的本机验证覆盖。
+- **专用测试环境结果沿用**：沿用被测提交 `77baa67` 的全套结果（收集 2420 项、2419 项通过，唯一失败是已知基线项 `test_mysql_cli_reaches_login_and_exits`；报告 `20261210-070354-payment-query-77baa67-77baa67.log`），依据是上面两条核对。本分支对后端的改动只在 `src/web/` 的 HTTP 适配与 `tests/api/` 的替身路由测试，不在上面那条依赖闭包里，已由本机的合同测试与替身路由测试覆盖；前端部分由上面的本机验证覆盖。
 
 ### [2026-12-10] 器械修正分支并入开发分支（收款查询合入之后）：合并核对、重跑的检查与全套结果的沿用
 
