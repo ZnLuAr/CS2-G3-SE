@@ -2986,6 +2986,8 @@ class PaymentRepository(Protocol):
         method: PaymentMethod,
         paid_at: datetime,
         operator_id: int,
+        *,
+        member_name: str,
     ) -> PaymentView: ...
 
     def get(self, payment_id: int) -> PaymentView | None: ...
@@ -3011,7 +3013,7 @@ class PaymentRepository(Protocol):
 
 `list_batch` 供导出内部使用，保留时间、会员和收款方式筛选，以 `id > after_id`、主键升序和 `limit` 读取。调用方传入的 UI 页码与页大小由分页列表使用，导出批次由服务单独控制。
 
-仓储的五个方法都返回 `PaymentView`，`member_name` 与 `operator_name` 在读取时联表取得，`create` 插入后按编号用同一条查询回读。四个读取方法 `get`、`get_by_order`、`list` 与 `list_batch` 共用同一条联表查询，按主键连接，不逐行查询；`list` 按 `paid_at` 降序、同一时刻按 `id` 降序，总数与当页使用同一组筛选条件，总数只查 `payments`。联表不放大行数：`member_account_links` 与 `coach_account_links` 都以 `account_id` 为主键，每个账号至多一条关联。
+仓储的五个方法都返回 `PaymentView`。四个读取方法 `get`、`get_by_order`、`list` 与 `list_batch` 共用同一条联表查询，`member_name` 与 `operator_name` 在读取时联表取得，按主键连接，不逐行查询；`list` 按 `paid_at` 降序、同一时刻按 `id` 降序，总数与当页使用同一组筛选条件，总数只查 `payments`。联表不放大行数：`member_account_links` 与 `coach_account_links` 都以 `account_id` 为主键，每个账号至多一条关联。`create` 插入后只回读 `payments` 单表：`member_name` 取调用方传入的值（销售事务已用锁定读取得会员行），`operator_name` 按 `operator_id` 用同一组关联读取，只用于展示、不加锁。销售事务的读快照建立早于锁定会员行，联表的普通读看不到快照之后才提交的会员行，会把刚插入的收款漏掉，所以回读不联表会员。
 
 #### 12.5.11 GiftGrantRepository
 

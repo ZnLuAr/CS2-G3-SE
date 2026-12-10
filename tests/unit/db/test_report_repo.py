@@ -45,7 +45,7 @@ def test_revenue_classifies_actual_payments_once_with_half_open_window(report_db
     ))
     payments = PaymentRepository(report_db)
     for order, amount, at in ((1, "100.10", START), (2, "0.20", START), (3, "900.00", WINDOW.end)):
-        payments.create(order, 1, Decimal(amount), "cash", at, 1)
+        payments.create(order, 1, Decimal(amount), "cash", at, 1, member_name="Revenue Member")
     revenue = ReportRepository(report_db).revenue(WINDOW)
     assert revenue.total_payment_count == 2
     assert revenue.total_amount == Decimal("100.30")
