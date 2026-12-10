@@ -48,12 +48,12 @@ test('mock：管理员归档会员的确认与更新', async ({ page }) => {
   await expect(dialog.locator('.dialog__message')).toContainText('保留全部历史与账号关联')
   await expect(dialog.locator('.dialog__message')).toContainText('不能再购买产品或新建预约')
   await dialog.getByRole('button', { name: '归档档案', exact: true }).click()
-  // 命令请求体严格只有 status。
-  expect(statusRequests).toEqual(['{"status":"archived"}'])
   // 返回归档 View：徽标与归档时间随之更新，成功提示出现，不进入待核实态。
   await expect(page.locator('.member-card .badge')).toHaveText('已归档')
   await expect(page.locator('dl.kv dt')).toContainText(['归档时间'])
   await expect(page.locator('.notice--ok')).toContainText('已归档 林晓棠。')
+  // 命令请求体严格只有 status；路由回调异步执行，成功提示出现后再核对，避免回调未跑就拿空数组比较。
+  expect(statusRequests).toEqual(['{"status":"archived"}'])
   await expect(page.locator('.notice--warn')).toHaveCount(0)
   // 对话框已关闭：「修改资料」仍是唯一可见主按钮。
   await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
@@ -74,11 +74,12 @@ test('mock：已归档会员的恢复', async ({ page }) => {
   await expect(dialog.locator('.dialog__title')).toHaveText('恢复档案？')
   await expect(dialog.locator('.dialog__message')).toContainText('恢复后可以重新购买产品与预约')
   await dialog.getByRole('button', { name: '恢复档案', exact: true }).click()
-  expect(statusRequests).toEqual(['{"status":"active"}'])
   // 返回有效 View：徽标变回「有效」，归档时间行消失。
   await expect(page.locator('.member-card .badge')).toHaveText('有效')
   await expect(page.locator('dl.kv dt')).toHaveText(['联系方式', '状态', '建档时间', '更新时间'])
   await expect(page.locator('.notice--ok')).toContainText('已恢复 林晓棠。')
+  // 成功提示出现后再核对请求体，理由同归档用例。
+  expect(statusRequests).toEqual(['{"status":"active"}'])
 })
 
 test('mock：前台与会员看不到归档入口', async ({ page }) => {
