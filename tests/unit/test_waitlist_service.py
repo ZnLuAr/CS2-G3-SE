@@ -57,6 +57,9 @@ from tests.unit.test_booking_service import (
 SESSION_START = datetime(2026, 11, 8, 8, tzinfo=timezone.utc)
 LEFT_AT = datetime(2026, 11, 6, 9, tzinfo=timezone.utc)
 
+# 管理员给账号 11 更换关联档案后的身份：账号不变、仍是原操作者，关联的会员档案换成了 2。
+MEMBER_RELINKED = replace(MEMBER, member_id=2)
+
 
 @pytest.fixture
 def waitlist_env(booking_env, monkeypatch):
@@ -434,6 +437,18 @@ class TestJoinReplay:
             with Session(waitlist_env.engine) as session:
                 waitlist_env.waitlist.join_waitlist(session, MEMBER, _join_data(), RID)
 
+    def test_replay_hides_result_from_relinked_owner(self, waitlist_env):
+        # 账号被换绑到会员档案 2 后以同一编号重试：操作者、操作名与内容摘要（按换绑后的
+        # 档案生成）都对得上，回放读到的候补行却属于原会员档案 1，按详情的可见范围不可见。
+        self._seed(waitlist_env, payload_hash=_waitlist_hash(member_id=2))
+        with pytest.raises(NotFoundError, match="候补记录不存在"):
+            with Session(waitlist_env.engine) as session:
+                waitlist_env.waitlist.join_waitlist(
+                    session, MEMBER_RELINKED, _join_data(member_id=2), RID,
+                )
+        assert (_count(waitlist_env, "waitlist_entries"),
+                _count(waitlist_env, "operation_records")) == (1, 1)
+
     def test_late_recheck_replays_request_committed_while_waiting_for_locks(
         self, waitlist_env, monkeypatch,
     ):
@@ -621,6 +636,18 @@ class TestGetWaitlistByRequest:
             view = waitlist_env.waitlist.get_waitlist_by_request(session, MEMBER, RID)
         assert view.id == 1
         assert view.status == "cancelled"
+
+    def test_verify_hides_result_from_relinked_owner(self, waitlist_env):
+        # 账号被管理员换绑到会员档案 2 后仍是原操作者，原候补属于会员档案 1；
+        # 按详情的可见范围已不可见，核实结果与编号不存在相同。
+        _add_entry(waitlist_env, 1)
+        _add_operation(
+            waitlist_env, RID, actor_id=11, operation="join_waitlist",
+            payload_hash=_waitlist_hash(), result_id=1,
+        )
+        with pytest.raises(NotFoundError, match="没有对应的候补结果"):
+            with Session(waitlist_env.engine) as session:
+                waitlist_env.waitlist.get_waitlist_by_request(session, MEMBER_RELINKED, RID)
 
     def test_verify_only_original_actor_sees_staff_queued_result(self, waitlist_env):
         # 前台代会员入队：只有原操作者能按编号核实，被代办的会员与另一名员工都查不到。

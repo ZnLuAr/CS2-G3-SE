@@ -228,6 +228,8 @@ class WaitlistService:
         （仅允许原操作者核实，代办场景下被代办的会员同样按不可见处理），非原
         操作者对任何编号都得到同一结果，不能凭冲突与不存在的区别探知该编号在
         别的操作上存在；只有原操作者的编号属于别的操作才抛 ConflictError。
+        原操作者也按详情的当前可见范围判断：账号被管理员换绑到别的会员档案后，
+        不能再按原请求编号看到原会员档案的候补，同样抛 NotFoundError。
         原请求的候补记录被删除属于存储不一致，抛 StorageError。查询只读候补与
         操作记录，不触碰预约与课包；查不到不能证明原提交失败。
         """
@@ -243,6 +245,10 @@ class WaitlistService:
         view = WaitlistRepository(session).get(record.result_id)
         if view is None:
             raise StorageError("原请求的候补记录不存在")
+        # 原操作者也按详情的当前可见范围判断：管理员给账号更换关联档案后，原操作者
+        # 已不属于原候补的会员，不能再按原请求编号看到原会员档案的候补。
+        if not self._visible(current, view):
+            raise NotFoundError("该请求编号没有对应的候补结果")
         return view
 
     def list_waitlist(
@@ -402,9 +408,11 @@ class WaitlistService:
         """核对已存在的请求记录并返回原候补的当前 View；内容不同时抛冲突。
 
         操作名、操作者与内容摘要任一不一致说明该编号被其他请求占用；
-        原候补已被删除属于存储不一致，抛 StorageError。回读用普通读即可：
-        同一操作者的同编号重试在身份复核的账号行锁上串行，重试事务的读快照
-        建立在前一事务提交之后，预查命中时读到的就是原记录的当前状态。
+        原候补已被删除属于存储不一致，抛 StorageError。回放结果按详情的
+        可见范围判断，原操作者已看不到这条候补时抛 NotFoundError。回读用
+        普通读即可：同一操作者的同编号重试在身份复核的账号行锁上串行，重试
+        事务的读快照建立在前一事务提交之后，预查命中时读到的就是原记录的
+        当前状态。
         """
         if (record.operation != "join_waitlist"
                 or record.actor_id != current.account_id
@@ -413,6 +421,10 @@ class WaitlistService:
         view = WaitlistRepository(session).get(record.result_id)
         if view is None:
             raise StorageError("原请求的候补记录不存在，无法重放结果")
+        # 回放结果同样按详情的可见范围判断：原操作者已看不到这条候补时，回放会把
+        # 别的会员档案的候补返回出去。
+        if not self._visible(current, view):
+            raise NotFoundError("候补记录不存在")
         return view
 
 
