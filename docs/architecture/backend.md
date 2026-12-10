@@ -1692,10 +1692,12 @@ class PaymentView:
     id: int
     sale_order_id: int
     member_id: int
+    member_name: str
     amount: Decimal
     method: PaymentMethod
     paid_at: datetime
     operator_id: int
+    operator_name: str
 
 @dataclass(frozen=True, kw_only=True)
 class GiftGrantView:
@@ -2984,19 +2986,19 @@ class PaymentRepository(Protocol):
         method: PaymentMethod,
         paid_at: datetime,
         operator_id: int,
-    ) -> Payment: ...
+    ) -> PaymentView: ...
 
-    def get(self, payment_id: int) -> Payment | None: ...
+    def get(self, payment_id: int) -> PaymentView | None: ...
 
-    def get_by_order(self, sale_order_id: int) -> Payment | None: ...
+    def get_by_order(self, sale_order_id: int) -> PaymentView | None: ...
 
     def list(
         self, query: PaymentQuery
-    ) -> tuple[list[Payment], int]: ...
+    ) -> tuple[list[PaymentView], int]: ...
 
     def list_batch(
         self, query: PaymentQuery, *, after_id: int = 0, limit: int = 500,
-    ) -> list[Payment]: ...
+    ) -> list[PaymentView]: ...
 
     def aggregate(
         self,
@@ -3008,6 +3010,8 @@ class PaymentRepository(Protocol):
 `Payment` 只引用 `SaleOrder`。Repository 不接受 `gym_card_id` 或 `lesson_package_id`。
 
 `list_batch` 供导出内部使用，保留时间、会员和收款方式筛选，以 `id > after_id`、主键升序和 `limit` 读取。调用方传入的 UI 页码与页大小由分页列表使用，导出批次由服务单独控制。
+
+仓储的五个方法都返回 `PaymentView`，`member_name` 与 `operator_name` 在读取时联表取得，`create` 插入后按编号用同一条查询回读。四个读取方法 `get`、`get_by_order`、`list` 与 `list_batch` 共用同一条联表查询，按主键连接，不逐行查询；`list` 按 `paid_at` 降序、同一时刻按 `id` 降序，总数与当页使用同一组筛选条件，总数只查 `payments`。联表不放大行数：`member_account_links` 与 `coach_account_links` 都以 `account_id` 为主键，每个账号至多一条关联。
 
 #### 12.5.11 GiftGrantRepository
 
@@ -3076,7 +3080,7 @@ class GymEntryRepository(Protocol):
 
 `create` 只接受与 `source_kind` 匹配的一个来源编号；Repository 使用参数绑定写入单表，数据库三路 XOR `CHECK` 和复合外键再次验证来源判别与会员归属。
 
-聚合返回类型固定包含相应记录及其关联字段。`GymCardAggregate` 包含 `card: GymCard`、`duration: DurationGymCard | None`、`visit: VisitGymCard | None` 和 `origin: GymCardOriginView`；卡种对应的详情有值，另一详情为 `None`；每张卡恰有一个来源（购买或赠送，由根表的来源互斥检查保证），因此 `origin` 取 `PurchasedGymCardOriginView` 或 `GiftedGymCardOriginView`，为必填字段。销售订单创建与查询、赠送结果以及健身房卡详情和分页列表均返回完整的 `GymCardAggregate`，因此可组装固定的 `GymCardView`。`SaleOrderAggregate` 包含 `order: SaleOrder`、`items: tuple[SaleItem, ...]`、`payment: Payment`、`gym_cards: tuple[GymCardAggregate, ...]`、`lesson_packages: tuple[LessonPackage, ...]` 和 `gift_grants: tuple[GiftGrant, ...]`；`GiftGrantAggregate` 包含 `grant: GiftGrant` 与 `gym_card: GymCardAggregate`。`EntryAggregate` 包含 `entry: GymEntry`、`duration_gym_card: DurationGymCard | None`、`visit_gym_card: VisitGymCard | None` 和 `booking: Booking | None`，其中 `source_kind` 对应的关联字段有值，其余字段为 `None`。
+聚合返回类型固定包含相应记录及其关联字段。`GymCardAggregate` 包含 `card: GymCard`、`duration: DurationGymCard | None`、`visit: VisitGymCard | None` 和 `origin: GymCardOriginView`；卡种对应的详情有值，另一详情为 `None`；每张卡恰有一个来源（购买或赠送，由根表的来源互斥检查保证），因此 `origin` 取 `PurchasedGymCardOriginView` 或 `GiftedGymCardOriginView`，为必填字段。销售订单创建与查询、赠送结果以及健身房卡详情和分页列表均返回完整的 `GymCardAggregate`，因此可组装固定的 `GymCardView`。`SaleOrderAggregate` 包含 `order: SaleOrder`、`items: tuple[SaleItem, ...]`、`payment: PaymentView`、`gym_cards: tuple[GymCardAggregate, ...]`、`lesson_packages: tuple[LessonPackage, ...]` 和 `gift_grants: tuple[GiftGrant, ...]`；`GiftGrantAggregate` 包含 `grant: GiftGrant` 与 `gym_card: GymCardAggregate`。`EntryAggregate` 包含 `entry: GymEntry`、`duration_gym_card: DurationGymCard | None`、`visit_gym_card: VisitGymCard | None` 和 `booking: Booking | None`，其中 `source_kind` 对应的关联字段有值，其余字段为 `None`。
 
 ```python
 # src/models/gym_card.py
@@ -4710,6 +4714,8 @@ class CsvExport:
 
 期限卡按业务日期进入 valid、future 或 expired；次卡只按余额进入 usable 或 exhausted，不进入 future/expired。`members_with_gym_access` 是有效期限卡会员与可用次卡会员的去重并集。`remaining_visit_entries` 汇总未作废次卡余额。`RevenueView.breakdowns` 固定按 `gym_card`、`lesson_package` 顺序返回两项；无数据的分类返回计数 0 和 `Decimal("0.00")`，两类计数与金额之和分别等于总计数和总金额。
 
+`PaymentView.member_name` 是收款会员的档案姓名，`operator_name` 是操作者显示名称：操作者账号关联了会员档案时取档案姓名，否则关联了教练时取教练姓名，否则取账号的用户名。两个姓名都在读取时联表取得，不是收款当时的快照；账号行与会员、教练档案都不删除，所以始终有值。`list_payments` 按付款时间降序返回，同一时刻的收款按编号降序。
+
 #### 13.8.2 服务方法
 
 ```python
@@ -4744,7 +4750,7 @@ class ReportService:
     ) -> CsvExport: ...
 ```
 
-- 收款通过 `Payment.sale_order_id` 关联销售订单；`PaymentView` 返回 `sale_order_id` 和 `member_id`。
+- 收款通过 `Payment.sale_order_id` 关联销售订单；`PaymentView` 返回 `sale_order_id` 和 `member_id`，`member_name` 与 `operator_name` 由仓储读取时联表取得，取值规则见 13.8.1。
 - 收入统计按 `paid_at` 和 `[start, end)` 汇总每笔实际付款，并按 `Payment -> SaleOrder.kind` 分类；订单内同时产生课包与赠卡也只计一笔课包付款，赠卡不产生额外收入。
 - `ReportLogic.membership_stats` 管理同一个 REPEATABLE READ 读取事务；`ReportService` 在身份复核后生成一次 UTC 统计时刻 `as_of`，据此计算门店 `business_date`，分别聚合两个权益表。`export_memberships` 复用当前权益统计流程，返回本次读取快照的 CSV。
 - 课次统计按预约当前状态分组；仅课次结束且没有开放预约时，按 `completed / (completed + no_show)` 计算到课率，分母为 0 时返回 `None`。
@@ -5639,6 +5645,17 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | `PUT /api/accounts/{accountId}/profile-link` | 移交。路径编号与请求体同上一条；账号当前可以没有关联或关联另一档案，目标已是当前关联时返回当前结果 | `AccountResponse` |
 
 失败映射沿用 §17.5 的统一结构。422（`action="continue"`）：请求字段或编号格式校验失败（附 `fields`）、`keyword` 去首尾空白后超过 50 字符、关联请求体未恰好提供一个档案编号（固定消息、无 `fields`）。403：非管理员。404：账号不存在；关联与移交里会员或教练档案不存在同样 404。409：停用最后一名启用管理员（仅 `POST /{accountId}/active` 的停用方向）；首次关联时目标账号已关联其他档案；移交时新档案已被另一账号关联；账号角色与档案类型不匹配、教练档案已停用（`InvalidState`）。503 `verify`：提交结果未知，`recordId` 为目标账号编号字符串，按详情路由核实；503 `exit`：存储故障。首次关联重复提交同一关联、移交目标与当前关联一致时，服务返回当前 `AccountResponse`，按成功处理。
+
+#### 收款路由细化
+
+收款路由族 `/api/payments` 的逐条请求与响应约定如下（允许角色均为前台与管理员，由报表服务校验，路由层不重复判断）。单条响应使用 HTTP 类型 `PaymentResponse`：`id`、`saleOrderId`、`memberId`、`operatorId` 为业务编号字符串（`BusinessId`），`memberName` 与 `operatorName` 为 `string`（取值规则见 13.8.1），`amount` 为保留两位小数的十进制字符串（如 `"199.00"`），`method` 为 `"cash" | "card" | "transfer"`，`paidAt` 为 UTC 时刻。
+
+| 方法与路径 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/payments` | 查询参数 `page`（整数 ≥1，默认 1）、`pageSize`（整数 1～100，默认 20）、`memberId`（`BusinessId`，可空，缺省不按会员筛选）、`method`（三种收款方式之一，可空，缺省不按方式筛选）、`start` 与 `end`（门店营业时区的日历日期 `YYYY-MM-DD`，必须同时提供，按付款时间筛选：组成前含后不含的日期窗口，前端把用户选择的结束日期加一天后作为 `end` 发送，后端按门店营业时区把两个日期换成当天零点；都不提供时不按时间筛选） | `Page[PaymentResponse]`，按付款时间降序，同一时刻按编号降序 |
+| `GET /api/payments/{paymentId}` | 路径编号 `paymentId` 为 `BusinessId`（`^[1-9][0-9]{0,18}$` 且 ≤ 2^63-1，非法 422 且 `fields=["payment_id"]`，路径参数按函数参数名进入 `fields`） | `PaymentResponse` |
+
+失败映射沿用 §17.5 的统一结构。422（`action="continue"`）：查询参数或编号格式校验失败（固定消息「请求字段格式不正确」，附 `fields`，路径参数按函数参数名、查询参数按别名进入）、`start` 与 `end` 只提供一个或 `start` 不早于 `end`、`method` 不在三种取值内（后两种输出异常自带的消息，无 `fields`）。403：会员或教练角色。404：收款记录不存在。503 `exit`：存储故障。
 
 ### 17.5 请求恢复与错误响应
 
