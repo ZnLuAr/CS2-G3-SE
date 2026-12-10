@@ -676,8 +676,7 @@ def transaction(
 
 - 输入：当前业务 Session，以及提交结果未知时用于核实的请求编号或记录编号。
 - 返回：事务上下文管理器。
-- 异常：事务体或 `flush()` 失败时回滚并传播原异常；`commit()` 失败时回滚本地会话并抛 `OutcomeUnknownError`，携带核实编号。
-- 只读入口不传编号，`commit()` 失败时同样抛 `OutcomeUnknownError`、两个编号为空；只读入口没有写入，可直接重试。
+- 异常：事务体或 `flush()` 失败时回滚并传播原异常；`commit()` 失败时回滚本地会话并抛 `OutcomeUnknownError`，携带核实编号。只读入口（只查询、不写数据的用例入口，调用 `transaction` 时不传编号）在 `commit()` 失败时同样抛 `OutcomeUnknownError`、两个编号为空；只读入口没有写入，可直接重试。
 - 数据变更：上下文正常结束时先 `flush()` 再 `commit()`；异常路径回滚当前事务。
 
 带 `request_id` 的幂等写操作把原请求编号传入 `transaction`。对既有记录进行状态变更的操作可以传入 `record_id`。提交结果未知时，界面引导用户使用原编号查询结果。
@@ -3891,6 +3890,8 @@ CREATE TABLE operation_records (
 事务只在 commit 阶段异常时抛 OutcomeUnknownError，并携带 request_id。界面按照上表调用相应核实接口；核实接口查不到记录时提示结果仍未知，不自动重复写操作。
 
 只读查询抛出的 `OutcomeUnknownError` 不带编号，不需要核实，直接重试即可。
+
+不带请求编号的写入口提交结果未知时没有 `request_id`：用例层回填了 `record_id` 的按记录编号走详情路由核实；没有编号可回填的入口（标记全部已读、课程标签的添加与移除）按 17.5 处理，先刷新目标记录，再由该操作的状态和输入决定是否重做。
 
 ### 12.8 安全和权限
 
