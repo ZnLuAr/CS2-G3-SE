@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 课程标签接口的提交结果未知用例与并入开发分支之后的本地结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/api-course-tags-only`），用主检出的虚拟环境解释器在工作树根目录运行。
+- **用例的改动**：`tests/api/test_course_tags.py` 新增 `test_add_reports_unknown_outcome`：替身在新增标签时抛出不带编号的 `OutcomeUnknownError`，断言状态码 503、`action` 为 `verify`、`errorType` 为 `OutcomeUnknownError`、两个编号为 `null`、消息是合同固定的一句、异常自带的消息不在响应里。既有的 29 条用例保持不变。
+- **否定自查**：在导出副本里把统一错误处理中提交结果未知的状态码与动作临时改成 500 与 `exit`，这条用例失败于 `assert response.status_code == 503`；副本用后即弃，工作树源码没有改动。
+- **本地结果**：`pytest tests/api/test_course_tags.py -q -p no:cacheprovider` 30 项通过（原有 29 项加新增 1 项）；`pytest tests/contracts tests/api -q -p no:cacheprovider` 208 项通过；`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；开发记录格式检查无输出、退出码 0。
+
 ### [2026-12-10] 按原请求编号核实与同编号重放的修正提交上的全套结果
 - **环境**：Windows 11，独立工作树（分支 `feat/booking`）；本机无 MySQL，全套在专用测试环境（真实 MySQL）上运行，被测提交 `d590271`。
 - **处理**：修正改了 `src/services/booking_service.py`，它在命令行入口与依赖 MySQL 的测试的依赖闭包内，并入会员列表关键词上限分支之后的全套结果（被测提交 `109f55e`）不能沿用，所以在修正提交上重跑全套。

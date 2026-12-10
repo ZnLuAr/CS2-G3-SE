@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from src.config import AppSettings, DatabaseConfig, WebConfig
 from src.errors.business import ConflictError, NotFoundError, PermissionDenied
+from src.errors.storage import OutcomeUnknownError
 from src.models.contracts import (
     Actor,
     CourseTagInput,
@@ -191,6 +192,18 @@ def test_business_errors_keep_the_shared_contract(client):
     conflict = client.post("/api/courses/7/tags", headers=auth(ADMIN), json={"tag": "strength"})
     assert conflict.status_code == 409
     assert conflict.json()["errorType"] == "ConflictError"
+
+
+def test_add_reports_unknown_outcome(client):
+    # 提交结果未知：503、动作是核实，两个编号为 null，消息固定，异常自带的消息不进响应。
+    logic().error = OutcomeUnknownError("提交结果未知")
+    response = client.post("/api/courses/7/tags", headers=auth(ADMIN), json={"tag": "strength"})
+    assert response.status_code == 503
+    body = response.json()
+    assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
+    assert body["requestId"] is None and body["recordId"] is None
+    assert body["message"] == "请求结果尚未确认，请查询原请求"
+    assert "提交结果未知" not in response.text
 
 
 def test_naive_created_at_is_serialized_as_utc(client):
