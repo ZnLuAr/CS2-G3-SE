@@ -62,7 +62,13 @@ def _require_date(value: date | None, message: str) -> None:
 
 
 def _require_paging(paging: PageRequest, message: str) -> None:
-    """校验页码与每页条数；乘积超数据库范围按同一条消息拒绝。"""
+    """先校验分页对象的类型，再校验页码与每页条数；都按同一条消息拒绝。
+
+    调用方显式传入 None 或其他类型时，直接取 paging.page 会抛
+    AttributeError，按合同 12.3.4 归为输入不合法。
+    """
+    if not isinstance(paging, PageRequest):
+        raise InvalidInputError(message)
     if (
         type(paging.page) is not int or not 1 <= paging.page <= MAX_ID
         or type(paging.page_size) is not int or not 1 <= paging.page_size <= 100
@@ -257,8 +263,8 @@ class EntitlementQueryService:
 
         日期为空时由服务取门店当天（构造时注入的时区），不接受界面自行
         计算；有效期限卡与有余额次卡的资格按卡编号升序去重。
-        会员仅查本人，前台与管理员可查；越权抛 NotFoundError；
-        教练抛 PermissionDenied。查询不扣次、不读预约。
+        会员仅查本人，前台与管理员可查；越权与目标档案不存在抛
+        NotFoundError；教练抛 PermissionDenied。查询不扣次、不读预约。
         """
         current = self._auth.verify_actor(session, actor)
         if current.role == "coach":
@@ -270,6 +276,9 @@ class EntitlementQueryService:
                 raise PermissionDenied("当前登录身份缺少会员档案")
             if member_id != current.member_id:
                 raise NotFoundError("会员不存在")
+        # 目标档案在服务层校验：档案不存在与会员越权用同一条消息，不区分存在性。
+        if MemberRepository(session).get(member_id) is None:
+            raise NotFoundError("会员不存在")
         resolved = (
             business_date if business_date is not None
             else datetime.now(timezone.utc).astimezone(self._timezone).date()

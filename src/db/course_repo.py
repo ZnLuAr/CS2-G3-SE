@@ -421,23 +421,62 @@ class SessionRepository:
     def create(
         self, data: SessionInput, *, course_name: str, kind: CourseKind,
     ) -> SessionView:
-        """保存已校验的排课资料。
+        """保存已校验的排课资料：编号与起止时刻来自输入，名称与类型快照由服务传入。
 
-        返回：SessionView；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("SessionRepository.create 尚未实现")
+        容量写死 1、状态写死 scheduled（服务已校验，这里只落值，表 CHECK 是最终防线）。
+        起止时刻经 to_db_utc 换算成无时区 UTC 后写入。插入后按主键回读组装
+        SessionView；回读失败抛 StorageError，其余 SQLAlchemy 异常交调用方 Logic 映射。
+        """
+        result = self._session.execute(text(
+            "INSERT INTO course_sessions "
+            "(course_id, coach_id, room_id, course_name, kind, starts_at, ends_at, capacity, status) "
+            "VALUES (:course_id, :coach_id, :room_id, :course_name, :kind, "
+            ":starts_at, :ends_at, 1, 'scheduled')"
+        ), {
+            "course_id": data.course_id, "coach_id": data.coach_id, "room_id": data.room_id,
+            "course_name": course_name, "kind": kind,
+            "starts_at": to_db_utc(data.starts_at), "ends_at": to_db_utc(data.ends_at),
+        })
+        created = self.get(result.lastrowid)
+        if created is None:
+            raise StorageError("保存课次失败")
+        return created
 
     def set_status(self, session_id: int, status: SessionStatus) -> SessionView:
-        """更新课次状态，不自行处理关联预约。
+        """只把课次状态改为目标值并返回最新 SessionView，不自行处理关联预约。
 
-        返回：SessionView；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("SessionRepository.set_status 尚未实现")
+        调用方须已通过 lock 持有该课次的行锁并完成状态复核；本方法不加锁、
+        不检查当前状态。updated_at 由数据库 ON UPDATE CURRENT_TIMESTAMP(6) 刷新。
+        回读失败抛 StorageError。
+        """
+        self._session.execute(text(
+            "UPDATE course_sessions SET status = :status WHERE id = :session_id"
+        ), {"status": status, "session_id": session_id})
+        updated = self.get(session_id)
+        if updated is None:
+            raise StorageError("更新课次状态失败")
+        return updated
 
     def has_conflict(self, *, coach_id: int, room_id: int, window: DateWindow) -> bool:
         """锁定当前读检查教练或场地时间重叠，排除取消课次。
 
         调用方须先锁定教练和场地；不得沿用事务先前的一致性读快照。
-        返回：bool；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("SessionRepository.has_conflict 尚未实现")
+        重叠按半开区间 [starts_at, ends_at) 判定：已有课次与新窗口重叠当且仅当
+        starts_at < 窗口结束 且 ends_at > 窗口开始，相邻时段（结束等于另一节开始）
+        不算冲突。FOR UPDATE 对扫描范围加记录锁与间隙锁，挡住并发事务在同一教练
+        或场地时段内的插入。返回查到至少一行即 True，不区分教练冲突还是场地冲突。
+        """
+        row = self._session.execute(text(
+            "SELECT s.id FROM course_sessions s "
+            "WHERE s.status <> 'cancelled' "
+            "AND (s.coach_id = :coach_id OR s.room_id = :room_id) "
+            "AND s.starts_at < :window_end AND s.ends_at > :window_start "
+            "LIMIT 1 FOR UPDATE"
+        ), {
+            "coach_id": coach_id, "room_id": room_id,
+            "window_start": to_db_utc(window.start), "window_end": to_db_utc(window.end),
+        }).first()
+        return row is not None
 
     def has_scheduled_for_coach(self, coach_id: int) -> bool:
         """锁定当前读检查教练是否仍有 scheduled 课次；调用方已经锁定教练。

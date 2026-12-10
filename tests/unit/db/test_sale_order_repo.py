@@ -23,10 +23,9 @@ install_sqlalchemy_stub()
 
 from src.db.sale_order_repo import SaleOrderRepository  # noqa: E402
 from src.errors import StorageError  # noqa: E402
-from src.models.contracts import DateWindow, PageRequest, SaleOrderQuery  # noqa: E402
+from src.models.contracts import DateWindow, PageRequest, PaymentView, SaleOrderQuery  # noqa: E402
 from src.models.gift_grant import GiftGrant  # noqa: E402
 from src.models.lesson_package import LessonPackage  # noqa: E402
-from src.models.payment import Payment  # noqa: E402
 from src.models.sale_item import SaleItem  # noqa: E402
 from src.models.sale_order import SaleOrder, SaleOrderAggregate  # noqa: E402
 
@@ -117,8 +116,10 @@ def _item_row(**overrides):
 
 def _payment_row(**overrides):
     values = {
-        "id": 600, "sale_order_id": 900, "member_id": 10, "amount": Decimal("1999.00"),
-        "method": "cash", "paid_at": NAIVE, "operator_id": 7, "created_at": NAIVE,
+        "id": 600, "sale_order_id": 900, "member_id": 10, "member_name": "张三",
+        "amount": Decimal("1999.00"), "method": "cash", "paid_at": NAIVE,
+        "operator_id": 7, "operator_username": "front_desk",
+        "operator_member_name": None, "operator_coach_name": None,
     }
     values.update(overrides)
     return values
@@ -242,7 +243,7 @@ class GetDetailTest(unittest.TestCase):
         self.assertIsInstance(aggregate, SaleOrderAggregate)
         self.assertEqual(aggregate.order.id, 900)
         self.assertEqual([item.id for item in aggregate.items], [500, 501])
-        self.assertIsInstance(aggregate.payment, Payment)
+        self.assertIsInstance(aggregate.payment, PaymentView)
         self.assertEqual(aggregate.payment.sale_order_id, 900)
         # 无赠送记录时卡查询不带赠送侧分支，只按购买侧装载。
         grants_sql, grants_params = session.calls[3]

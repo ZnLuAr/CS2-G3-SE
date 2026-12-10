@@ -69,8 +69,9 @@ def _member_actor(member_id=7):
 
 def _payment(order_id, amount="1999.00"):
     return PaymentView(
-        id=600, sale_order_id=order_id, member_id=7,
+        id=600, sale_order_id=order_id, member_id=7, member_name="张三",
         amount=Decimal(amount), method="cash", paid_at=NOW, operator_id=10,
+        operator_name="前台一号",
     )
 
 
@@ -612,6 +613,41 @@ class ProductCardToggleCliTest(ProductCliTestBase):
         sale_args, _ = self.product_logic.set_gym_card_product_sale_enabled.call_args
         self.assertFalse(sale_args[2])
         self.product_logic.set_gym_card_product_gift_enabled.assert_not_called()
+
+    def test_duration_entry_with_visit_product_skips_gift(self):
+        # 入口选了期限卡、编号却是次卡：以查到的产品种类为准，不询问赠送状态。
+        self.product_logic.get_gym_card_product.return_value = _visit_product()
+        self.product_logic.set_gym_card_product_sale_enabled.return_value = _visit_product(
+            name="次卡B"
+        )
+        self._input(["1", "2", "1", "y"])
+
+        output = self._run(self.handler.set_product_active)
+
+        sale_args, _ = self.product_logic.set_gym_card_product_sale_enabled.call_args
+        self.assertEqual(sale_args[1], 2)
+        self.assertTrue(sale_args[2])
+        self.product_logic.set_gym_card_product_gift_enabled.assert_not_called()
+        self.assertNotIn("销售状态已单独提交", output)
+
+    def test_visit_entry_with_duration_product_offers_gift(self):
+        # 入口选了次卡、编号却是期限卡：以查到的产品种类为准，销售状态提交后仍提供赠送状态。
+        self.product_logic.get_gym_card_product.return_value = _duration_product()
+        self.product_logic.set_gym_card_product_sale_enabled.return_value = _duration_product(
+            is_sale_enabled=False
+        )
+        self.product_logic.set_gym_card_product_gift_enabled.return_value = _duration_product(
+            is_sale_enabled=False, is_gift_enabled=False
+        )
+        self._input(["2", "1", "2", "y", "2", "y"])
+
+        output = self._run(self.handler.set_product_active)
+
+        gift_args, _ = self.product_logic.set_gym_card_product_gift_enabled.call_args
+        self.assertEqual(gift_args[1], 1)
+        self.assertFalse(gift_args[2])
+        self.assertIn("销售状态已单独提交", output)
+        self.assertIn("允许赠送：否", output)
 
     def test_declined_sale_change_calls_nothing(self):
         self.product_logic.get_gym_card_product.return_value = _duration_product()
