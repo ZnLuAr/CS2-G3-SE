@@ -6,11 +6,17 @@
 ---
 
 ## 测试思路与策略
+### [2026-12-11] 排课单元第一轮独立审计后的修正与全量验证
+- **环境**：Windows 11，独立工作树（分支 `feat/web-scheduling`）；修正后在最终头 `4444bd86` 上做全量验证。
+- **修正**：`f1c3393e`——课次详情页去掉管理员分支与对应用例（两条结束课次用例改用教练身份）、「去列表查看」的既有用例补两个查询键的失效断言、删三处未使用的导入与变量、替身路由测试的 `test_complete_is_idempotent_and_returns_current_view` 改名 `test_complete_forwards_each_call_and_returns_current_view` 并补说明（幂等由 Service 的状态复核保证，用例只断言路由每次调用都转发并返回当前视图）。`4444bd86`——6 处用例标题与说明改成与断言一致（不放宽也不新增断言）；设计系统用例行高断言去掉对三条长名称行的排除（三列在表格形态下不折行后长名称行与其余行同为 48px）并补面板横向滚动三项断言，1440 与 1024 宽实测面板都超宽、两档都断言。
+- **验证**：工作树根目录 `pytest tests/contracts` 12 项通过；`pytest tests/api` 150 项通过（1 个 warning，httpx 弃用提示，既有）。`frontend/` 下 `npx vitest run` 全量 31 个文件 478 项通过（修正前 479 项；按文件只有 `session-detail-page-actions.test.ts` 从 18 变 17，其余四个排课文件不变：`admin-schedule-page.test.ts` 41、`scheduling-api.test.ts` 10、`session-cancel-dialog.test.ts` 17、`session-complete-dialog.test.ts` 20，五个文件合计 105）；`frontend/` 下 `npm run build` 通过。开发服务器运行时 `frontend/` 下 `PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1` 全量 99 项通过、0 失败（约 2.8 分钟；按文件：`design-system.spec.ts` 47、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`scheduling.spec.ts` 6、`shell.spec.ts` 7）。修正过程中本单元相关浏览器用例带过滤词运行（`scheduling.spec.ts`、`schedule.spec.ts`、`design-system.spec.ts` 三个文件 `-g "排课|课表|课次"` 选中 30 项，`schedule.spec.ts` 里标题不含这些词的三条另用 `-g "日期筛选写入地址栏|教练筛选"` 补跑 3 项），全部通过。
+- **遗留问题**：真实后端联调待执行；并入前面的分支之后在全量上再跑一遍。
+
 ### [2026-12-10] 排课管理页的浏览器用例与首轮 5 项失败的定位修正
-- **环境**：Windows 11，独立工作树（分支 `feat/web-scheduling`，基线 dev `21db7a5`）；浏览器用例串行运行（Edge 通道、`--workers=1`），带过滤词只跑本单元的两个用例文件。
+- **环境**：Windows 11，独立工作树（分支 `feat/web-scheduling`，基线 dev `21db7a5`）；浏览器用例在 `frontend/` 下开发服务器运行时执行 `PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1`，本单元相关用例带过滤词运行（`-g "排课|课表|课次"`）。
 - **用例**：`scheduling.spec.ts` 6 条，名称以 `mock` 开头、全部用 `page.route()` 拦截 `/api/**`：管理员排课列表与筛选（状态分段、教练与场地候选、日期窗口的请求参数与地址栏同步，模拟数据按前含后不含的日期窗口过滤）、创建课次成功刷新列表（请求体的起止时间按浏览器时区 UTC+8 换算成带时区的 ISO 8601 字符串）、创建撞期展示错误并保留输入、创建结果未知进入待核实面板（「再查一次」按请求编号只发 GET，查不到时说明改从列表核对）、取消课次确认对话框含已约人数、结束课次仍有学员时提示去名单页结算。`design-system.spec.ts` 追加排课管理页 1440 / 1024 / 390 三种宽度的布局核对（无横向滚动、一页一个 `h1` 与主按钮、短名称行 48px、触控尺寸、动作区按钮不低于 44px）与课次详情页教练动作区两个按钮的核对。
 - **失败定位与修正**：首轮运行 5 项失败，根因两类。四项是用例写错：① 创建表单候选下拉的选项文字是“名称（编号）”（如“李教练（13）”）、value 是编号，用例按纯名称 `selectOption({ label })` 找不到选项，改按编号选；筛选下拉选项文字是纯名称，一并改为按编号选。② 列表与筛选用例只拦了列表接口、没拦三个候选接口，教练与场地下拉读取失败没有选项，进页前补拦。③ 模拟列表没有按日期窗口过滤，填窗口后行数比断言多一条，mock 补 `[start, end)` 的日期过滤（模拟记录的日期与窗口同为 UTC 日期）。④ 待核实面板的摘要行用共用格式化函数的 MM-DD HH:mm 短格式，断言误写成带年份的完整格式，改断言短格式。一项是页面缺陷：1024 宽短名称行高 85——课表页允许课程、教练、场地列折行的规则在两栏布局的列表栏放不下；第一次修（单元格不折行、面板横向滚动）后页面被撑到 1438px，复核定位到表格块是列表栏网格的子项、默认最小尺寸跟随单元格内容，补 `min-width: 0` 后通过（提交 `b5dd722`）。修用例时另删除两处未使用的死代码（未调用的辅助函数与常量）。
-- **验证**：在 `e97bd80` 上全量 `npx vitest run` 479 项通过（31 个文件，其中排课单元新增 5 个文件 106 项，另在 `shell.test.ts` 补待核实横幅对排课与取消课次记录的用例）；`npm run build`（`vue-tsc --noEmit` 加生产构建）通过（253 个模块）；工作树根目录 `pytest tests/api` 150 项通过。浏览器用例带过滤串行运行：`scheduling.spec` 6 项通过（修正过程中与删除死代码后的终稿各一次）、「排课管理页布局」3 项通过（修正行高前后各一次，第二次全过）。
+- **验证**：在 `e97bd80` 上 `frontend/` 下全量 `npx vitest run` 479 项通过（31 个文件，其中排课单元新增 5 个文件 106 项，另在 `shell.test.ts` 补待核实横幅对排课与取消课次记录的用例、`pending-commands.test.ts` 新增 2 条（9 条变 11 条））；`frontend/` 下 `npm run build`（`vue-tsc --noEmit` 加生产构建）通过（253 个模块）；工作树根目录 `pytest tests/api` 150 项通过。浏览器用例带过滤串行运行：`scheduling.spec` 6 项通过（修正过程中与删除死代码后的终稿各一次）、「排课管理页布局」3 项通过（修正行高前后各一次，第二次全过）；修正前的最终头 `24af2753` 上全量运行 99 项通过。
 
 
 ### [2026-12-09] 共用离开确认与会员选择器的单元用例、两处修正与全量核对
