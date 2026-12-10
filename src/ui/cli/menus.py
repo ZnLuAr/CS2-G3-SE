@@ -130,7 +130,8 @@ def product_menu(handler: ProductHandler) -> list[MenuItem]:
     """产品与门禁子菜单：产品与权益查询对会员开放，写入口按角色收窄。
 
     菜单键 1～5 属产品管理，6～9 属赠卡规则，10～16 属权益查询与作废，
-    17、18 属销售办理，19、20 属订单查询；办理权限由服务按角色复核。"""
+    17、18 属销售办理，19、20 属订单查询，21～23 属门禁入场；
+    办理权限由服务按角色复核。"""
     role = handler.current_role
     items: list[MenuItem] = []
     if role in {"receptionist", "admin"}:
@@ -232,6 +233,22 @@ def product_menu(handler: ProductHandler) -> list[MenuItem]:
             MenuItem(
                 key="20", label="订单列表", operation=Operation.SALE_ORDER_QUERY.value,
                 action=handler.list_sale_orders,
+            ),
+            MenuItem(
+                key="21", label="今日入场查询", operation=Operation.ENTRY_QUERY.value,
+                action=handler.check_entry,
+            ),
+        ])
+    if role in {"receptionist", "admin"}:
+        items.extend([
+            MenuItem(
+                key="22", label="登记入场", operation=Operation.ENTRY_REGISTER.value,
+                action=handler.register_entry,
+            ),
+            MenuItem(
+                key="23", label="按请求编号核实在场记录",
+                operation=Operation.ENTRY_REQUEST_QUERY.value,
+                action=handler.get_entry_by_request,
             ),
         ])
     return items
