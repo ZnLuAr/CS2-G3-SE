@@ -47,6 +47,8 @@ RID_OTHER = "0a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d"
 MEMBER = Actor(account_id=11, role="member", member_id=1, coach_id=None)
 MEMBER2 = Actor(account_id=12, role="member", member_id=2, coach_id=None)
 NO_PROFILE = Actor(account_id=11, role="member", member_id=None, coach_id=None)
+# 管理员给账号 11 更换关联档案后的身份：账号不变、仍是原操作者，关联的会员档案换成了 2。
+MEMBER_RELINKED = Actor(account_id=11, role="member", member_id=2, coach_id=None)
 COACH1 = Actor(account_id=13, role="coach", member_id=None, coach_id=1)
 COACH2 = Actor(account_id=14, role="coach", member_id=None, coach_id=2)
 DESK = Actor(account_id=15, role="receptionist", member_id=None, coach_id=None)
@@ -543,6 +545,24 @@ class TestCancelBooking:
         assert (row["remaining_lessons"], row["reserved_lessons"]) == (5, 1)
         assert _count(booking_env, "operation_records") == 1
 
+    def test_cancel_replay_hides_result_from_relinked_owner(self, booking_env):
+        _add_package(booking_env, 16, reserved=1)
+        _add_booking(booking_env, 1, member_id=1, session_id=1, package_id=16,
+                     status="cancelled", closed_at="2026-11-06 12:00:00")
+        _add_operation(
+            booking_env, RID, actor_id=11, operation="cancel_booking",
+            payload_hash=_booking_payload_hash({"booking_id": 1}), result_id=1,
+        )
+        with pytest.raises(NotFoundError, match="预约不存在"):
+            with Session(booking_env.engine) as session, session.begin():
+                booking_env.service.cancel(session, MEMBER_RELINKED, 1, RID)
+        assert _count(booking_env, "operation_records") == 1
+        row = _row(
+            booking_env,
+            "SELECT remaining_lessons, reserved_lessons FROM lesson_packages WHERE id = 16",
+        )
+        assert (row["remaining_lessons"], row["reserved_lessons"]) == (5, 1)
+
     def test_cancel_request_id_used_by_other_content(self, booking_env):
         _add_package(booking_env, 16, reserved=1)
         _add_booking(booking_env, 1, member_id=1, session_id=1, package_id=16)
@@ -754,6 +774,13 @@ class TestGetBookingByRequest:
         with Session(booking_env.engine) as session:
             view = booking_env.service.get_booking_by_request(session, MEMBER, RID)
         assert view.id == 1
+
+    def test_verify_hides_result_from_relinked_owner(self, booking_env):
+        # 账号被管理员换绑到别的会员档案后，原操作者也按当前可见范围判断。
+        self._seed(booking_env)
+        with pytest.raises(NotFoundError, match="没有对应的预约结果"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.get_booking_by_request(session, MEMBER_RELINKED, RID)
 
     def test_verify_hides_result_from_out_of_scope_identity(self, booking_env):
         self._seed(booking_env)
