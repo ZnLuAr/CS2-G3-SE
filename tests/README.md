@@ -55,7 +55,7 @@ python -m src.cmd.test all --config config.test.json
 
 ## 推送前的数据库测试
 
-推送分支到协作远端 `origin` 前，先取得覆盖当前提交范围的 MySQL 测试结果：在上面的本地入口运行全套测试（`mysql` 或 `all` 模式），或使用下面的 labs 测试通道，并把环境、命令、通过数与失败原因记入测试笔记。当前基线：`test_mysql_cli_reaches_login_and_exits` 因周期任务回调占位而失败，视为已知项；其余全部通过即满足。
+推送分支到协作远端 `origin` 前，先取得覆盖当前提交范围的 MySQL 测试结果：在上面的本地入口运行全套测试（`mysql` 或 `all` 模式），或使用下面的 labs 测试通道，并把环境、命令、通过数与失败原因记入测试笔记。
 
 ### labs 测试通道
 
