@@ -620,6 +620,27 @@ class ReplayTests(AccessServiceTestBase):
         self.assertNotIn("get:300", _FakeEntryRepo.calls)
         self.assertEqual(_FakeOperationRepo.created, [])
 
+    def test_locked_recheck_conflict_skips_winner_entry_lock(self):
+        """锁定复核命中但与本次请求不符：直接拒绝，不锁胜者的入场行。"""
+        _FakeMemberRepo.rows[7] = _member()
+        _seed_visit_card()
+        _FakeEntryRepo.locked_day = None
+        _FakeOperationRepo.locked = _record(actor_id=11, result_id=300)
+        _FakeEntryRepo.locked_by_id[300] = _entry(entry_id=300, visit_gym_card_id=101)
+
+        with self.assertRaises(ConflictError) as ctx:
+            self._service().register_entry(
+                None, _actor(), EntryInput(member_id=7, source=VisitGymCardEntrySourceInput(
+                    kind="visit_gym_card", gym_card_id=101,
+                )),
+                REQUEST_ID,
+            )
+
+        self.assertEqual(str(ctx.exception), "该请求编号已用于其他内容，请使用新的请求编号")
+        # 核对先于读取入场行：结果编号没有出现在 lock 的调用记录里；
+        # lock_for_day 是同日唯一键的另一把锁，与本断言无关。
+        self.assertNotIn("lock:300", _FakeEntryRepo.calls)
+
     def test_replay_rejects_other_operation(self):
         _FakeOperationRepo.existing = _record(operation="sell_gym_card")
 
@@ -725,6 +746,16 @@ class RegisterBookingTests(AccessServiceTestBase):
             self._register(starts_at=NOW + timedelta(days=2))
 
         self.assertEqual(str(ctx.exception), "预约课次不在今天")
+
+    def test_booking_session_later_today_allowed(self):
+        """课次开始时刻晚于当前时刻、同属当天：该业务日期全天可登记（合同 12.3.7）。"""
+        starts_later_today = datetime(2026, 12, 8, 12, 0, 0, tzinfo=timezone.utc)  # 门店 20:00
+
+        view = self._register(starts_at=starts_later_today)
+
+        self.assertEqual(view.authorization.kind, "booking")
+        self.assertEqual(view.authorization.booking_id, 700)
+        self.assertEqual(_FakeEntryRepo.created[0]["booking_id"], 700)
 
     def test_completed_booking_allowed_for_active_member(self):
         view = self._register(booking_status="completed", session_status="completed")
@@ -898,6 +929,15 @@ class GetEntryByRequestTests(AccessServiceTestBase):
     def test_other_actor_gets_not_found(self):
         """仅原操作者可核实（合同 13.5.2，不设管理员例外），且不泄露存在性。"""
         _FakeOperationRepo.existing = _record(actor_id=11)
+
+        with self.assertRaises(NotFoundError) as ctx:
+            self._service().get_entry_by_request(None, _actor(), REQUEST_ID)
+
+        self.assertEqual(str(ctx.exception), "该请求编号没有对应的入场结果")
+
+    def test_other_actor_other_operation_gets_not_found(self):
+        """别人的、属于其他操作的请求编号先按操作者判断，不泄露编号存在（合同 12.7.1）。"""
+        _FakeOperationRepo.existing = _record(operation="sell_gym_card", actor_id=11)
 
         with self.assertRaises(NotFoundError) as ctx:
             self._service().get_entry_by_request(None, _actor(), REQUEST_ID)

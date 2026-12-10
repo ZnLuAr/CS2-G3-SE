@@ -49,8 +49,9 @@ from tests.support.clock import utc_clock_at
 
 ZONE = "Asia/Shanghai"
 # 服务时钟固定在这个时刻，门店日期与入场时刻不随真实时间变化；收集与执行
-# 跨过门店零点也不会出现两个“今天”。
-FROZEN_NOW = datetime(2026, 6, 15, 2, 0, tzinfo=timezone.utc)  # 门店时间 10:00
+# 跨过门店零点也不会出现两个“今天”。时刻早于取消时钟（门店 08:30）与当天
+# 课次的开始时刻（门店 09:00），入场先提交的并发用例因此测的是课前入场。
+FROZEN_NOW = datetime(2026, 6, 15, 0, 0, tzinfo=timezone.utc)  # 门店时间 08:00
 TODAY = FROZEN_NOW.astimezone(ZoneInfo(ZONE)).date()
 # 课次的 starts_at 按无时区 UTC 存储、读取时补回 UTC：门店当天上午的课次存为
 # UTC 01:00（门店 = UTC+8），门店日期与业务日期一致。
@@ -685,7 +686,8 @@ ADMIN = Actor(account_id=3, role="admin", member_id=None, coach_id=None)
 REQUEST_C = "8a1bd17d-08bd-4137-b908-71445e439dfd"
 REQUEST_D = "0152ac47-3faf-4670-979c-8d72b1c6d363"
 # 取消预约与取消课次的开课边界判断用各自模块的 datetime.now，固定在门店 08:30：
-# 早于 09:00 开课，又与入场是同一个门店日期（入场服务的时钟仍由 access_logic 夹具固定）。
+# 晚于入场时钟（门店 08:00）、早于 09:00 开课，又与入场是同一个门店日期
+# （入场服务的时钟仍由 access_logic 夹具固定）。
 CANCEL_CLOCK = datetime(2026, 6, 15, 0, 30, tzinfo=timezone.utc)  # 门店时间 08:30
 
 

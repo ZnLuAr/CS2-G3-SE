@@ -180,12 +180,15 @@ class AccessService:
         operations = OperationRepository(session)
 
         # 幂等预查：普通一致性读，未取得业务行锁、未加操作记录锁（合同 12.3.7 步骤 2）。
-        # 命中说明原请求已提交，其指向的入场行与请求记录在同一提交里落库，快照内可见。
+        # 命中说明原请求已提交，其指向的入场行与请求记录在同一提交里落库，快照内可见，
+        # 核对通过后按主键普通读取即可。
         existing = operations.get_by_request(canonical_request_id)
         if existing is not None:
-            return self._replay(
-                session, existing, current, payload_hash, entries.get(existing.result_id),
-            )
+            self._check_replay_record(existing, current, payload_hash)
+            entry = entries.get(existing.result_id)
+            if entry is None:
+                raise StorageError("原请求的入场记录不存在，无法重放结果")
+            return self._to_view(session, entry)
 
         # 锁序（合同 12.4.2）：会员（1）→ 课次（2）/ 卡根+子表（7）→ 预约（8）→ 入场行（10）。
         member = MemberRepository(session).lock(member_id)
@@ -218,13 +221,19 @@ class AccessService:
         first = entries.lock_for_day(member_id, business_date)
 
         # 锁定复核幂等：命中说明等锁期间有并发胜者提交，只重建结果并结束事务，
-        # 不再取其他业务锁（合同 12.4.2）。胜者的入场行可能在等锁期间才提交，
-        # 快照内不可见，回放按主键锁定读取；摘要一致说明来源就是本次所选卡，
+        # 不再取其他业务锁（合同 12.4.2）。先核对、再锁胜者的入场行：两个前台
+        # 用了同一请求编号时，后到的一方核对不符会被拒绝，不去锁胜者的入场行，
+        # 别人正持有这把锁时不白等。胜者的入场行可能在等锁期间才提交，快照内
+        # 不可见，核对通过后按主键锁定读取；摘要一致说明来源就是本次所选卡，
         # visit 分支直接用上面锁定读取得的次卡行。
         record = operations.get_by_request_for_update(canonical_request_id)
         if record is not None:
-            return self._replay(
-                session, record, current, payload_hash, entries.lock(record.result_id),
+            self._check_replay_record(record, current, payload_hash)
+            entry = entries.lock(record.result_id)
+            if entry is None:
+                raise StorageError("原请求的入场记录不存在，无法重放结果")
+            return self._to_view(
+                session, entry,
                 visit_card=visit if source_kind == "visit_gym_card" else None,
             )
 
@@ -279,8 +288,8 @@ class AccessService:
 
         只允许原操作者核实（合同 13.5.2，不设管理员例外）；请求编号不存在或
         属于其他操作者时返回同一句「没有对应的入场结果」，不泄露存在性；
-        编号被其他操作占用抛 ConflictError。查询保持业务数据，不写任何行，
-        不把核实当成新入场。
+        属于当前操作者、但对应其他操作的请求编号抛 ConflictError。查询保持
+        业务数据，不写任何行，不把核实当成新入场。
 
         异常：InvalidInputError、AuthenticationError、NotFoundError、
         ConflictError、StorageError。
@@ -288,12 +297,10 @@ class AccessService:
         current = self._auth.verify_actor(session, actor)
         canonical_request_id = normalize_request_id(request_id)
         record = OperationRepository(session).get_by_request(canonical_request_id)
-        if record is None:
+        if record is None or record.actor_id != current.account_id:
             raise NotFoundError("该请求编号没有对应的入场结果")
         if record.operation != "register_entry":
             raise ConflictError("该请求编号对应其他操作")
-        if record.actor_id != current.account_id:
-            raise NotFoundError("该请求编号没有对应的入场结果")
         entry = GymEntryRepository(session).get(record.result_id)
         if entry is None:
             raise StorageError("原请求的入场记录不存在")
@@ -391,22 +398,19 @@ class AccessService:
         if course_session.starts_at.astimezone(self._timezone).date() != business_date:
             raise BookingEntryNotEligible("预约课次不在今天")
 
-    def _replay(
+    def _check_replay_record(
         self,
-        session: Session,
         record: OperationRecord,
         current: Actor,
         payload_hash: str,
-        entry: GymEntry | None,
-        visit_card: VisitGymCard | None = None,
-    ) -> EntryView:
-        """核对已存在的请求记录并回放原入场结果（合同 12.7.2）。
+    ) -> None:
+        """核对已存在的请求记录（合同 12.7.2）；只做判断，不读取入场行。
 
-        操作类型、操作者或内容摘要任一不符都按「已用于其他内容」拒绝；
-        记录可见但其指向的入场行缺失属于持久化完整性错误。entry 由调用方按
-        所处阶段取得：取得业务行锁之前的预查回放用普通读（记录可见时其指向
-        的入场行必已在同一提交里落库）；锁定复核命中的回放用主键锁定读
-        （胜者的入场行可能在等锁期间才提交，快照内不可见）。
+        操作类型、操作者或内容摘要任一不符都按「已用于其他内容」拒绝。
+        核对先于读取入场行进行：锁定复核命中的记录与本次请求不符时，本次
+        登记将被拒绝，不去锁胜者的入场行，别人正持有这把锁时不白等。
+        记录可见但其指向的入场行缺失属于持久化完整性错误，由调用方在
+        核对通过后读取入场行时抛 StorageError。
         """
         if (
             record.operation != "register_entry"
@@ -414,9 +418,6 @@ class AccessService:
             or record.payload_hash != payload_hash
         ):
             raise ConflictError("该请求编号已用于其他内容，请使用新的请求编号")
-        if entry is None:
-            raise StorageError("原请求的入场记录不存在，无法重放结果")
-        return self._to_view(session, entry, visit_card=visit_card)
 
     def _to_view(
         self, session: Session, entry: GymEntry,

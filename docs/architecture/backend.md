@@ -2372,7 +2372,7 @@ class AccessService:
 
 健身房卡资格失败使用 `GymCardNotEligible`，预约入场资格失败使用 `BookingEntryNotEligible`。课包不适用预约时使用 `LessonPackageNotEligible`，课节不足使用 `InsufficientLessonCredits`。
 
-实现状态：`AccessService` 三个方法、`AccessLogic` 同名入口与命令行的「今日入场查询」「登记入场」「按请求编号核实在场记录」入口（菜单键 21～23）已按本节实现（`src/services/access_service.py`、`src/logic/access_logic.py`）。门店业务日期与当前时刻由构造注入的时区换算（`src/app.py` 装配 `timezone_name`），全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，锁定复核命中后的回放读与返回视图取 `GymEntryRepository.lock` 主键锁定读的返回值——胜者指向的入场行可能在等锁期间才提交，不在事务先前的一致性读快照里，取锁前的预查回放仍用普通读；同日唯一键与同预约唯一键的并发冲突以 1062 到达，Logic 回滚后换新事务按原请求编号核实回放；锁定复核与当日锁定读在记录不存在时于唯一索引间隙留间隙锁，空表或共享间隙上不同请求编号的并发登记可能互等成环、被 MySQL 以 1213 回滚其一，登记入口对 1213 用同一请求编号的新事务重试一次（与报修、评价创建同款）；提交结果未知的错误携带请求编号与入场编号。查询入口不记成功日志。单元用例在 `tests/unit/test_access_service.py`、`tests/unit/test_access_logic.py` 与 `tests/unit/test_product_cli.py`，MySQL 集成用例在 `tests/integration/test_gym_entries.py`（11 条已在专用测试环境通过，其中并发用例 4 条各做过变异核对）。
+实现状态：`AccessService` 三个方法、`AccessLogic` 同名入口与命令行的「今日入场查询」「登记入场」「按请求编号核实在场记录」入口（菜单键 21～23）已按本节实现（`src/services/access_service.py`、`src/logic/access_logic.py`）。门店业务日期与当前时刻由构造注入的时区换算（`src/app.py` 装配 `timezone_name`），全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，两处命中都先核对操作类型、操作者与内容摘要，核对通过才读取入场行；锁定复核命中后的回放读与返回视图取 `GymEntryRepository.lock` 主键锁定读的返回值——胜者指向的入场行可能在等锁期间才提交，不在事务先前的一致性读快照里，取锁前的预查回放仍用普通读；同日唯一键与同预约唯一键的并发冲突以 1062 到达，Logic 回滚后换新事务按原请求编号核实回放；锁定复核与当日锁定读在记录不存在时于唯一索引间隙留间隙锁，空表或共享间隙上不同请求编号的并发登记可能互等成环、被 MySQL 以 1213 回滚其一，登记入口对 1213 用同一请求编号的新事务重试一次（与报修、评价创建同款）；提交结果未知的错误携带请求编号与入场编号。已知局限：同日重复登记所选来源与首次入场不同时，返回视图里首次入场所用次卡的剩余次数按普通读组装（入场行锁之后不能再取卡锁，见 12.4.2），只用于展示，事务的读快照早于那次扣减时是旧值；读快照早于那张卡售出的并发登记会因读不到卡以存储错误结束并整体回滚，不写入任何行，按请求编号核实后重新登记即可。查询入口不记成功日志。单元用例在 `tests/unit/test_access_service.py`、`tests/unit/test_access_logic.py` 与 `tests/unit/test_product_cli.py`，MySQL 集成用例在 `tests/integration/test_gym_entries.py`（15 条已在专用测试环境通过，其中并发用例 4 条与交叉并发用例 4 条各做过变异核对）。
 
 ### 12.4 事务、并发和锁顺序
 
@@ -2443,7 +2443,7 @@ class AccessService:
 
 #### 取消课次与预约入场并发
 
-两者同样采用会员、课次、预约的锁顺序，结果按提交先后确定。入场先提交时课次取消照常进行：该预约随课次取消、课包占用释放，入场记录保留（13.2.5）。取消课次先提交时预约已随课次取消，之后取得行锁的入场在预约来源校验处抛 `BookingEntryNotEligible`，没有入场记录。
+两者同样采用会员、课次、预约的锁顺序，结果按提交先后确定。入场先提交时课次取消照常进行：该预约随课次取消、课包占用释放，入场记录保留（13.2.5）。入场记录不阻塞原本有效的取消，随课次取消的只有未结束的预约并释放其课包占用；取消课次自身仍受开课时刻的限制，到了开课时刻照常抛 `InvalidState`，与有没有入场记录无关。取消课次先提交时预约已随课次取消，之后取得行锁的入场在预约来源校验处抛 `BookingEntryNotEligible`，没有入场记录。
 
 #### 健身房卡入场与同日预约入场并发
 
@@ -3101,7 +3101,7 @@ class GymCardAggregate:
     origin: GymCardOriginView
 ```
 
-实现状态：本节方法已按合同实现（`src/db/gym_entry_repo.py`）。`lock` 按主键锁定当前读（`FOR UPDATE`），供锁定复核命中后的回放与视图组装使用——胜者指向的入场行可能在等锁期间才提交，不在事务先前的一致性读快照里；取锁前的预查回放仍用普通读 `get`。`get_by_booking` 与 `lock_by_booking` 按预约编号分别以普通读与锁定当前读装载聚合，供取消预约与登记入场对同一预约互斥。单元用例在 `tests/unit/db/test_gym_entry_repo.py`，MySQL 集成用例在 `tests/integration/test_gym_entries.py`（11 条已在专用测试环境通过，其中并发用例 4 条各做过变异核对）。
+实现状态：本节方法已按合同实现（`src/db/gym_entry_repo.py`）。`lock` 按主键锁定当前读（`FOR UPDATE`），供锁定复核命中后的回放与视图组装使用——胜者指向的入场行可能在等锁期间才提交，不在事务先前的一致性读快照里；取锁前的预查回放仍用普通读 `get`。`get_by_booking` 与 `lock_by_booking` 按预约编号分别以普通读与锁定当前读装载聚合，供取消预约与登记入场对同一预约互斥。单元用例在 `tests/unit/db/test_gym_entry_repo.py`，MySQL 集成用例在 `tests/integration/test_gym_entries.py`（15 条已在专用测试环境通过，其中并发用例 4 条与交叉并发用例 4 条各做过变异核对）。
 
 #### 12.5.13 OperationRepository
 
@@ -5579,7 +5579,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；课程标签路由族（`/api/courses/{course_id}/tags`）已按本节路由表接入对应 Logic；日志查询通过 CLI 交付，各业务域的 Web 路由接入进度见 17.4 的路由接入状态。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；课程标签路由族（`/api/courses/{course_id}/tags`）已按本节路由表接入对应 Logic；日志查询通过 CLI 交付，各业务域的 Web 路由接入进度见 17.4 的路由接入状态。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5624,7 +5624,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 到课 `ATT-01`～`ATT-04` | `POST /bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show` | BookingView 或 ConsumptionView，按操作固定 |
 | 评价 `REVIEW-01`、`REVIEW-02` | `/reviews` 创建、按角色范围查询 | ReviewView、Page |
 | 体测 `MEASURE-01`～`MEASURE-03` | `/measurements` 创建、列表、详情；`GET /measurements/compare` | MeasurementView、MeasurementComparison、Page |
-| 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/{id}/retire`；维修完成动作 | EquipmentView、MaintenanceView、Page |
+| 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/faults/by-request/{requestId}`（报修与按请求编号核实报修结果）、`/{id}/retire`；`/{id}/maintenance` 列表与 `/{id}/maintenance/{maintenanceId}/finish` | EquipmentView、MaintenanceView、Page |
 | 收款 `PAY-01`、`PAY-02` | `GET /payments` 和 `/{id}` | PaymentView、Page；收款写入由销售用例完成 |
 | 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`/export` | 固定报表 View 或 CsvExport |
 | 候补 `WAI-01`～`WAI-03` | `/waitlist` 加入、列表、详情；`POST /waitlist/{id}/leave`；`GET /sessions/{id}/waitlist-summary` | WaitlistView、Page；本课教练的人数查询返回 WaitlistSummaryView |
@@ -5639,6 +5639,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 - 已接入：课次查询 `GET /sessions`、`GET /sessions/{id}`、`GET /coaches/{id}/sessions`（课次的创建、取消与结束未接入）。
 - 已接入：账号 `/accounts`（列表、新建、详情、启停、档案关联与移交，见下文「账号路由细化」）。
 - 已接入：课程标签 `/courses/{id}/tags`（推荐查询 `/recommendations` 未接入）。
+- 已接入：器械 `/equipment`（列表、创建、详情、编辑、报修、按请求编号核实报修结果、维修记录列表、完成维修与报废）。
 
 `/measurements/compare` 等固定动作路由优先于 `/{id}` 匹配。路径的完整请求类型、返回类型和允许角色随对应 Logic 的字段与权限合同登记在路由声明中，OpenAPI 由同一类型声明生成。公开路由只连接用户用例；递补、关闭队列、快照刷新和 Worker 调度按系统用例执行。
 
@@ -5673,6 +5674,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 ### 17.5 请求恢复与错误响应
 
 `requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场、报修和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
+
+器械域里只有报修带 `requestId`：`POST /equipment/{equipmentId}/faults` 的请求体是 `{ description, requestId }`，幂等、重放与同编号内容不一致时的 `409` 按第 12.7.1 节，结果未知的响应同时带 `requestId`；核实走下表的 `/equipment/faults/by-request/{requestId}`。建档、修改、完成维修与报废不带 `requestId`（操作结果登记表只收固定操作名），也不提供按请求编号核实的路由；提交结果未知时 `recordId` 携带对应业务编号——修改、完成维修与报废在开启事务时传入器械或维修记录编号，建档与报修的主键在服务返回后才确定、由 Logic 在提交未知时补进错误。
 
 结果核实按资源分别提供路由，各路由固定返回原用例的结果类型：
 

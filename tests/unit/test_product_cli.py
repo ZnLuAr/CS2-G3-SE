@@ -90,9 +90,9 @@ def _item(order_id, kind, name, product_id, amount="1999.00"):
     )
 
 
-def _purchased_duration_card():
+def _purchased_duration_card(name="年卡"):
     return DurationGymCardView(
-        kind="duration", id=800, member_id=7, product_id=1, name="年卡",
+        kind="duration", id=800, member_id=7, product_id=1, name=name,
         valid_days=365, start_policy="append", valid_from=date(2026, 12, 8),
         valid_until=date(2027, 12, 8), status="active",
         origin=PurchasedGymCardOriginView(sale_order_id=900, sale_item_id=500),
@@ -923,6 +923,40 @@ class EntryCliTest(ProductCliTestBase):
         )
         self.entitlement_logic.get_gym_membership.assert_called_once_with(self.actor, 7)
         self.entitlement_logic.get_gym_card.assert_called_with(self.actor, 810)
+
+    def test_check_entry_escapes_control_characters_in_card_name(self):
+        """卡名含控制字符时按转义后的字面形式输出，原始 ESC 不进输出。"""
+        self.access_logic.get_today_entry.side_effect = NotFoundError("该会员今日尚无入场记录")
+        self.entitlement_logic.get_gym_membership.return_value = GymMembershipView(
+            member_id=7, business_date=date(2026, 12, 8), is_member=True,
+            eligible_card_ids=(810,),
+        )
+        self.entitlement_logic.get_gym_card.return_value = _active_visit_card(
+            name="A\x1b[2JB",
+        )
+        self._input(["7"])
+
+        output = self._run(self.handler.check_entry)
+
+        self.assertIn("卡 810（A\\x1b[2JB，次卡，剩余 3 次）", output)
+        self.assertNotIn("\x1b", output)
+
+    def test_check_entry_escapes_control_characters_in_duration_card_name(self):
+        """期限卡那一行同样转义卡名，原始 ESC 不进输出。"""
+        self.access_logic.get_today_entry.side_effect = NotFoundError("该会员今日尚无入场记录")
+        self.entitlement_logic.get_gym_membership.return_value = GymMembershipView(
+            member_id=7, business_date=date(2026, 12, 8), is_member=True,
+            eligible_card_ids=(800,),
+        )
+        self.entitlement_logic.get_gym_card.return_value = _purchased_duration_card(
+            name="A\x1b[2JB",
+        )
+        self._input(["7"])
+
+        output = self._run(self.handler.check_entry)
+
+        self.assertIn("卡 800（A\\x1b[2JB，期限卡，2026-12-08 至 2027-12-08）", output)
+        self.assertNotIn("\x1b", output)
 
     def test_check_entry_without_cards_reports_no_entry_and_no_card(self):
         self.access_logic.get_today_entry.side_effect = NotFoundError("该会员今日尚无入场记录")

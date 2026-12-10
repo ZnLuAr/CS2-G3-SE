@@ -565,11 +565,14 @@ class ProductHandler:
             card = self._entitlement_logic.get_gym_card(actor, card_id)
             if card.kind == "duration":
                 print(
-                    f"卡 {card.id}（{card.name}，期限卡，"
+                    f"卡 {card.id}（{formatters.escape_text(card.name)}，期限卡，"
                     f"{card.valid_from} 至 {card.valid_until}）"
                 )
             else:
-                print(f"卡 {card.id}（{card.name}，次卡，剩余 {card.remaining_entries} 次）")
+                print(
+                    f"卡 {card.id}（{formatters.escape_text(card.name)}，次卡，"
+                    f"剩余 {card.remaining_entries} 次）"
+                )
         print("可在『登记入场』中选择上述卡作为入场来源；若会员今天有私教预约，也可选择预约来源。")
 
     def register_entry(self) -> None:
