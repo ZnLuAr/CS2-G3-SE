@@ -93,6 +93,8 @@ describe('确认对话框', () => {
     const buttons = wrapper.findAll('button')
     expect(buttons.map(button => button.text())).toEqual(['继续填写', '放弃'])
     expect(buttons[1]!.classes()).toContain('btn-danger')
+    // 对话框里的危险确认用实色红；页面上破坏性动作只用红字次按钮 .btn-danger。
+    expect(buttons[1]!.classes()).toContain('btn-danger--solid')
     expect(buttons[0]!.classes()).toContain('btn-primary')
 
     await buttons[0]!.trigger('click')
@@ -116,6 +118,9 @@ describe('确认对话框', () => {
 
   it('open 变为 false 时关闭对话框', async () => {
     const wrapper = mount(ConfirmDialog, { props: { open: true, title: 't', message: 'm', confirmLabel: 'ok' } })
+    // 非危险确认是普通次按钮，不带任何红。
+    expect(wrapper.findAll('button')[1]!.classes()).toContain('btn-secondary')
+    expect(wrapper.findAll('button')[1]!.classes()).not.toContain('btn-danger')
     await wrapper.setProps({ open: false })
     expect(wrapper.get('dialog').attributes('open')).toBeUndefined()
   })
@@ -127,12 +132,14 @@ describe('待核实横幅', () => {
     input: { name: '顾清言', phone: '13800000001' }, savedAt: '2026-11-27T06:32:00.000Z',
   }
 
-  async function mountBanner(actor: Actor | null) {
+  async function mountBanner(actor: Actor | null, isHandled: (record: PendingCommand) => boolean = () => false) {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/front/members', component: { template: '<div />' } }] })
     router.push('/front/members')
     await router.isReady()
     const pendingCommands = createPendingCommandsStore({ storage: sessionStorage, specs: pendingSpecs })(createPinia())
     const wrapper = mount(PendingCommandsBanner, {
+      // 外壳逐条询问「当前页面会不会接管这条记录」；这里的用例默认都不接管
+      props: { isHandled },
       global: {
         plugins: [router],
         provide: {
@@ -167,6 +174,22 @@ describe('待核实横幅', () => {
     pendingCommands.save('4', RECORD)
     await nextTick()
     expect(wrapper.findAll('.notice')).toHaveLength(0)
+  })
+
+  it('判定为当前页面会接管的记录不显示，其余记录照常显示', async () => {
+    const actor: Actor = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
+    const other: PendingCommand = {
+      requestId: '6c1f0b7e-2c4d-4e3e-8a51-70d2b3f0c8e1', operation: 'create_member',
+      input: { name: '沈砚', phone: '13901390139' }, savedAt: '2026-11-27T06:40:00.000Z',
+    }
+    // 接管的记录由页面自己的待核实面板说明，外壳不再叠一层横幅；判定只看这条记录本身
+    const { wrapper, pendingCommands } = await mountBanner(actor, record => record.requestId === RECORD.requestId)
+    pendingCommands.save('3', RECORD)
+    pendingCommands.save('3', other)
+    await nextTick()
+    const notices = wrapper.findAll('.notice--warn')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]!.text()).toContain('建档结果待核实：沈砚')
   })
 })
 
