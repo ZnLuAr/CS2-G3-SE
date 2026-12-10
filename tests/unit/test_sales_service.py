@@ -42,7 +42,6 @@ from src.models.gym_card import DurationGymCard, GymCard, GymCardAggregate
 from src.models.lesson_package import LessonPackage
 from src.models.member import Member
 from src.models.operation import OperationRecord
-from src.models.payment import Payment
 from src.models.sale_item import SaleItem
 from src.models.sale_order import SaleOrder, SaleOrderAggregate
 from src.services.sales_service import SalesService, normalize_request_id
@@ -100,9 +99,10 @@ def _item(item_id=500, order_id=900, kind="gym_card", product_name="年卡"):
 
 
 def _payment(order_id=900):
-    return Payment(
-        id=600, sale_order_id=order_id, member_id=7, amount=Decimal("1999.00"),
-        method="cash", paid_at=NOW, operator_id=10, created_at=NOW,
+    return PaymentView(
+        id=600, sale_order_id=order_id, member_id=7, member_name="张三",
+        amount=Decimal("1999.00"), method="cash", paid_at=NOW,
+        operator_id=10, operator_name="前台一号",
     )
 
 
