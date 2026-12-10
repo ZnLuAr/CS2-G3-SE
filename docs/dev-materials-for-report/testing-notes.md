@@ -7,6 +7,11 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 收款视图带姓名的单元验证与 MySQL 用例
+- **环境**：Windows 11，独立工作树（分支 `feat/payment-query`，基于 dev `47b68d3`）；本机无 MySQL，MySQL 用例只做收集。
+- **处理**：收款仓储改为联表直接返回视图后，SQLite 内存库夹具的 `members` 表加 `name` 列，并新增 `accounts`、`member_account_links`、`coach_account_links` 三张表；联表是内连接，`test_payment_repo.py` 用 autouse 夹具预置会员、账号与关联行并先行提交，用例里的 `rollback()` 只回滚收款，回滚后「读不到」的断言考的仍然是收款本身。`test_report_service.py` 与 `test_report_repo.py` 在建收款的用例里各自补齐这些行；按位置插入 `members` 的两处改成写明列名。替身与构造处改为带两个姓名的 `PaymentView`；命令行输出断言不变。新增 MySQL 用例文件 `tests/integration/test_payment_query.py` 五条：列表筛选与稳定排序（含分页、空结果与同一时刻按编号降序）、视图姓名的三种取值、账号停用后显示不变、明细权限与编号错误、`get_by_order` 与销售订单详情带姓名；账号与档案的关联行用 SQL 直接插入——账号服务不给员工账号建关联，这里测的是读取路径的显示规则。`test_sales.py` 的售卡与售课包用例各加 `member_name`、`operator_name` 两条断言。
+- **验证**：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py`：Ran 9 tests，OK；`pytest`（8 个改动的单元文件，`tests/unit/db/` 四个与 `tests/unit/` 四个）`-q`：193 passed；`pytest tests/unit -q -k "payment or report or sale or product or sell"`：483 passed, 1079 deselected；`pytest tests/contracts tests/api -q`：174 passed；`pytest tests/integration/test_payment_query.py tests/integration/test_sales.py tests/integration/test_reports.py -q --collect-only`：26 collected（新文件 5 条）。MySQL 用例已收集、尚未在真实 MySQL 上运行，结果另行回填。
+
 ### [2026-12-10] 建档页改向后不重复确认的回归用例
 - **环境**：Windows 11，独立工作树（分支 `fix/member-create-unload-guard`）；本机无 MySQL。
 - **处理**：建档页离开守卫补上提前放行（已确认的离开被全局守卫改向后的那次导航直接放行、不问第二遍）后，`member-create-page.test.ts` 新增 1 条回归用例：去前台会员列表的导航在 `beforeResolve` 被改向到管理员会员列表并扣在自己的 gate 上，确认「放弃」后断言不出现第二个确认框且刷新拦截不拦；在途期间另起一次去会员详情的独立导航（`redirectedFrom` 不是最初确认的目标），断言照旧弹出确认框、刷新拦截恢复。
