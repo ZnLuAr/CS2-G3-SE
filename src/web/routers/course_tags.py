@@ -2,7 +2,7 @@
 
 按合同 17.4 的 `/courses/{course_id}/tags` 路由族，把 HTTP 请求映射为
 `RecommendationLogic` 合同；权限、输入校验和事务由 Service 与 Logic 完成。
-课程模板本身的列表、创建、详情、编辑路由在别的路由文件里，两者共用 `/api/courses` 前缀。
+课程模板本身的列表、创建、详情、编辑路由尚未接入；接入时放在单独的路由文件里，与本文件共用 `/api/courses` 前缀。
 """
 
 from __future__ import annotations
