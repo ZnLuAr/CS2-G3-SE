@@ -14,7 +14,7 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient
 
 from src.config import AppSettings, DatabaseConfig, WebConfig
-from src.errors.business import ConflictError, InvalidInputError, LessonPackageNotEligible, NotFoundError, PermissionDenied
+from src.errors.business import ConflictError, InvalidInputError, InvalidState, LessonPackageNotEligible, NotFoundError, PermissionDenied
 from src.errors.storage import OutcomeUnknownError
 from src.models.contracts import Actor, MemberInput, MemberQuery, MemberView, Page, PageRequest
 from src.web.main import create_app
@@ -65,6 +65,10 @@ class FakeMemberLogic:
 
     def update_member(self, actor: Actor, member_id: int, data: MemberInput) -> MemberView:
         self.calls.append(("update", actor, member_id, data))
+        return self._reply(self.view)
+
+    def set_member_status(self, actor: Actor, member_id: int, status: str) -> MemberView:
+        self.calls.append(("set_status", actor, member_id, status))
         return self._reply(self.view)
 
 
@@ -177,6 +181,7 @@ def test_list_rejects_invalid_query_parameters_before_logic(client, query, field
     ("GET", "/api/members/12", None),
     ("PUT", "/api/members/12", {"name": "Alice", "phone": None}),
     ("GET", f"/api/members/by-request/{REQUEST_ID}", None),
+    ("POST", "/api/members/12/status", {"status": "archived"}),
 ])
 def test_member_routes_require_login(client, method, path, body):
     response = client.request(method, path, json=body)
@@ -304,3 +309,68 @@ def test_naive_datetimes_are_serialized_as_utc(client):
     response = client.get("/api/members/7", headers=auth(RECEPTIONIST))
     assert response.status_code == 200
     assert response.json()["createdAt"] == "2026-10-19T02:00:00Z"
+
+
+@pytest.mark.parametrize("status", ["active", "archived"])
+def test_set_status_maps_body_and_returns_view(client, status):
+    response = client.post(f"/api/members/{BIG_ID}/status", headers=auth(ADMIN), json={"status": status})
+    assert response.status_code == 200
+    assert response.json() == expected_view(ALICE)
+    assert logic().calls[-1] == ("set_status", ADMIN, BIG_ID, status)
+
+
+@pytest.mark.parametrize(("body", "fields"), [
+    ({}, ["status"]),
+    ({"status": "deleted"}, ["status"]),
+    ({"status": 1}, ["status"]),
+    ({"status": "archived", "extra": 1}, ["extra"]),
+])
+def test_invalid_status_shape_lists_fields(client, body, fields):
+    response = client.post("/api/members/12/status", headers=auth(ADMIN), json=body)
+    assert response.status_code == 422
+    parsed = response.json()
+    assert parsed["action"] == "continue" and parsed["errorType"] == "RequestValidationError"
+    assert parsed["fields"] == fields
+    assert logic().calls == []
+
+
+@pytest.mark.parametrize("member_id", ["abc", "01", "0", "-1", "1.0", "9223372036854775808"])
+def test_invalid_status_path_id_is_rejected_before_logic(client, member_id):
+    response = client.post(f"/api/members/{member_id}/status", headers=auth(ADMIN), json={"status": "archived"})
+    assert response.status_code == 422
+    assert response.json()["fields"] == ["member_id"]
+    assert logic().calls == []
+
+
+def test_set_status_denied_and_missing(client):
+    logic().error = PermissionDenied("当前角色不能归档或恢复会员")
+    denied = client.post("/api/members/12/status", headers=auth(RECEPTIONIST), json={"status": "archived"})
+    assert denied.status_code == 403
+    assert denied.json()["action"] == "continue"
+    assert denied.json()["message"] == "当前角色不能归档或恢复会员"
+
+    logic().error = NotFoundError("会员档案不存在")
+    missing = client.post("/api/members/999/status", headers=auth(ADMIN), json={"status": "archived"})
+    assert missing.status_code == 404
+    assert missing.json()["action"] == "continue"
+
+    logic().error = InvalidState("会员档案状态不允许该操作")
+    conflict = client.post("/api/members/12/status", headers=auth(ADMIN), json={"status": "active"})
+    assert conflict.status_code == 409
+    assert conflict.json()["action"] == "continue"
+
+
+def test_set_status_reports_unknown_outcome_with_record_id(client):
+    logic().error = OutcomeUnknownError("提交结果未知", record_id=12)
+    response = client.post("/api/members/12/status", headers=auth(ADMIN), json={"status": "archived"})
+    assert response.status_code == 503
+    body = response.json()
+    assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
+    assert body["recordId"] == "12" and body["requestId"] is None
+
+
+def test_by_request_route_not_shadowed_by_status_route(client):
+    response = client.get(f"/api/members/by-request/{REQUEST_ID}", headers=auth(ADMIN))
+    assert response.status_code == 200
+    assert response.json() == expected_view(ALICE)
+    assert logic().calls[-1] == ("by_request", ADMIN, REQUEST_ID)
