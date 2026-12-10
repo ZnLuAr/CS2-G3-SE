@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 产品启停按查到的产品种类判断赠送状态：新增单元用例与本地结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `fix/product-set-active-by-kind`，基于开发分支 `17f959d`），用主检出的虚拟环境解释器在工作树根目录运行。
+- **用例的改动**：`tests/unit/test_product_cli.py` 新增两条——「入口选期限卡、编号是次卡」的用例守住销售状态照常提交、不调用赠送状态变更、输出里不出现「销售状态已单独提交」；「入口选次卡、编号是期限卡」的用例守住销售状态提交后仍进入赠送状态询问，按停售与停止赠送提交并展示「允许赠送：否」。既有卡产品启停五条用例与课包启停两条用例保持不变。
+- **先加用例后改实现**：只加用例时 `pytest tests/unit/test_product_cli.py -q -p no:cacheprovider` 是 2 failed、49 passed，失败的正是两条新用例（前者在赠送状态询问处输入耗尽 StopIteration，后者赠送状态变更未被调用）；改完实现后同一命令 51 项通过。
+- **本地结果**：`pytest tests/unit -q -p no:cacheprovider -k product` 238 项通过、1446 项被排除；`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`resolve_devrecords.py --check` 检查三份开发记录无输出、退出码 0。
+
 ### [2026-12-10] 会员资格查询档案校验与分页类型校验的修正验证
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/entitlement-cli`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，集成用例在专用测试环境（真实 MySQL）上运行，被测提交 `9e70d1f`。
 - **用例**：单元用例新增三条——两个列表传 `paging=None` 时抛 `InvalidInputError` 且不进入仓储层，会员资格查询在目标档案不存在时抛 `NotFoundError`（消息「会员不存在」）且不进入卡仓储层；现有会员资格用例的替身补上一份档案。集成用例新增 `test_membership_of_missing_member_not_found`（前台与管理员查不存在的会员编号抛 `NotFoundError`；已有会员没有可用卡返回 `is_member=False`）。
