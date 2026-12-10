@@ -113,7 +113,7 @@ class App:
         lesson_package_products = LessonPackageProductService(auth)
         sales = SalesService(auth, timezone_name=zone)
         entitlements = EntitlementQueryService(auth, timezone_name=zone)
-        access = AccessService(auth)
+        access = AccessService(auth, timezone_name=zone)
         coaches = CoachService(auth)
         courses = CourseService(auth)
         rooms = RoomService(auth)
