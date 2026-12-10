@@ -213,7 +213,8 @@ svg { display: block; }
 .notice--warn { background: var(--warn-bg); border-left-color: var(--warn-bar); color: var(--warn); }
 .notice--err { background: var(--err-bg); border-left-color: var(--err-bar); color: var(--err); }
 .notice--info { background: var(--info-bg); border-left-color: var(--info-bar); color: var(--info); }
-.notice__text { display: flex; flex: 1 1 0; align-items: flex-start; gap: var(--s-3); min-width: 0; }
+/* 文字列保底 18em：动作按钮组放不下时整组折到下一行，不把文字挤成竖排 */
+.notice__text { display: flex; flex: 1 1 0; align-items: flex-start; gap: var(--s-3); min-width: min(100%, 18em); }
 /* 图标对齐第一行文字（14px × 1.5 的行高里 16px 的图标下沉约 3px） */
 .notice__icon { margin-top: 3px; }
 .notice__body { display: grid; gap: var(--s-1); min-width: 0; overflow-wrap: anywhere; }
@@ -280,7 +281,7 @@ svg { display: block; }
 .member-card__name { font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
 .member-card__since { margin-top: var(--s-1); font-size: 13px; color: var(--text-rail-heading); }
 .member-card__barcode { position: absolute; right: var(--s-3); bottom: var(--s-3); width: 80px; height: 20px; opacity: .85; background: repeating-linear-gradient(90deg, var(--text-rail-strong) 0 2px, transparent 2px 4px, var(--text-rail-strong) 4px 7px, transparent 7px 9px, var(--text-rail-strong) 9px 10px, transparent 10px 14px); }
-/* 键值面板：左键值两列，右上放「修改资料」主按钮 */
+/* 键值面板：左键值两列，右上是动作容器（修改资料、归档 / 恢复） */
 .sheet.detail { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); padding: var(--s-4); align-items: start; }
 .kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-2) var(--s-3); margin: 0; font-size: 16px; align-items: baseline; }
 .kv dt { font-size: 14px; color: var(--text-2); }
@@ -684,3 +685,8 @@ svg { display: block; }
   /* 卡片式下编号、姓名、状态在第一行，「选择」独占第二行并靠右 */
   .data td.member-picker__action { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
 }
+/* ---------- 会员详情页动作容器与归档 / 恢复待核实提示条：按钮文案在 4 字（归档档案）与 5 字（正在归档…）之间切换 ---------- */
+.member-detail-actions { display: grid; gap: var(--s-2); justify-items: start; }
+/* 按钮给足最宽状态（5 字文案）的最小宽度，空闲 / 提交中 / 核实中三态切换不改动作列与提示条按钮组的宽度 */
+.member-detail-actions .btn { min-width: 120px; }
+.member-status-pending .notice__actions .btn { min-width: 120px; }
