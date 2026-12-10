@@ -249,9 +249,19 @@ const pendingAction = computed(() => (pending.target === 'archived' ? '归档' :
 /** 提交归档或恢复；explicit 是「重新归档 / 重新恢复」传入的原目标状态，不在核实后的中间态上重算方向。 */
 async function submitStatus(explicit?: MemberStatus): Promise<void> {
   const current = data.value
-  if (!current || busy.value || pending.active) return
+  // 「重新归档 / 重新恢复」：待核实记录先收起（提示条不显示，命令按钮由 busy 控制），新命令有结论之前留在本地，
+  // 被明确拒绝时放回。直接点按钮提交时没有上一条记录。
+  if (!current || busy.value || (pending.active && explicit === undefined)) return
   const target = explicit ?? (current.status === 'active' ? 'archived' : 'active')
   const subject = current.id
+  const resumed = pending.active
+  const resumedRecordId = pending.recordId
+  if (pending.active) {
+    pending.active = false
+    pending.phase = 'idle'
+    pending.recordId = null
+    pending.subject = null
+  }
   confirming.value = false
   // 发起命令时记下加一后的尝试序号：之后每次等待返回都以它判断这次命令是否仍拥有页面。
   const attempt = ++attemptSeq
@@ -281,7 +291,19 @@ async function submitStatus(explicit?: MemberStatus): Promise<void> {
       return
     }
     // 401 由全局处理器回登录页；403 / 409 / 422 显示后端说明，数据与按钮状态不变。
-    if (caught.status !== 401 && owns(attempt, subject)) commandError.value = loadFailureMessage(caught)
+    if (caught.status !== 401 && owns(attempt, subject)) {
+      commandError.value = loadFailureMessage(caught)
+      // 重新提交被明确拒绝：上一条命令的结果仍然未知，放回收起的待核实记录（仍可刷新核对、离开时仍让缓存
+      // 过期），并让相关缓存过期。
+      if (resumed) {
+        pending.active = true
+        pending.phase = 'idle'
+        pending.target = target
+        pending.recordId = resumedRecordId
+        pending.subject = subject
+        expireForAbandoned(subject)
+      }
+    }
   } finally {
     // 只有仍拥有页面的命令才清进行中：另一名会员的新命令在途时，被替换的旧命令不能提前放开按钮。
     if (owns(attempt, subject)) {
@@ -313,13 +335,10 @@ async function verifyOutcome(attempt: number = attemptSeq): Promise<void> {
   if (!id || !subject || pending.phase === 'verifying') return
   pending.phase = 'verifying'
   try {
-    // 核实用独立查询键：404 与查询失败只意味着「暂时无法确认」，不把页面详情翻成错误态。
-    const view = await queryClient.fetchQuery({
-      queryKey: ['member-verify', owner, id],
-      queryFn: ({ signal }) => api.getMember(id, signal),
-      staleTime: 0,
-      retry: false,
-    })
+    // 核实直接读接口、不经过查询缓存：查询库对同一个键已有在途请求时会直接复用它，同一会员新一次命令的核实
+    // 就会等到新命令之前发出的旧读取；直接读取同样不会把页面详情查询翻成错误态，404 与读取失败只意味着
+    // 「暂时无法确认」。
+    const view = await api.getMember(id)
     // 被替换的那次核实（页面已卸载、切到另一名会员或新命令已接管）不改这次等待期间的页面状态；
     // 查到目标状态的迟到核实由 applyResult 按迟到口径只失效缓存，仍是原状态的迟到核实什么都不用做。
     if (!isMemberView(view)) {
@@ -364,14 +383,10 @@ async function applyResult(view: MemberView, attempt: number, subject: EntityId)
   commandNotice.value = view.status === 'archived' ? `已归档 ${view.name}。` : `已恢复 ${view.name}。`
 }
 
-/** 「重新归档 / 重新恢复」固定重发原目标状态（后端幂等，重复提交同一目标安全），不在待核实的中间态上重算方向。 */
+/** 「重新归档 / 重新恢复」固定重发原目标状态（后端幂等，重复提交同一目标安全），不在待核实的中间态上重算方向；
+ *  待核实记录由 submitStatus 收起，被明确拒绝时放回。 */
 function resubmit(): void {
-  const target = pending.target
-  pending.active = false
-  pending.phase = 'idle'
-  pending.recordId = null
-  pending.subject = null
-  void submitStatus(target)
+  void submitStatus(pending.target)
 }
 
 // 路由参数原地切换（同一组件实例换目标会员）时：上一名会员还有命令在途或待核实态未解决的话，先让它的

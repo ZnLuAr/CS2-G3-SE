@@ -171,6 +171,35 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(wrapper.find('.notice--warn').exists()).toBe(false)
   })
 
+  it('待核实态下重新提交被明确拒绝（409）：待核实记录放回，缓存过期处理仍在', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ALICE)
+    const setMemberStatus = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+      .mockRejectedValueOnce(failure(409, '该会员已归档', 'InvalidState'))
+    const { wrapper, invalidate } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功')
+    const invalidatedBefore = invalidate.mock.calls.length
+    const memberExpiryCalls = () => invalidate.mock.calls
+      .filter((call: [{ queryKey?: unknown }]) => JSON.stringify(call[0]?.queryKey) === JSON.stringify(['member', '4', '1043'])).length
+    // 重新提交被明确拒绝：错误说明照常显示，上一条待核实记录放回，两个动作按钮仍在。
+    await wrapper.get('.notice__actions').findAll('button')[1]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--err').text()).toContain('该会员已归档')
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功')
+    expect(wrapper.get('.notice__actions').findAll('button').map(button => button.text())).toEqual(['刷新核对', '重新归档'])
+    // 放回的同时让该会员的详情与列表缓存过期。
+    expect(invalidate.mock.calls.length).toBeGreaterThan(invalidatedBefore)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '4', '1043'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['members', '4'] })
+    // 带着未解决的命令离开页面：仍让该会员的详情缓存过期。
+    const expired = memberExpiryCalls()
+    wrapper.unmount()
+    expect(memberExpiryCalls()).toBeGreaterThan(expired)
+  })
+
   it('恢复方向的待核实态：说明与动作按钮都按「恢复」命名', async () => {
     const getMember = vi.fn()
       .mockResolvedValueOnce(EVE)
@@ -252,8 +281,8 @@ describe('会员归档与恢复（模拟响应）', () => {
     const refresh = wrapper.get('.notice__actions').findAll('button')[0]!
     await refresh.trigger('click')
     await flushPromises()
-    // 没有后端编号时按本页编号 '1043' 核实，查到目标状态按成功。
-    expect(getMember).toHaveBeenCalledWith('1043', expect.anything())
+    // 没有后端编号时按本页编号 '1043' 直读核实（不带取消信号），查到目标状态按成功。
+    expect(getMember).toHaveBeenCalledWith('1043')
     expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
   })
 
@@ -369,6 +398,45 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(queryClient.getQueryData(['member', '4', '2044'])).toEqual(ARCHIVED_WANG)
   })
 
+  it('同一会员新一次命令的核实新发读取：不等同键在途的旧核实', async () => {
+    const oldVerify = deferred<MemberView>()
+    const newVerify = deferred<MemberView>()
+    // getMember 按编号分流：对 '1043' 依次是初载、第一次命令的自动核实（挂起）、切回后的重载、
+    // 第二次命令的自动核实（挂起）；对 '2044'（路过加载）返回王大力。
+    let seq1043 = 0
+    const getMember = vi.fn((id: string) => {
+      if (id === '2044') return Promise.resolve(WANG)
+      seq1043 += 1
+      if (seq1043 === 1) return Promise.resolve(ALICE)
+      if (seq1043 === 2) return oldVerify.promise
+      if (seq1043 === 3) return Promise.resolve(ALICE)
+      return newVerify.promise
+    })
+    const setMemberStatus = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+    const { wrapper, router } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    // 第一次命令的自动核实挂起中：停在「正在查询操作结果…」。
+    expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
+    // 原地切到另一名会员再切回来：第一次核实仍在途，回来后缓存已过期、重新加载。
+    await router.push('/front/members/2044')
+    await flushPromises()
+    await router.push('/front/members/1043')
+    await flushPromises()
+    const beforeSecondCommand = getMember.mock.calls.filter(([id]) => id === '1043').length
+    await confirmDialog(wrapper, '.btn-danger')
+    // 第二次命令的自动核实必须新发一次读取，而不是等到第一次核实那个在途的旧读取。
+    const callsFor1043 = getMember.mock.calls.filter(([id]) => id === '1043')
+    expect(callsFor1043.length).toBe(beforeSecondCommand + 1)
+    expect(callsFor1043.at(-1)![0]).toBe('1043')
+    // 新发的读取查到目标状态：按成功处理；第一次核实始终没返回也不影响。
+    newVerify.resolve(ARCHIVED_ALICE)
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+  })
+
   it('被替换的核实返回后不改新一次核实的阶段：旧核实先返回仍停在查询中，新核实返回后转成功', async () => {
     const oldVerify = deferred<MemberView>()
     const newVerify = deferred<MemberView>()
@@ -460,7 +528,7 @@ describe('会员归档与恢复（模拟响应）', () => {
     await confirmDialog(wrapper, '.btn-danger')
     // B 的自动核实也挂起中。
     expect(wrapper.get('.notice--warn').text()).toContain('正在查询操作结果…')
-    // A 的旧核实以异常结束（网络错误或超时，fetchQuery 拒绝）：这个分支在归属不成立时不能把新核实
+    // A 的旧核实以异常结束（网络错误或超时，核实读取被拒绝）：这个分支在归属不成立时不能把新核实
     // 的阶段改回空闲，否则 B 的「正在查询操作结果…」会提前换成两个可用的动作按钮。
     oldVerify.reject(failure(null, '暂时无法连接服务，请稍后重试。'))
     await flushPromises()
