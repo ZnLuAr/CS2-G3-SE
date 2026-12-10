@@ -40,9 +40,9 @@
 - **测试**：纯文档提交，未改代码与用例。合同测试读取这份文档里的代码块：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过，`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 177 项通过。
 
 ### [2026-12-10] 更正锁定复核命中后的回放说明
-- **变更内容**：合同 `docs/architecture/backend.md` 12.4.2 全局锁顺序规则的末句、12.5.13 的说明段，以及开发日志里报修请求编号那条的同一句，把「锁定复核命中后……不再取得其他业务锁」改成「只回放结果，不做状态检查与写入；回放读胜者写入的结果行用锁定当前读」，并写明这把锁按全局锁顺序加在本次操作已取得的业务锁之后。
-- **原因**：说明与实现不符。操作记录只存结果的编号，回放必须再读结果行；这一行是并发胜者在等锁期间提交的，可重复读下同一事务的普通读沿用等锁前的快照，读不到它。报修的回放读维修记录用的是锁定当前读（`FOR UPDATE`），PR #69 的自动审计指出了这处不符。
-- **测试**：纯文档提交，未改代码与用例。合同测试读取这份文档：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过，`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 174 项通过。
+- **变更内容**：合同 `docs/architecture/backend.md` 12.4.2 全局锁顺序规则的末句、12.5.13 的说明段，以及开发日志里报修请求编号那条的同一句，把「锁定复核命中后……不再取得其他业务锁」改成「只回放结果，不做状态检查与写入；回放必须读到胜者等锁期间提交的结果行，不能沿用等锁前的快照」，并写明满足这一点的两种写法与各入口的做法：结果行用锁定当前读（报修在锁定复核命中后的回放读维修记录）；或用普通读，条件是本事务在读结果行之前的普通读都发生在取得对应业务锁之后（预约、取消预约、排课与两个销售入口是身份复核的账号行锁，取消课次是课次行锁）。
+- **原因**：说明与实现不符。原句漏了读结果行这一步：操作记录只存结果的编号，回放必须再读结果行。这一句起初写成「读结果行也用锁定当前读」，把报修一处的做法写成了唯一要求；独立审计指出后改为写不变量。预约、取消预约、排课、两个销售入口与取消课次在锁定复核命中后的回放回读是普通读，都满足这个条件：带预查的入口在身份复核里先锁账号行、之后才读账号关联和预查，回放先核对操作者、操作名与内容摘要，三项一致时胜者的账号行锁持有到提交；取消课次的写事务取得课次行锁之后才做第一次普通读，胜者的课次行锁持有到提交。报修的回放读维修记录用的是锁定当前读（`FOR UPDATE`），PR #69 的自动审计指出了原句的不符。取舍见设计决策同日条目。
+- **测试**：纯文档提交，未改代码与用例。合同测试读取这份文档：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过，`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 181 项通过。
 
 ### [2026-12-09] 后端合同补齐会员状态与教练、场地启停的异常说明
 - **变更内容**：`docs/architecture/backend.md` 12.3.1 的 `set_member_status` 异常行由「NotFoundError、PermissionDenied、InvalidState」改为「NotFoundError、PermissionDenied、InvalidInputError、StorageError、OutcomeUnknownError」；13.2.1 末段的异常覆盖补上 `InvalidState`、`StorageError` 和 `OutcomeUnknownError`，并写明 `InvalidState` 在 Web 层对应 409（见 17.5）。
@@ -152,7 +152,7 @@
 - **测试**：见测试笔记同日条目。
 
 ### [2026-12-09] 补登记按请求编号锁定读操作记录的仓储方法并对齐 1213 成因描述
-- **变更内容**：后端合同 12.5.13 的 `OperationRepository` 声明块补 `get_by_request_for_update` 的签名，说明段补一句用途：取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务只回放其结果，回放读结果行按 12.4.4 用锁定当前读。14.2 说明段里不同器械并发报修可能被 1213 回滚的成因补全为两项：未完成维修检查的锁定读在 `maintenance_records` 留间隙锁，取得器械行锁后对 `operation_records` 的锁定复核在唯一索引上留间隙锁。
+- **变更内容**：后端合同 12.5.13 的 `OperationRepository` 声明块补 `get_by_request_for_update` 的签名，说明段补一句用途：取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务只回放其结果，回放必须读到胜者提交的结果行（读法见 12.4.2）。14.2 说明段里不同器械并发报修可能被 1213 回滚的成因补全为两项：未完成维修检查的锁定读在 `maintenance_records` 留间隙锁，取得器械行锁后对 `operation_records` 的锁定复核在唯一索引上留间隙锁。
 - **原因**：独立审计发现该方法已随报修的请求编号幂等一起加入 `src/db/operation_repo.py`，合同没有跟上；合同测试不比对仓储的声明块，测试通过不能说明文档完整。成因那一句是基线既有文字，本分支加入锁定复核后多了一项成因，原文只写了一项，与代码的模块说明和集成用例的说明不一致。
 - **测试**：纯文档提交，未改代码与用例，未重跑测试。
 
