@@ -199,6 +199,27 @@ class ListForOrderTest(unittest.TestCase):
         self.assertEqual(SaleItemRepository(session).list_for_order(900), [])
 
 
+class ListByIdsTest(unittest.TestCase):
+    def test_expands_ids_and_orders_by_id(self):
+        session = _FakeSession([
+            _Result(rows=[_item_row(id=499), _item_row(id=501, kind="lesson_package")]),
+        ])
+        items = SaleItemRepository(session).list_by_ids([501, 499])
+
+        # 返回按 id 升序，与输入顺序无关。
+        self.assertEqual([item.id for item in items], [499, 501])
+        sql, params = session.calls[0]
+        self.assertIn("FROM sale_items si", sql)
+        self.assertIn("WHERE si.id IN :sale_item_ids", sql)
+        self.assertIn("ORDER BY si.id", sql)
+        self.assertEqual(params, {"sale_item_ids": [501, 499]})
+
+    def test_empty_input_skips_query(self):
+        session = _FakeSession()
+        self.assertEqual(SaleItemRepository(session).list_by_ids([]), [])
+        self.assertEqual(session.calls, [])
+
+
 class RepoContractTest(unittest.TestCase):
     def test_repo_never_commits(self):
         """仓储对全部公开方法都只调用会话的 execute，不提交、不回滚。"""
@@ -207,6 +228,7 @@ class RepoContractTest(unittest.TestCase):
             _Result(lastrowid=501), _Result(),
             _Result(rows=[_item_row(id=501, kind="lesson_package")]),
             _Result(),
+            _Result(rows=[_item_row(id=499)]),
         ]))
         calls = (
             lambda: repo.create_gym_card_item(
@@ -220,6 +242,7 @@ class RepoContractTest(unittest.TestCase):
                 price=Decimal("3000.00"),
             ),
             lambda: repo.list_for_order(900),
+            lambda: repo.list_by_ids([499]),
         )
         for call in calls:
             try:
