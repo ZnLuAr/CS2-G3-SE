@@ -7,6 +7,15 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 预约分支并入权益命令行分支之后的合并提交与全套结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/booking`），用主检出的虚拟环境解释器在工作树根目录运行；全套在专用测试环境（真实 MySQL）上运行，被测提交 `2bcbb18`（并入开发分支 `17f959d` 之后的头，合并基 `94f5134`）。
+- **合并提交**：`2bcbb18` 并入开发分支的 `17f959d`，其中已含建档页刷新拦截、共用组件与权益命令行三个分支的合并。冲突五个文件：三份开发记录两边条目都保留；`src/db/booking_repo.py` 里 `has_open_for_package` 是两个分支各自新增的，两边只差说明里的一行，取开发分支的那一行，本分支新增的 `lock_view` 保留；`tests/unit/db/test_booking_repo.py` 也是两个分支各自新建的，两边新增的用例都保留，本分支的替身会话改名 `_RowSession`，以免与开发分支的同名类冲突。其余文件自动合并。
+- **合并提交的差异核对**：合并结果相对两个父提交各做一次比较。相对本分支的 `5e22f81`，只多出开发分支带入的内容和预约仓储的那一行说明、测试文件的首行说明与替身会话改名；相对开发分支的 `17f959d`，只多出本分支的内容和测试文件的首行说明、改名与去掉的一行重复导入。预约仓储的 `has_open_for_package` 在合并结果里签名与方法体同两个父提交，只有说明取开发分支的版本。三份记录的条目数等于两边条目数之和减去合并基的条目数（设计决策 118、开发日志 159、测试笔记 155，不含本条），没有重复标题，两边条目的先后次序都是合并结果的子序列。
+- **合并提交上的本地验证**：`unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`pytest tests/contracts tests/api -q -p no:cacheprovider` 176 项通过；`pytest tests/unit/db/test_booking_repo.py -q -p no:cacheprovider` 18 项通过；`pytest tests/unit -q -p no:cacheprovider -k "cli or menu or booking or reservation or course or session or entitlement or app"` 820 项通过、1103 项未选中。
+- **模块比对**：相对合并前的头 `5e22f81`，改动的 Python 文件 16 个。其中命令行入口与依赖 MySQL 的测试的依赖闭包内 10 个（`src/app.py`、`src/db/booking_repo.py`、`src/db/sale_item_repo.py`、`src/logging/events.py`、`src/logic/entitlement_logic.py`、`src/services/entitlement_query_service.py`、`src/ui/cli/formatters.py`、`src/ui/cli/handlers/product.py`、`src/ui/cli/menus.py`、`tests/integration/test_entitlements.py`），闭包外 6 个都是开发分支带入的单元测试文件；数据库输入没有变化，建表脚本没有改动。闭包共 155 个模块。
+- **命令**：专用测试环境的 `all` 模式（`python -B -X utf8 -m src.cmd.test all --config <专用测试配置路径>`）。
+- **全套**：收集 2371 条，2370 passed、1 failed、201 warnings，938.79 秒；服务器报告文件名 `20261209-203505-booking-dev17f959d-2bcbb18.log`。唯一失败是 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，即 `AGENTS.md`「测试环境」写明的已知基线项（周期任务回调占位，标准错误输出里多了「后台任务执行失败」），不是本分支引入。
+
 ### [2026-12-10] 取消课次回放核对的单元用例、变异核对与三个集成文件的专用测试环境结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/booking`），用主检出的虚拟环境解释器在工作树根目录运行；集成用例在专用测试环境（真实 MySQL）上运行，被测提交 `46956dc`。
 - **用例的改动**：新增五条单元用例守住回放前的核对。同编号记录是别的操作、别的账号、别的课次时在预查处拒绝（`test_cancel_session_reused_id_of_other_operation_rejected_before_candidates`、`…_of_other_actor_…`、`…_of_other_session_…`）；并发冲突后读到别的请求的记录时拒绝（`test_cancel_session_1062_record_of_other_request_rejected`），仍读不到记录时按并发提交失败处理（`test_cancel_session_1062_winner_record_missing_maps_to_storage`）。另补一条取消预约的守卫用例（`test_cancel_release_one_condition_miss_detected`）。三个集成文件的课次日期由写死的日历日期改为相对当前时刻的窗口。
