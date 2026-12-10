@@ -419,7 +419,8 @@ def test_cancel_reports_unknown_outcome_with_session_record_id(client):
 # ===== 结束课次 =====
 
 
-def test_complete_is_idempotent_and_returns_current_view(client):
+def test_complete_forwards_each_call_and_returns_current_view(client):
+    """结束课次的幂等由 Service 的状态复核保证：这里只断言路由每次调用都转发，并返回 Logic 当前的视图。"""
     first = client.post("/api/sessions/9001/complete", headers=auth(COACH))
     assert first.status_code == 200
     assert first.json() == expected_view()

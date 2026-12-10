@@ -202,7 +202,7 @@ describe('课次详情页：教练本课的动作区（模拟响应）', () => {
     }
   })
 
-  it('页脚说明排在最后，动作区在详情卡与页脚说明之间', async () => {
+  it('页脚说明排在最后，动作区在页脚说明之前', async () => {
     const { page } = await mountDetail({ actor: COACH })
     const footnotes = page.findAll('.footnote')
     expect(footnotes).toHaveLength(1)

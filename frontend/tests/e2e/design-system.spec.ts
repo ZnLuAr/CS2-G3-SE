@@ -1524,8 +1524,26 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
     expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
     // 表格形态下照会员列表的做法：单元格不折行、超宽的表格收进 .sheet 面板横向滚动，页面自身不横向滚动；
     // 390 宽折成卡片式后长文字折行，面板不应再出现横向滚动。
-    const [sheetScroll, sheetClient] = await overflowPair(page, '.scheduling-main .sheet')
-    if (width < 720) expect(sheetScroll, `${width} 宽`).toBe(sheetClient)
+    if (width < 720) {
+      const [sheetScroll, sheetClient] = await overflowPair(page, '.scheduling-main .sheet')
+      expect(sheetScroll, `${width} 宽`).toBe(sheetClient)
+    } else {
+      // 表格确实超宽（长名称行把列撑宽），滚动收在列表面板里而不是把页面撑宽：面板能横向滚动，表格右缘超出面板可见右缘。
+      const metrics = await page.evaluate(() => {
+        const sheet = document.querySelector('.scheduling-main .sheet')!
+        const table = sheet.querySelector('table.data')
+        return {
+          scrollWidth: sheet.scrollWidth,
+          clientWidth: sheet.clientWidth,
+          overflowX: getComputedStyle(sheet).overflowX,
+          sheetRight: sheet.getBoundingClientRect().right,
+          tableRight: table ? table.getBoundingClientRect().right : null,
+        }
+      })
+      expect(metrics.scrollWidth, `${width} 宽面板 scrollWidth`).toBeGreaterThan(metrics.clientWidth)
+      expect(metrics.overflowX, `${width} 宽面板 overflow-x`).toBe('auto')
+      expect(metrics.tableRight!, `${width} 宽表格右缘`).toBeGreaterThan(metrics.sheetRight)
+    }
     await expect(page.locator('h1')).toHaveCount(1)
     // 创建课次是本页唯一的主按钮，其余动作都是次按钮。
     await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
@@ -1533,9 +1551,8 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
     const rows = await heights(page, 'tbody tr')
     expect(rows, `${width} 宽`).toHaveLength(20)
     if (width >= 720) {
-      // 数据里 index 1～3 是长课名、长教练名与长场地名：它们把表格撑宽、由面板横向滚动收起，这里只断言短名称行恰好 48px。
-      const shortRows = rows.filter((_, index) => ![1, 2, 3].includes(index))
-      expect(shortRows).toEqual(shortRows.map(() => 48))
+      // 数据里 index 1～3 是长课名、长教练名与长场地名：三列在表格形态下不折行，长名称行与其余行同为 48px。
+      expect(rows).toEqual(rows.map(() => 48))
     } else {
       for (const row of rows) expect(row, `${width} 宽`).toBeGreaterThanOrEqual(48)
       await expect(page.locator('thead')).toBeHidden()

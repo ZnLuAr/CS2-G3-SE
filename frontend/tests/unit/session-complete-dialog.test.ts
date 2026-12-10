@@ -184,7 +184,7 @@ describe('结束课次确认对话框（模拟响应）', () => {
     expect(invalidate).toHaveBeenCalledTimes(2)
   })
 
-  it('已完成后再调用：返回的课次已是已结束，按成功处理', async () => {
+  it('返回的课次是已结束时按成功处理', async () => {
     const { wrapper } = await mountDialog({ completeSession: vi.fn().mockResolvedValue(completed()) })
     await confirmButton(wrapper).trigger('click')
     await settleOpen(wrapper)

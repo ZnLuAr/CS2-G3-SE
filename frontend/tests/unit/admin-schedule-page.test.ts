@@ -686,7 +686,7 @@ describe('排课管理页：创建课次表单', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSession', '4', '9001'] })
   })
 
-  it('核实查询本身失败：面板说明暂时无法查询，记录保留；再查一次可以得出结论', async () => {
+  it('核实查询本身失败：面板说明暂时无法查询，记录保留', async () => {
     const h = await mountPage({
       mocks: {
         createSession: vi.fn().mockRejectedValue(failure(null, '网络连接中断')),
@@ -810,7 +810,7 @@ describe('排课管理页：离开确认与整页刷新', () => {
     expect(h.root.find('dialog').exists()).toBe(false)
   })
 
-  it('有待核实记录或提交在途时离开先确认：说明离开后不再跟进核实；表单里另有内容时一并说明', async () => {
+  it('有待核实记录时离开先确认：说明离开后不再跟进核实', async () => {
     const h = await mountPage({ seed: [STORED], mocks: { getSessionByRequest: vi.fn().mockRejectedValue(byRequestMissing()) } })
     const page = pageOf(h)
     expect(page.find('.notice--warn').exists()).toBe(true)
@@ -830,7 +830,7 @@ describe('排课管理页：离开确认与整页刷新', () => {
     expect(storedKeys()).toEqual([STORED_KEY])
   })
 
-  it('提交在途时离开先确认：记录已写入，表单里还有这次的内容', async () => {
+  it('提交在途时离开先确认：说明离开后不再跟进核实，表单里还有这次的内容', async () => {
     const pending = deferred<CourseSessionView>()
     const h = await mountPage({ mocks: { createSession: vi.fn().mockReturnValue(pending.promise) } })
     const page = pageOf(h)
