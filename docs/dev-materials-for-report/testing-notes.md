@@ -7,6 +7,15 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 会员归档叠放到器械管理分支之后的全量验证与类名冲突修正的验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-member-archive`）；后端替身测试、Vitest 与生产构建在本机运行，浏览器用例用模拟响应、不连数据库。
+- **叠放后的全量结果（合并提交 `4cf38446`，叠放到器械管理的 `69ef7b1` 上）**：工作树根目录 `pytest tests/contracts -q -rs -p no:cacheprovider` 15 项通过；`pytest tests/api -q -rs -p no:cacheprovider` 285 项通过；`frontend/` 下 `npx vitest run` 39 个文件 663 项通过；`npm run build` 通过；全量浏览器用例 169 项里 167 项通过、2 项失败：会员详情页管理员态 1024 宽「归档与恢复按钮互不重叠」，器械详情页 390 宽「三枚动作按钮等宽占满列」。
+- **定位**：两个页面的动作容器用了同一个类名 `.detail-actions`。器械的规则在样式表中段（固定宽 160px，1024～1151 宽三等分，719 以下按钮占满列宽），会员的规则在文末（单列网格、按钮最小宽 120px）；叠放后两套规则同时作用于两个页面，两条失败用例分别在两个页面上，失败的都是动作按钮的布局。
+- **修正**：会员侧的类名改成 `.member-detail-actions`，两套规则各只作用于自己的页面。
+- **修正后的结果（本提交）**：`npx vitest run tests/unit/member-archive.test.ts tests/unit/equipment-detail-page.test.ts` 59 项通过；全量 `npx vitest run` 39 个文件 663 项通过；`npm run build` 通过；全量浏览器用例 `PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1` 169 项通过、0 失败（用时 4.0 分钟）。
+- **专用测试环境结果沿用**：沿用被测提交 `d590271` 的全套结果。叠放头 `4cf38446` 上，命令行入口与依赖 MySQL 的测试的依赖闭包（155 个模块）与被测提交逐个相同，其余目录没有差异；本提交只改前端目录下的文件与开发记录，不在这两个命令比较的范围里。
+
 ### [2026-12-10] 器械第二轮独立审计（页面与测试部分）修正后的全量验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-equipment-r6`，已并入 dev `a60f307` 与文档勘误分支的最终头 `818a33a`）；后端替身测试、Vitest 与生产构建在本机运行，浏览器用例用模拟响应、不连数据库；前端命令在 `frontend/` 目录串行运行。

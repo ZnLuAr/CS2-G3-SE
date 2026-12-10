@@ -63,7 +63,7 @@
                 <dd class="num">{{ formatDateTime(data.archivedAt) || '—' }}</dd>
               </template>
             </dl>
-            <div v-if="isFront" class="detail-actions">
+            <div v-if="isFront" class="member-detail-actions">
               <RouterLink class="btn btn-primary" :to="editPath">修改资料</RouterLink>
               <!-- 归档 / 恢复仅管理员可见（服务端 403 兜底）；归档是破坏性倾向的操作用危险色，恢复用次按钮，保持「修改资料」是本页唯一主按钮 -->
               <button

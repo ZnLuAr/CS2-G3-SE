@@ -86,7 +86,7 @@ async function mountDetail(
 
 /** 管理员打开归档确认对话框并确认提交（对话框在详情面板外，确认按钮是 dialog 内唯一的 btn-danger / btn-secondary）。 */
 async function confirmDialog(wrapper: VueWrapper, confirmClass: '.btn-danger' | '.btn-secondary'): Promise<void> {
-  await wrapper.get('.detail-actions button').trigger('click')
+  await wrapper.get('.member-detail-actions button').trigger('click')
   await wrapper.get(`.dialog__actions ${confirmClass}`).trigger('click')
   await flushPromises()
 }
@@ -94,7 +94,7 @@ async function confirmDialog(wrapper: VueWrapper, confirmClass: '.btn-danger' | 
 describe('会员归档与恢复（模拟响应）', () => {
   it('管理员看到「归档档案」危险按钮，前台与会员看不到；详情面板内「修改资料」仍是唯一主按钮', async () => {
     const { wrapper } = await mountDetail('/front/members/1043', ADMIN)
-    const archive = wrapper.get('.detail-actions button')
+    const archive = wrapper.get('.member-detail-actions button')
     expect(archive.text()).toBe('归档档案')
     expect(archive.classes()).toContain('btn-danger')
     // 主按钮计数限定在详情面板内：确认对话框常驻 DOM 且不在该容器里。
@@ -102,15 +102,15 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(wrapper.get('.sheet.detail .btn-primary').text()).toBe('修改资料')
 
     const front = await mountDetail('/front/members/1043', RECEPTIONIST)
-    expect(front.wrapper.find('.detail-actions button').exists()).toBe(false)
+    expect(front.wrapper.find('.member-detail-actions button').exists()).toBe(false)
     const member = await mountDetail('/profile', MEMBER, vi.fn().mockResolvedValue({ ...ALICE, id: '12' }))
-    expect(member.wrapper.find('.detail-actions button').exists()).toBe(false)
+    expect(member.wrapper.find('.member-detail-actions button').exists()).toBe(false)
     expect(member.wrapper.find('.btn-primary').exists()).toBe(false)
   })
 
   it('已归档会员 + 管理员看到「恢复档案」次按钮', async () => {
     const { wrapper } = await mountDetail('/front/members/14', ADMIN, vi.fn().mockResolvedValue(EVE))
-    const restore = wrapper.get('.detail-actions button')
+    const restore = wrapper.get('.member-detail-actions button')
     expect(restore.text()).toBe('恢复档案')
     expect(restore.classes()).toContain('btn-secondary')
     expect(wrapper.findAll('.sheet.detail .btn-primary')).toHaveLength(1)
@@ -118,7 +118,7 @@ describe('会员归档与恢复（模拟响应）', () => {
 
   it('确认对话框写明目标会员与后果；取消只关闭对话框不提交，恢复文案与归档不同', async () => {
     const { wrapper, setMemberStatus } = await mountDetail('/front/members/1043', ADMIN)
-    await wrapper.get('.detail-actions button').trigger('click')
+    await wrapper.get('.member-detail-actions button').trigger('click')
     expect(wrapper.get('.dialog__title').text()).toBe('归档档案？')
     const message = wrapper.get('.dialog__message').text()
     expect(message).toContain('林晓棠')
@@ -131,7 +131,7 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(setMemberStatus).not.toHaveBeenCalled()
 
     const archived = await mountDetail('/front/members/14', ADMIN, vi.fn().mockResolvedValue(EVE))
-    await archived.wrapper.get('.detail-actions button').trigger('click')
+    await archived.wrapper.get('.member-detail-actions button').trigger('click')
     expect(archived.wrapper.get('.dialog__title').text()).toBe('恢复档案？')
     expect(archived.wrapper.get('.dialog__message').text()).toContain('恢复后可以重新购买产品与预约')
   })
@@ -188,7 +188,7 @@ describe('会员归档与恢复（模拟响应）', () => {
     await confirmDialog(wrapper, '.btn-danger')
     expect(wrapper.get('.notice--err').text()).toContain('当前角色不能归档或恢复会员')
     expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
-    const archive = wrapper.get('.detail-actions button')
+    const archive = wrapper.get('.member-detail-actions button')
     expect(archive.attributes('disabled')).toBeUndefined()
     expect(archive.text()).toBe('归档档案')
   })

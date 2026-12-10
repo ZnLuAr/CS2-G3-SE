@@ -443,7 +443,7 @@ test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主�
   }, theme)
 
   // 有效会员：动作容器里「归档档案」是危险色按钮。
-  await expect(page.locator('.detail-actions .btn-danger')).toHaveText('归档档案')
+  await expect(page.locator('.member-detail-actions .btn-danger')).toHaveText('归档档案')
   await checkLayout()
   // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia；
   // 对比度量测全程在减弱动效下进行：.btn 的颜色与描边有 .12s 过渡，切换主题后立刻量会量到
@@ -451,14 +451,14 @@ test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主�
   await page.emulateMedia({ reducedMotion: 'reduce' })
   // 危险按钮的文字画在按钮自带的红底上（styles.css 的 .btn-danger 自带 background），前后景取按钮自身；
   // 没有自带底色的文字（徽标、说明文字）才对所在面板量。
-  await checkContrast([['.detail-actions .btn-danger', '.detail-actions .btn-danger']], '浅色')
+  await checkContrast([['.member-detail-actions .btn-danger', '.member-detail-actions .btn-danger']], '浅色')
   await setTheme('dark')
-  await checkContrast([['.detail-actions .btn-danger', '.detail-actions .btn-danger']], '深色')
+  await checkContrast([['.member-detail-actions .btn-danger', '.member-detail-actions .btn-danger']], '深色')
   await setTheme('light')
 
   // 已归档会员：整页重载后详情请求才再发，这次拿到已归档档案；动作容器里「恢复档案」是次按钮，徽标是「已归档」，布局核对同样成立。
   await page.reload()
-  await expect(page.locator('.detail-actions .btn-secondary')).toHaveText('恢复档案')
+  await expect(page.locator('.member-detail-actions .btn-secondary')).toHaveText('恢复档案')
   await expect(page.locator('.member-card .badge')).toHaveText('已归档')
   await checkLayout()
   // 恢复按钮（次按钮）同样自带底色（styles.css 的 .btn-secondary），对按钮自身量；
@@ -466,14 +466,14 @@ test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主�
   // 键值面板各有一枚徽标，裸 .badge-muted 会命中卡上那枚（深底上的浅色字，对面板背景对比无意义），
   // 所以前景限定到面板内。
   const archivedPairs: ReadonlyArray<[string, string]> = [
-    ['.detail-actions .btn-secondary', '.detail-actions .btn-secondary'], ['.sheet.detail .badge-muted', '.sheet.detail'],
+    ['.member-detail-actions .btn-secondary', '.member-detail-actions .btn-secondary'], ['.sheet.detail .badge-muted', '.sheet.detail'],
   ]
   await checkContrast(archivedPairs, '浅色')
   await setTheme('dark')
   await checkContrast(archivedPairs, '深色')
   await setTheme('light')
   // 减弱动效关闭过渡的检查放在全部对比度量测之后，避免中途把媒体设置切回 no-preference 让量测踩进过渡中途。
-  expect(await page.locator('.detail-actions .btn').first().evaluate(element =>
+  expect(await page.locator('.member-detail-actions .btn').first().evaluate(element =>
     getComputedStyle(element).transitionDuration)).toBe('0s')
 })
 
