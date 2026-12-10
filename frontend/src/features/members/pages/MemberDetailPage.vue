@@ -250,7 +250,7 @@ const pendingAction = computed(() => (pending.target === 'archived' ? '归档' :
 async function submitStatus(explicit?: MemberStatus): Promise<void> {
   const current = data.value
   // 「重新归档 / 重新恢复」：待核实记录先收起（提示条不显示，命令按钮由 busy 控制），新命令有结论之前留在本地，
-  // 被明确拒绝时放回。直接点按钮提交时没有上一条记录。
+  // 被明确拒绝（不含 401 与 404：401 由全局处理，404 重新拉详情）时放回。直接点按钮提交时没有上一条记录。
   if (!current || busy.value || (pending.active && explicit === undefined)) return
   const target = explicit ?? (current.status === 'active' ? 'archived' : 'active')
   const subject = current.id
@@ -293,7 +293,8 @@ async function submitStatus(explicit?: MemberStatus): Promise<void> {
     // 401 由全局处理器回登录页；403 / 409 / 422 显示后端说明，数据与按钮状态不变。
     if (caught.status !== 401 && owns(attempt, subject)) {
       commandError.value = loadFailureMessage(caught)
-      // 重新提交被明确拒绝：上一条命令的结果仍然未知，放回收起的待核实记录（仍可刷新核对、离开时仍让缓存
+      // 重新提交被明确拒绝（401 与 404 不进这个分支：401 由全局处理，404 在上面重新拉详情）：上一条命令的结果仍然未知，
+      // 放回收起的待核实记录（仍可刷新核对、离开时仍让缓存
       // 过期），并让相关缓存过期。
       if (resumed) {
         pending.active = true
@@ -384,7 +385,7 @@ async function applyResult(view: MemberView, attempt: number, subject: EntityId)
 }
 
 /** 「重新归档 / 重新恢复」固定重发原目标状态（后端幂等，重复提交同一目标安全），不在待核实的中间态上重算方向；
- *  待核实记录由 submitStatus 收起，被明确拒绝时放回。 */
+ *  待核实记录由 submitStatus 收起，被明确拒绝（不含 401 与 404）时放回。 */
 function resubmit(): void {
   void submitStatus(pending.target)
 }
