@@ -5,6 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from src.db.waitlist_repo import WaitlistRepository
+from src.services.validation import require_positive_id
+
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
     from src.models.contracts import (
@@ -77,15 +80,24 @@ class WaitlistService:
     ) -> bool:
         """内部互斥检查：取得会员、课次、课包和预约锁后用当前读判断waiting。
 
-        返回固定bool，不写数据；数据库失败抛StorageError。当前仅占位。
+        锁定当前读，不沿用等锁前的一致性读快照；返回固定bool，不写数据。
+        数据库失败抛StorageError。
         """
-        raise NotImplementedError("候补互斥复核尚未实现")
+        require_positive_id(member_id, "会员编号")
+        require_positive_id(session_id, "课次编号")
+        return WaitlistRepository(session).find_waiting_for_member_session(
+            member_id, session_id,
+        ) is not None
 
     def list_waiting_for_session(
         self, session: Session, session_id: int,
     ) -> tuple[WaitlistView, ...]:
-        """系统按joined_at/id读取课次候选，返回元组；写入前由Logic锁内复核。"""
-        raise NotImplementedError
+        """系统按joined_at/id读取课次候选，返回元组；写入前由Logic锁内复核。
+
+        普通一致性读，不加锁、不提交；取消课次的候选读取与复核比对使用本方法。
+        """
+        require_positive_id(session_id, "课次编号")
+        return WaitlistRepository(session).list_waiting_for_session(session_id)
 
     def lock_waitlist_entry(
         self, session: Session, waitlist_id: int,

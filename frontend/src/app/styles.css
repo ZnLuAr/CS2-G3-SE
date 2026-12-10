@@ -79,7 +79,7 @@ html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; font: 14px/1.5 var(--font-cn); color: var(--text); background: var(--bg); font-synthesis: none; -webkit-font-smoothing: antialiased; }
 h1, h2, h3, p { margin: 0; }
 a { color: inherit; text-decoration: none; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 svg { display: block; }
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; font-weight: 600; }
@@ -481,6 +481,106 @@ svg { display: block; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
 
+/* ---------- 器械与维修 ---------- */
+/* 「维修中」徽标：琥珀色文字 + 空心圆环；「可用」沿用 .badge-ok 的实心圆点，「已报废」沿用 .badge-muted 的描边 */
+.badge-warn { color: var(--warn); }
+.badge-warn::before { content: ""; box-sizing: border-box; width: 8px; height: 8px; border: 2px solid currentColor; border-radius: 50%; }
+.on-dark .badge-warn { color: var(--text-rail-strong); border: 1px solid var(--rail-line-45); padding: 0 7px; }
+.on-dark .badge-warn::before { border-color: var(--signal); }
+
+/* 器械列表与维修记录表的列宽 */
+.data .c-code { width: 180px; }
+.data .c-updated, .data .c-reported, .data .c-resolved { width: 200px; }
+.data .c-action { width: 120px; }
+.data .c-desc { min-width: 240px; }
+/* 单行省略：单元格内容包一层 .cell-clip，超宽时显示省略号，完整值放在 title 里（不写在 td 上，表格自动布局不认单元格的 max-width）；
+   上限 264px：资产编号、名称、位置三列同时取合同上限（50 / 100 / 100 字符）时整表仍放得进 1440 宽的内容区，页面不横向滚动 */
+.cell-clip { display: block; max-width: 264px; overflow: hidden; text-overflow: ellipsis; }
+.data .c-code .cell-clip { max-width: 180px; }
+/* 多行文本：维修记录的故障描述允许折行，最宽 480px */
+.cell-wrap { display: block; max-width: 480px; white-space: normal; overflow-wrap: anywhere; }
+/* 单元格里的小字说明（报修人账号、处理人账号） */
+.cell-note { display: block; font-size: 13px; color: var(--text-2); }
+/* 器械列表与维修记录的面板内滚动：超长文本撑开的表宽只在面板里滚动，不把页面顶出横向滚动条；
+   共享 .sheet 的 overflow:hidden 会让表被裁掉，两个面板各挂一个专用类，只作用于器械单元的页面 */
+.equipment-list-sheet, .equipment-maintenance-sheet { overflow-x: auto; }
+/* 只读表格（维修记录）：行不可点，也没有悬停高亮；深色主题的悬停色由既有的 [data-theme="dark"] 规则给出，这里一并覆盖 */
+.data--plain tbody tr { cursor: default; }
+.data--plain tbody tr:hover, [data-theme="dark"] .data--plain tbody tr:hover { background: transparent; }
+/* 维修记录表的行高放到 56px：报修时间格是时间加「报修人」两行小字，完成时间格同款，56 让它们与 44px 的「完成维修」按钮上下各留出空隙 */
+.data--plain tbody td { height: 56px; }
+
+/* 器械详情右侧的动作栏：按钮纵排，禁用原因写在各自按钮下方；≤1023px 时整行 */
+.detail-actions { display: grid; gap: var(--s-2); align-content: start; width: 160px; }
+.detail-actions .action { display: grid; gap: var(--s-1); }
+.action-note { font-size: 13px; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
+
+/* 报修页顶部的目标器械条：状态徽标、名称与资产编号横向排 */
+.fault-target { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; padding: var(--s-2) var(--s-3); }
+.fault-target__name { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.fault-target__meta { font-size: 13px; color: var(--text-2); }
+/* 报修页同一列的块同宽：器械条与说明、错误状态卡和下面的表单一样限宽 640（.form 与 .result-block 的上限），
+   状态卡由组件渲染、类名是共享的 .state，用页面类限定到报修页的直接子元素 */
+.fault-page > .fault-target, .fault-page > .state { max-width: 640px; }
+
+/* 资产卡：与会员卡同一套尺寸（320 × ≥200、左缘 16px 青柠跑道斜线），右下不放条码 */
+.asset-card { position: relative; display: grid; gap: var(--s-1); align-content: start; width: 320px; min-height: 200px; padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4); overflow: hidden; background: var(--bg-rail); color: var(--text-rail-strong); border: 1px solid var(--bg-rail); border-radius: var(--r-m); }
+.asset-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 16px; background: repeating-linear-gradient(45deg, var(--signal) 0 3px, transparent 3px 9px); }
+.asset-card__top { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.asset-card__label { font-size: 12px; color: var(--text-rail-heading); }
+.asset-card__num { margin-top: var(--s-1); font-size: 48px; line-height: .9; font-weight: 700; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.asset-card__name { font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+.asset-card__meta { display: grid; margin-top: var(--s-1); font-size: 13px; color: var(--text-rail-heading); overflow-wrap: anywhere; }
+[data-theme="dark"] .asset-card { border-color: var(--line); }
+
+/* 表单里的只读值行（修改资料页的资产编号）：外形与 .input[readonly] 一致，值不能被选中编辑 */
+.field__value { display: flex; align-items: center; height: var(--ctl-h); padding: 0 var(--s-2); font-size: 16px; color: var(--text-2); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-m); overflow-wrap: anywhere; }
+
+/* 多行输入：沿用 .input 的外观与各状态，只放开高度 */
+.input--area { height: auto; min-height: 128px; padding: var(--s-2); line-height: 1.5; resize: vertical; }
+.input--area[aria-invalid="true"] { padding: calc(var(--s-2) - 1px); }
+
+@media (max-width: 1023px) {
+  .asset-card { width: 100%; }
+  .detail-actions { width: 100%; }
+}
+/* 1024～1151 宽提前把器械详情折成单列：共享断点按 1023 折行，本单元的详情面板右栏在 1024～1151 之间只有 368～496px 宽，
+   还要再放进 160px 的动作栏，键值列的值被压到 0。折行只作用于器械详情页（.equipment-detail 挂在器械详情的资料区根节点上），
+   不动共享断点，也不影响同样使用 .detail-grid 与 .sheet.detail 的会员详情页（其同宽下的布局另议）。 */
+@media (min-width: 1024px) and (max-width: 1151px) {
+  .equipment-detail .detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .equipment-detail .sheet.detail { grid-template-columns: minmax(0, 1fr); }
+  /* 动作栏占满整行，三枚按钮同一行三列等宽，各自的禁用说明依次在按钮下方占整行。
+     .action 展平成网格项（按钮占它所在的一列）；说明一律整行且排在按钮之后（order 2），
+     否则夹在按钮之间的整行说明会把后面的按钮顶到下一行。说明不可聚焦，视觉顺序与 Tab 顺序仍一致。 */
+  .detail-actions { width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2) var(--s-3); }
+  .detail-actions .action { display: contents; }
+  .detail-actions .action-note { grid-column: 1 / -1; order: 2; }
+}
+
+/* 720～1151 宽收窄维修记录表的故障描述列：面板可见宽在这一段只有 686～838，按各列固定宽算下来若不收窄，
+   表宽约 811，行内「完成维修」按钮会被裁掉大半（720～1023 也一样被裁）。收窄由两条一起完成：
+   min-width 112 是 720 宽（最窄的面板）下表恰好放进面板的下限，width 100% 让描述列吸收面板余宽——
+   自动布局默认把余宽分给不需要的列，描述列要靠显式百分比宽才能拿到余下空间，其余五列按各自的最小内容宽取值。
+   c-desc 只出现在维修记录表（列表页不用这一列），选择器与上面 240px 那条同构、不加面板前缀，
+   719 以下才能由卡片式块的 .data .c-desc { min-width: 0 } 按先后顺序覆盖。 */
+@media (min-width: 720px) and (max-width: 1151px) {
+  .data .c-desc { min-width: 112px; width: 100%; }
+}
+@media (max-width: 719px) {
+  /* 卡片式：器械编号、名称、状态留在首行（既有规则），其余列各占整行 */
+  .data td.c-code, .data td.c-location, .data td.c-updated, .data td.c-reported, .data td.c-resolved, .data td.c-action { grid-column: 1 / -1; grid-row: auto; }
+  .data td.c-code, .data td.c-location, .data td.c-updated, .data td.c-reported, .data td.c-resolved { font-size: 13px; color: var(--text-2); }
+  /* 维修记录表：编号、故障描述、状态在首行；只含「—」的完成时间与操作格整行隐藏，不留孤立的破折号行 */
+  .data td.c-desc { grid-row: 1; }
+  .data td.c-resolved.is-empty, .data td.c-action.is-empty { display: none; }
+  .data .c-code, .data .c-updated, .data .c-reported, .data .c-resolved, .data .c-action { width: auto; }
+  .data .c-desc { min-width: 0; }
+  .cell-clip, .data .c-code .cell-clip { max-width: none; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  /* 详情动作按钮占满列宽，三枚等宽对齐右缘 */
+  .detail-actions .btn { width: 100%; }
+}
+
 /* ---------- 课表：带可见标签的日期筛选、课次表格的列、教练筛选入口与已取消徽标 ---------- */
 /* 筛选条里带标签的日期字段与按钮底对齐；日期输入限宽 320px */
 .session-filters { align-items: end; }
@@ -535,4 +635,52 @@ svg { display: block; }
   .session-table td.c-coach::before, .session-table td.c-room::before, .session-table td.c-seats::before { content: attr(data-label) " "; color: var(--text-3); }
   .session-table .c-time, .session-table .c-coach, .session-table .c-room, .session-table .c-seats, .data.session-table .c-status { width: auto; }
   .session-table td.c-status .badge { flex-shrink: 0; }
+}
+
+/* ===== 账号管理 ===== */
+/* 账号表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
+.data tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
+/* 账号详情面板：键值与动作纵向排布；复用 .sheet、.kv、.form__actions，只补面板自身的网格与间距 */
+/* 点行打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
+.account-panel, .account-create { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+.account-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* 关联面板：目标账号 / 旧关联 / 待选档案三段，段标题层级一致；搜索结果行与表格行同高 */
+.account-link { display: grid; gap: var(--s-3); padding-top: var(--s-2); border-top: 1px solid var(--line); }
+.account-link__title { margin: 0; font-size: 16px; font-weight: 600; }
+.account-link__section { margin: 0; }
+.account-link__picker { display: grid; gap: var(--s-2); }
+.account-link__picker .search { display: flex; gap: var(--s-2); }
+.account-link__results { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--r-s); overflow: hidden; }
+.account-link__results li { display: flex; align-items: center; gap: var(--s-2); min-height: 48px; padding: 0 var(--s-2); border-bottom: 1px solid var(--line); }
+.account-link__results li:last-child { border-bottom: 0; }
+/* 搜索结果行是一个整体「编号 · 姓名 · 状态」：编号不伸缩，姓名与状态放进可收缩的容器，宽屏姓名紧跟编号、窄屏长姓名只在这里折行，状态不折行 */
+.account-link__results .account-link__result-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.account-link__result-status { white-space: nowrap; }
+/* 编号直输：输入限宽、按钮按内容宽，不再横跨整个面板；窄屏同一行放不下时按钮折到下一行 */
+.account-link__manual { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.account-link__manual .input { flex: 1 1 160px; max-width: 320px; }
+.account-link__manual .btn { flex: 0 0 auto; }
+@media (max-width: 719px) {
+  /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
+  .account-panel, .account-create { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+  /* 详情面板的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
+  .account-panel__actions .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 折卡片后放开账号表格用户名格的禁折行：长用户名在这里折行，不盖住也不裁掉同行的状态徽标（限定账号表格，不动会员页） */
+  .account-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+  /* 账号表格在窄屏折卡片时，角色与关联档案整行铺开，跟既有 c-phone / c-created 的处理一致 */
+  .data td.c-role, .data td.c-link { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); }
+  .account-link__picker .search { flex-wrap: wrap; }
+}
+
+/* ---------- 共用会员选择器 ---------- */
+/* 选会员：表单工作面在上，搜索状态与候选表在下，两者间距 24 */
+.member-picker { display: grid; gap: var(--s-3); }
+.member-picker__btns { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.member-picker__btns .btn { min-height: var(--ctl-h); }
+.member-picker__search-state { margin: 0; font-size: 14px; color: var(--text-2); }
+.member-picker__results td.member-picker__action { text-align: right; }
+@media (max-width: 719px) {
+  .member-picker__btns .btn { flex: 1 1 auto; }
+  /* 卡片式下编号、姓名、状态在第一行，「选择」独占第二行并靠右 */
+  .data td.member-picker__action { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
 }
