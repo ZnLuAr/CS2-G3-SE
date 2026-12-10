@@ -2440,6 +2440,10 @@ class AccessService:
 
 两者采用同一会员、课次、预约锁顺序。锁内复查预约状态及授权是否存在，确保只有一个结果生效。
 
+#### 取消课次与预约入场并发
+
+两者同样采用会员、课次、预约的锁顺序，结果按提交先后确定。入场先提交时课次取消照常进行：该预约随课次取消、课包占用释放，入场记录保留（13.2.5）。取消课次先提交时预约已随课次取消，之后取得行锁的入场在预约来源校验处抛 `BookingEntryNotEligible`，没有入场记录。
+
 #### 健身房卡入场与同日预约入场并发
 
 `gym_entries` 的 `UNIQUE(member_id, business_date)` 是最终防线。一个事务成功后，另一个 Logic 调用回滚本次插入并在新事务读取胜者结果；单表判别结构不会留下孤立来源行。
@@ -5008,6 +5012,7 @@ CREATE TABLE schema_versions (
 | archived 会员使用卡来源 | `InvalidState` |
 | archived 会员使用归档前既有开放预约 | 允许预约来源入场 |
 | 预约日期不符、已取消或缺席 | `BookingEntryNotEligible` |
+| 取消预约或取消课次先提交，入场随后取得行锁 | `BookingEntryNotEligible`，没有入场记录 |
 | 同会员同日并发两次登记 | 只有一条记录，返回同一首次结果 |
 | 来源类型非法或来源属于他人 | `InvalidInputError` 或 `NotFoundError` |
 

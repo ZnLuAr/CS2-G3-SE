@@ -7,6 +7,14 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 门禁入场并入收款查询最终头：合并核对与交叉并发用例
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/gym-entry`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，集成用例在专用测试环境（真实 MySQL）上运行。
+- **合并提交**：`0bf7d41` 并入收款查询分支的 `e19239a`。冲突三个文件：`src/db/gym_entry_repo.py` 取本分支的实现，并入一侧相对合并基新增的 86 行里有 84 行已经包含在本分支的新增行里，其余两行是模块说明与一条导入，本分支有等价的写法；开发日志与测试笔记以并入一侧的整份记录为底，放回本分支新增与改过的条目；设计决策文件由 git 自动合并。
+- **合并核对**：合并结果相对并入一侧，三份记录只有新增行（开发日志 10 行、设计决策 16 行、测试笔记 17 行）；两边同名而正文不同的条目（设计决策 3 条、开发日志 5 条、测试笔记 11 条）全部是并入一侧的版本；合并结果相对并入一侧有 19 个文件不同、相对本分支合并前的头有 71 个文件不同。功能清单相对并入一侧只多门禁入场那一行的状态与开发备注。
+- **交叉并发用例**：`tests/integration/test_gym_entries.py` 新增四条，都把两路停在下一次取行锁之前、并在停住前做一次普通读把读快照钉在对方提交之前：(1) 取消预约先提交——入场在取会员行锁之前停住，取消提交后放行，入场抛 `BookingEntryNotEligible`；(2) 入场先提交——取消在取会员行锁之前停住，入场提交后放行，取消抛 `InvalidState("该预约已用于入场，不能取消")`；(3) 取消课次先提交——交错同 (1)，入场抛 `BookingEntryNotEligible`；(4) 入场先提交后取消课次——交错同 (2)，课次与预约取消、入场记录保留，今日入场查询仍返回这条记录。
+- **本地结果**：`python -B -X utf8 -m pytest tests/integration/test_gym_entries.py --collect-only -q -p no:cacheprovider` 收集 15 条（原 11 条加 4 条）；`python -B -X utf8 -m pytest tests/unit/test_access_logic.py tests/unit/test_access_service.py tests/unit/test_booking_service.py tests/unit/test_reservation_logic.py tests/unit/db/test_gym_entry_repo.py -q -p no:cacheprovider` 227 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 211 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m src.cmd.test unit` 2241 项通过、292 项未选中（MySQL 标记）。
+- **专用测试环境结果**：待回填（四条交叉并发用例、变异核对与最终头的全套结果另行回填）。
+
 ### [2026-12-10] 门禁入场分支并入权益命令行并线提交之后的合并提交与全套结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/gym-entry`），用主检出的虚拟环境解释器在工作树根目录运行；全套在专用测试环境（真实 MySQL）上运行，被测提交 `e706776`（并入权益命令行分支的并线提交之后的头）。
 - **合并提交**：`e706776` 并入权益命令行分支的 `afbe002`，它已经并入销售分支的 `efdd28c`，其中含开发分支 `7d0c26d` 的课表、赠卡规则、账号管理页面与报修请求编号等改动；开发分支随后合并销售功能得到的 `94f5134` 与 `efdd28c` 的树相同，所以这个头已经含有开发分支的全部内容。冲突只有三份开发记录：两边各自的条目都保留；两边同名的 8 条条目（三份记录合计，含权益查询与作废、销售事务的集成用例条目）内容不同，全部取并入一侧的版本，那一侧已经回填专用测试环境结果；销售分支一侧删掉的旧条目「锁后的状态判断与返回视图取锁定当前读，关联资料沿用事务快照」随之删除。其余文件自动合并。

@@ -1,7 +1,8 @@
 """CARD-11：在 MySQL 上验证门禁入场的并发恰一、原子扣次、幂等回放与结构约束。
 
-预约来源所需的预约、课次与课包数据按当前结构逐列直接插入（预约办理功能
-落地前的事实夹具）；列对照 sql/001_initial_schema.sql 的对应 CREATE TABLE。
+预约来源所需的预约、课次与课包数据按当前结构逐列直接插入；列对照
+sql/001_initial_schema.sql 的对应 CREATE TABLE。与取消预约、取消课次交叉的
+并发用例通过预约用例入口调用真实的取消实现。
 运行方式与其余 MySQL 用例一致：python -m src.cmd.test mysql --config <配置>。
 """
 
@@ -17,6 +18,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from src.config import LogConfig
+from src.db.booking_repo import BookingRepository
 from src.db.gym_entry_repo import GymEntryRepository
 from src.db.member_repo import MemberRepository
 from src.db.operation_repo import OperationRepository
@@ -28,6 +30,7 @@ from src.errors import (
     StorageError,
 )
 from src.logic.access_logic import AccessLogic
+from src.logic.reservation_logic import ReservationLogic
 from src.models.contracts import (
     Actor,
     BookingEntrySourceInput,
@@ -37,6 +40,10 @@ from src.models.contracts import (
 )
 from src.services.access_service import AccessService
 from src.services.auth_service import AuthService
+from src.services.booking_service import BookingService
+from src.services.course_service import CourseService
+from src.services.notification_service import NotificationService
+from src.services.waitlist_service import WaitlistService
 from tests.support.clock import utc_clock_at
 
 
@@ -670,3 +677,368 @@ def test_concurrent_first_day_registers_deadlock_retry(
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT COUNT(*) FROM gym_entries")) == 2
         assert connection.scalar(text("SELECT COUNT(*) FROM operation_records")) == 2
+
+
+# ---- 与取消预约、取消课次的交叉并发 ----
+
+ADMIN = Actor(account_id=3, role="admin", member_id=None, coach_id=None)
+REQUEST_C = "8a1bd17d-08bd-4137-b908-71445e439dfd"
+REQUEST_D = "0152ac47-3faf-4670-979c-8d72b1c6d363"
+# 取消预约与取消课次的开课边界判断用各自模块的 datetime.now，固定在门店 08:30：
+# 早于 09:00 开课，又与入场是同一个门店日期（入场服务的时钟仍由 access_logic 夹具固定）。
+CANCEL_CLOCK = datetime(2026, 6, 15, 0, 30, tzinfo=timezone.utc)  # 门店时间 08:30
+
+
+@pytest.fixture
+def reservation_logic(initialized_mysql_database):
+    """预约用例入口，按命令行装配的方式接入真实的服务与仓储，另加一名管理员账号。
+
+    取消预约与取消课次的服务时钟固定在 CANCEL_CLOCK。取消课次只允许管理员，账号 3 是管理员。
+    """
+    engine = initialized_mysql_database
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO accounts (id, username, password_hash, role) "
+            "VALUES (3, 'entry_admin', 'unused', 'admin')"
+        ))
+    auth = AuthService(log_config=LogConfig())
+    logic = ReservationLogic(
+        sessionmaker(bind=engine),
+        BookingService(auth, timezone_name=ZONE),
+        CourseService(auth),
+        NotificationService(auth, timezone_name=ZONE),
+        WaitlistService(auth),
+    )
+    with patch("src.services.booking_service.datetime", utc_clock_at(CANCEL_CLOCK)), patch(
+        "src.logic.reservation_logic.datetime", utc_clock_at(CANCEL_CLOCK),
+    ):
+        yield logic
+
+
+def _pause_entry_before_member_lock(
+    monkeypatch, *, booking_id, cancelled, at_window, snapshots,
+):
+    """取消先提交的交错：入场一线在取会员行锁之前停住，取消一线走到取预约行锁之前才继续。
+
+    线程标记 flags.role 取 entry 或 cancel。入场一线停住前先在本事务里普通读预约状态，
+    把读快照钉在取消提交之前，读到的状态记入 snapshots 作窗口证据，然后置位 at_window
+    并等 cancelled；取消一线在第一次取预约行锁之前等 at_window。等待只发生一次：
+    被数据库死锁回滚后的重试事务不再等。
+    """
+    flags = local()
+    original_member_lock = MemberRepository.lock
+    original_booking_lock = BookingRepository.lock
+
+    def member_lock(self, member_id):
+        if getattr(flags, "role", None) == "entry" and not getattr(flags, "waited", False):
+            flags.waited = True
+            snapshots.append(BookingRepository(self._session).get(booking_id).status)
+            at_window.set()
+            if not cancelled.wait(barrier_timeout):
+                raise AssertionError("取消没有在限定时间内提交")
+        return original_member_lock(self, member_id)
+
+    def booking_lock(self, target_id):
+        if getattr(flags, "role", None) == "cancel" and not getattr(flags, "waited", False):
+            flags.waited = True
+            if not at_window.wait(barrier_timeout):
+                raise AssertionError("入场登记没有在限定时间内到达会员行锁之前")
+        return original_booking_lock(self, target_id)
+
+    monkeypatch.setattr(MemberRepository, "lock", member_lock)
+    monkeypatch.setattr(BookingRepository, "lock", booking_lock)
+    return flags
+
+
+def _pause_cancel_before_member_lock(
+    monkeypatch, *, booking_id, entered, at_window, snapshots,
+):
+    """入场先提交的交错：取消一线在取会员行锁之前停住，入场提交之后才继续。
+
+    线程标记 flags.role 取 entry 或 cancel。取消一线停住前先在本事务里普通读该预约的
+    入场记录，把读快照钉在入场提交之前，读到的结果记入 snapshots 作窗口证据，然后
+    置位 at_window 并等 entered；入场一线等 at_window 之后才取会员行锁。等待只发生一次。
+    """
+    flags = local()
+    original_member_lock = MemberRepository.lock
+
+    def member_lock(self, member_id):
+        role = getattr(flags, "role", None)
+        if role in ("entry", "cancel") and not getattr(flags, "waited", False):
+            flags.waited = True
+            if role == "cancel":
+                snapshots.append(GymEntryRepository(self._session).get_by_booking(booking_id))
+                at_window.set()
+                if not entered.wait(barrier_timeout):
+                    raise AssertionError("入场登记没有在限定时间内提交")
+            elif not at_window.wait(barrier_timeout):
+                raise AssertionError("取消没有在限定时间内到达会员行锁之前")
+        return original_member_lock(self, member_id)
+
+    monkeypatch.setattr(MemberRepository, "lock", member_lock)
+    return flags
+
+
+def _booking_state(engine):
+    """读回交叉用例共用的核对项（预约 801、课包 401）。
+
+    返回预约状态与结束时刻、课包的（剩余节数，占用节数）、入场记录对应的预约编号、
+    各操作名的记录条数。
+    """
+    with engine.connect() as connection:
+        booking = connection.execute(text(
+            "SELECT status, closed_at FROM bookings WHERE id = 801"
+        )).one()
+        package = connection.execute(text(
+            "SELECT remaining_lessons, reserved_lessons FROM lesson_packages WHERE id = 401"
+        )).one()
+        entry_bookings = connection.scalars(text(
+            "SELECT booking_id FROM gym_entries ORDER BY id"
+        )).all()
+        operations = connection.execute(text(
+            "SELECT operation, COUNT(*) AS total FROM operation_records GROUP BY operation"
+        )).all()
+    return {
+        "booking_status": booking.status,
+        "booking_closed_at": booking.closed_at,
+        "package": (package.remaining_lessons, package.reserved_lessons),
+        "entry_bookings": entry_bookings,
+        "operations": sorted((row.operation, row.total) for row in operations),
+    }
+
+
+def test_cancel_booking_committed_first_rejects_booking_entry(
+    initialized_mysql_database, access_logic, reservation_logic, monkeypatch,
+):
+    """取消预约先提交：随后取得行锁的预约来源入场被拒，没有入场记录。
+
+    交错钉死为入场一线在取会员行锁之前停住，取消一线走到取预约行锁之前才继续，
+    取消提交后放行入场（见 _pause_entry_before_member_lock）。入场随后取得的预约行
+    已是 cancelled，在预约来源校验处抛 BookingEntryNotEligible；课包占用只由取消
+    释放一次。两路用不同的前台账号，避免身份复核的账号行锁把两路提前串行化。
+    变异点：把入场服务里课次与预约的锁定读换成普通读，入场沿用旧快照里的 reserved
+    与 scheduled。预期失败：入场登记成功，`pytest.raises` 落空。
+    """
+    engine = initialized_mysql_database
+    _seed_today_booking(
+        engine, member_id=10, session_id=30, package_id=401, item_id=601,
+        order_id=701, booking_id=801,
+    )
+    at_window = Event()
+    cancelled = Event()
+    snapshots = []
+    flags = _pause_entry_before_member_lock(
+        monkeypatch, booking_id=801, cancelled=cancelled, at_window=at_window,
+        snapshots=snapshots,
+    )
+
+    def register():
+        flags.role = "entry"
+        try:
+            return access_logic.register_entry(DESK1, EntryInput(
+                member_id=10, source=_booking_source(801),
+            ), REQUEST_A)
+        finally:
+            # 入场一线没能到达窗口时也放行取消一线，不让它等到超时。
+            at_window.set()
+
+    def cancel():
+        flags.role = "cancel"
+        try:
+            return reservation_logic.cancel(DESK2, 801, REQUEST_C)
+        finally:
+            # 取消一线返回或失败都放行入场一线；成功时事务已提交。
+            cancelled.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        entry_future = pool.submit(register)
+        cancel_future = pool.submit(cancel)
+        view = cancel_future.result(timeout=60)
+        with pytest.raises(BookingEntryNotEligible, match="预约状态不允许作为入场来源"):
+            entry_future.result(timeout=60)
+
+    # 窗口成立：入场一线停住时预约仍是 reserved。
+    assert snapshots == ["reserved"]
+    assert view.status == "cancelled"
+    state = _booking_state(engine)
+    assert state["booking_status"] == "cancelled"
+    assert state["package"] == (10, 0)
+    assert state["entry_bookings"] == []
+    assert state["operations"] == [("cancel_booking", 1)]
+
+
+def test_entry_committed_first_blocks_booking_cancellation(
+    initialized_mysql_database, access_logic, reservation_logic, monkeypatch,
+):
+    """入场先提交：随后取得行锁的取消预约被拒，课包占用不释放。
+
+    交错钉死为取消一线在取会员行锁之前停住，入场提交之后才继续（见
+    _pause_cancel_before_member_lock）。取消用锁定当前读核对入场，读到已提交的入场
+    记录，抛 InvalidState；预约保持 reserved。
+    变异点：把取消服务里核对入场的锁定读换成普通读，沿用旧快照读不到入场记录。
+    预期失败：取消成功，`pytest.raises` 落空。
+    """
+    engine = initialized_mysql_database
+    _seed_today_booking(
+        engine, member_id=10, session_id=30, package_id=401, item_id=601,
+        order_id=701, booking_id=801,
+    )
+    at_window = Event()
+    entered = Event()
+    snapshots = []
+    flags = _pause_cancel_before_member_lock(
+        monkeypatch, booking_id=801, entered=entered, at_window=at_window,
+        snapshots=snapshots,
+    )
+
+    def register():
+        flags.role = "entry"
+        try:
+            return access_logic.register_entry(DESK1, EntryInput(
+                member_id=10, source=_booking_source(801),
+            ), REQUEST_A)
+        finally:
+            # 入场一线返回或失败都放行取消一线；成功时事务已提交。
+            entered.set()
+
+    def cancel():
+        flags.role = "cancel"
+        try:
+            return reservation_logic.cancel(DESK2, 801, REQUEST_C)
+        finally:
+            # 取消一线没能到达窗口时也放行入场一线，不让它等到超时。
+            at_window.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        entry_future = pool.submit(register)
+        cancel_future = pool.submit(cancel)
+        view = entry_future.result(timeout=60)
+        with pytest.raises(InvalidState, match="该预约已用于入场，不能取消"):
+            cancel_future.result(timeout=60)
+
+    # 窗口成立：取消一线停住时该预约还没有入场记录。
+    assert snapshots == [None]
+    assert view.authorization.kind == "booking"
+    state = _booking_state(engine)
+    assert state["booking_status"] == "reserved"
+    assert state["package"] == (10, 1)
+    assert state["entry_bookings"] == [801]
+    assert state["operations"] == [("register_entry", 1)]
+
+
+def test_cancel_session_committed_first_rejects_booking_entry(
+    initialized_mysql_database, access_logic, reservation_logic, monkeypatch,
+):
+    """取消课次先提交：随后取得行锁的预约来源入场被拒，没有入场记录。
+
+    交错与 test_cancel_booking_committed_first_rejects_booking_entry 相同，取消一线
+    改为管理员取消课次：预约随课次置为 cancelled、课包占用释放。入场随后在预约
+    来源校验处抛 BookingEntryNotEligible（预约状态的判断先于课次状态）。
+    变异点：把入场服务里课次与预约的锁定读换成普通读。预期失败：入场登记成功，
+    `pytest.raises` 落空。
+    """
+    engine = initialized_mysql_database
+    _seed_today_booking(
+        engine, member_id=10, session_id=30, package_id=401, item_id=601,
+        order_id=701, booking_id=801,
+    )
+    at_window = Event()
+    cancelled = Event()
+    snapshots = []
+    flags = _pause_entry_before_member_lock(
+        monkeypatch, booking_id=801, cancelled=cancelled, at_window=at_window,
+        snapshots=snapshots,
+    )
+
+    def register():
+        flags.role = "entry"
+        try:
+            return access_logic.register_entry(DESK1, EntryInput(
+                member_id=10, source=_booking_source(801),
+            ), REQUEST_A)
+        finally:
+            at_window.set()
+
+    def cancel():
+        flags.role = "cancel"
+        try:
+            return reservation_logic.cancel_session(ADMIN, 30, REQUEST_D)
+        finally:
+            cancelled.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        entry_future = pool.submit(register)
+        cancel_future = pool.submit(cancel)
+        view = cancel_future.result(timeout=60)
+        with pytest.raises(BookingEntryNotEligible, match="预约状态不允许作为入场来源"):
+            entry_future.result(timeout=60)
+
+    # 窗口成立：入场一线停住时预约仍是 reserved。
+    assert snapshots == ["reserved"]
+    assert view.status == "cancelled"
+    state = _booking_state(engine)
+    assert state["booking_status"] == "cancelled"
+    assert state["package"] == (10, 0)
+    assert state["entry_bookings"] == []
+    assert state["operations"] == [("cancel_session", 1)]
+
+
+def test_entry_kept_when_session_cancelled_after_entry(
+    initialized_mysql_database, access_logic, reservation_logic, monkeypatch,
+):
+    """入场先提交后管理员取消课次：课次照常取消，入场记录保留。
+
+    交错与 test_entry_committed_first_blocks_booking_cancellation 相同，取消一线改为
+    管理员取消课次。取消课次处理的是场馆侧取消，不受入场记录限制：该预约随课次
+    取消、课包占用释放，已登记的入场记录不删除，今日入场查询仍返回这条记录。
+    变异点：在随课次取消预约的服务方法（BookingService.cancel_for_session）里加上
+    「已有入场记录就拒绝」的守卫。预期失败：取消课次抛 InvalidState，用例以该异常
+    失败。
+    """
+    engine = initialized_mysql_database
+    _seed_today_booking(
+        engine, member_id=10, session_id=30, package_id=401, item_id=601,
+        order_id=701, booking_id=801,
+    )
+    at_window = Event()
+    entered = Event()
+    snapshots = []
+    flags = _pause_cancel_before_member_lock(
+        monkeypatch, booking_id=801, entered=entered, at_window=at_window,
+        snapshots=snapshots,
+    )
+
+    def register():
+        flags.role = "entry"
+        try:
+            return access_logic.register_entry(DESK1, EntryInput(
+                member_id=10, source=_booking_source(801),
+            ), REQUEST_A)
+        finally:
+            entered.set()
+
+    def cancel():
+        flags.role = "cancel"
+        try:
+            return reservation_logic.cancel_session(ADMIN, 30, REQUEST_D)
+        finally:
+            at_window.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        entry_future = pool.submit(register)
+        cancel_future = pool.submit(cancel)
+        view = entry_future.result(timeout=60)
+        assert cancel_future.result(timeout=60).status == "cancelled"
+
+    # 窗口成立：取消一线停住时该预约还没有入场记录。
+    assert snapshots == [None]
+    assert view.authorization.kind == "booking"
+    state = _booking_state(engine)
+    assert state["booking_status"] == "cancelled"
+    assert state["booking_closed_at"] is not None
+    assert state["package"] == (10, 0)
+    assert state["entry_bookings"] == [801]
+    assert state["operations"] == [("cancel_session", 1), ("register_entry", 1)]
+    today = access_logic.get_today_entry(DESK1, 10)
+    assert today.id == view.id
+    assert today.authorization.kind == "booking"
