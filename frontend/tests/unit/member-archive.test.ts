@@ -171,6 +171,35 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(wrapper.find('.notice--warn').exists()).toBe(false)
   })
 
+  it('待核实态下重新提交被明确拒绝（409）：待核实记录放回，缓存过期处理仍在', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ALICE)
+    const setMemberStatus = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+      .mockRejectedValueOnce(failure(409, '该会员已归档', 'InvalidState'))
+    const { wrapper, invalidate } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功')
+    const invalidatedBefore = invalidate.mock.calls.length
+    const memberExpiryCalls = () => invalidate.mock.calls
+      .filter(call => JSON.stringify(call[0]?.queryKey) === JSON.stringify(['member', '4', '1043'])).length
+    // 重新提交被明确拒绝：错误说明照常显示，上一条待核实记录放回，两个动作按钮仍在。
+    await wrapper.get('.notice__actions').findAll('button')[1]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--err').text()).toContain('该会员已归档')
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功')
+    expect(wrapper.get('.notice__actions').findAll('button').map(button => button.text())).toEqual(['刷新核对', '重新归档'])
+    // 放回的同时让该会员的详情与列表缓存过期。
+    expect(invalidate.mock.calls.length).toBeGreaterThan(invalidatedBefore)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['member', '4', '1043'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['members', '4'] })
+    // 带着未解决的命令离开页面：仍让该会员的详情缓存过期。
+    const expired = memberExpiryCalls()
+    wrapper.unmount()
+    expect(memberExpiryCalls()).toBeGreaterThan(expired)
+  })
+
   it('恢复方向的待核实态：说明与动作按钮都按「恢复」命名', async () => {
     const getMember = vi.fn()
       .mockResolvedValueOnce(EVE)
