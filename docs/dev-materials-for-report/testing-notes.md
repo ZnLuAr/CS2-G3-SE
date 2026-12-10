@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 收款回读的单元用例与两会话集成用例
+- **环境**：Windows 11，独立工作树（分支 `fix/payment-create-readback`，基于开发分支头 `c219a31f`），用主检出的虚拟环境解释器在工作树根目录运行；本机无 MySQL，集成用例只收集。
+- **用例**：单元（内存 SQLite 夹具）——`test_payment_repo.py` 的 `add_payment` 助手把 `member_name` 传给 `create`，既有「写入返回的视图等于之后读到的视图」与三种操作者显示名称的断言保留；新增「为不存在会员行的编号（99）写入收款，`create()` 返回视图且 `member_name` 等于传入值，联表 `get(...)` 读不到」，模拟「会员行不在本事务读快照里」；新增「账号行不存在（编号 99，夹具不强制外键）时 `create()` 抛『保存后未能读取收款记录』且回滚后 `payments` 零行」。销售服务单元用例——替身记录收到的关键字参数，期限卡、次卡、课包三条销售路径各断言 `member_name` 等于被锁定会员的姓名；预查命中与锁定复核命中两条回放用例补「不写收款」。集成（`tests/integration/test_sales.py`）新增两条两会话用例（卡销售、课包销售）：甲会话先做一次普通读建立读快照，乙会话插入一个在档会员并提交，甲会话在同一个事务里把甲的会话传给销售服务入口，断言销售成功返回、`result.payment.member_name` 等于新会员的姓名、甲提交后新会话按订单编号读到的收款视图与 `result.payment` 相等；旧实现（插入后联表会员回读）下这两条用例在回读处抛 `StorageError('保存后未能读取收款记录')`。`test_payment_query.py` 与 `test_reports.py` 的四个写入调用点传种子数据里该会员的真实姓名，保持「写入返回的视图等于之后按订单读到的视图」这类既有断言成立。
+- **本地结果**：`pytest tests/unit/db/test_payment_repo.py tests/unit/db/test_report_repo.py tests/unit/db/test_report_service.py tests/unit/test_sales_service.py tests/unit/test_sales_logic.py -q -p no:cacheprovider` 153 项通过；`pytest tests/contracts tests/api -q -p no:cacheprovider` 211 项通过（1 条警告）；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`pytest tests/integration/test_sales.py tests/integration/test_payment_query.py tests/integration/test_reports.py --collect-only -q -p no:cacheprovider` 收集 28 项（新增 `test_gym_card_sale_reads_member_committed_after_snapshot`、`test_lesson_package_sale_reads_member_committed_after_snapshot` 两条）；全量单元 `python -B -X utf8 -m src.cmd.test unit` 2145 项通过、279 项被排除、201 条警告。
+- **变异核对与专用测试环境结果**：待回填。
+
 ### [2026-12-10] 收款查询并入开发分支：合并核对、全套结果与审计后的修正
 - **环境**：本地 Windows 11，独立工作树，主检出的虚拟环境解释器；本机无 MySQL；全套在专用测试环境（真实 MySQL）上运行，被测提交 `91c98cd`（并入开发分支与产品启停修正之后的头）。
 - **合并核对**：合并提交 `91c98cd`（父 `c4c1a67`、`b2e745e`）冲突四个文件（三份开发记录与 `tests/README.md`）；三份记录以并入对象的记录为底、放回本分支新增的条目，相对并入对象 `b2e745e` 只有新增行（开发日志 6 / 0、设计决策 10 / 0、测试笔记 5 / 0）；条目数开发日志合并 173（本分支 146 / 另一侧 172 / 合并基 145）、设计决策 121（108 / 120 / 107）、测试笔记 171（143 / 170 / 142），相对两个父提交的期望改动行数全部吻合，两边条目先后都是合并结果的子序列，合并结果无重复标题。
