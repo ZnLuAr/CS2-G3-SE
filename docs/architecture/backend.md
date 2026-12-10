@@ -5582,7 +5582,7 @@ Python 字段与 SQL 沿用 `snake_case`，HTTP 请求、查询参数和响应�
 
 列表路由使用 `page`、`pageSize` 及相应 Query 的筛选字段；日期窗口使用 `start`、`end`，映射为 DateWindow，`start`、`end` 为 `YYYY-MM-DD`，按门店营业时区换成当天零点，窗口前含后不含。业务详情、查询和命令成功统一返回 `200`。下载在完整读取和关闭查询会话后发送内容。分页范围、文本长度、判别种类、金额和时间校验以第 4 章及对应业务章节为准。
 
-HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。注解里用到带约束类型别名（如 `BusinessId`）的非可空查询参数用 `Annotated[类型, Query(...)]` 形式声明，不写成 `参数 = Query(...)` 的默认值形式（这种写法会丢掉别名上的全部约束）；约束直接写在 `Query(...)` 上的普通类型参数（如 `page: int = Query(1, ge=1)`）不受此限；可空查询参数保持 `类型 | None = Query(...)` 的联合注解形式。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
+HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。注解里用到带约束类型别名（如 `BusinessId`）的非可空查询参数用 `Annotated[类型, Query(...)]` 形式声明，不写成 `参数 = Query(...)` 的默认值形式（这种写法会丢掉别名上的全部约束；注解写成元数据里没有 `Query` 的 `Annotated[类型, ...]` 再另给 `Query(...)` 默认值时也一样）；约束直接写在 `Query(...)` 上的普通类型参数（如 `page: int = Query(1, ge=1)`）不受此限；可空查询参数保持 `类型 | None = Query(...)` 的联合注解形式。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
 
 ### 17.4 业务路由组织
 

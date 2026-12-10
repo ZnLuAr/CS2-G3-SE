@@ -7,6 +7,13 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 查询参数声明守卫勘误后的本地结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `fix/query-guard-docs-errata`），用主检出的虚拟环境解释器在工作树根目录运行；FastAPI 0.150.0、Pydantic 2.14.1。只改测试与文档，没有连接 MySQL。
+- **运行期表现**（`tests/api/test_query_constraints.py`，6 项）：`x: BusinessId = Query()` 与 `x: Annotated[BusinessId, "description"] = Query()` 对 `x=0`、`x=abc` 都返回 200，别名上的约束丢失；`x: Annotated[BusinessId, Query()]`、`x: Annotated[BusinessId, Query]`、`x: BusinessId | None = Query(None)`、`x: Optional[BusinessId] = Query(None)` 对 `x=0`、`x=abc` 返回 422；`x: Annotated[BusinessId, Query()] = Query()` 在路由注册期抛 `AssertionError`。
+- **结果**：改动之前 `python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 211 项通过；改动之后同一命令 220 项通过（守卫文件 6 项、运行期用例 6 项），仓库现有路由 0 条违规；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；三份开发记录的格式检查无输出、退出码 0。
+- **变异核对**（临时改动守卫文件，跑完按字节还原并核对 sha256 与提交里的一致）：(a) 把「`Annotated` 元数据带 `Query` 才算保留约束」改回「任何 `Annotated` 都算」，`test_violations_are_reported` 失败（元数据里没有 `Query` 的那个参数没有被报出），其余 5 项通过；(b) 把引用判断改回只按名字匹配，`test_violations_follow_import_bindings` 与对照用例 `test_same_name_from_other_modules_is_not_reported` 失败，其余 4 项通过。
+- **专用测试环境**：本分支不改 `src/`，命令行入口用到的模块与开发分支相同，全套结果按并入的开发分支沿用。
+
 ### [2026-12-10] 产品启停修正并入开发分支：合并提交核对与全套结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `fix/product-set-active-by-kind`），用主检出的虚拟环境解释器在工作树根目录运行；本机无 MySQL，全套在专用测试环境（真实 MySQL）上运行，被测提交 `ba3ecaa`。
 - **合并核对**（合并提交 `ba3ecaa`，父提交 `f60f41c` 与 `57608a4`）：相对开发分支的差异是 4 个文件（51 行新增、2 行删除）；除两份冲突的开发记录外，其余文件与不手工解冲突的合并结果逐字节相同。合并后开发日志 162 条（本分支一侧 154、另一侧 161、合并基 153），测试笔记 164 条（151、163、150），都等于两边之和减合并基；两边条目的先后都是合并结果的子序列，没有重复标题。
