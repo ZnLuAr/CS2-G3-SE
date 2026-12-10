@@ -1,6 +1,6 @@
 """查询参数声明形式的运行期表现：约束别名在默认值写法下丢失，在 `Annotated` 带查询声明的写法下保留。
 
-静态守卫（`tests/contracts/test_web_query_declaration.py`）的每一条放行规则在这里都有对应的
+静态守卫（`tests/contracts/test_web_query_declaration.py`）里别名相关的放行规则在这里都有对应的
 运行期依据；框架升级后如果这里变了，守卫的规则要跟着复核。
 """
 

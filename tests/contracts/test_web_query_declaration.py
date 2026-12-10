@@ -10,7 +10,8 @@ FastAPI 与 Pydantic 2 的当前组合下被静默丢弃，非法值不经校验
 `类型 | None = Query(...)` 的联合注解形式；约束直接写在 `Query(...)` 上的参数
 （如 `page: int = Query(1, ge=1)`）不受影响。`Annotated` 形式不再用 `=` 另给
 默认值，两者同时使用在路由注册期就会被拒绝，本守卫不另报。约束别名按路由模块
-的导入绑定识别（见 alias_bindings），只识别绝对导入。
+的导入绑定识别（见 alias_bindings），只识别绝对导入；`Query(...)` 调用按名字
+识别，`Query` 改名导入（如 `from fastapi import Query as Q`）后的调用识别不到。
 """
 
 from pathlib import Path

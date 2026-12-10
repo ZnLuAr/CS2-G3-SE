@@ -15,6 +15,7 @@
 - **变异核对**（临时改动守卫文件，跑完按字节还原并核对 sha256 与提交里的一致）：(a) 把「`Annotated` 元数据带 `Query` 才算保留约束」改回「任何 `Annotated` 都算」，`test_violations_are_reported` 失败（元数据里没有 `Query` 的那个参数没有被报出），其余 5 项通过；(b) 把引用判断改回只按名字匹配，`test_violations_follow_import_bindings` 与对照用例 `test_same_name_from_other_modules_is_not_reported` 失败，其余 4 项通过；(c) 把「是不是 `Query(...)` 调用」的判断退化为只认裸名 `Query`、不认 `fastapi.Query` 属性写法，`test_violations_are_reported` 失败（默认值写成属性写法的那个参数没有被报出），其余 5 项通过。
 - **并入开发分支**：合并提交 `81a18b47`，并入开发分支的 `ed741c8f`（器械页面与收款查询合入之后的头）。冲突只有三份开发记录，两边新增的条目都保留；合同、测试与功能清单是自动合并的结果。并入之后 `python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 293 项通过（开发分支一侧带进器械接口的用例），`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；功能清单与并入的开发分支头逐格相同。
 - **专用测试环境结果沿用**：沿用收款的被测提交 `77baa67` 的全套结果（命令 `python -B -X utf8 -m src.cmd.test all --config config.test.json`，没有设置 `PYTEST_ADDOPTS`，没有筛选参数；收集 2420 项，2419 项通过，唯一失败是已知基线项 `test_mysql_cli_reaches_login_and_exits`；报告文件名 `20261210-070354-payment-query-77baa67-77baa67.log`）。依据是命令行入口与依赖 MySQL 的测试的依赖闭包（155 个模块）与被测提交逐字相同，且 `frontend/`、`docs/`、`src/web/`、`tests/api/`、`tests/unit/`、`tests/contracts/` 之外没有差异。
+- **修正提交之后的说明对齐**：修正提交（守卫用例补上属性写法的默认值、放行规则的表述收紧到别名相关）由没有参与实现的成员复核，只看修正提交与前两轮各条意见的处理，结论通过。据此运行期用例的模块说明由「每一条放行规则」改为「别名相关的放行规则」，与开发记录一致；守卫的模块说明与设计决策补上「`Query` 改名导入后的调用识别不到」。这一步只改注释与文档，上面的测试数字不变。
 
 ### [2026-12-10] 器械修正分支并入开发分支（收款查询合入之后）：合并核对、重跑的检查与全套结果的沿用
 
