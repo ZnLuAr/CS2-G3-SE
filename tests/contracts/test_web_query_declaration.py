@@ -239,6 +239,7 @@ def test_router_query_params_keep_type_constraints():
 
 _VIOLATION_SOURCE = """\
 from typing import Annotated
+import fastapi
 from fastapi import Query
 from src.web.schemas import BusinessId
 
@@ -249,6 +250,7 @@ def route(
     member_id: BusinessId = Query(alias="memberId"),
     tagged_id: "BusinessId" = Query(alias="taggedId"),
     described_id: Annotated[BusinessId, "description"] = Query(),
+    attr_id: BusinessId = fastapi.Query(),
     *,
     room_id: BusinessId = Query(),
 ) -> None:
@@ -262,7 +264,8 @@ def test_violations_are_reported():
     仅位置参数（`/` 之前的参数）带默认值时同样要报出，不能因默认值对齐错位漏报；
     注解写成字符串字面量（如 `"BusinessId"`）时同样要报出；仅关键字参数（`*`
     之后的参数）也要报出；注解是 `Annotated` 但元数据里没有 `Query`（如一段描述
-    字符串）时约束同样会丢，也要报出。
+    字符串）时约束同样会丢，也要报出；默认值写成 `fastapi.Query(...)` 这样的属性
+    写法时同样要报出。
     """
 
     def line_of(argument: str) -> int:
@@ -277,6 +280,7 @@ def test_violations_are_reported():
         (line_of("member_id"), "route", "member_id"),
         (line_of("tagged_id"), "route", "tagged_id"),
         (line_of("described_id"), "route", "described_id"),
+        (line_of("attr_id"), "route", "attr_id"),
         (line_of("room_id"), "route", "room_id"),
     ]
 
