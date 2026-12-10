@@ -1115,6 +1115,49 @@ test('mock：报修结果未知后离开，别的页面顶部显示横幅，去�
   expect(verifyCount).toBe(3)
 })
 
+test('mock：器械 7 的报修页仍显示器械 6 的待核实横幅，去处理指向器械 6 的报修页', async ({ page }) => {
+  await signIn(page, MEMBER)
+  // 种子一条挂在器械 6 上的报修待核实记录：报修页只接管本器械的记录，别的器械的横幅照常显示。
+  await page.addInitScript(() => {
+    const record = {
+      requestId: '0b1e8a5e-6f1d-4d2b-9c3a-7e5f1a2b3c4d', operation: 'report_fault',
+      input: { equipmentId: '6', description: '托架变形，放不稳。' }, savedAt: '2026-12-02T02:00:00.000Z',
+    }
+    window.sessionStorage.setItem('gym.pending.7.report_fault.0b1e8a5e-6f1d-4d2b-9c3a-7e5f1a2b3c4d', JSON.stringify(record))
+  })
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
+  await page.goto('/equipment/9007199254740993/fault-report')
+  const banner = page.locator('.notice--warn')
+  await expect(banner).toContainText('报修结果待核实：器械 6的报修（托架变形，放不稳。）')
+  await expect(banner.getByRole('link', { name: '去处理' })).toHaveAttribute('href', '/equipment/6/fault-report')
+  // 本器械没有待核实记录：表单照常可用，不进待核实面板。
+  await expect(page.locator('#equipment-description')).toBeEditable()
+  await expect(page.getByRole('button', { name: '提交报修', exact: true })).toBeEnabled()
+})
+
+test('mock：报修表单有内容时整页刷新先确认，dismiss 后留在页面且输入保留；表单干净时直接重载', async ({ page }) => {
+  await signIn(page, MEMBER)
+  await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
+  await page.goto('/equipment/9007199254740993/fault-report')
+  await page.locator('#equipment-description').fill('跑带打滑')
+
+  // 触发刷新并等 beforeunload 对话框；dismiss 表示留在页面，这次导航被浏览器中止。被 beforeunload
+  // 中止的导航不会让 Playwright 的 reload 结算，不等它（页面状态由下面的 URL 与输入值断言核对）。
+  const dialogPromise = page.waitForEvent('dialog')
+  void page.reload().catch(() => {})
+  const unloadDialog = await dialogPromise
+  expect(unloadDialog.type()).toBe('beforeunload')
+  await unloadDialog.dismiss()
+  await expect(page).toHaveURL(/\/equipment\/9007199254740993\/fault-report$/)
+  await expect(page.locator('#equipment-description')).toHaveValue('跑带打滑')
+
+  // 表单干净后刷新：不再拦，页面直接重载，描述回到空。
+  await page.locator('#equipment-description').fill('')
+  await page.reload()
+  await expect(page.locator('#equipment-description')).toHaveValue('')
+  await expect(page).toHaveURL(/\/equipment\/9007199254740993\/fault-report$/)
+})
+
 test('mock：表单有内容时离开先确认', async ({ page }) => {
   await signIn(page, MEMBER)
   await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))

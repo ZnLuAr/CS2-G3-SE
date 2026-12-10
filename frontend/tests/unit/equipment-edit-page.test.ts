@@ -57,6 +57,8 @@ async function mountEdit(url = '/admin/equipment/9007199254740993/edit', options
       { path: '/admin/equipment/:equipmentId/edit', component: EquipmentEditPage },
       { path: '/equipment/:equipmentId', component: { template: '<div>详情 {{ $route.params.equipmentId }}</div>' } },
       { path: '/admin/equipment', component: { template: '<div>器械管理</div>' } },
+      { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
+      { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务不可用</div>' } },
     ],
   })
   router.push(url)
@@ -125,6 +127,46 @@ describe('修改器械资料页（模拟响应）', () => {
     await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
     await leaving
     expect(router.currentRoute.value.path).toBe('/admin/equipment')
+  })
+
+  it('全局跳转不弹离开确认：改动未保存时跳登录页或服务不可用页照常进行', async () => {
+    for (const name of ['login', 'unavailable']) {
+      const { page, router } = await mountEdit()
+      await page.get('#equipment-name').setValue('跑步机 02')
+      await router.push({ name })
+      await flushPromises()
+      // 全局处理发起的跳转直接放行：没有确认对话框，路由到达目标页。
+      expect(router.currentRoute.value.name).toBe(name)
+      expect(page.find('dialog').exists()).toBe(false)
+      expect(page.exists()).toBe(false)
+    }
+  })
+
+  it('整页刷新拦截：改动未保存时 beforeunload 被取消；回填后未改动与待核实面板下不拦', async () => {
+    const dirty = await mountEdit()
+    await dirty.page.get('#equipment-name').setValue('跑步机 02')
+    const dirtyEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirtyEvent)
+    expect(dirtyEvent.defaultPrevented).toBe(true)
+    dirty.root.unmount()
+
+    const clean = await mountEdit()
+    const cleanEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(cleanEvent)
+    expect(cleanEvent.defaultPrevented).toBe(false)
+    clean.root.unmount()
+
+    const pending = await mountEdit(undefined, {
+      updateEquipment: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getEquipment: vi.fn().mockResolvedValue(TREADMILL),
+    })
+    await pending.page.get('#equipment-name').setValue('跑步机 02')
+    await save(pending.page)
+    expect(pending.page.get('.notice--warn').text()).toContain('保存结果待核实')
+    const pendingEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(pendingEvent)
+    expect(pendingEvent.defaultPrevented).toBe(false)
+    pending.root.unmount()
   })
 
   it('前端校验：清空名称提示必填，不发请求；改动后错误消失', async () => {

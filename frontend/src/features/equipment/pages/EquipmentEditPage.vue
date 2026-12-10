@@ -154,7 +154,8 @@ import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { isEquipmentView, useEquipmentApi, type EquipmentUpdateInput, type EquipmentView } from '../api'
 import { ADMIN_EQUIPMENT_LIST_PATH, equipmentDetailPath } from '../listQuery'
 import { normalizeEquipmentUpdateInput, type EquipmentFormErrors } from '../validation'
-import { useLeaveGuard } from '../leaveGuard'
+import { useBeforeUnloadGuard } from '../beforeUnloadGuard'
+import { useLeaveGuard } from '../../../shared/leaveGuard'
 
 const FROZEN_HINT = '核实期间这两项不能修改。'
 const NO_CHANGE_HINT = '名称和位置与当前资料相同，没有需要保存的改动。'
@@ -307,6 +308,8 @@ const dirty = computed(() => !panel.value && phase.value === 'form' && hydrated
   && data.value !== undefined
   && (edited.value.name || edited.value.location))
 const leave = useLeaveGuard(dirty, '名称和位置还没有保存，返回后需要重新填写。')
+// 填了内容后整页刷新或关闭标签页同样先确认（待核实与提交中不拦），确认框由浏览器显示。
+useBeforeUnloadGuard(dirty)
 
 /** 让当前账号名下的器械查询缓存（列表、详情、维修记录）全部失效。 */
 function invalidateEquipment(): void {

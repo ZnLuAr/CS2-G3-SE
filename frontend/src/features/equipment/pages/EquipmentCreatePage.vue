@@ -123,7 +123,8 @@ import type { EntityId } from '../../../shared/api/types'
 import { isEquipmentView, useEquipmentApi, type EquipmentInput, type EquipmentView } from '../api'
 import { ADMIN_EQUIPMENT_LIST_PATH, equipmentDetailPath } from '../listQuery'
 import { normalizeEquipmentInput, type EquipmentFormErrors } from '../validation'
-import { useLeaveGuard } from '../leaveGuard'
+import { useBeforeUnloadGuard } from '../beforeUnloadGuard'
+import { useLeaveGuard } from '../../../shared/leaveGuard'
 
 const FROZEN_HINT = '核实期间这三项不能修改。'
 const CONFLICT_RETRY_HINT = '请换一个资产编号后再提交。'
@@ -195,6 +196,8 @@ const frozen = computed(() => panel.value || submitting.value)
 const dirty = computed(() => !panel.value && phase.value === 'form'
   && (assetCode.value.trim() !== '' || name.value.trim() !== '' || location.value.trim() !== ''))
 const leave = useLeaveGuard(dirty, '资产编号、名称和位置还没有录入，返回后需要重新填写。')
+// 填了内容后整页刷新或关闭标签页同样先确认（待核实与提交中不拦），确认框由浏览器显示。
+useBeforeUnloadGuard(dirty)
 
 /** 409 时在表单顶部追加的操作提示；其余明确拒绝只显示后端说明。 */
 const conflictHint = computed(() => (lastRejected409.value ? CONFLICT_RETRY_HINT : ''))

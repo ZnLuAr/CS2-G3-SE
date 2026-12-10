@@ -55,6 +55,8 @@ async function mountCreate(options: MountOptions = {}): Promise<Harness> {
       { path: '/admin/equipment/new', component: EquipmentCreatePage },
       { path: '/admin/equipment', component: { template: '<div>器械管理</div>' } },
       { path: '/equipment/:equipmentId', component: { template: '<div>详情 {{ $route.params.equipmentId }}</div>' } },
+      { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
+      { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务不可用</div>' } },
     ],
   })
   router.push('/admin/equipment/new')
@@ -98,6 +100,32 @@ async function submit(page: VueWrapper): Promise<void> {
 beforeEach(() => sessionStorage.clear())
 
 describe('器械建档页（模拟响应）', () => {
+  it('整页刷新拦截：表单有内容时 beforeunload 被取消；空表单与待核实面板下不拦', async () => {
+    const filled = await mountCreate()
+    await Promise.all(fill(filled.page, 'TM-01', '跑步机 01', '一楼有氧区'))
+    const dirtyEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirtyEvent)
+    expect(dirtyEvent.defaultPrevented).toBe(true)
+    filled.root.unmount()
+
+    const clean = await mountCreate()
+    const cleanEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(cleanEvent)
+    expect(cleanEvent.defaultPrevented).toBe(false)
+    clean.root.unmount()
+
+    const pending = await mountCreate({
+      createEquipment: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')),
+      listEquipment: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100 }),
+    })
+    await Promise.all(fill(pending.page, 'TM-01', '跑步机 01', '一楼有氧区'))
+    await submit(pending.page)
+    expect(pending.page.get('.notice--warn').text()).toContain('录入结果待核实')
+    const pendingEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(pendingEvent)
+    expect(pendingEvent.defaultPrevented).toBe(false)
+    pending.root.unmount()
+  })
   it('空闲：空表单、一个录入主按钮，取消与返回链接回器械管理；帮助文字说明资产编号不可改', async () => {
     const { page } = await mountCreate()
     expect(page.get('form').attributes('aria-label')).toBe('器械建档')
@@ -466,6 +494,20 @@ describe('器械建档页（模拟响应）', () => {
     expect(pending.router.currentRoute.value.path).toBe('/admin/equipment')
     expect(storedKeys()).toEqual([])
   })
+
+  it('全局跳转不弹离开确认：表单有内容时跳登录页或服务不可用页照常进行', async () => {
+    for (const name of ['login', 'unavailable']) {
+      const { page, router } = await mountCreate()
+      await Promise.all(fill(page, 'TM-01', '跑步机 01', '一楼有氧区'))
+      await router.push({ name })
+      await flushPromises()
+      // 全局处理发起的跳转直接放行：没有确认对话框，路由到达目标页。
+      expect(router.currentRoute.value.name).toBe(name)
+      expect(page.find('dialog').exists()).toBe(false)
+      expect(page.exists()).toBe(false)
+    }
+  })
+
 
   it('提交在途时离开页面，请求在卸载后才成功：不再写页面，器械缓存照样失效，也不写待核实记录', async () => {
     const pending = deferred<EquipmentView>()

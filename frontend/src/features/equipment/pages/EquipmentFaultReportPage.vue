@@ -218,7 +218,8 @@ import { newRequestId } from '../../../shared/requests'
 import { isMaintenanceView, useEquipmentApi, type MaintenanceView } from '../api'
 import { equipmentDetailPath } from '../listQuery'
 import { isFaultReportInput, normalizeDescription, type EquipmentFormErrors, type FaultReportInput } from '../validation'
-import { useLeaveGuard } from '../leaveGuard'
+import { useBeforeUnloadGuard } from '../beforeUnloadGuard'
+import { useLeaveGuard } from '../../../shared/leaveGuard'
 import EquipmentStatusBadge from '../components/EquipmentStatusBadge.vue'
 
 const FROZEN_HINT = '核实期间这项不能修改。'
@@ -313,6 +314,8 @@ const frozen = computed(() => record.value !== null || submitting.value)
 /** 描述有未提交的内容且处于可编辑态时，离开页面要先确认；待核实与提交中直接离开。 */
 const dirty = computed(() => record.value === null && phase.value === 'form' && description.value.trim() !== '')
 const leave = useLeaveGuard(dirty, '故障描述还没有提交，返回后需要重新填写。')
+// 填了内容后整页刷新或关闭标签页同样先确认（待核实与结果态不拦），确认框由浏览器显示。
+useBeforeUnloadGuard(dirty)
 
 /** 让当前账号名下的器械查询缓存（列表、详情、维修记录）全部失效。 */
 function invalidateEquipment(): void {

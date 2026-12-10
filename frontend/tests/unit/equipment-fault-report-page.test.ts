@@ -98,6 +98,8 @@ async function mountFault(options: MountOptions = {}): Promise<Harness> {
       { path: '/equipment/:equipmentId', component: { template: '<div>详情 {{ $route.params.equipmentId }}</div>' } },
       { path: '/equipment', component: { template: '<div>器械列表</div>' } },
       { path: '/admin/equipment', component: { template: '<div>器械管理</div>' } },
+      { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
+      { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务不可用</div>' } },
     ],
   })
   router.push(url)
@@ -143,6 +145,31 @@ function storedKeys(): string[] {
 beforeEach(() => sessionStorage.clear())
 
 describe('器械报修页（模拟响应）', () => {
+  it('整页刷新拦截：描述有内容时 beforeunload 被取消；空表单、待核实面板与结果面板下不拦', async () => {
+    const dirty = await mountFault()
+    await dirty.page.get('#equipment-description').setValue('跑带打滑')
+    const dirtyEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirtyEvent)
+    expect(dirtyEvent.defaultPrevented).toBe(true)
+    dirty.root.unmount()
+
+    const clean = await mountFault()
+    const cleanEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(cleanEvent)
+    expect(cleanEvent.defaultPrevented).toBe(false)
+    clean.root.unmount()
+
+    const pending = await mountFault({
+      reportFault: vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify')),
+      getFaultReportByRequest: vi.fn().mockRejectedValue(failure(404, '报修记录不存在')),
+    })
+    await submit(pending.page, '跑带打滑')
+    expect(pending.page.get('.notice--warn').text()).toContain('报修结果未确认')
+    const pendingEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(pendingEvent)
+    expect(pendingEvent.defaultPrevented).toBe(false)
+    pending.root.unmount()
+  })
   it('空闲：顶部显示报修对象的状态、名称与资产编号，表单只有一个描述字段与一个主按钮；取消与返回指向器械详情', async () => {
     const member = await mountFault()
     const target = member.page.get('.fault-target')
@@ -740,6 +767,20 @@ describe('器械报修页（模拟响应）', () => {
     expect(result.findAll('dd').map(dd => dd.text())).toEqual(['35', '跑带打滑，速度调不上去。', formatDateTime(REPORTED), '已完成'])
     expect(storedKeys()).toEqual([])
   })
+
+  it('全局跳转不弹离开确认：描述有内容时跳登录页或服务不可用页照常进行', async () => {
+    for (const name of ['login', 'unavailable']) {
+      const { page, router } = await mountFault()
+      await page.get('#equipment-description').setValue('跑带打滑')
+      await router.push({ name })
+      await flushPromises()
+      // 全局处理发起的跳转直接放行：没有确认对话框，路由到达目标页。
+      expect(router.currentRoute.value.name).toBe(name)
+      expect(page.find('dialog').exists()).toBe(false)
+      expect(page.exists()).toBe(false)
+    }
+  })
+
 
   it('同一路由内换到另一件器械：整体重置后按新器械查找记录并接管', async () => {
     const dumbbell: EquipmentView = { id: '6', assetCode: 'DB-02', name: '哑铃架 02', location: '二楼力量区', status: 'available', createdAt: CREATED, updatedAt: CREATED }

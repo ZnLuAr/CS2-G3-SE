@@ -124,7 +124,7 @@ describe('外壳抽屉与桌面断点', () => {
 describe('外壳的待核实横幅', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('有待核实记录时横幅在各业务页显示；处理页按路由记录识别，地址带尾斜杠也不叠在待核实面板上方', async () => {
+  it('有待核实记录时横幅在各业务页显示；处理页只隐藏自己会接管的记录，别的记录照常显示', async () => {
     // 外壳在 setup 里订阅桌面布局断点，jsdom 没有 matchMedia，给一个桌面布局的替身。
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
     const actor: Actor = { accountId: '1', role: 'receptionist', memberId: null, coachId: null }
@@ -148,26 +148,41 @@ describe('外壳的待核实横幅', () => {
     await router.isReady()
     const wrapper = mount(App, { global: { plugins: [router], provide: contextFor(actor, [record, fault]) } })
     await flushPromises()
-    // 地址栏多一个尾斜杠，仍然命中建档页这条路由记录；待核实面板由页面自己画，外壳不再叠一层横幅。
+    // 地址栏多一个尾斜杠，仍然命中建档页这条路由记录；建档记录由页面自己接管不再显示，报修横幅照常显示。
     expect(router.currentRoute.value.path).toBe('/front/members/new/')
-    expect(wrapper.get('.content').text()).toBe('建档页')
-    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    expect(wrapper.get('.content').text()).toContain('建档页')
+    const banners = wrapper.findAll('.notice--warn')
+    expect(banners).toHaveLength(1)
+    expect(banners[0]!.text()).toContain('报修结果待核实：器械 9007199254740993的报修')
+    expect(banners[0]!.get('a').attributes('href')).toBe('/equipment/9007199254740993/fault-report')
 
-    // 带参数的报修页路由记录同样按模式串识别为处理页，横幅不叠。
+    // 本器械的报修页只接管本器械的记录：横幅换成建档那条，报修横幅不再叠。
     await router.push('/equipment/9007199254740993/fault-report')
     await flushPromises()
-    expect(wrapper.get('.content').text()).toBe('报修页')
-    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    expect(wrapper.get('.content').text()).toContain('报修页')
+    const onHandler = wrapper.findAll('.notice--warn')
+    expect(onHandler).toHaveLength(1)
+    expect(onHandler[0]!.text()).toContain('建档结果待核实：顾清言')
+    expect(onHandler[0]!.get('a').attributes('href')).toBe('/front/members/new')
+
+    // 别的器械的报修页不接管这条记录：报修横幅仍显示，「去处理」指向它自己的报修页。
+    await router.push('/equipment/6/fault-report')
+    await flushPromises()
+    expect(wrapper.get('.content').text()).toContain('报修页')
+    const onOther = wrapper.findAll('.notice--warn')
+    expect(onOther).toHaveLength(2)
+    expect(onOther[0]!.text()).toContain('建档结果待核实：顾清言')
+    expect(onOther[1]!.text()).toContain('报修结果待核实：器械 9007199254740993的报修（跑带打滑，速度调不上去，运转时有异响，需…），提交于')
+    expect(onOther[1]!.get('a').text()).toBe('去处理')
+    expect(onOther[1]!.get('a').attributes('href')).toBe('/equipment/9007199254740993/fault-report')
 
     await router.push('/front/members')
     await flushPromises()
-    const banners = wrapper.findAll('.notice--warn')
-    expect(banners).toHaveLength(2)
-    expect(banners[0]!.text()).toContain('建档结果待核实：顾清言')
-    expect(banners[0]!.get('a').text()).toBe('去处理')
-    expect(banners[0]!.get('a').attributes('href')).toBe('/front/members/new')
-    expect(banners[1]!.text()).toContain('报修结果待核实：器械 9007199254740993的报修（跑带打滑，速度调不上去，运转时有异响，需…），提交于')
-    expect(banners[1]!.get('a').text()).toBe('去处理')
-    expect(banners[1]!.get('a').attributes('href')).toBe('/equipment/9007199254740993/fault-report')
+    const everywhere = wrapper.findAll('.notice--warn')
+    expect(everywhere).toHaveLength(2)
+    expect(everywhere[0]!.text()).toContain('建档结果待核实：顾清言')
+    expect(everywhere[0]!.get('a').text()).toBe('去处理')
+    expect(everywhere[0]!.get('a').attributes('href')).toBe('/front/members/new')
+    expect(everywhere[1]!.get('a').attributes('href')).toBe('/equipment/9007199254740993/fault-report')
   })
 })
