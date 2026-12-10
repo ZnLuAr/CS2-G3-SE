@@ -5,6 +5,7 @@ import {
   hasListFilters, parseListQuery, toListParams, toLocationQuery, truncateCodePoints,
   equipmentDetailPath, equipmentEditPath, equipmentFaultReportPath, FAULT_REPORT_PATH, faultReportPath,
 } from '../../src/features/equipment/listQuery'
+import { equipmentRoutes } from '../../src/features/equipment/routes'
 
 const TREADMILL: EquipmentView = {
   id: '9007199254740993', assetCode: 'TM-01', name: '跑步机 01', location: '一楼有氧区',
@@ -128,6 +129,8 @@ describe('器械列表查询参数与地址栏互转', () => {
   })
 
   it('报修页的路由模式串与待核实登记用的常量逐字相同', () => {
+    const faultReport = equipmentRoutes.find(route => route.title === '器械报修')
+    expect(faultReport?.path).toBe(FAULT_REPORT_PATH)
     expect(FAULT_REPORT_PATH).toBe('/equipment/:equipmentId/fault-report')
   })
 })

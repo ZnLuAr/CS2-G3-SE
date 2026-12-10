@@ -60,8 +60,9 @@
       </section>
       <form class="sheet form" novalidate aria-label="器械报修" @submit.prevent="submit">
         <NoticeBar variant="warn" title="报修结果未确认">
-          <!-- 核实进行中只显示这一句：上一次的结论或失败说明等这次请求结束后再换 -->
+          <!-- 核实或按原内容重试进行中只显示对应的一句：上一次的结论或失败说明等这次请求结束后再换 -->
           <p v-if="phase === 'verifying'">正在按请求编号查询报修结果…</p>
+          <p v-else-if="phase === 'submitting'">正在按原内容重新提交：使用同一个请求编号，服务端已登记时返回原记录，不会重复报修。</p>
           <template v-else>
             <p>上次提交没有收到明确结果，正在按请求编号核实；核实只查询，不会重复提交。</p>
             <p v-if="note === 'notFound'">暂时查不到这次报修的结果，服务端可能还没有收到这次提交。可以稍后再查，或按原内容重试：重试用同一个请求编号，服务端已登记时返回原记录，不会重复报修。</p>
@@ -136,8 +137,9 @@
 
       <form v-else class="sheet form" novalidate aria-label="器械报修" @submit.prevent="submit">
         <NoticeBar v-if="panel" variant="warn" title="报修结果未确认">
-          <!-- 核实进行中只显示这一句：上一次的结论或失败说明等这次请求结束后再换 -->
+          <!-- 核实或按原内容重试进行中只显示对应的一句：上一次的结论或失败说明等这次请求结束后再换 -->
           <p v-if="phase === 'verifying'">正在按请求编号查询报修结果…</p>
+          <p v-else-if="phase === 'submitting'">正在按原内容重新提交：使用同一个请求编号，服务端已登记时返回原记录，不会重复报修。</p>
           <template v-else>
             <p>上次提交没有收到明确结果，正在按请求编号核实；核实只查询，不会重复提交。</p>
             <p v-if="note === 'notFound'">暂时查不到这次报修的结果，服务端可能还没有收到这次提交。可以稍后再查，或按原内容重试：重试用同一个请求编号，服务端已登记时返回原记录，不会重复报修。</p>
@@ -393,10 +395,12 @@ async function send(command: PendingCommand<FaultReportInput>, retried: boolean)
     // 在途期间换器械或卸载：迟到的明确失败与结果未知都不再写页面状态。
     if (mine !== attempt) return
     // 请求被取消（会话清除时客户端中止旧请求）：这次请求没有结果，不算结果未知，
-    // 页面回到表单；已保存的记录保留，下次提交时接管它再核实。
+    // 页面回到表单，从待核实面板发起的重试也把面板收起（记录为空时面板里的按钮都没有反应）；
+    // 已保存的记录保留，下次提交时接管它再核实。
     if (axios.isCancel(error)) {
       phase.value = 'form'
       record.value = null
+      panel.value = false
       return
     }
     // 接口适配把请求失败都包成 ApiError；走到这里的是意料之外的异常，结果同样按未知处理：记录保留，停在待核实面板。
@@ -543,7 +547,8 @@ async function verify(): Promise<void> {
       return
     }
     if (error instanceof ApiError && error.status === 401) {
-      // 401 由全局处理器回登录页，记录留给原账号重新登录后核实。
+      // 401 由全局处理器回登录页，记录留给原账号重新登录后核实；面板回到等待状态，不停在「正在查询」。
+      phase.value = 'pending'
       return
     }
     // 其余失败（网络、5xx、403，含意料之外的非 ApiError 异常）：记录保留，面板说明暂时无法查询。

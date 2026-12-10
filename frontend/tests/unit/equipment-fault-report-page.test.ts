@@ -374,6 +374,7 @@ describe('器械报修页（模拟响应）', () => {
     expect(reportFault).toHaveBeenCalledTimes(2)
     expect(reportFault.mock.calls[1]![1]).toBe('跑带打滑，需要检修')
     expect(isRequestId(reportFault.mock.calls[1]![2] as string)).toBe(true)
+    expect(reportFault.mock.calls[1]![2]).not.toBe(reportFault.mock.calls[0]![2])
     expect(page.find('form').exists()).toBe(false)
     expect(page.get('.result-block .notice--ok').text()).toContain('报修已登记')
     expect(storedKeys()).toEqual([])
@@ -400,7 +401,7 @@ describe('器械报修页（模拟响应）', () => {
     await submit(page, '跑带打滑')
     expect(posted).toHaveBeenCalledTimes(1)
     expect(getFaultReportByRequest).toHaveBeenCalledTimes(1)
-    expect(getFaultReportByRequest).toHaveBeenCalledWith(expect.any(String))
+    expect(getFaultReportByRequest).toHaveBeenCalledWith(posted.mock.calls[0]![2])
     expect(storedKeys()).toEqual([])
     const result = page.get('.result-block')
     expect(result.get('.notice--ok').text()).toContain('报修已登记')
@@ -440,6 +441,39 @@ describe('器械报修页（模拟响应）', () => {
     await flushPromises()
     expect(getFaultReportByRequest).toHaveBeenCalledTimes(1)
     expect(page.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再试。')
+    expect(storedKeys()).toHaveLength(1)
+  })
+
+  it('提交收到 401：记录保留，进待核实面板，不自动核实', async () => {
+    const reportFault = vi.fn().mockRejectedValueOnce(failure(401, '登录已失效', 'login'))
+    const { page, getFaultReportByRequest } = await mountFault({ reportFault })
+    await submit(page, '跑带打滑')
+    // 401 由全局处理器回登录页：这里不发查询，记录留给原账号重新登录后核实。
+    expect(getFaultReportByRequest).not.toHaveBeenCalled()
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('报修结果未确认')
+    expect(page.get('#equipment-description').attributes('readonly')).toBeDefined()
+    expect(storedKeys()).toHaveLength(1)
+  })
+
+  it('核实收到 401：记录保留，面板说明不变，不记成暂时无法查询', async () => {
+    const reportFault = vi.fn().mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+    const getFaultReportByRequest = vi.fn()
+      .mockRejectedValueOnce(failure(404, '报修记录不存在'))
+      .mockRejectedValueOnce(failure(401, '登录已失效', 'login'))
+    const { page } = await mountFault({ reportFault, getFaultReportByRequest })
+    await submit(page, '跑带打滑')
+    expect(page.get('.notice--warn').text()).toContain('暂时查不到这次报修的结果')
+
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    expect(getFaultReportByRequest).toHaveBeenCalledTimes(2)
+    // 全局处理器回登录页：这次查询没有结论，上一次的说明保留，面板回到可以再查的状态。
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('报修结果未确认')
+    expect(warn.text()).toContain('暂时查不到这次报修的结果')
+    expect(warn.text()).not.toContain('暂时无法查询')
+    expect(page.findAll('button').map(button => button.text())).toEqual(['再查一次', '按原内容重试'])
     expect(storedKeys()).toHaveLength(1)
   })
 
@@ -499,6 +533,53 @@ describe('器械报修页（模拟响应）', () => {
     expect(warn.text()).toContain('暂时查不到这次报修的结果')
     expect(warn.text()).not.toContain('按原内容重试被拒绝')
     expect(page.findAll('button').find(button => button.text() === '按原内容重试')).toBeDefined()
+    expect(storedKeys()).toHaveLength(1)
+  })
+
+  it('待核实面板里「按原内容重试」在途时，面板说明说的是重新提交，不是核实', async () => {
+    const retrying = deferred<MaintenanceView>()
+    const reportFault = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+      .mockReturnValueOnce(retrying.promise)
+    const getFaultReportByRequest = vi.fn().mockRejectedValue(failure(404, '报修记录不存在'))
+    const { page } = await mountFault({ reportFault, getFaultReportByRequest })
+    await submit(page, '跑带打滑')
+    expect(page.get('.notice--warn').text()).toContain('暂时查不到这次报修的结果')
+
+    await page.findAll('button').find(button => button.text() === '按原内容重试')!.trigger('click')
+    await flushPromises()
+    expect(reportFault).toHaveBeenCalledTimes(2)
+    // 这时发的是提交请求：面板只说明正在重新提交，不显示「正在核实」，也不带上一次查不到的结论。
+    const warn = page.get('.notice--warn')
+    expect(warn.text()).toContain('正在按原内容重新提交：使用同一个请求编号，服务端已登记时返回原记录，不会重复报修。')
+    expect(warn.text()).not.toContain('正在按请求编号核实')
+    expect(warn.text()).not.toContain('暂时查不到这次报修的结果')
+    expect(page.findAll('button').find(button => button.text() === '正在提交…')!.attributes('disabled')).toBeDefined()
+
+    // 重试返回维修记录：进入结果面板，记录清除。
+    retrying.resolve(RECORD)
+    await flushPromises()
+    expect(page.get('.result-block .notice--ok').text()).toContain('报修已登记')
+    expect(storedKeys()).toEqual([])
+  })
+
+  it('待核实面板里「按原内容重试」在途时请求被取消：面板收起、表单可编辑，描述与已保存的记录都保留', async () => {
+    const reportFault = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+      .mockRejectedValueOnce(new axios.CanceledError('canceled'))
+    const getFaultReportByRequest = vi.fn().mockRejectedValue(failure(404, '报修记录不存在'))
+    const { page } = await mountFault({ reportFault, getFaultReportByRequest })
+    await submit(page, '跑带打滑')
+    expect(page.get('.notice--warn').text()).toContain('暂时查不到这次报修的结果')
+
+    await page.findAll('button').find(button => button.text() === '按原内容重试')!.trigger('click')
+    await flushPromises()
+    // 取消的请求没有带回结果：页面回到普通表单，没有待核实面板；已保存的记录留着，下次提交时接管它再核实。
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(page.get('#equipment-description').attributes('readonly')).toBeUndefined()
+    expect((page.get('#equipment-description').element as HTMLTextAreaElement).value).toBe('跑带打滑')
+    expect(page.findAll('.btn-primary').map(button => button.text())).toEqual(['提交报修'])
+    expect(getFaultReportByRequest).toHaveBeenCalledTimes(1)
     expect(storedKeys()).toHaveLength(1)
   })
 
@@ -804,6 +885,32 @@ describe('器械报修页（模拟响应）', () => {
     expect((page.get('#equipment-description').element as HTMLTextAreaElement).value).toBe('托架变形。')
   })
 
+  it('同一路由内换到另一件器械：描述有内容时先确认，继续填写留在原器械，放弃后切换并清空描述', async () => {
+    const getEquipment = vi.fn().mockResolvedValue(TREADMILL)
+    const { page, router } = await mountFault({ getEquipment })
+    await page.get('#equipment-description').setValue('跑带打滑')
+
+    const staying = router.push('/equipment/6/fault-report')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/equipment/9007199254740993/fault-report')
+    const dialog = page.get('dialog')
+    expect(dialog.get('.dialog__title').text()).toBe('放弃已填写的内容？')
+    await dialog.findAll('button').find(button => button.text() === '继续填写')!.trigger('click')
+    await staying
+    expect(router.currentRoute.value.path).toBe('/equipment/9007199254740993/fault-report')
+    expect((page.get('#equipment-description').element as HTMLTextAreaElement).value).toBe('跑带打滑')
+
+    const leaving = router.push('/equipment/6/fault-report')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
+    expect(router.currentRoute.value.path).toBe('/equipment/6/fault-report')
+    expect(getEquipment).toHaveBeenCalledTimes(2)
+    // 新器械的资料读回后表单才出现：整体重置后描述是空的。
+    await flushPromises()
+    expect((page.get('#equipment-description').element as HTMLTextAreaElement).value).toBe('')
+  })
+
   it('提交在途时切到另一件器械：迟到的成功不写新页面，只让器械查询缓存失效，记录保留', async () => {
     let resolve!: (value: MaintenanceView) => void
     const pending = new Promise<MaintenanceView>(done => { resolve = done })
@@ -854,7 +961,7 @@ describe('器械报修页（模拟响应）', () => {
     await router.push('/equipment/9007199254740993/fault-report')
     await flushPromises()
     const again = root.findComponent(EquipmentFaultReportPage)
-    expect(getFaultReportByRequest).toHaveBeenCalledWith(expect.any(String))
+    expect(getFaultReportByRequest).toHaveBeenCalledWith(reportFault.mock.calls[0]![2])
     expect(again.get('.result-block .notice--ok').text()).toContain('报修已登记')
     expect(reportFault).toHaveBeenCalledTimes(1)
     expect(storedKeys()).toEqual([])
