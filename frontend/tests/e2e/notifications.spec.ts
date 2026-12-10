@@ -82,7 +82,7 @@ test('mock：未读分页签请求 unreadOnly=true，无未读时显示空态', 
   await expect(page.getByText('还没有未读通知。')).toBeVisible()
 })
 
-test('mock：顶栏显示未读数，非会员角色不显示通知入口', async ({ page }) => {
+test('mock：非会员角色不显示通知入口', async ({ page }) => {
   await signIn(page, COACH)
   await mockList(page, [PROMOTED])
   await page.goto('/waitlist')

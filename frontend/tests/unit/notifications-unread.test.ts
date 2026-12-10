@@ -84,11 +84,11 @@ describe('未读数轮询（模拟响应）', () => {
     expect(result.unreadCount.value).toBeNull()
   })
 
-  it('退出时清空查询缓存后没有残留的查询', async () => {
+  it('调用 queryClient.clear() 后未读数查询从缓存移除', async () => {
     const api = makeApi(2)
     const { result, queryClient } = await mountComposable(api as unknown as NotificationApi, MEMBER)
     expect(result.unreadCount.value).toBe(2)
-    // 模拟退出：清缓存后没有查询残留（轮询随 observer 消失与 clear 停止）。
+    // 模拟退出时的清缓存：清空后查询缓存里没有未读数查询。
     queryClient.clear()
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0)
   })
