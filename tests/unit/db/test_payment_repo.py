@@ -82,6 +82,31 @@ def test_views_carry_member_name_and_operator_display_name(report_db):
     ]
 
 
+def test_operator_display_name_prefers_member_profile_over_coach(report_db):
+    # 账号服务在业务路径上只给一个账号建一类关联，这条用例用同时有两类关联的数据
+    # 钉住合同 13.8.1 写明的取值顺序：关联会员档案的姓名优先于教练姓名。
+    report_db.execute(text(
+        "INSERT INTO accounts (id, username) VALUES (10, 'front_both')"
+    ))
+    report_db.execute(text(
+        "INSERT INTO member_account_links (account_id, member_id) VALUES (10, 2)"
+    ))
+    report_db.execute(text(
+        "INSERT INTO coach_account_links (account_id, coach_id) VALUES (10, 5)"
+    ))
+    repo = PaymentRepository(report_db)
+    payment = add_payment(repo, 1, operator_id=10)
+    assert payment.member_name == "Member One"
+    assert payment.operator_name == "Member Two"
+    detail = repo.get(payment.id)
+    assert detail.member_name == "Member One"
+    assert detail.operator_name == "Member Two"
+    rows, total = repo.list(PaymentQuery(paging=PageRequest(page_size=10)))
+    assert total == 1
+    assert rows[0].member_name == "Member One"
+    assert rows[0].operator_name == "Member Two"
+
+
 def test_duplicate_payment_raises_storage_error_without_committing(report_db):
     repo = PaymentRepository(report_db)
     add_payment(repo, 1)
