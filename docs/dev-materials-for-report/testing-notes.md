@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 通知页登记与未读数用例说明修正后的全量验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-notifications`，已并入 dev `17f959d`）；后端替身测试、Vitest 与生产构建在本机运行，浏览器用例用模拟响应、不连数据库；前端命令在 `frontend/` 目录串行运行。
+- **用例的改动**：`notifications-unread.test.ts` 只改说明——删掉第一条用例末尾没有对应断言的两行注释，末条用例的标题改成与断言一致；断言与用例数不变。另把 2026-12-08 合并验证条目里专用测试环境结果的核对说明写成核对的内容（不再写核对脚本的名字）。
+- **验证**（提交 `57f2276`）：工作树根目录 `pytest tests/api -q -rs -p no:cacheprovider` 184 项通过；`frontend/` 下 `npx vitest run` 34 个文件 496 项全部通过；`npm run build` 通过；全量浏览器测试 118 项通过 / 0 失败（按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 46、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`notifications.spec.ts` 9、`schedule.spec.ts` 10、`shell.spec.ts` 7）。本条所在的提交只改文档。
+
 ### [2026-12-10] 会员资格查询档案校验与分页类型校验的修正验证
 
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/entitlement-cli`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，集成用例在专用测试环境（真实 MySQL）上运行，被测提交 `9e70d1f`。
@@ -323,7 +329,7 @@
 - **环境**：Windows 11，独立工作树（分支 `feat/web-notifications`）；合并提交 `4d443ca`（父提交：本分支并入前的 head `e01f58c`、dev `21db7a5`），以下运行都在这个提交上。
 - **合并与复核**：预演与实际一致，冲突 11 个文件：代码文件取并集（导入与路由注册按字母序并入，前端装配与导航期望沿用文件既有顺序、并用单元测试核对与应用里导航的实际渲染顺序一致），`styles.css` dev 的课表分节在前、通知分节追加在后（`.btn` 基类保留本分支的透明底色修正、并入 dev 新增属性），`frontend/tests/README.md` 以 dev 版为底补回通知相关段落，三份开发记录两侧条目都保留，两份架构分册的状态句按两侧最新事实合成。逐文件与两个父提交做字符级比对复核：相对 dev 父提交的差异只含本单元内容，相对分支父提交的差异只含 dev 带来的内容，无段落错位与丢失。
 - **运行**：`pytest tests/api` 113 项通过（约 5 秒；dev 91 + 本单元 22）；单元测试 1361 项通过、155 项按 MySQL 标记排除（dev 1339 + 22）；Vitest 全量 377 项通过（27 个文件；dev 349 + 28）；生产构建（含 `vue-tsc --noEmit`）通过；全量浏览器测试 100 项通过 / 0 失败（dev 89 + 本单元 11；按文件：`design-system.spec.ts` 45、`notifications.spec.ts` 9、`schedule.spec.ts` 10、`member-create.spec.ts` 8、`member-edit.spec.ts` 9、`member-detail.spec.ts` 6、`members-list.spec.ts` 6、`shell.spec.ts` 7），Edge 通道、`--workers=1`、约 2.4 分钟。合并后没有出现需要修代码或用例的失败。
-- **集成结果沿用**：本分支相对 dev 只新增 Web 通知路由、路由测试与前端页面——`import_closure.py check` 报「改动 Python 文件 4 个，闭包内 0 个；数据库输入 0 个；其他改动按目录：{'docs': 6, 'frontend/src': 9, 'frontend/tests': 8}」，`same` 报「被测 2219eae 闭包 133 个模块，头 4d443ca 闭包 133 个模块；只在被测 0，只在头 0，内容不同 0」，两条核对都通过（退出码 0），即集成测试与命令行入口导入的模块与被测提交 `2219eae` 逐个相同；该提交的全套结果 1688 项通过、1 项已知基线失败 `test_mysql_cli_reaches_login_and_exits`（周期任务回调占位），沿用，没有另跑。
+- **集成结果沿用**：本分支相对 dev 只新增 Web 通知路由、路由测试与前端页面——导入闭包核对报「改动 Python 文件 4 个，闭包内 0 个；数据库输入 0 个；其他改动按目录：{'docs': 6, 'frontend/src': 9, 'frontend/tests': 8}」，逐模块内容比对报「被测 2219eae 闭包 133 个模块，头 4d443ca 闭包 133 个模块；只在被测 0，只在头 0，内容不同 0」，两条核对都通过（退出码 0），即集成测试与命令行入口导入的模块与被测提交 `2219eae` 逐个相同；该提交的全套结果 1688 项通过、1 项已知基线失败 `test_mysql_cli_reaches_login_and_exits`（周期任务回调占位），沿用，没有另跑。
 
 ### [2026-12-08] 课表页 PR #59 第一轮自动审计四条意见的处理
 
