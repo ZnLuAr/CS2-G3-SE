@@ -205,6 +205,8 @@ def test_sell_gym_card_creates_single_order_item_payment_and_card(initialized_my
     assert result.order.total_amount == 1999.00
     assert result.item.product_name == "Year card"
     assert result.payment.method == "cash"
+    assert result.payment.member_name == "Sale member 7"
+    assert result.payment.operator_name == "sale_front1"
     assert result.card.kind == "duration"
     assert result.card.valid_from == sold_date
     assert result.card.valid_until == sold_date + timedelta(days=365)
@@ -677,6 +679,8 @@ def test_gift_grants_and_cards_same_transaction(initialized_mysql_database):
     assert len(with_gift.gift_grants) == 2
     assert len(with_gift.gifted_cards) == 2
     assert _counts(engine, "payments") == 1  # 赠卡没有第二笔付款
+    assert with_gift.payment.member_name == "Sale member 7"
+    assert with_gift.payment.operator_name == "sale_front1"
     assert _counts(engine, "gift_grants") == 2
     assert _counts(engine, "lesson_packages") == 1
     with engine.connect() as connection:

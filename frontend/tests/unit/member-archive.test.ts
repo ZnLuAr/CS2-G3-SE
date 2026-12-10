@@ -1,0 +1,330 @@
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { reactive, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import MemberDetailPage from '../../src/features/members/pages/MemberDetailPage.vue'
+import { appContextKey } from '../../src/app/context'
+import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
+import { ApiError } from '../../src/shared/api/errors'
+import type { Actor } from '../../src/shared/api/types'
+
+// jsdom 没有实现 <dialog> 的 showModal / close：打桩让 showModal 加 open 属性、close 去掉并派发 close 事件，和浏览器一致。
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
+})
+
+// 单元测试固定在 UTC+8 运行（vitest.config.ts 的 test.env.TZ），时间断言用 formatDateTime 作期望值。
+const CREATED = '2026-10-19T12:00:00Z'
+const UPDATED = '2026-10-26T12:00:00Z'
+const ARCHIVED = '2026-11-01T12:00:00Z'
+const RECEPTIONIST: Actor = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
+const ADMIN: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const MEMBER: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+const ALICE: MemberView = { id: '1043', name: '林晓棠', phone: '13900000002', status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: UPDATED }
+const ARCHIVED_ALICE: MemberView = { ...ALICE, status: 'archived', archivedAt: ARCHIVED }
+const EVE: MemberView = { id: '14', name: 'Eve', phone: null, status: 'archived', archivedAt: ARCHIVED, createdAt: CREATED, updatedAt: UPDATED }
+const WANG: MemberView = { id: '2044', name: '王大力', phone: null, status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: UPDATED }
+
+function failure(status: number | null, message: string, errorType = 'NetworkError', action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', recordId: string | null = null) {
+  return new ApiError({ message, action, errorType, requestId: null, recordId }, status)
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+interface Harness {
+  wrapper: VueWrapper
+  router: ReturnType<typeof createRouter>
+  queryClient: QueryClient
+  getMember: ReturnType<typeof vi.fn>
+  setMemberStatus: ReturnType<typeof vi.fn>
+  invalidate: ReturnType<typeof vi.spyOn>
+}
+
+async function mountDetail(
+  url: string,
+  actor: Actor,
+  getMember = vi.fn().mockResolvedValue(ALICE),
+  setMemberStatus = vi.fn().mockResolvedValue(ARCHIVED_ALICE),
+): Promise<Harness> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/front/members/:memberId', component: MemberDetailPage },
+      { path: '/profile', component: MemberDetailPage },
+      { path: '/front/members/:memberId/edit', component: { template: '<div>编辑 {{ $route.params.memberId }}</div>' } },
+      { path: '/front/members', component: { template: '<div>会员列表</div>' } },
+      { path: '/admin/members', component: { template: '<div>会员管理</div>' } },
+      { path: '/sessions', component: { template: '<div>首页</div>' } },
+    ],
+  })
+  router.push(url)
+  await router.isReady()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+  const wrapper = mount(MemberDetailPage, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: {
+        [memberApiKey as symbol]: { listMembers: vi.fn(), getMemberByRequest: vi.fn(), getMember, setMemberStatus } as unknown as MemberApi,
+        [appContextKey as symbol]: { auth: reactive({ actor }), fatalMessage: ref<string | null>(null) },
+      },
+    },
+  })
+  await flushPromises()
+  return { wrapper, router, queryClient, getMember, setMemberStatus, invalidate }
+}
+
+/** 管理员打开归档确认对话框并确认提交（对话框在详情面板外，确认按钮是 dialog 内唯一的 btn-danger / btn-secondary）。 */
+async function confirmDialog(wrapper: VueWrapper, confirmClass: '.btn-danger' | '.btn-secondary'): Promise<void> {
+  await wrapper.get('.member-detail-actions button').trigger('click')
+  await wrapper.get(`.dialog__actions ${confirmClass}`).trigger('click')
+  await flushPromises()
+}
+
+describe('会员归档与恢复（模拟响应）', () => {
+  it('管理员看到「归档档案」危险按钮，前台与会员看不到；详情面板内「修改资料」仍是唯一主按钮', async () => {
+    const { wrapper } = await mountDetail('/front/members/1043', ADMIN)
+    const archive = wrapper.get('.member-detail-actions button')
+    expect(archive.text()).toBe('归档档案')
+    expect(archive.classes()).toContain('btn-danger')
+    // 主按钮计数限定在详情面板内：确认对话框常驻 DOM 且不在该容器里。
+    expect(wrapper.findAll('.sheet.detail .btn-primary')).toHaveLength(1)
+    expect(wrapper.get('.sheet.detail .btn-primary').text()).toBe('修改资料')
+
+    const front = await mountDetail('/front/members/1043', RECEPTIONIST)
+    expect(front.wrapper.find('.member-detail-actions button').exists()).toBe(false)
+    const member = await mountDetail('/profile', MEMBER, vi.fn().mockResolvedValue({ ...ALICE, id: '12' }))
+    expect(member.wrapper.find('.member-detail-actions button').exists()).toBe(false)
+    expect(member.wrapper.find('.btn-primary').exists()).toBe(false)
+  })
+
+  it('已归档会员 + 管理员看到「恢复档案」次按钮', async () => {
+    const { wrapper } = await mountDetail('/front/members/14', ADMIN, vi.fn().mockResolvedValue(EVE))
+    const restore = wrapper.get('.member-detail-actions button')
+    expect(restore.text()).toBe('恢复档案')
+    expect(restore.classes()).toContain('btn-secondary')
+    expect(wrapper.findAll('.sheet.detail .btn-primary')).toHaveLength(1)
+  })
+
+  it('确认对话框写明目标会员与后果；取消只关闭对话框不提交，恢复文案与归档不同', async () => {
+    const { wrapper, setMemberStatus } = await mountDetail('/front/members/1043', ADMIN)
+    await wrapper.get('.member-detail-actions button').trigger('click')
+    expect(wrapper.get('.dialog__title').text()).toBe('归档档案？')
+    const message = wrapper.get('.dialog__message').text()
+    expect(message).toContain('林晓棠')
+    expect(message).toContain('1043')
+    expect(message).toContain('保留全部历史与账号关联')
+    expect(message).toContain('不能再购买产品或新建预约')
+    // 取消是主按钮：关闭后命令没有发出。
+    await wrapper.get('.dialog__actions .btn-primary').trigger('click')
+    await flushPromises()
+    expect(setMemberStatus).not.toHaveBeenCalled()
+
+    const archived = await mountDetail('/front/members/14', ADMIN, vi.fn().mockResolvedValue(EVE))
+    await archived.wrapper.get('.member-detail-actions button').trigger('click')
+    expect(archived.wrapper.get('.dialog__title').text()).toBe('恢复档案？')
+    expect(archived.wrapper.get('.dialog__message').text()).toContain('恢复后可以重新购买产品与预约')
+  })
+
+  it('归档成功：ok 提示、徽标与归档时间随写入的详情缓存更新，会员列表缓存按账号失效，修改资料仍在', async () => {
+    const { wrapper, queryClient, setMemberStatus, invalidate } = await mountDetail('/front/members/1043', ADMIN)
+    await confirmDialog(wrapper, '.btn-danger')
+    expect(setMemberStatus).toHaveBeenCalledWith('1043', 'archived')
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
+    expect(wrapper.get('.member-card .badge').text()).toBe('已归档')
+    expect(wrapper.findAll('dl.kv dt').map(dt => dt.text())).toContain('归档时间')
+    expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(ARCHIVED_ALICE)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['members', '4'] })
+    expect(wrapper.get('.sheet.detail .btn-primary').text()).toBe('修改资料')
+  })
+
+  it('待核实（仍是原状态）后点「重新归档」固定重发原目标：两次调用参数相同，第二次成功进入成功态', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ARCHIVED_ALICE)
+    const setMemberStatus = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+      .mockResolvedValueOnce(ARCHIVED_ALICE)
+    const { wrapper } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    // 自动核实返回原状态：停在「暂时无法确认」，说明指向「刷新核对」按钮。
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功，请点“刷新核对”核对结果后再决定是否重新归档。')
+    const actions = wrapper.get('.notice__actions').findAll('button')
+    expect(actions.map(button => button.text())).toEqual(['刷新核对', '重新归档'])
+    await actions[1]!.trigger('click')
+    await flushPromises()
+    // 重新归档没有在中间态上翻转方向：两次都是归档。
+    expect(setMemberStatus.mock.calls).toEqual([['1043', 'archived'], ['1043', 'archived']])
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+  })
+
+  it('恢复方向的待核实态：说明与动作按钮都按「恢复」命名', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(EVE)
+      .mockResolvedValueOnce(EVE)
+    const setMemberStatus = vi.fn()
+      .mockRejectedValue(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '14'))
+    const { wrapper } = await mountDetail('/front/members/14', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-secondary')
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次恢复是否成功，请点“刷新核对”核对结果后再决定是否重新恢复。')
+    expect(wrapper.get('.notice__actions').findAll('button').map(button => button.text())).toEqual(['刷新核对', '重新恢复'])
+  })
+
+  it('403 显示后端说明，数据与按钮状态不变', async () => {
+    const setMemberStatus = vi.fn().mockRejectedValue(failure(403, '当前角色不能归档或恢复会员', 'PermissionDenied'))
+    const { wrapper } = await mountDetail('/front/members/1043', ADMIN, vi.fn().mockResolvedValue(ALICE), setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    expect(wrapper.get('.notice--err').text()).toContain('当前角色不能归档或恢复会员')
+    expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
+    const archive = wrapper.get('.member-detail-actions button')
+    expect(archive.attributes('disabled')).toBeUndefined()
+    expect(archive.text()).toBe('归档档案')
+  })
+
+  it('404 重新拉详情：页面按既有逻辑替换为「没有找到这名会员」', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockRejectedValueOnce(failure(404, '会员档案不存在', 'NotFoundError'))
+    const setMemberStatus = vi.fn().mockRejectedValue(failure(404, '会员档案不存在', 'NotFoundError'))
+    const { wrapper, getMember: detail } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    await flushPromises()
+    expect(detail).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[role="alert"]').text()).toContain('没有找到这名会员')
+    expect(wrapper.find('.member-card').exists()).toBe(false)
+  })
+
+  it('结果未知带 recordId：自动核实查到目标状态按成功处理，命令不自动重发', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ARCHIVED_ALICE)
+    const setMemberStatus = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+    const { wrapper, getMember: detail } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    await flushPromises()
+    expect(setMemberStatus).toHaveBeenCalledTimes(1)
+    expect(detail).toHaveBeenCalledTimes(2)
+    expect(detail.mock.calls[1]![0]).toBe('1043')
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+  })
+
+  it('核实仍是原状态：warn 提示给「刷新核对」「重新归档」，点「刷新核对」查到目标状态后转成功', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ARCHIVED_ALICE)
+    const setMemberStatus = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+    const { wrapper } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功，请点“刷新核对”核对结果后再决定是否重新归档。')
+    const refresh = wrapper.get('.notice__actions').findAll('button')[0]!
+    expect(refresh.text()).toBe('刷新核对')
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+  })
+
+  it('结果未知且没有 recordId：同样给出两个动作，「刷新核对」按本页会员编号核实', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
+      .mockResolvedValueOnce(ARCHIVED_ALICE)
+    const setMemberStatus = vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。'))
+    const { wrapper } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    // 第一次核实失败（网络错误）：停在待核实态。
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法确认这次归档是否成功，请点“刷新核对”核对结果后再决定是否重新归档。')
+    const refresh = wrapper.get('.notice__actions').findAll('button')[0]!
+    await refresh.trigger('click')
+    await flushPromises()
+    // 没有后端编号时按本页编号 '1043' 核实，查到目标状态按成功。
+    expect(getMember).toHaveBeenCalledWith('1043', expect.anything())
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
+  })
+
+  it('迟到结果：页面卸载后命令返回，成功只写缓存不提示，明确失败不提示也不动缓存', async () => {
+    // 幕一：迟到的成功。
+    const first = deferred<MemberView>()
+    const { wrapper, queryClient, invalidate } = await mountDetail(
+      '/front/members/1043', ADMIN, vi.fn().mockResolvedValue(ALICE), vi.fn().mockReturnValue(first.promise),
+    )
+    await confirmDialog(wrapper, '.btn-danger')
+    wrapper.unmount()
+    first.resolve(ARCHIVED_ALICE)
+    await flushPromises()
+    expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(ARCHIVED_ALICE)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['members', '4'] })
+
+    // 幕二：迟到的 403。
+    const second = deferred<MemberView>()
+    const harness = await mountDetail(
+      '/front/members/1043', ADMIN, vi.fn().mockResolvedValue(ALICE), vi.fn().mockReturnValue(second.promise),
+    )
+    await confirmDialog(harness.wrapper, '.btn-danger')
+    harness.wrapper.unmount()
+    second.reject(failure(403, '当前角色不能归档或恢复会员', 'PermissionDenied'))
+    await flushPromises()
+    expect(harness.queryClient.getQueryData(['member', '4', '1043'])).toEqual(ALICE)
+  })
+
+  it('路由参数原地切换到另一名会员：成功提示与待核实态被清空，页面显示新会员', async () => {
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(WANG)
+      .mockResolvedValueOnce(WANG)
+      .mockResolvedValueOnce(ALICE)
+    const setMemberStatus = vi.fn()
+      .mockResolvedValueOnce(ARCHIVED_ALICE)
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '2044'))
+    const { wrapper, router } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    expect(wrapper.find('.notice--ok').exists()).toBe(true)
+    await router.push('/front/members/2044')
+    await flushPromises()
+    expect(wrapper.find('.notice').exists()).toBe(false)
+    expect(wrapper.get('.member-card__name').text()).toBe('王大力')
+
+    // 新会员的归档提交进入待核实态后切回原会员：待核实提示同样清空。
+    await confirmDialog(wrapper, '.btn-danger')
+    await flushPromises()
+    expect(wrapper.find('.notice--warn').exists()).toBe(true)
+    await router.push('/front/members/1043')
+    await flushPromises()
+    expect(wrapper.find('.notice').exists()).toBe(false)
+    expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
+  })
+
+  it('命令在途时路由参数切到另一名会员：旧命令返回成功后新页面没有提示，旧会员的详情缓存已写入', async () => {
+    const first = deferred<MemberView>()
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(WANG)
+    const { wrapper, router, queryClient } = await mountDetail(
+      '/front/members/1043', ADMIN, getMember, vi.fn().mockReturnValue(first.promise),
+    )
+    await confirmDialog(wrapper, '.btn-danger')
+    await router.push('/front/members/2044')
+    await flushPromises()
+    first.resolve(ARCHIVED_ALICE)
+    await flushPromises()
+    // 新会员页面没有成功提示，也没有被重新填上的待核实态。
+    expect(wrapper.find('.notice').exists()).toBe(false)
+    expect(wrapper.get('.member-card__name').text()).toBe('王大力')
+    // 迟到的结果写进了它作用的那名会员的详情缓存。
+    expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(ARCHIVED_ALICE)
+  })
+})
