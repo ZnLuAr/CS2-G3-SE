@@ -17,6 +17,8 @@ from src.models.contracts import (
     CourseKind,
     CourseView,
     DurationGymCardProductView,
+    GiftActivationPolicy,
+    GymCardStartPolicy,
     GymCardProductView,
     LessonPackageGiftRuleView,
     LessonPackageProductView,
@@ -407,7 +409,6 @@ ProductPrice = Annotated[
 ]
 
 ProductCount = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
-ProductStartPolicy = Literal["immediate", "append"]
 
 
 class GymCardProductRequest(ApiModel):
@@ -417,7 +418,7 @@ class GymCardProductRequest(ApiModel):
     name: str = Field(min_length=1, max_length=100)
     price: ProductPrice
     valid_days: ProductCount | None = None
-    start_policy: ProductStartPolicy | None = None
+    start_policy: GymCardStartPolicy | None = None
     total_entries: ProductCount | None = None
 
 
@@ -444,7 +445,7 @@ class DurationGymCardProductResponse(ApiModel):
     name: str
     price: str
     valid_days: int
-    start_policy: ProductStartPolicy
+    start_policy: GymCardStartPolicy
     is_sale_enabled: bool
     is_gift_enabled: bool
     created_at: datetime
@@ -539,7 +540,6 @@ LessonPackageProductPageResponse = PageResponse[LessonPackageProductResponse]
 
 # ---- 赠卡规则路由族（合同 17.4）----
 
-GiftRulePolicy = Literal["immediate", "append"]
 GiftRuleCount = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
 
 
@@ -549,7 +549,7 @@ class GiftRuleCreateRequest(ApiModel):
     trigger_product_id: BusinessId
     reward_gym_card_product_id: BusinessId
     reward_quantity: GiftRuleCount
-    activation_policy: GiftRulePolicy
+    activation_policy: GiftActivationPolicy
 
 
 class GiftRuleRevisionRequest(ApiModel):
@@ -557,7 +557,7 @@ class GiftRuleRevisionRequest(ApiModel):
 
     reward_gym_card_product_id: BusinessId
     reward_quantity: GiftRuleCount
-    activation_policy: GiftRulePolicy
+    activation_policy: GiftActivationPolicy
 
 
 class GiftRuleActiveRequest(ApiModel):
@@ -573,7 +573,7 @@ class GiftRuleResponse(ApiModel):
     trigger_product_id: BusinessId
     reward_gym_card_product_id: BusinessId
     reward_quantity: int
-    activation_policy: GiftRulePolicy
+    activation_policy: GiftActivationPolicy
     version: int
     is_active: bool
     created_at: datetime
