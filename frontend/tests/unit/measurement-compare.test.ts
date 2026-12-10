@@ -73,6 +73,33 @@ describe('体测对比（模拟响应）', () => {
     expect(compare).not.toHaveBeenCalled()
   })
 
+  it('选项查询失败时显示错误说明与重试，不显示记录不足', async () => {
+    const listMeasurements = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用，请稍后重试。'))
+      .mockResolvedValueOnce(pageOf([EARLY, LATE]))
+    const { wrapper, compare } = await mountCompare({ listMeasurements })
+    expect(wrapper.get('[role="alert"]').text()).toContain('体测记录读取失败')
+    expect(wrapper.text()).not.toContain('记录不足')
+    expect(wrapper.find('select').exists()).toBe(false)
+    expect(compare).not.toHaveBeenCalled()
+    // 重试成功后撤掉提示，下拉框出现，自动选最早与最晚并发对比。
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findAll('select')).toHaveLength(2)
+    expect(listMeasurements).toHaveBeenCalledTimes(2)
+  })
+
+  it('选项还没返回时不显示记录不足的空态', async () => {
+    const { wrapper } = await mountCompare({
+      listMeasurements: vi.fn().mockImplementation(() => new Promise(() => {})),
+    })
+    expect(wrapper.text()).toContain('两次体测对比')
+    expect(wrapper.text()).not.toContain('记录不足')
+    expect(wrapper.find('select').exists()).toBe(false)
+  })
+
   it('选项查询按 memberId 查最近 100 条；达标后自动选最早与最晚，按升序发参', async () => {
     const { wrapper, listMeasurements, compare } = await mountCompare()
     expect(listMeasurements).toHaveBeenCalledWith({ memberId: '12', page: 1, pageSize: 100 }, expect.any(AbortSignal))

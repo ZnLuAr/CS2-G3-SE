@@ -253,8 +253,14 @@ async function send(input: MeasurementInput, mine: number): Promise<void> {
   try {
     record = await api.recordMeasurement(input)
   } catch (error) {
-    // 在途期间重置 / 换会员 / 卸载：迟到的失败与结果未知不再碰页面状态。
-    if (mine !== attempt) return
+    // 在途期间重置 / 换会员 / 卸载：迟到的失败与结果未知不再写页面状态。
+    if (mine !== attempt) {
+      // 迟到的结果未知（网络错误、5xx、action=verify）：后端可能已经写入，让该会员的体测查询缓存失效后再丢弃这个结果。
+      if (!(error instanceof ApiError) || isUnknownOutcome(error)) {
+        void queryClient.invalidateQueries({ queryKey: ['measurements', owner] })
+      }
+      return
+    }
     if (!(error instanceof ApiError)) {
       enterPanel('noRecord')
       return

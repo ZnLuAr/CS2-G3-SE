@@ -41,11 +41,14 @@ export function memberIdParam(value: unknown): EntityId | undefined {
  * 把表单里的数值输入规范化成两位小数字符串，按字符串处理避免浮点失真：
  * 小数超出两位时第三位四舍五入进位（只看第三位之后的截断与否，五入需要进位时向整数部分进位）。
  * 不是非负数字格式时返回 null，交给调用方报「需是数字」。
+ * 整数段的前导零去掉。
  */
 export function normalizeDecimal(raw: string): string | null {
   const trimmed = raw.trim()
   if (!/^\d+(\.\d+)?$/.test(trimmed)) return null
-  const [intPart, fracPart = ''] = trimmed.split('.')
+  const [rawInt, fracPart = ''] = trimmed.split('.')
+  // 整数段的前导零去掉：后端只接受「0」或不以 0 开头的整数段，不去掉的话范围检查能过、请求却被拒。
+  const intPart = String(Number(rawInt))
   if (fracPart.length <= 2) return `${intPart}.${fracPart.padEnd(2, '0')}`
   // 四舍五入看第三位：>=5 进位。按字符串逐位进位，避免 Number 化的精度问题。
   const keep = fracPart.slice(0, 2)

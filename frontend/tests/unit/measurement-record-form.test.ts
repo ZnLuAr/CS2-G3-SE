@@ -180,13 +180,16 @@ describe('录入体测表单（模拟响应）', () => {
   })
 
   it('422 行内错误映射回对应输入框，提示不含体测值', async () => {
-    const { wrapper } = await mountForm({
-      recordMeasurement: vi.fn().mockRejectedValue(failure(422, 'heightCm 需在 100～250 厘米之间。', 'continue', ['heightCm'])),
-    })
-    await fill(wrapper, { height: '260', fat: '21.3' })
+    // 身高用夹具默认的 172：能通过前端校验，请求才会发出，走到后端 422 的行内映射。
+    const recordMeasurement = vi.fn().mockRejectedValue(
+      failure(422, '身高必须在 100.00 至 250.00 范围内', 'continue', ['heightCm']))
+    const { wrapper } = await mountForm({ recordMeasurement })
+    await fill(wrapper, { fat: '21.3' })
     await submit(wrapper)
-    // 行内错误落在身高输入框下；体脂值不出现在任何提示里。
-    expect(wrapper.get('#measurement-height-error').text()).toContain('100～250')
+    // 行内错误落在身高输入框下，显示的是后端说明（与前端校验文案「身高需在 100～250 厘米之间。」不同）；体脂值不出现在任何提示里。
+    expect(recordMeasurement).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('#measurement-height-error').text()).toContain('100.00 至 250.00')
+    expect(wrapper.text()).not.toContain('身高需在 100～250 厘米之间。')
     expect(wrapper.text()).not.toContain('21.3')
     expect(wrapper.find('.notice--err').exists()).toBe(false)
   })
@@ -326,7 +329,7 @@ describe('录入体测表单（模拟响应）', () => {
   it('提交在途时换了会员：迟到的结果未知（带编号）不进新会员的待核实面板，也不自动核实', async () => {
     let fail!: (error: unknown) => void
     const gate = new Promise<never>((_, reject) => { fail = reject })
-    const { wrapper, getMeasurement } = await mountForm({
+    const { wrapper, getMeasurement, invalidateSpy } = await mountForm({
       recordMeasurement: vi.fn().mockImplementation(() => gate),
       getMeasurement: vi.fn().mockResolvedValue(SAVED),
     })
@@ -337,6 +340,8 @@ describe('录入体测表单（模拟响应）', () => {
     // 放行迟到的 503 verify（带 recordId）：新会员页面不弹面板，也不会按旧编号去核实。
     fail(failure(null, '服务暂时不可用。', 'verify', undefined, '77'))
     await flushPromises()
+    // 迟到的结果未知：原会员（教练账号 3）的体测查询缓存失效，不写新会员的页面状态。
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['measurements', '3'] })
     expect(wrapper.text()).not.toContain('保存结果待核实')
     expect(getMeasurement).not.toHaveBeenCalled()
   })
@@ -344,7 +349,7 @@ describe('录入体测表单（模拟响应）', () => {
   it('提交在途时换了会员：迟到的 422 不往新表单写错误，表单保持重置后的可编辑空态', async () => {
     let fail!: (error: unknown) => void
     const gate = new Promise<never>((_, reject) => { fail = reject })
-    const { wrapper } = await mountForm({
+    const { wrapper, invalidateSpy } = await mountForm({
       recordMeasurement: vi.fn().mockImplementation(() => gate),
     })
     await fill(wrapper)
@@ -353,12 +358,32 @@ describe('录入体测表单（模拟响应）', () => {
     await flushPromises()
     fail(failure(422, '身高需在 100～250 厘米之间。', 'continue', ['heightCm']))
     await flushPromises()
+    // 明确被拒：后端没有写入，缓存不动。
+    expect(invalidateSpy).not.toHaveBeenCalled()
     expect(wrapper.text()).not.toContain('身高需在 100～250')
     expect(wrapper.find('.notice--err').exists()).toBe(false)
     const height = wrapper.get('#measurement-height').element as HTMLInputElement
     expect(height.value).toBe('')
     expect(height.readOnly).toBe(false)
     expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('提交在途时换了会员：迟到的网络错误让原会员的体测查询缓存失效，不写页面状态', async () => {
+    let fail!: (error: unknown) => void
+    const gate = new Promise<never>((_, reject) => { fail = reject })
+    const { wrapper, invalidateSpy } = await mountForm({
+      recordMeasurement: vi.fn().mockImplementation(() => gate),
+    })
+    await fill(wrapper)
+    await wrapper.get('form').trigger('submit')
+    await wrapper.setProps({ memberId: '34' })
+    await flushPromises()
+    // 放行迟到的网络错误（不是 ApiError）：后端可能已经写入，只让原会员的体测查询缓存失效。
+    fail(new TypeError('Network Error'))
+    await flushPromises()
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['measurements', '3'] })
+    expect(wrapper.text()).not.toContain('保存结果待核实')
+    expect(wrapper.find('form').exists()).toBe(true)
   })
 
   it('核实中换了会员：迟到的核实结果不写进新会员页面', async () => {

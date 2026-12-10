@@ -37,6 +37,7 @@ interface Harness {
   router: ReturnType<typeof createRouter>
   listMeasurements: ReturnType<typeof vi.fn>
   compare: ReturnType<typeof vi.fn>
+  queryClient: QueryClient
 }
 
 async function mountPage(options: {
@@ -62,9 +63,10 @@ async function mountPage(options: {
     before: view(), after: view({ id: '9', weightKg: '66.70' }),
     heightDeltaCm: '0.00', weightDeltaKg: '1.20', bodyFatDeltaPct: null,
   })
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = mount({ template: '<RouterView />' }, {
     global: {
-      plugins: [router, [VueQueryPlugin, { queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }]],
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
         [measurementApiKey as symbol]: { listMeasurements, getMeasurement: vi.fn(), compare, recordMeasurement: vi.fn() } as unknown as MeasurementApi,
         // Pinia store 读出来就是解包后的值，用 reactive 对齐（reactive 会解包 ref）。
@@ -73,7 +75,7 @@ async function mountPage(options: {
     },
   })
   await flushPromises()
-  return { wrapper, router, listMeasurements, compare }
+  return { wrapper, router, listMeasurements, compare, queryClient }
 }
 
 describe('会员体测页（模拟响应）', () => {
@@ -136,6 +138,7 @@ describe('会员体测页（模拟响应）', () => {
     const listMeasurements = vi.fn()
       .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
       .mockResolvedValueOnce(reply([view()]))
+      .mockResolvedValue(reply([view()]))
     const { wrapper } = await mountPage({ url: '/measurements', component: MemberMeasurementsPage, actor: MEMBER, listMeasurements })
     const alert = wrapper.get('[role="alert"]')
     expect(alert.text()).toContain('体测记录加载失败')
@@ -183,6 +186,50 @@ describe('会员体测页（模拟响应）', () => {
     await flushPromises()
     expect(router.currentRoute.value.query).toEqual({ page: '2' })
     expect(listCalls().at(-1)).toEqual([{ memberId: '12', page: 2, pageSize: 20 }, expect.any(AbortSignal)])
+  })
+
+  it('已有结果后的刷新失败保留表格与分页', async () => {
+    // 列表的第一次请求成功，之后列表的刷新都失败；对比区的选项请求（每页 100 条）照常成功。
+    let listCalls = 0
+    const listMeasurements = vi.fn().mockImplementation((params: { pageSize: number }) =>
+      params.pageSize === 100 || listCalls++ === 0
+        ? Promise.resolve(reply([view(), view({ id: '9' })], 21, 1, 20))
+        : Promise.reject(failure(null, '暂时无法连接服务，请稍后重试。')))
+    const { wrapper, queryClient } = await mountPage({ url: '/measurements', component: MemberMeasurementsPage, actor: MEMBER, listMeasurements })
+    const rows = () => wrapper.findAll('tbody tr').filter(row => !row.classes().includes('expanded-row'))
+    expect(rows()).toHaveLength(2)
+    // 同一页的刷新失败：缓存里已有这一页的结果，表格与分页保留，只在上方给出「体测记录刷新失败」与重试。
+    await queryClient.invalidateQueries({ queryKey: ['measurements', '2', 'list'] })
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('体测记录刷新失败')
+    expect(rows()).toHaveLength(2)
+    expect(wrapper.find('.pages').exists()).toBe(true)
+  })
+
+  it('越界回第 1 页', async () => {
+    const listMeasurements = vi.fn().mockImplementation((params: { page: number; pageSize: number }) =>
+      Promise.resolve(params.page === 99 ? reply([], 0, 99, params.pageSize) : reply([view()], 1, 1, params.pageSize)))
+    const { wrapper, router } = await mountPage({ url: '/measurements?page=99', component: MemberMeasurementsPage, actor: MEMBER, listMeasurements })
+    await flushPromises()
+    // 地址栏回到第 1 页（默认值不带参数），列表按第 1 页重取。
+    expect(router.currentRoute.value.query).toEqual({})
+    const listCalls = () => listMeasurements.mock.calls.filter(([{ pageSize }]) => pageSize !== 100)
+    expect(listCalls().at(-1)).toEqual([{ memberId: '12', page: 1, pageSize: 20 }, expect.any(AbortSignal)])
+    expect(wrapper.get('.board__big').text()).toBe('1')
+  })
+
+  it('切换每页条数回到第 1 页', async () => {
+    const { wrapper, router, listMeasurements } = await mountPage({
+      url: '/measurements?page=2', component: MemberMeasurementsPage, actor: MEMBER,
+      listMeasurements: vi.fn().mockResolvedValue(reply([view()], 41, 2, 20)),
+    })
+    const listCalls = () => listMeasurements.mock.calls.filter(([{ pageSize }]) => pageSize !== 100)
+    expect(listCalls().at(-1)).toEqual([{ memberId: '12', page: 2, pageSize: 20 }, expect.any(AbortSignal)])
+    // 每页条数改成 50：地址栏去掉页码、只留 pageSize，列表按第 1 页、每页 50 条重取。
+    await wrapper.get('select[aria-label="每页条数"]').setValue('50')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ pageSize: '50' })
+    expect(listCalls().at(-1)).toEqual([{ memberId: '12', page: 1, pageSize: 50 }, expect.any(AbortSignal)])
   })
 })
 

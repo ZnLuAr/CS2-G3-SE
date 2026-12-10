@@ -2,10 +2,18 @@
   <section class="sheet compare" aria-label="体测对比">
     <h2 class="section-title">两次体测对比</h2>
 
-    <!-- 记录不足两条：不渲染选择器与结果 -->
-    <EmptyState v-if="options.length < 2" title="记录不足，暂时无法对比" message="至少需要两条可见的体测记录才能对比。" />
+    <!-- 选项读取失败且手头没有两条可用的旧选项：给出说明与重试，不显示「记录不足」 -->
+    <NoticeBar v-if="optionsFailed" variant="err">
+      体测记录读取失败，暂时无法选择要对比的两次记录。
+      <template #actions>
+        <button type="button" class="btn btn-secondary" @click="optionsQuery.refetch()">重试</button>
+      </template>
+    </NoticeBar>
 
-    <template v-else>
+    <!-- 记录不足两条：不渲染选择器与结果；选项还没返回时先不显示，避免先闪一下空态 -->
+    <EmptyState v-else-if="optionsReady && options.length < 2" title="记录不足，暂时无法对比" message="至少需要两条可见的体测记录才能对比。" />
+
+    <template v-else-if="optionsReady">
       <p v-if="truncated" class="footnote compare-note">教练授权范围内最多显示最近 100 条，这里只列出最近 100 条。</p>
       <div class="compare-selects">
         <label class="field">
@@ -84,6 +92,10 @@ const optionsQuery = useQuery({
 })
 
 const options = computed<MeasurementView[]>(() => optionsQuery.data.value?.items ?? [])
+/** 选项查询失败且手头没有两条可用的旧选项：显示错误说明与重试。 */
+const optionsFailed = computed(() => optionsQuery.isError.value && options.value.length < 2)
+/** 选项到过一次；之后后台刷新失败时仍可用旧选项。 */
+const optionsReady = computed(() => optionsQuery.data.value !== undefined)
 const truncated = computed(() => (optionsQuery.data.value?.total ?? 0) > 100)
 
 /** 选项按 (measuredAt, id) 升序排，与 Service 的稳定顺序一致；发参时较小者作 before，后端顺序错误只可能因数据变化出现。 */
