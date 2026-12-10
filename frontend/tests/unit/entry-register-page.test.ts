@@ -515,6 +515,41 @@ describe('入场登记页（模拟响应）', () => {
     expect(page.findAll('input[name="entry-source"]').length).toBeGreaterThan(0)
   })
 
+  it('提交在途时更换会员：迟到的 409 拒绝不带进新会员的页面，待核实记录照常清除、表单恢复', async () => {
+    let rejectRegister!: (reason: unknown) => void
+    const registerEntry = vi.fn().mockReturnValue(new Promise<EntryView>((_, reject) => { rejectRegister = reject }))
+    const { page, pendingCommands } = await mountEntry({ registerEntry })
+    await locate(page)
+    await pickSource(page, 'visit_gym_card:32')
+    await submit(page)
+    // 提交在途时换到会员 15：后端对会员 12 这次登记的拒绝原句不写进新会员的页面。
+    await page.findAll('button').find(button => button.text() === '更换会员')!.trigger('click')
+    await flushPromises()
+    await locate(page, '15')
+    rejectRegister(failure(409, '次卡余额不足'))
+    await flushPromises()
+    expect(page.find('.notice--err').exists()).toBe(false)
+    // 明确被拒绝后的恢复是账号级动作：记录清除，会员 15 的表单可以继续登记。
+    expect(pendingCommands.listFor('3')).toEqual([])
+    expect(page.findAll('input[name="entry-source"]').length).toBeGreaterThan(0)
+  })
+
+  it('核实在途时更换会员：迟到的 409 不在新会员的页面提示编号被占用，待核实记录照常清除', async () => {
+    let rejectVerify!: (reason: unknown) => void
+    const getEntryByRequest = vi.fn().mockReturnValue(new Promise<EntryView>((_, reject) => { rejectVerify = reject }))
+    const { page, pendingCommands } = await mountEntry({ seed: [STORED_ENTRY], getEntryByRequest })
+    expect(page.get('.entry-pending__title').text()).toBe('入场登记结果待核实')
+    // 自动核实挂起时换到会员 15：409 的提示不带进新会员的页面。
+    await page.findAll('button').find(button => button.text() === '更换会员')!.trigger('click')
+    await flushPromises()
+    await locate(page, '15')
+    rejectVerify(failure(409, '该请求编号已用于其他内容，请使用新的请求编号'))
+    await flushPromises()
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect(pendingCommands.listFor('3')).toEqual([])
+    expect(page.findAll('input[name="entry-source"]').length).toBeGreaterThan(0)
+  })
+
   it('被 409 拒绝后更换会员：新会员的页面不显示上一位会员的拒绝提示', async () => {
     const registerEntry = vi.fn().mockRejectedValueOnce(failure(409, '次卡余额不足'))
     const { page } = await mountEntry({ registerEntry })
