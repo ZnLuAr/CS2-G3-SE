@@ -36,6 +36,10 @@ def test_empty_reports_have_stable_decimal_and_zero_fields(report_db):
 
 def test_revenue_classifies_actual_payments_once_with_half_open_window(report_db):
     report_db.execute(text(
+        "INSERT INTO members (id, name, status) VALUES (1, 'Revenue Member', 'active')"
+    ))
+    report_db.execute(text("INSERT INTO accounts (id, username) VALUES (1, 'admin_user')"))
+    report_db.execute(text(
         "INSERT INTO sale_orders (id, kind) VALUES (1, 'lesson_package'), (2, 'gym_card'), "
         "(3, 'lesson_package')"
     ))
@@ -51,7 +55,10 @@ def test_revenue_classifies_actual_payments_once_with_half_open_window(report_db
 
 
 def test_membership_classification_is_exclusive_and_access_is_distinct(report_db):
-    report_db.execute(text("INSERT INTO members VALUES (1, 'active'), (2, 'active'), (3, 'archived')"))
+    report_db.execute(text(
+        "INSERT INTO members (id, name, status) VALUES "
+        "(1, 'Member One', 'active'), (2, 'Member Two', 'active'), (3, 'Member Three', 'archived')"
+    ))
     report_db.execute(text("""
         INSERT INTO gym_cards VALUES
         (1, 1, 'duration', 'active'), (2, 1, 'duration', 'active'),

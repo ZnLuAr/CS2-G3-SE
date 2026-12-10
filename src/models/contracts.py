@@ -491,10 +491,12 @@ class PaymentView:
     id: int
     sale_order_id: int
     member_id: int
+    member_name: str
     amount: Decimal
     method: PaymentMethod
     paid_at: datetime
     operator_id: int
+    operator_name: str
 
 
 @dataclass(frozen=True, kw_only=True)
