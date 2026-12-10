@@ -7,6 +7,15 @@
 
 ## 测试思路与策略
 
+### [2026-12-10] 收款查询并入开发分支：合并核对、全套结果与审计后的修正
+- **环境**：本地 Windows 11，独立工作树，主检出的虚拟环境解释器；本机无 MySQL；全套在专用测试环境（真实 MySQL）上运行，被测提交 `91c98cd`（并入开发分支与产品启停修正之后的头）。
+- **合并核对**：合并提交 `91c98cd`（父 `c4c1a67`、`b2e745e`）冲突四个文件（三份开发记录与 `tests/README.md`）；三份记录以并入对象的记录为底、放回本分支新增的条目，相对并入对象 `b2e745e` 只有新增行（开发日志 6 / 0、设计决策 10 / 0、测试笔记 5 / 0）；条目数开发日志合并 173（本分支 146 / 另一侧 172 / 合并基 145）、设计决策 121（108 / 120 / 107）、测试笔记 171（143 / 170 / 142），相对两个父提交的期望改动行数全部吻合，两边条目先后都是合并结果的子序列，合并结果无重复标题。
+- **全套结果**（`91c98cd`，专用测试环境 `all` 模式）：收集 2419 项，2418 项通过、1 项失败，201 条警告，1220.17 秒（20 分 20 秒）。失败的是已知基线 `test_mysql_cli_reaches_login_and_exits`（周期任务回调仍是占位）。新增的 MySQL 用例文件 `tests/integration/test_payment_query.py` 五条与 `tests/integration/test_sales.py` 新增的姓名断言在其中通过。报告文件名 `20261210-061439-payment-query-91c98cd-91c98cd.log`。
+- **第一次真实 MySQL 运行的更正**：集成用例第一次在真实 MySQL 上运行时两条失败，都是用例自己的问题：关联了会员档案的前台账号，操作者显示名称应为档案姓名，断言写成了用户名；会员与教练身份读取报表前要复核身份，种子数据缺这两类账号的档案关联行。按合同的取值规则改期望值，补上账号 3 与会员 10、账号 4 与一名教练的关联；被测代码不变。
+- **审计后的修正**：第一轮独立审计通过（阻塞 0、应修 0、建议 3、界外 0）。建议 1 采纳：补单元用例钉住操作者显示名称按关联会员档案优先的取值顺序（见下一条目）；建议 2 不采纳：姓名空串被建表脚本的 CHECK 约束挡住，「是否为 None」的逐级判断与 `or` 连接在业务路径与约束下等价，现实现正确；建议 3 采纳：功能清单 PAY-01、PAY-02 的开发备注补一句视图带姓名。
+- **本地结果**（审计修正之后的工作树）：`pytest tests/unit/db/test_payment_repo.py tests/unit/db/test_report_repo.py tests/unit/db/test_report_service.py tests/unit/db/test_sale_order_repo.py -q -p no:cacheprovider` 62 项通过；`pytest tests/unit/test_sales_service.py tests/unit/test_sales_logic.py tests/unit/test_report_cli.py tests/unit/test_product_cli.py tests/unit/test_menu_operations.py -q -p no:cacheprovider` 191 项通过；`pytest tests/contracts tests/api -q -p no:cacheprovider` 211 项通过（1 条警告）；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过。
+- **待回填**：修正提交落地之后的最终头会在专用测试环境重跑全套，结果另行回填。
+
 ### [2026-12-10] 收款单元用例钉住操作者显示名称的取值顺序
 - **环境**：Windows 11，独立工作树（分支 `feat/payment-query`，合并开发分支之后的头 `91c98cd`），用主检出的虚拟环境解释器在工作树根目录运行；本机无 MySQL。
 - **处理**：独立审计发现操作者显示名称的取值顺序（关联会员档案优先、其次教练姓名、否则账号用户名）没有任何用例钉住——把两级判断对调后既有用例全部通过。补一条单元用例：同一个账号在 `member_account_links` 与 `coach_account_links` 里各有一行、会员档案姓名与教练姓名取不同的值且都不等于账号用户名，断言明细与列表返回的 `operator_name` 都等于会员档案姓名。账号服务在业务路径上只给一个账号建一类关联，这条用例用 SQL 直接插入的两类关联钉住合同 13.8.1 写明的取值顺序。
