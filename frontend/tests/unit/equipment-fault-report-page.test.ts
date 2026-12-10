@@ -169,6 +169,17 @@ describe('器械报修页（模拟响应）', () => {
     window.dispatchEvent(pendingEvent)
     expect(pendingEvent.defaultPrevented).toBe(false)
     pending.root.unmount()
+
+    // 第三段留下了待核实记录：清掉后再挂载，否则页面会接管它并自动核实，直接进结果面板。
+    sessionStorage.clear()
+    const done = await mountFault()
+    await submit(done.page, '跑带打滑')
+    expect(done.page.find('form').exists()).toBe(false)
+    expect(done.page.get('.result-block').attributes('aria-label')).toBe('报修结果')
+    const doneEvent = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(doneEvent)
+    expect(doneEvent.defaultPrevented).toBe(false)
+    done.root.unmount()
   })
   it('空闲：顶部显示报修对象的状态、名称与资产编号，表单只有一个描述字段与一个主按钮；取消与返回指向器械详情', async () => {
     const member = await mountFault()

@@ -1024,7 +1024,10 @@ test('mock：按原内容重试用同一个请求编号重发，成功后显示�
 test('mock：核实返回 409 时清掉记录回到表单，顶部显示后端原句、描述保留', async ({ page }) => {
   await signIn(page, MEMBER)
   await page.route(DETAIL_URL, route => route.fulfill({ json: TREADMILL }))
-  await page.route(FAULTS_URL, route => route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') }))
+  await page.route(FAULTS_URL, route => {
+    const body = route.request().postDataJSON() as { requestId: string }
+    return route.fulfill({ status: 503, json: { ...errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError'), requestId: body.requestId } })
+  })
   await page.route(BY_REQUEST_URL, route => route.fulfill({ status: 409, json: errorPayload('请求编号已被其他操作使用', 'continue', 'ConflictError') }))
   await page.goto('/equipment/9007199254740993/fault-report')
   await page.locator('#equipment-description').fill('跑带打滑，速度调不上去。')

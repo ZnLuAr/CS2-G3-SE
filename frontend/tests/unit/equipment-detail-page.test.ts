@@ -714,7 +714,7 @@ describe('器械详情页（模拟响应）', () => {
     expect(wrapper.get('.detail-actions a.btn-primary').attributes('href')).toBe('/admin/equipment/9007199254740993/edit')
   })
 
-  it('报废在途时切到另一件器械：迟到的结果未知让器械查询缓存失效；迟到的明确拒绝不失效', async () => {
+  it('报废在途时切到另一件器械：迟到的结果未知让器械查询缓存失效', async () => {
     let resolveRetire!: () => void
     const unknown = new Promise<void>(done => { resolveRetire = done })
     const retireEquipment = vi.fn().mockReturnValue(unknown.then(() => Promise.reject(failure(503, '服务暂时不可用', 'HttpError', 'verify'))))
