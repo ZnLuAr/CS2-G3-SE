@@ -4949,6 +4949,8 @@ python -B -X utf8 -m examples.statistics_demo
 
 示例不连接数据库，不读取真实会员资料。业务接入时先取得已授权的 View 记录，再调用上述函数。
 
+实现状态：`summarize_equipment`、`summarize_measurements` 与 `src/models/statistics.py` 的结果类型已按本节实现（`src/services/statistics_service.py`），单元用例在 `tests/unit/test_equipment_measurement_statistics.py`。业务入口未接入：用例层、命令行与 Web 路由都没有调用这两个函数的代码，目前只有示例脚本 `examples/statistics_demo.py` 与单元用例调用它们。
+
 ## 15. 结构版本与验证合同
 
 ### 15.1 结构版本

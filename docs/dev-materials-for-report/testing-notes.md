@@ -6,6 +6,14 @@
 ---
 
 ## 测试思路与策略
+### [2026-12-11] 统计函数分支并入开发分支：合并核对、本地结果与全套结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，全套在专用测试环境（真实 MySQL）上运行。
+- **合并提交**：`461787db` 并入开发分支的 `1d48acf4`，合并基 `87e63ef1`。冲突只有设计决策与开发日志；测试笔记由 git 自动合并后按同一条规则重写（本分支新增的 2 条按日期插回，内容不变）。三份开发记录以开发分支的整份记录为底，放回本分支新增的条目（开发日志 2 条、设计决策 1 条、测试笔记 2 条）。合并提交 `461787db` 相对开发分支 `1d48acf4` 的三份记录只有新增行（开发日志 13 行、设计决策 8 行、测试笔记 16 行）。
+- **合并核对**：按标题逐条对照合并结果与两个父提交。条目数（合并基 / 本分支 / 开发分支 / 合并结果，`grep -c '^### \[20'`）：开发日志 69 / 71 / 199 / 201，设计决策 60 / 61 / 129 / 130，测试笔记 56 / 58 / 198 / 200。两边同标题而原文不同的条目共 11 条（开发日志 4、设计决策 3、测试笔记 4；其中 6 条只差条目末尾的换行，5 条是本分支文件里沿用合并基旧写法的旧条目），合并结果里全部与开发分支的版本逐字相同。源码、示例、单元用例、合同与两份说明文件由 git 自动合并，没有手工改动。
+- **本地结果**（`461787db` 上）：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 284 项通过（1 条警告）；`python -B -X utf8 -m pytest tests/integration --collect-only -q -p no:cacheprovider` 收集 292 条；`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 10 项通过；`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出 17 行；`python -B -X utf8 -m src.cmd.test unit` 2329 项通过、292 项未选中（MySQL 标记）、201 条警告。
+- **专用测试环境结果**（真实 MySQL；命令在服务器检出被测提交后的仓库根目录执行）：被测提交 `461787db` 的全套 `python -B -X utf8 -m src.cmd.test all --config config.test.json`（`PYTEST_ADDOPTS` 未设置，没有筛选参数）收集 2621 条，2620 passed、1 failed、201 warnings（1311.23 秒）；没有 error。唯一失败的是 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，是 `AGENTS.md`「测试环境」写明的已知基线项（周期任务回调占位）；这条分支没有改动周期任务与命令行入口，不是本分支引入的，其余全部通过。服务器报告文件名 `20261210-163723-stat37-full-461787d-461787d.log`。
+- **结果的沿用**：本条所在的提交只改 `docs/` 下的文档；被测提交 `461787db` 之后没有改任何 Python 文件与测试，合同与接口测试在改后的内容上重跑，结果同上（9 项、284 项通过）；依赖 MySQL 的测试与命令行入口所用到的模块（闭包 156 个）与被测提交逐字相同，上面的全套结果沿用。
+
 ### [2026-12-11] 门禁入场评审意见修正后的结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/gym-entry`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，集成用例与全套在专用测试环境（真实 MySQL）上运行。
 - **本地结果**（修正提交 `dd8a14f2` 与补期限卡用例的提交 `bd857b70`）：`python -B -X utf8 -m pytest tests/unit/test_access_service.py tests/unit/test_access_logic.py tests/unit/test_product_cli.py -q -p no:cacheprovider` 132 项通过（修正之前同一命令 127 项，新增 5 条用例）；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 284 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/integration/test_gym_entries.py --collect-only -q -p no:cacheprovider` 收集 15 条。
