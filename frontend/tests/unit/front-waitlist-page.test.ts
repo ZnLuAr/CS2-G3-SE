@@ -194,9 +194,9 @@ describe('候补办理页（模拟响应）', () => {
     expect(joinWaitlist).not.toHaveBeenCalled()
   })
 
-  it('409 尚有空位：收起对话框并提示去预约办理页；其余 409 的服务端文案显示在对话框内', async () => {
+  it('409 SessionNotFull：收起对话框并提示去预约办理页；其余 409 的服务端文案显示在对话框内', async () => {
     const { page, joinWaitlist } = await mountFront({
-      joinWaitlist: vi.fn().mockRejectedValue(failure(409, '该课次尚有空位，请直接预约', 'continue', 'InvalidState')),
+      joinWaitlist: vi.fn().mockRejectedValue(failure(409, '该课次尚有空位，请直接预约', 'continue', 'SessionNotFull')),
     })
     await selectMember(page)
     await page.get('#front-waitlist-session-id').setValue('9001')
@@ -222,6 +222,22 @@ describe('候补办理页（模拟响应）', () => {
     await dialogButton(conflict.page, '加入候补').trigger('click')
     await flushPromises()
     expect(conflict.page.get('dialog[open]').get('.notice--err').text()).toBe('该会员已在候补队列中')
+  })
+
+  it('409 但错误类型不是 SessionNotFull（文案恰好含「尚有空位」）按普通拒绝显示在对话框内，不收起也不引导去预约', async () => {
+    const { page, joinWaitlist } = await mountFront({
+      joinWaitlist: vi.fn().mockRejectedValue(failure(409, '该课次尚有空位，请直接预约', 'continue', 'InvalidState')),
+    })
+    await selectMember(page)
+    await page.get('#front-waitlist-session-id').setValue('9001')
+    await page.get('#front-waitlist-package-id').setValue('34')
+    await page.get('form[aria-label="代候补"]').trigger('submit')
+    await flushPromises()
+    await dialogButton(page, '加入候补').trigger('click')
+    await flushPromises()
+    expect(joinWaitlist).toHaveBeenCalledTimes(1)
+    expect(page.get('dialog[open]').get('.notice--err').text()).toBe('该课次尚有空位，请直接预约')
+    expect(page.find('.notice--warn').exists()).toBe(false)
   })
 
   it('加入结果未知：整个流程只发一次加入命令，内联面板按请求编号核实；404 时停在未确认，再查一次只发 GET；查到给结论', async () => {

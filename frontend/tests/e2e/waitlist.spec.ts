@@ -289,8 +289,8 @@ test('mock：加入候补收到尚有空位引导回预约', async ({ page }) =>
   })
   await page.route(CREATE_URL, async route => {
     if (route.request().method() !== 'POST') { await route.fulfill({ json: pageOf([]) }); return }
-    // 空位在提交间隙被释放：服务端拒绝入队并说明尚有空位。
-    await route.fulfill({ status: 409, json: errorPayload('课次尚有空位，可直接预约。') })
+    // 空位在提交间隙被释放：服务端按专用错误类型拒绝入队并说明尚有空位。
+    await route.fulfill({ status: 409, json: errorPayload('课次尚有空位，可直接预约。', 'SessionNotFull') })
   })
   await page.goto('/sessions/9001')
   await expect(page.locator('dl.kv')).toBeVisible()

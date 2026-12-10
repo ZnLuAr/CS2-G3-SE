@@ -351,10 +351,10 @@ describe('前台预约办理页（模拟响应）', () => {
     expect(settled.page.find('.notice--warn').exists()).toBe(false)
   })
 
-  it('代加入候补被告知尚有空位：服务端文案显示在确认框内并切回预约态', async () => {
+  it('代加入候补被告知尚有空位（SessionNotFull）：服务端文案显示在确认框内并切回预约态', async () => {
     const harness = await mountFront({
-      book: vi.fn().mockRejectedValueOnce(failure(409, '课次剩余名额不足', 'CapacityExceeded')),
-      joinWaitlist: vi.fn().mockRejectedValueOnce(failure(409, '该课次尚有空位，请直接预约', 'InvalidState')),
+      book: vi.fn().mockRejectedValueOnce(failure(409, '该课次已满', 'CapacityExceeded')),
+      joinWaitlist: vi.fn().mockRejectedValueOnce(failure(409, '该课次尚有空位，请直接预约', 'SessionNotFull')),
     })
     const { page } = harness
     await selectMember(harness)
@@ -368,6 +368,26 @@ describe('前台预约办理页（模拟响应）', () => {
     await flushPromises()
     const dialog = page.get('dialog[open]')
     expect(dialog.get('.dialog__title').text()).toBe('确认为该会员预约此课次？')
+    expect(dialog.get('.notice--err').text()).toBe('该课次尚有空位，请直接预约')
+  })
+
+  it('409 但错误类型不是 SessionNotFull（文案恰好含「尚有空位」）：留在候补确认态按普通拒绝处理', async () => {
+    const harness = await mountFront({
+      book: vi.fn().mockRejectedValueOnce(failure(409, '该课次已满', 'CapacityExceeded')),
+      joinWaitlist: vi.fn().mockRejectedValueOnce(failure(409, '该课次尚有空位，请直接预约', 'InvalidState')),
+    })
+    const { page } = harness
+    await selectMember(harness)
+    await page.get('#front-session-id').setValue('9001')
+    await page.get('#front-package-id').setValue('77')
+    await page.get('form.booking-form').trigger('submit')
+    await flushPromises()
+    await dialogButton(page, '确认预约').trigger('click')
+    await flushPromises()
+    await dialogButton(page, '加入候补').trigger('click')
+    await flushPromises()
+    const dialog = page.get('dialog[open]')
+    expect(dialog.get('.dialog__title').text()).toBe('加入候补队列？')
     expect(dialog.get('.notice--err').text()).toBe('该课次尚有空位，请直接预约')
   })
 

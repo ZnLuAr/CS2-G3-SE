@@ -506,8 +506,8 @@ async function confirmJoin(): Promise<void> {
       startPendingEntry(requestId, `为会员 ${input.memberId} 加入课次 ${input.sessionId} 的候补`)
       return
     }
-    if (caught.status === 409 && caught.payload.message.includes('尚有空位')) {
-      // 课次还有空位时服务端拒绝入队：候补用不上，收起对话框并引导去预约办理页直接代预约。
+    if (caught.status === 409 && caught.payload.errorType === 'SessionNotFull') {
+      // 课次还有空位时服务端按专用的错误类型拒绝入队：候补用不上，收起对话框并引导去预约办理页直接代预约。
       joinDialogOpen.value = false
       notice.value = { variant: 'warn', text: `${caught.payload.message}请到预约办理页为会员直接预约。` }
       return

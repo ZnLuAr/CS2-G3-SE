@@ -264,8 +264,8 @@ async function confirmWaitlistJoin(lessonPackageId: EntityId): Promise<void> {
       startUnknownWaitlist(input, requestId)
       return
     }
-    if (caught.status === 409 && caught.payload.message.includes('尚有空位')) {
-      // 空位刚被释放：提示并切回预约态，刷新课次数据让余位跟上。
+    if (caught.status === 409 && caught.payload.errorType === 'SessionNotFull') {
+      // 空位刚被释放：服务端按专用的错误类型拒绝入队，提示并切回预约态，刷新课次数据让余位跟上。
       bookError.value = waitlistErrorText(caught)
       bookDialog.value?.switchMode('book')
       void queryClient.invalidateQueries({ queryKey: ['courseSession', owner, session.id] })

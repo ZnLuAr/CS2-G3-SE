@@ -210,9 +210,9 @@ describe('课次详情页的会员预约动作（模拟响应）', () => {
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['bookings'] })
   })
 
-  it('加入候补被告知尚有空位：服务端文案显示在确认框内并切回预约态；刷新课次缓存让余位跟上', async () => {
+  it('加入候补被告知尚有空位（SessionNotFull）：服务端文案显示在确认框内并切回预约态；刷新课次缓存让余位跟上', async () => {
     const capacity = new ApiError({ message: '课次剩余名额不足', action: 'continue', errorType: 'CapacityExceeded', requestId: null, recordId: null }, 409)
-    const freed = new ApiError({ message: '该课次尚有空位，请直接预约', action: 'continue', errorType: 'InvalidState', requestId: null, recordId: null }, 409)
+    const freed = new ApiError({ message: '该课次尚有空位，请直接预约', action: 'continue', errorType: 'SessionNotFull', requestId: null, recordId: null }, 409)
     const { page, queryClient } = await mountDetail({ book: vi.fn().mockRejectedValueOnce(capacity), joinWaitlist: vi.fn().mockRejectedValueOnce(freed) })
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     await page.get('.booking-panel .btn-primary').trigger('click')
@@ -226,6 +226,24 @@ describe('课次详情页的会员预约动作（模拟响应）', () => {
     expect(dialog.get('.notice--err').text()).toBe('该课次尚有空位，请直接预约')
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSession', '7', '9001'] })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['courseSessions'] })
+  })
+
+  it('409 但错误类型不是 SessionNotFull（文案恰好含「尚有空位」）：留在候补确认态按普通拒绝处理，不刷新课次缓存', async () => {
+    const capacity = new ApiError({ message: '该课次已满', action: 'continue', errorType: 'CapacityExceeded', requestId: null, recordId: null }, 409)
+    const conflict = new ApiError({ message: '该课次尚有空位，请直接预约', action: 'continue', errorType: 'InvalidState', requestId: null, recordId: null }, 409)
+    const { page, queryClient } = await mountDetail({ book: vi.fn().mockRejectedValueOnce(capacity), joinWaitlist: vi.fn().mockRejectedValueOnce(conflict) })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await page.get('.booking-panel .btn-primary').trigger('click')
+    await page.get('#book-package-id').setValue('77')
+    await dialogButton(page, '确认预约').trigger('click')
+    await flushPromises()
+    await dialogButton(page, '加入候补').trigger('click')
+    await flushPromises()
+    const dialog = page.get('dialog[open]')
+    expect(dialog.get('.dialog__title').text()).toBe('加入候补队列？')
+    expect(dialog.get('.notice--err').text()).toBe('该课次尚有空位，请直接预约')
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['courseSession', '7', '9001'] })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['courseSessions'] })
   })
 
   it('加入候补结果未知：只发一次加入命令，请求编号存进待核实记录，提示去我的候补核实；存储不可用时说明恢复办法', async () => {
