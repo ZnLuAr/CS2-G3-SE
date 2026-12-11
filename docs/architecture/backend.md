@@ -5581,7 +5581,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。会员通知路由族已接入 `NotificationLogic` 并只用替身测试验证，真实联调待执行；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；课程标签路由族（`/api/courses/{course_id}/tags`）已按本节路由表接入对应 Logic；日志查询通过 CLI 交付；会员资料路由族 `/api/members` 已按 17.4 路由表接入 Logic（列表、建档、详情、编辑与归档恢复，替身路由测试覆盖），各业务域的 Web 路由接入进度见 17.4 的路由接入状态。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、销售办理与订单查询路由（`POST /api/sales/gym-cards`、`POST /api/sales/lesson-packages`、`GET /api/sales/gym-cards/by-request/{requestId}`、`GET /api/sales/lesson-packages/by-request/{requestId}`、`GET /api/sale-orders`、`GET /api/sale-orders/{id}`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。会员通知路由族已接入 `NotificationLogic` 并只用替身测试验证，真实联调待执行；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；课程标签路由族（`/api/courses/{course_id}/tags`）已按本节路由表接入对应 Logic；日志查询通过 CLI 交付；会员资料路由族 `/api/members` 已按 17.4 路由表接入 Logic（列表、建档、详情、编辑与归档恢复，替身路由测试覆盖），各业务域的 Web 路由接入进度见 17.4 的路由接入状态。产品路由族（健身房卡产品与私教课包产品的列表、创建、详情、编辑与启停）已接入 `ProductLogic`，产品编辑与启停不记录请求编号，提交结果未知时由调用方按产品编号重读核实。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5613,10 +5613,10 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 |---|---|---|
 | 账号 `AUTH-03`～`AUTH-05`、`AUTH-07` | `/accounts` 列表、新建、详情；`/{id}/active`；`/{id}/profile-link` | AccountView、Page 与关联结果 |
 | 会员 `MEM-01`～`MEM-04`、`MEM-06` | `/members` 列表、创建、详情、编辑；`/{id}/status`（仅管理员） | MemberView、Page |
-| 健身房卡产品 `CARD-01`、`CARD-05`～`CARD-07` | `/gym-card-products` 列表、创建、详情、编辑、`/{id}/enabled` | 产品判别 View、Page |
-| 课包产品 `PKG-01`～`PKG-03`、`PKG-07` | `/lesson-package-products` 列表、创建、详情、编辑、`/{id}/enabled` | LessonPackageProductView、Page |
+| 健身房卡产品 `CARD-01`、`CARD-05`～`CARD-07` | `/gym-card-products` 列表、创建、详情、编辑；`POST /{id}/sale-enabled`、`POST /{id}/gift-enabled`，请求体 `{enabled: boolean}` | 以 `kind` 判别的期限卡 / 次卡视图、Page |
+| 课包产品 `PKG-01`～`PKG-03`、`PKG-07` | `/lesson-package-products` 列表、创建、详情、编辑；`POST /{id}/sale-enabled`，请求体 `{enabled: boolean}` | LessonPackageProductView、Page |
 | 赠卡规则 `GIFT-01`～`GIFT-03` | `/gift-rules` 列表、新建版本、详情、`/{id}/enabled` | LessonPackageGiftRuleView、Page |
-| 销售 `CARD-02`、`CARD-08`、`PKG-04`、`SALE-01` | `POST /sales/gym-cards`、`POST /sales/lesson-packages`；`GET /sale-orders` 和 `/{id}` | GymCardSaleResultView / LessonPackageSaleResultView；查询返回 SaleOrderView、SaleOrderDetailView 或 Page |
+| 销售 `CARD-02`、`CARD-08`、`PKG-04`、`SALE-01` | `POST /sales/gym-cards`、`POST /sales/lesson-packages` 与各自的 `by-request/{requestId}` 核实；`GET /sale-orders` 和 `/{id}` | GymCardSaleResultView / LessonPackageSaleResultView；查询返回 SaleOrderView、SaleOrderDetailView 或 Page |
 | 卡、课包和资格 `CARD-03`、`CARD-09`、`CARD-10`、`CARD-12`、`PKG-05`、`PKG-06`、`PKG-08` | `/gym-cards`、`/lesson-packages` 列表与详情、`/{id}/void`；`GET /members/{id}/gym-membership` | 卡、课包、资格 View、Page |
 | 入场 `CARD-11` | `POST /entries`、`GET /entries/today?memberId=...` | EntryView |
 | 教练 `COACH-01`～`COACH-05` | `/coaches` 列表、创建、详情、编辑、`/{id}/active`；`GET /coaches/{id}/sessions` | CoachView、SessionView、Page |
@@ -5662,6 +5662,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 失败映射沿用 §17.5 的统一结构。422（`action="continue"`）：请求字段或编号格式校验失败（附 `fields`）、`keyword` 去首尾空白后超过 50 字符、关联请求体未恰好提供一个档案编号（固定消息、无 `fields`）。403：非管理员。404：账号不存在；关联与移交里会员或教练档案不存在同样 404。409：停用最后一名启用管理员（仅 `POST /{accountId}/active` 的停用方向）；首次关联时目标账号已关联其他档案；移交时新档案已被另一账号关联；账号角色与档案类型不匹配、教练档案已停用（`InvalidState`）。503 `verify`：提交结果未知，`recordId` 为目标账号编号字符串，按详情路由核实；503 `exit`：存储故障。首次关联重复提交同一关联、移交目标与当前关联一致时，服务返回当前 `AccountResponse`，按成功处理。
 
+产品路由族 `GET/POST /api/gym-card-products`、`GET/PUT /api/gym-card-products/{product_id}`、`POST /api/gym-card-products/{product_id}/sale-enabled` 与 `/gift-enabled`，以及 `/api/lesson-package-products` 下对应的五条路由，允许角色是：列表与详情为 receptionist 与 admin，创建、编辑与启停仅 admin。数据范围由 Service 判定：前台只得到可销售产品，停售产品的详情按 404 处理，会员与教练读写都是 403。列表路由的查询参数为 `page`、`pageSize`（1～100）、`keyword` 与 `isActive`（只接受 `true` 或 `false`，对应 `NamedQuery.is_active`，即销售状态）。请求体把产品条款平铺：健身房卡产品以 `kind`（`duration` / `visit`）判别，期限卡带 `validDays` 与 `startPolicy`，次卡带 `totalEntries`，另一种类的字段不允许出现，缺少或混用返回 422；课包产品的 `validDays` 是必填键，`null` 表示长期有效。`price` 是两位小数字符串（`0.01`～`99999999.99`）。响应同样平铺条款并以 `kind` 判别，期限卡带 `isGiftEnabled`，次卡不带。编辑请求不含两个启用状态，状态只经两个动作路由修改。产品写操作不记录请求编号：提交结果未知返回 503 `verify` 时，`recordId` 是创建时服务回填的新产品编号，或编辑、启停时路径里的产品编号；调用方按该编号重读详情并比对条款或状态，不自动重发。
+
 #### 收款路由细化
 
 收款路由族 `/api/payments` 的逐条请求与响应约定如下（允许角色均为前台与管理员，由报表服务校验，路由层不重复判断）。单条响应使用 HTTP 类型 `PaymentResponse`：`id`、`saleOrderId`、`memberId`、`operatorId` 为业务编号字符串（`BusinessId`），`memberName` 与 `operatorName` 为 `string`（取值规则见 13.8.1），`amount` 为保留两位小数的十进制字符串（如 `"199.00"`），`method` 为 `"cash" | "card" | "transfer"`，`paidAt` 为 UTC 时刻。
@@ -5672,6 +5674,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | `GET /api/payments/{paymentId}` | 路径编号 `paymentId` 为 `BusinessId`（`^[1-9][0-9]{0,18}$` 且 ≤ 2^63-1，非法 422 且 `fields=["payment_id"]`，路径参数按函数参数名进入 `fields`） | `PaymentResponse` |
 
 失败映射沿用 §17.5 的统一结构。422（`action="continue"`）：查询参数或编号格式校验失败（固定消息「请求字段格式不正确」，附 `fields`，路径参数按函数参数名、查询参数按别名进入）、`start` 与 `end` 只提供一个或 `start` 不早于 `end`、`method` 不在三种取值内（后两种输出异常自带的消息，无 `fields`）。403：会员或教练角色。404：收款记录不存在。503 `exit`：存储故障。
+销售办理与订单查询路由的允许角色：两条写入（`POST /api/sales/gym-cards`、`POST /api/sales/lesson-packages`）与两条按请求编号核实（`GET /api/sales/gym-cards/by-request/{requestId}`、`GET /api/sales/lesson-packages/by-request/{requestId}`）是 receptionist 与 admin；订单列表与详情（`GET /api/sale-orders`、`GET /api/sale-orders/{sale_order_id}`）是 member、receptionist 与 admin。售卡的请求体为 `{requestId, memberId, gymCardProductId, method}`，售课包的请求体为 `{requestId, memberId, lessonPackageProductId, method}`；`requestId` 在 HTTP 层只要求非空字符串，格式校验由 Logic 在开启会话之前完成，不合法返回 422（不带 `fields`）。核实只对创建该请求的操作者可见，别人的请求编号与没有这个编号一样返回 404；路径上的请求编号格式不合法同样返回 422（不带 `fields`），格式合法但查不到才是 404。订单列表的查询参数为 `page`、`pageSize`（1～100，默认 20）、`memberId`、`kind`（`gym_card` 或 `lesson_package`）、`operatorId`、`start`、`end`；`start`、`end` 是 `YYYY-MM-DD`，必须成对提供且 `start` 早于 `end`，按门店营业时区的日历日期组成前含后不含的窗口，不满足时返回 422，说明消息指出原因、不带 `fields`（`fields` 只用于请求字段本身的类型与范围校验，与 Logic 判定的其他输入不合法一致）。会员查询时不传 `memberId` 按本人查询，显式查询他人与订单不存在统一按 404 处理；没有会员档案的会员账号返回 403。排序固定为售出时间倒序，不开放参数。
 
 ### 17.5 请求恢复与错误响应
 
@@ -5693,6 +5696,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | `/equipment/faults/by-request/{requestId}` | MaintenanceView |
 
 核实复用第 12.7.1 节的 Logic 结果查询方法；创建和取消分别核实对应操作记录，类型不匹配返回 `409`。查询不到记录返回 `404`，权限沿用各用例的原操作者或管理员规则。首次核实为未找到时页面允许再次查询；确认重试时继续使用原请求编号及原载荷。
+
+售卡与售课包的核实路由只对创建该请求的操作者可见，别人的请求编号与没有这个编号一样返回 404；路径上的请求编号格式不合法返回 422（`action` 为 `continue`，不带 `fields`）。响应里的卡带判别字段 `originKind`：购买的卡为 `purchase`，按启用的赠卡规则赠送的卡为 `gift`，两形各自只输出本形的字段；期限卡与次卡由 `kind` 判别。金额是两位小数的字符串，日期时间是 UTC 的 ISO 字符串，日期是 `YYYY-MM-DD`。
 
 签到、结算、已读、标签和启停等操作依照自然主键、状态检查或唯一约束返回当前结果或固定冲突。超时后先刷新目标记录；是否重试由该操作的状态和输入决定。
 
