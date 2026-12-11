@@ -726,6 +726,55 @@ svg { display: block; }
   .session-table .c-time, .session-table .c-coach, .session-table .c-room, .session-table .c-seats, .data.session-table .c-status { width: auto; }
   .session-table td.c-status .badge { flex-shrink: 0; }
 }
+
+/* ---------- 销售与订单：订单查询的筛选条与订单表格的列 ---------- */
+/* 筛选条里带标签的日期字段与无标签的编号输入、种类分段底对齐；日期输入限宽 176px */
+.order-filters { align-items: end; }
+.order-filters .field { flex: 0 1 176px; }
+/* 金额列右对齐；其余列限宽，售出时间是两段式日期时间所以最宽 */
+.order-table th.c-amount, .order-table td.c-amount { text-align: right; }
+.order-table .c-member { width: 120px; }
+.order-table .c-kind { width: 112px; }
+.order-table .c-amount { width: 120px; }
+.order-table .c-sold { width: 176px; }
+.order-table .c-operator { width: 120px; }
+.order-table .c-action { width: 96px; }
+
+@media (max-width: 719px) {
+  .order-filters { align-items: stretch; }
+  .order-filters .field, .order-filters .field-id, .order-filters .seg { flex: 1 1 auto; width: 100%; }
+  .order-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 卡片第一行：订单编号 + 种类 + 详情；会员编号、金额、售出时间、操作者编号通栏作第二行起的灰色小字，前面带列名 */
+  .order-table td.c-id, .order-table td.c-kind, .order-table td.c-action { grid-row: 1; }
+  .order-table td.c-member, .order-table td.c-amount, .order-table td.c-sold, .order-table td.c-operator {
+    grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); text-align: left;
+  }
+  .order-table td.c-member::before, .order-table td.c-amount::before, .order-table td.c-sold::before, .order-table td.c-operator::before { content: attr(data-label) " "; color: var(--text-3); }
+  .order-table .c-member, .order-table .c-kind, .order-table .c-amount, .order-table .c-sold, .order-table .c-operator, .order-table .c-action { width: auto; }
+}
+
+/* ---------- 销售与订单：详情页各节的表格（项目、卡、课包、赠送记录） ---------- */
+/* 单价与金额右对齐；名称列允许折行，各数值列限宽 */
+.order-items th.c-price, .order-items td.c-price { text-align: right; }
+.order-items .c-product, .order-cards .c-card, .order-packages .c-card, .order-grants .c-card { white-space: normal; overflow-wrap: anywhere; }
+.order-items .c-qty { width: 96px; }
+.order-items .c-price { width: 128px; }
+.order-cards .c-card { width: 240px; }
+.order-packages .c-card { width: 240px; }
+.order-grants .c-grant-card { width: 160px; }
+
+@media (max-width: 719px) {
+  /* 卡片式布局：名称列占首行，其余列通栏作灰色小字、前面带列名；右对齐的数值列回到左对齐 */
+  .order-items td.c-product, .order-cards td.c-card, .order-packages td.c-card, .order-grants td.c-card { grid-column: 1 / -1; grid-row: 1; }
+  .order-items td.c-qty, .order-items td.c-price, .order-grants td.c-seq, .order-grants td.c-grant-card {
+    grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); text-align: left;
+  }
+  .order-cards td:not(.c-card), .order-packages td:not(.c-card) { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); text-align: left; }
+  .order-items td.c-qty::before, .order-items td.c-price::before, .order-cards td:not(.c-card)::before, .order-packages td:not(.c-card)::before,
+  .order-grants td.c-seq::before, .order-grants td.c-grant-card::before { content: attr(data-label) " "; color: var(--text-3); }
+  .order-items .c-qty, .order-items .c-price, .order-cards .c-card, .order-packages .c-card, .order-grants .c-grant-card { width: auto; }
+}
+
 /* ---------- 通知列表：卡片式条目（标题 / 正文 / 时间 / 徽标 / 未读标记 / 关联入口） ---------- */
 .notice-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .notice-item { display: grid; gap: var(--s-1); min-height: 48px; padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); }

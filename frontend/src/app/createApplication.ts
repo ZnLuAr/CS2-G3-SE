@@ -15,6 +15,7 @@ import { createMemberApi, memberApiKey } from '../features/members/api'
 import { createEquipmentApi, equipmentApiKey } from '../features/equipment/api'
 import { courseSessionApiKey, createCourseSessionApi } from '../features/courses/sessions/api'
 import { createMeasurementApi, measurementApiKey } from '../features/measurements/api'
+import { createSalesApi, salesApiKey } from '../features/sales/api'
 import { accountApiKey, createAccountApi } from '../features/accounts/api'
 import { createNotificationApi, notificationApiKey } from '../features/notifications/api'
 import { createProductsApi, productsApiKey } from '../features/products/api'
@@ -63,6 +64,7 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.provide(equipmentApiKey, createEquipmentApi(client))
   app.provide(courseSessionApiKey, createCourseSessionApi(client))
   app.provide(measurementApiKey, createMeasurementApi(client))
+  app.provide(salesApiKey, createSalesApi(client))
   app.provide(accountApiKey, createAccountApi(client))
   app.provide(notificationApiKey, createNotificationApi(client))
   app.provide(productsApiKey, createProductsApi(client))

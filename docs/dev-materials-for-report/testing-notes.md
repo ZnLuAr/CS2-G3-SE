@@ -899,6 +899,24 @@
 - **数据库测试结果的沿用**：本轮改动只在 `frontend/` 与文档，无 Python 与 SQL 改动；集成测试与命令行入口导入的模块与被测提交 `2219eae` 逐个相同（两条导入闭包核对都通过），该提交的全套结果共 1689 项，1688 项通过、1 项已知基线失败（`test_mysql_cli_reaches_login_and_exits`，周期任务回调占位所致），结果沿用。两条核对命令输出的最后一行：「改动 Python 文件 4 个，闭包内 0 个；数据库输入 0 个；其他改动按目录：{'docs': 6, 'frontend/src': 17, 'frontend/tests': 11}」；「被测 2219eae 闭包 133 个模块，头 da770db 闭包 133 个模块；只在被测 0，只在头 0，内容不同 0」。
 
 
+### [2026-12-10] 销售订单页面独立审计意见修正的验证（含越界空页文案的变异核对）
+- **环境**：Windows 11，独立工作树（分支 `feat/web-sale-orders`）；前端依赖已安装，单元与浏览器测试固定在 UTC+8。
+- **处理**：独立审计发现的修正——次卡来源类型与三处测试样例按合同收窄为购买形（赠送只出现在期限卡上，样例对调成「次卡购买、期限卡赠送」的组合）、订单列表空状态补越界空页文案（照会员列表页的三分支写法）、两个订单单元测试文件各补一条 403 用例与越界空页文案、每页条数切换等断言，并把 503 样例与几处用例标题改成与合同、断言一致的写法。
+- **命令与结果**：在 `frontend/` 执行 `npx vitest run`，全量 27 个文件 379 项通过（`sales-api.test.ts` 8、`order-list-page.test.ts` 14、`order-detail-page.test.ts` 8）；`npm run build`（类型检查与生产构建）通过，来源类型收窄未引发编译错误；`npx playwright test` 全量 95 项通过、0 失败（`sale-orders.spec.ts` 4、`design-system.spec.ts` 45）；替身路由 `pytest tests/api` 164 项通过（仓库根目录）。以上全量数字在代码提交 `8f341bd` 上运行确认；修正期间的单元与浏览器过滤集（`sale-orders.spec`、`design-system.spec -g "订单"` 2 项）在提交前运行通过。
+- **变异核对**：把 `OrderListPanel.vue` 空状态的越界空页分支临时去掉后运行 `order-list-page.test.ts`，越界空页用例失败在标题断言（期望「这一页没有订单记录」，实际显示空库文案「还没有销售订单」）；恢复分支后该文件 14 项全部通过，改动与本次修正一致。
+
+
+### [2026-12-10] 销售订单查询与详情页的本地验证
+- **环境**：Windows 11，独立工作树（分支 `feat/web-sale-orders`，已并入销售路由分支 `feat/web-sales`）；前端依赖已安装，单元与浏览器测试固定在 UTC+8。
+- **命令与结果**：在 `frontend/` 执行 `npm test`，全量 Vitest 376 项通过（27 个文件；较合并基线新增 27 项——`sales-api.test.ts` 8、`order-list-page.test.ts` 12、`order-detail-page.test.ts` 7，`navigation.test.ts` 的已实现入口清单断言随之更新）；`npm run build`（类型检查与生产构建）通过；Playwright 过滤集（`sale-orders.spec.ts` 与 `design-system.spec.ts`）49 项通过（本机浏览器测试脚本、Chromium 通道、单 worker，约 1 分钟；`sale-orders.spec.ts` 4 项、`design-system.spec.ts` 含追加的订单列表与详情页核对项）。以上在代码提交 `9b601f7` 的工作树上运行。替身路由 `pytest tests/api` 164 项通过（仓库根目录、专用虚拟环境解释器，合并提交与文档提交各跑一次）。
+- **踩过的点**：
+  - Playwright 报告里的用例行号与源文件行号有固定偏移（同一文件两次运行偏移一致），核对用例的内容版本以用例名为准，不要按报告行号回源文件对行。
+  - 390 宽移动端表格的列名前缀是 CSS `::before` 生成内容、不是 DOM 文本，断言用 `getComputedStyle(element, '::before').content` 取值。
+  - `.seg button` 在全局 `box-sizing: border-box` 下实际高度 42px（既有分段控件），触控尺寸断言按 ≥ 42px 写，与 `design-system.spec.ts` 既有用例一致。
+  - Scoreboard 相邻 `span` 的文本连接后没有空格，页码断言写「第2 / 2页」。
+  - Vue Test Utils 的 `get(...)` 返回没有 `.exists()`，可能不存在的元素用 `find(...).exists()`；导航触发的 `router.replace` 要 `await flushPromises()` 等路由落定后再读查询参数。
+
+
 ### [2026-12-09] 赠卡规则第四轮评审修正后提交的专用测试环境结果（含替换启用版本时在售复核的变异核对）
 - **环境**：专用测试环境（真实 MySQL），被测提交 `1c7e123`；相对上次整文件运行的 `cd32efa`，本分支改动的源码文件是 `src/services/lesson_package_product_service.py`（替换启用中的规则前复核触发课包在售；文档字符串）与 `src/ui/cli/handlers/product.py`（提示上限与停用确认文案），都在赠卡规则模块里。
 - **命令**：与 `tests/README.md` 的专用 MySQL 入口是同一条命令，在专用测试环境检出被测提交后的仓库根目录执行：设置 `PYTEST_ADDOPTS="tests/integration/test_gift_rules.py -q -p no:cacheprovider"`，运行 `python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`。

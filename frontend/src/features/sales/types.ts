@@ -1,0 +1,147 @@
+import type { EntityId } from '../../shared/api/types'
+
+/** 销售订单的种类：健身房卡或私教课包。 */
+export type OrderKind = 'gym_card' | 'lesson_package'
+
+/** 收款方式：现金、刷卡、转账。 */
+export type PaymentMethod = 'cash' | 'card' | 'transfer'
+
+/** 健身房卡状态：有效或已作废。 */
+export type GymCardStatus = 'active' | 'void'
+
+/** 私教课包状态：有效或已作废。 */
+export type LessonPackageStatus = 'active' | 'void'
+
+/** 期限卡的生效策略：立即生效，或并入会员现有有效期。 */
+export type GymCardStartPolicy = 'immediate' | 'append'
+
+/** 合同 `SaleOrderView` 的 HTTP 表示：只有会员与操作者的编号，页面不另发请求拼姓名。 */
+export interface SaleOrder {
+  id: EntityId
+  memberId: EntityId
+  kind: OrderKind
+  /** 两位小数金额字符串。 */
+  totalAmount: string
+  /** UTC ISO 字符串，按浏览器时区显示。 */
+  soldAt: string
+  operatorId: EntityId
+}
+
+/** 合同 `SaleItemView` 的 HTTP 表示：订单里的一行销售项目。 */
+export interface SaleItem {
+  id: EntityId
+  saleOrderId: EntityId
+  kind: OrderKind
+  productId: EntityId
+  productName: string
+  quantity: number
+  /** 两位小数金额字符串。 */
+  unitPrice: string
+  lineAmount: string
+}
+
+/** 合同 `SalePaymentView` 的 HTTP 表示：本订单的那一笔付款。 */
+export interface SalePayment {
+  id: EntityId
+  saleOrderId: EntityId
+  memberId: EntityId
+  /** 两位小数金额字符串。 */
+  amount: string
+  method: PaymentMethod
+  paidAt: string
+  operatorId: EntityId
+}
+
+/** 卡的来源：购买形来自本订单的销售项；赠送形来自赠卡发放记录，带触发本单的订单与销售项编号。 */
+export interface PurchasedGymCardOrigin {
+  originKind: 'purchase'
+  saleOrderId: EntityId
+  saleItemId: EntityId
+}
+
+export interface GiftedGymCardOrigin {
+  originKind: 'gift'
+  giftGrantId: EntityId
+  triggerSaleOrderId: EntityId
+  triggerSaleItemId: EntityId
+  giftRuleId: EntityId
+}
+
+export type GymCardOrigin = PurchasedGymCardOrigin | GiftedGymCardOrigin
+
+/** 期限卡：`validFrom`～`validUntil` 是服务端算出的实际生效期，原样显示不自行推算。 */
+export interface DurationGymCard {
+  kind: 'duration'
+  id: EntityId
+  memberId: EntityId
+  productId: EntityId
+  name: string
+  origin: GymCardOrigin
+  status: GymCardStatus
+  validDays: number
+  startPolicy: GymCardStartPolicy
+  /** `YYYY-MM-DD`，原样显示。 */
+  validFrom: string
+  validUntil: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 次卡：总次数与剩余次数由服务端维护；来源只有购买形，赠送只出现在期限卡上。 */
+export interface VisitGymCard {
+  kind: 'visit'
+  id: EntityId
+  memberId: EntityId
+  productId: EntityId
+  name: string
+  origin: PurchasedGymCardOrigin
+  status: GymCardStatus
+  totalEntries: number
+  remainingEntries: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type GymCard = DurationGymCard | VisitGymCard
+
+/** 私教课包：有效期不设时 `validUntil` 为 null，页面显示「长期」。 */
+export interface LessonPackage {
+  id: EntityId
+  memberId: EntityId
+  productId: EntityId
+  saleOrderId: EntityId
+  saleItemId: EntityId
+  name: string
+  totalLessons: number
+  remainingLessons: number
+  reservedLessons: number
+  /** `YYYY-MM-DD`，原样显示。 */
+  validFrom: string
+  validUntil: string | null
+  status: LessonPackageStatus
+  createdAt: string
+  updatedAt: string
+}
+
+/** 赠卡发放记录：`gymCardId` 对应详情响应 `gymCards` 里按赠送产生的卡。 */
+export interface GiftGrant {
+  id: EntityId
+  memberId: EntityId
+  triggerSaleOrderId: EntityId
+  triggerSaleItemId: EntityId
+  giftRuleId: EntityId
+  /** 本单发放的赠卡序号，从 1 起。 */
+  sequence: number
+  gymCardId: EntityId
+  grantedAt: string
+}
+
+/** 合同 `SaleOrderDetailView` 的 HTTP 表示：订单、销售项目、付款与产生的权益。 */
+export interface SaleOrderDetail {
+  order: SaleOrder
+  items: SaleItem[]
+  payment: SalePayment
+  gymCards: GymCard[]
+  lessonPackages: LessonPackage[]
+  giftGrants: GiftGrant[]
+}
