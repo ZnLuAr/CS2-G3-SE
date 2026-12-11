@@ -787,6 +787,56 @@ svg { display: block; }
   .session-table td.c-status .badge { flex-shrink: 0; }
 }
 
+/* ===== 场地管理 ===== */
+/* 场地表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
+.room-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
+/* 场地位置是自由文本（最长 200 个字符）：任何宽度下都允许折行，配合 .clamp-2 最多显示两行，长位置不会把状态与时间两列挤出面板 */
+.room-table td.c-location { white-space: normal; overflow-wrap: anywhere; }
+/* 表格态（≥720）名称列限宽 280，放不下时单行省略，完整名称在悬停提示与详情面板里；位置列吃满剩余宽，两行截断由 .clamp-2 承担。
+   三条要一起用：只限名称列时位置列仍被自动布局压扁，名称、位置各改各的改不动行高 */
+@media (min-width: 720px) {
+  .room-table th.c-name, .room-table td.c-name { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+  .room-table th.c-location, .room-table td.c-location { width: 100%; }
+}
+/* 720～1151 的中档宽度名称列上限收到 240（仍是单行省略）：1024 档名称列 280 时位置列只剩约 122，
+   长位置两行截断放不下几个字；让出 40px 后位置列约 162，两行能放下更多内容 */
+@media (min-width: 720px) and (max-width: 1151px) {
+  .room-table td.c-name { max-width: 240px; }
+}
+/* 位置文本的两行截断在所有宽度生效：表格态与 390 折卡片后的长位置都最多两行，完整内容在悬停提示与详情面板里 */
+.room-table .clamp-2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* 当前行（详情面板正打开的那一行）：行内左缘一条 3px 信号条叠在斑马纹上，不改变行高与布局，两主题都随 --signal 取色 */
+.room-table tbody tr[aria-expanded="true"] { box-shadow: inset 3px 0 0 0 var(--signal); }
+/* ≥1280 的新建与编辑表单收窄到内容区的 61.8%，与列表宽度约成黄金比（1440 下列表 : 表单 ≈ 1128 : 697）；1024 的内容区窄，输入框要保持可用，不收窄 */
+@media (min-width: 1280px) {
+  .room-create.form, .room-edit.form { max-width: 61.8%; }
+}
+/* 待核实提示条纵向排布（限定本页新建面板与详情面板的两个待核实提示条，不动共享 .notice）：
+   结论指引的正文较长，宽屏并排时正文列只剩两百多像素放不下；正文占满一行，按钮行在正文下面另起一行、允许折行，
+   1440 / 1024 / 390 三档宽度都用同一排布；页面上没有按钮的提示条（成功、错误）不带这个类，不受影响 */
+.notice.room-verify-notice { flex-direction: column; align-items: stretch; justify-content: flex-start; }
+.notice.room-verify-notice .notice__actions { flex-wrap: wrap; }
+/* 查询中的「重新确认」（新建面板）不用 disabled 而用 aria-disabled 标注：禁用的按钮不可聚焦，浏览器会把聚焦中的
+   它的焦点交回 body，核实结束前键盘焦点掉在页面上；保持可聚焦，焦点留在按钮上等结论落定。外观与共享 .btn:disabled
+   相同，按属性而不是禁用伪类生效；aria-busy 由读屏播报查询在途，不另做视觉 */
+.btn[aria-disabled="true"] { background: var(--line); border-color: var(--line); color: var(--text-3); cursor: not-allowed; }
+/* 场地详情面板：键值与动作纵向排布；复用 .sheet、.kv、.footnote，只补面板自身的网格、内边距与间距 */
+.room-panel { display: grid; gap: var(--s-3); padding: var(--s-4); }
+.room-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* 点行或点「新建场地」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿。
+   收起面板而触发行不在文档里时焦点退回表格容器，浏览器聚焦表格会把它滚进视口，同一留白保证表头上沿也不被吸顶顶栏盖住 */
+.room-panel, .room-create, .room-edit, .room-table { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+@media (max-width: 719px) {
+  /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
+  .room-panel, .room-create, .room-edit, .room-table { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+  /* 详情面板的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
+  .room-panel__actions .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 折卡片后位置格单独占一行：第一行放编号、名称和状态，位置与建档时间跟在后面（与会员表格的联系方式、建档时间同一处理） */
+  .room-table td.c-location { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); }
+  /* 折卡片后放开场地表格名称格的禁折行：长名称在这里折行，不盖住也不裁掉同行的状态徽标（限定场地表格，不动会员页） */
+  .room-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+}
+
 /* ---------- 销售与订单：订单查询的筛选条与订单表格的列 ---------- */
 /* 筛选条里带标签的日期字段与无标签的编号输入、种类分段底对齐；日期输入限宽 176px */
 .order-filters { align-items: end; }
