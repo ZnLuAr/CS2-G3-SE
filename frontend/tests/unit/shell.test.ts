@@ -25,13 +25,18 @@ function contextFor(actor: Actor | null, pending: PendingCommand[] = []) {
   }
 }
 
-// 顶栏的未读数轮询要求查询库与通知 API 已装配；外壳用例的角色不是会员，替身不会被调用。
+// 顶栏的未读数轮询要求查询库与通知 API 已装配；挂整个外壳的用例照此提供替身，
+// 会员角色会真的发起未读数查询，替身的列表调用返回一页空结果。
 function shellQueryClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } })
 }
 
 function notificationApiStub() {
-  return { listNotifications: vi.fn(), markRead: vi.fn(), markAllRead: vi.fn() }
+  return {
+    listNotifications: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 1 }),
+    markRead: vi.fn(),
+    markAllRead: vi.fn(),
+  }
 }
 
 const routes = featureRoutes.map(({ path }) => ({ path, component: { template: '<div />' } }))
@@ -224,7 +229,12 @@ describe('外壳的待核实横幅', () => {
     })
     router.push('/sessions')
     await router.isReady()
-    const wrapper = mount(App, { global: { plugins: [router], provide: contextFor(actor, records) } })
+    const wrapper = mount(App, {
+      global: {
+        plugins: [router, [VueQueryPlugin, { queryClient: shellQueryClient() }]],
+        provide: { ...contextFor(actor, records), [notificationApiKey as symbol]: notificationApiStub() },
+      },
+    })
     await flushPromises()
     const banners = wrapper.findAll('.notice--warn')
     expect(banners).toHaveLength(2)
@@ -257,7 +267,12 @@ describe('外壳的待核实横幅', () => {
     })
     router.push('/sessions')
     await router.isReady()
-    const wrapper = mount(App, { global: { plugins: [router], provide: contextFor(actor, [record]) } })
+    const wrapper = mount(App, {
+      global: {
+        plugins: [router, [VueQueryPlugin, { queryClient: shellQueryClient() }]],
+        provide: { ...contextFor(actor, [record]), [notificationApiKey as symbol]: notificationApiStub() },
+      },
+    })
     await flushPromises()
     const banner = wrapper.get('.notice--warn')
     expect(banner.text()).toContain('候补结果待核实：课次 9001')
