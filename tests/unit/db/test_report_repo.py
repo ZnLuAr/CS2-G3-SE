@@ -36,12 +36,16 @@ def test_empty_reports_have_stable_decimal_and_zero_fields(report_db):
 
 def test_revenue_classifies_actual_payments_once_with_half_open_window(report_db):
     report_db.execute(text(
+        "INSERT INTO members (id, name, status) VALUES (1, 'Revenue Member', 'active')"
+    ))
+    report_db.execute(text("INSERT INTO accounts (id, username) VALUES (1, 'admin_user')"))
+    report_db.execute(text(
         "INSERT INTO sale_orders (id, kind) VALUES (1, 'lesson_package'), (2, 'gym_card'), "
         "(3, 'lesson_package')"
     ))
     payments = PaymentRepository(report_db)
     for order, amount, at in ((1, "100.10", START), (2, "0.20", START), (3, "900.00", WINDOW.end)):
-        payments.create(order, 1, Decimal(amount), "cash", at, 1)
+        payments.create(order, 1, Decimal(amount), "cash", at, 1, member_name="Revenue Member")
     revenue = ReportRepository(report_db).revenue(WINDOW)
     assert revenue.total_payment_count == 2
     assert revenue.total_amount == Decimal("100.30")
@@ -51,7 +55,10 @@ def test_revenue_classifies_actual_payments_once_with_half_open_window(report_db
 
 
 def test_membership_classification_is_exclusive_and_access_is_distinct(report_db):
-    report_db.execute(text("INSERT INTO members VALUES (1, 'active'), (2, 'active'), (3, 'archived')"))
+    report_db.execute(text(
+        "INSERT INTO members (id, name, status) VALUES "
+        "(1, 'Member One', 'active'), (2, 'Member Two', 'active'), (3, 'Member Three', 'archived')"
+    ))
     report_db.execute(text("""
         INSERT INTO gym_cards VALUES
         (1, 1, 'duration', 'active'), (2, 1, 'duration', 'active'),

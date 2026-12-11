@@ -30,7 +30,13 @@ from sqlalchemy_stub import install_sqlalchemy_stub  # noqa: E402
 install_sqlalchemy_stub()
 
 import src.services.gym_card_product_service as service_module  # noqa: E402
-from src.errors import InvalidInputError, NotFoundError, PermissionDenied, StorageError  # noqa: E402
+from src.errors import (  # noqa: E402
+    InvalidInputError,
+    InvalidState,
+    NotFoundError,
+    PermissionDenied,
+    StorageError,
+)
 from src.models.contracts import (  # noqa: E402
     Actor,
     DurationGymCardProductTerms,
@@ -45,6 +51,7 @@ from src.models.gym_card_product import (  # noqa: E402
     GymCardProduct,
     VisitGymCardProduct,
 )
+from src.models.lesson_package_gift_rule import LessonPackageGiftRule  # noqa: E402
 from src.services.gym_card_product_service import GymCardProductService  # noqa: E402
 
 NOW = datetime(2026, 11, 30, 3, 0, 0, tzinfo=timezone.utc)
@@ -200,12 +207,67 @@ class _FakeRepo:
         return self.rows, self.total
 
 
+class _FakeGiftRuleRepo:
+    """赠卡规则替身：默认无启用引用，供赠送停用的引用检查使用。"""
+
+    def __init__(self):
+        self.rules = []
+        self.list_calls = []
+        self.locked_for_reward = []
+        # 锁定复核的返回值覆盖：None 表示按 rules 计算，空列表模拟引用已消失。
+        self.lock_active_override = None
+
+    def list(self, query):
+        self.list_calls.append(query)
+        reward_id = query.reward_gym_card_product_id
+        rows = [
+            rule
+            for rule in self.rules
+            if rule.reward_gym_card_product_id == reward_id
+            and (query.is_active is None or rule.is_active == query.is_active)
+        ]
+        start = (query.paging.page - 1) * query.paging.page_size
+        page_rows = rows[start : start + query.paging.page_size]
+        return page_rows, len(rows)
+
+    def lock_active_for_reward(self, reward_product_id):
+        self.locked_for_reward.append(reward_product_id)
+        if self.lock_active_override is not None:
+            return self.lock_active_override
+        return [
+            rule
+            for rule in self.rules
+            if rule.reward_gym_card_product_id == reward_product_id and rule.is_active
+        ]
+
+
+class _FakeLessonPackageRepo:
+    def __init__(self):
+        self.locked = []
+
+    def lock(self, product_id):
+        self.locked.append(product_id)
+        return object()
+
+
 class ServiceTestBase(unittest.TestCase):
     def setUp(self):
         self.repo = _FakeRepo()
+        self.gift_rules = _FakeGiftRuleRepo()
+        self.packages = _FakeLessonPackageRepo()
         self.auth = _FakeAuth()
         patcher = patch.object(
             service_module, "GymCardProductRepository", lambda session: self.repo
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(
+            service_module, "LessonPackageGiftRuleRepository", lambda session: self.gift_rules
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(
+            service_module, "LessonPackageProductRepository", lambda session: self.packages
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -475,12 +537,230 @@ class ToggleTest(ServiceTestBase):
         self.repo.child = _visit_child()
         with self.assertRaises(InvalidInputError):
             self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, True)
-        self.assertSequenceEqual(self.repo.calls, ["lock"])
+        self.assertSequenceEqual(self.repo.calls, [])
 
     def test_toggle_requires_admin(self):
         with self.assertRaises(PermissionDenied):
             self.service.set_gym_card_product_gift_enabled(None, _actor("receptionist"), 7, True)
         self.assertSequenceEqual(self.repo.calls, [])
+
+
+def _rule(**overrides):
+    """构造赠卡规则替身行：默认启用、以产品 7 为奖励、触发产品为课包 3。"""
+    values = dict(
+        id=11,
+        trigger_product_id=3,
+        reward_gym_card_product_id=7,
+        reward_quantity=1,
+        activation_policy="immediate",
+        version=1,
+        is_active=True,
+        active_trigger_product_id=3,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    values.update(overrides)
+    return LessonPackageGiftRule(**values)
+
+
+class GiftDisableTest(ServiceTestBase):
+    """赠送停用的引用检查：普通查询解析引用，再按锁序复核后放行或拒绝。"""
+
+    def test_disable_blocked_while_referenced(self):
+        self.gift_rules.rules = [_rule()]
+        with self.assertRaises(InvalidState) as ctx:
+            self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIn("1 条", str(ctx.exception))
+        self.assertNotIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_disable_blocked_reports_actual_count(self):
+        self.gift_rules.rules = [_rule(id=11), _rule(id=12)]
+        with self.assertRaises(InvalidState) as ctx:
+            self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+        self.assertIn("2 条", str(ctx.exception))
+
+    def test_disable_allowed_when_no_active_references(self):
+        self.gift_rules.rules = [_rule(is_active=False)]
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertFalse(view.is_gift_enabled)
+        self.assertEqual(self.repo.calls, ["lock", "set_duration_gift_enabled"])
+        self.assertEqual(self.gift_rules.locked_for_reward, [7])
+
+    def test_no_reference_path_checks_locked_references_before_root_lock(self):
+        """无引用停用路径：先以锁定读复核引用，再锁根表写入。"""
+        self.gift_rules.rules = [_rule(is_active=False)]
+
+        lock_order = []
+        original_lock = self.repo.lock
+        self.repo.lock = lambda product_id: (
+            lock_order.append("lock") or original_lock(product_id)
+        )
+        original_locked_for_reward = self.gift_rules.lock_active_for_reward
+
+        def record_locked(reward_product_id):
+            lock_order.append("lock_active_for_reward")
+            return original_locked_for_reward(reward_product_id)
+
+        self.gift_rules.lock_active_for_reward = record_locked
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertFalse(view.is_gift_enabled)
+        self.assertEqual(lock_order, ["lock_active_for_reward", "lock"])
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_no_reference_path_rejects_when_lock_finds_reference(self):
+        """无引用停用路径的锁定复核非空：并发事务刚启用引用规则，拒绝且不写入。"""
+        self.gift_rules.rules = []
+        # 普通查询（list）返回空，模拟快照无引用；锁定读返回一条，模拟复核时引用已出现。
+        self.gift_rules.lock_active_override = [_rule()]
+        with self.assertRaises(InvalidState) as ctx:
+            self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIn("1 条", str(ctx.exception))
+        self.assertNotIn("set_duration_gift_enabled", self.repo.calls)
+        self.assertNotIn("lock", self.repo.calls)
+
+    def test_disable_continues_when_references_vanish_before_lock(self):
+        """普通查询发现引用，但锁定复核时引用已被另一事务停用：继续停用。"""
+        self.gift_rules.rules = [_rule()]
+        self.gift_rules.lock_active_override = []
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+        self.assertFalse(view.is_gift_enabled)
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_disable_idempotent_when_already_disabled_with_references(self):
+        """复核发现赠送资格已被另一事务停用：返回当前视图，不再拒绝也不再写入。"""
+        self.gift_rules.rules = [_rule()]
+        self.repo.child = _duration_child(is_gift_enabled=False)
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertFalse(view.is_gift_enabled)
+        self.assertNotIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_enable_skips_reference_check(self):
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, True)
+
+        self.assertTrue(view.is_gift_enabled)
+        self.assertEqual(self.gift_rules.list_calls, [])
+
+    def test_locks_in_contract_order_when_referenced(self):
+        """有引用时锁序：触发课包产品（主键升序）→ 启用规则锁 → 根记录与子表。"""
+        self.gift_rules.rules = [
+            _rule(trigger_product_id=5, active_trigger_product_id=5),
+            _rule(id=12, trigger_product_id=3, active_trigger_product_id=3),
+        ]
+        # 复核时引用已被另一事务停用，放行停用；锁调用顺序仍被记录。
+        self.gift_rules.lock_active_override = []
+
+        # _FakeRepo.lock / lock_duration 不记入 calls，用本地序列记录加锁顺序。
+        lock_order = []
+        original_lock = self.repo.lock
+        original_lock_duration = self.repo.lock_duration
+        self.repo.lock = lambda product_id: (
+            lock_order.append("lock") or original_lock(product_id)
+        )
+        self.repo.lock_duration = lambda product_id: (
+            lock_order.append("lock_duration") or original_lock_duration(product_id)
+        )
+
+        self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertEqual(self.packages.locked, [3, 5])
+        self.assertEqual(self.gift_rules.locked_for_reward, [7])
+        self.assertEqual(lock_order, ["lock", "lock_duration"])
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_reference_query_uses_list_with_reward_filter(self):
+        self.gift_rules.rules = [_rule()]
+        with self.assertRaises(InvalidState):
+            self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertEqual(len(self.gift_rules.list_calls), 1)
+        query = self.gift_rules.list_calls[0]
+        self.assertEqual(query.reward_gym_card_product_id, 7)
+        self.assertTrue(query.is_active)
+
+    def test_disable_reference_pagination_ends_by_cumulative_count(self):
+        """引用规则超过单页（101 条）时按累计已读条数结束翻页，停用返回引用拒绝。"""
+        self.gift_rules.rules = [
+            _rule(id=product_id, trigger_product_id=product_id,
+                  active_trigger_product_id=product_id)
+            for product_id in range(1001, 1102)
+        ]
+        original_list = self.gift_rules.list
+        list_calls = []
+
+        def list_with_hang_guard(query):
+            # 防挂保护：修正前的结束条件对 101 条永不成立，第 4 次调用起直接失败，
+            # 让用例失败于这条断言而不是无限翻空页。
+            list_calls.append(query)
+            if len(list_calls) > 3:
+                raise AssertionError("引用规则的翻页没有结束")
+            return original_list(query)
+
+        self.gift_rules.list = list_with_hang_guard
+
+        with self.assertRaises(InvalidState) as ctx:
+            self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIn("101 条", str(ctx.exception))
+        # 第 1 页读 100 条、第 2 页读 1 条即读完（total 恒为 101）。
+        self.assertEqual(len(list_calls), 2)
+        self.assertEqual(self.gift_rules.locked_for_reward, [7])
+
+
+class GiftViewRootRecordTest(ServiceTestBase):
+    """赠送启停返回视图的根记录取锁定行：等锁期间提交的改写不回退到锁前快照。
+
+    把替身的普通读 get 换成返回旧快照根记录（可销售），而 repo.root 是锁定行
+    （已停售）：返回视图若用快照行组装，is_sale_enabled 会是 True。
+    """
+
+    def _prepare_stale_snapshot(self):
+        self.repo.get = lambda product_id: _root(is_sale_enabled=True)
+        self.repo.root = _root(is_sale_enabled=False)
+
+    def test_enable_view_root_uses_locked_row(self):
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, True)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_disable_without_reference_view_root_uses_locked_row(self):
+        self.gift_rules.rules = []
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_disable_when_references_vanish_view_root_uses_locked_row(self):
+        self.gift_rules.rules = [_rule()]
+        self.gift_rules.lock_active_override = []
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertIn("set_duration_gift_enabled", self.repo.calls)
+
+    def test_idempotent_disable_view_root_uses_locked_row(self):
+        self.gift_rules.rules = [_rule()]
+        self.repo.child = _duration_child(is_gift_enabled=False)
+        self._prepare_stale_snapshot()
+
+        view = self.service.set_gym_card_product_gift_enabled(None, _actor(), 7, False)
+
+        self.assertIs(view.is_sale_enabled, False)
+        self.assertNotIn("set_duration_gift_enabled", self.repo.calls)
 
 
 if __name__ == "__main__":
