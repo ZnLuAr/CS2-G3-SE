@@ -70,6 +70,21 @@ async function heights(page: Page, selector: string): Promise<number[]> {
     elements.map(element => (element as HTMLElement).getBoundingClientRect().height))
 }
 
+/**
+ * 量场地待核实提示条的正文列与按钮行位置：纵向排布的验收线是按钮行上沿不低于正文下沿；
+ * 量到的数字打进测试输出，供开发记录按实际值引用。
+ */
+async function measureNotice(page: Page, label: string, scope: string): Promise<void> {
+  const measured = await page.locator(`${scope} .notice--warn`).evaluate(element => {
+    const root = element as HTMLElement
+    const text = root.querySelector('.notice__text')!.getBoundingClientRect()
+    const actions = root.querySelector('.notice__actions')!.getBoundingClientRect()
+    return { textWidth: text.width, textBottom: text.bottom, actionsTop: actions.top, actionsHeight: actions.height }
+  })
+  expect(measured.actionsTop, `${label} 按钮行在正文下方`).toBeGreaterThanOrEqual(measured.textBottom)
+  console.log(`[量测] ${label}：正文列宽 ${Math.round(measured.textWidth)}px，按钮行上沿 ${Math.round(measured.actionsTop)}px（正文下沿 ${Math.round(measured.textBottom)}px，间隔 ${Math.round(measured.actionsTop - measured.textBottom)}px，按钮行高 ${Math.round(measured.actionsHeight)}px）`)
+}
+
 /** 按 WCAG 2.x 公式算两个元素的计算样式颜色对比度；前后景可以是同一个元素。 */
 async function contrast(page: Page, foreground: string, background: string): Promise<number> {
   return page.evaluate(([fgSelector, bgSelector]) => {
