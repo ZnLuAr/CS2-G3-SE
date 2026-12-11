@@ -40,7 +40,7 @@
         retry-label="重试"
         @retry="refetch()"
       />
-      <!-- 空结论只对当前查询的完整结果下；换会员或改显示数量期间 data 还是上一查询的占位 -->
+      <!-- 空结论只对当前查询的完整结果下；改显示数量期间 data 还是上一查询的占位 -->
       <EmptyState
         v-if="settled && data.items.length === 0"
         :title="variant === 'member' ? '现在没有可推荐的课程' : '这名会员现在没有可推荐的课程'"
@@ -89,7 +89,7 @@ const router = useRouter()
 // 查询键带上当前账号：页面挂载时路由守卫已经恢复了身份，切换账号会卸载本页并清空缓存。
 const owner = useAppContext().auth.actor?.accountId ?? 'anonymous'
 
-/** 查询参数随 props 变化：前台页换会员、改显示数量时组件不卸载，键变化自动重取。 */
+/** 查询参数随 props 变化：改显示数量时组件不卸载，键变化自动重取（前台页换会员必先回面板，组件卸载重挂）。 */
 const params = computed(() => ({ memberId: props.memberId, topN: props.topN }))
 
 // useQuery 返回一组 ref，解构后在模板里直接使用；取消信号交给接口适配，查询键变化时旧请求被中止。
@@ -105,7 +105,7 @@ const { data, isPending, isError, error, isFetching, isPlaceholderData, refetch 
   placeholderData: keepPreviousData,
 })
 
-/** 当前查询已经拿到自己的结果；换会员或改显示数量期间 data 是上一查询的占位数据，不能拿它下结论。 */
+/** 当前查询已经拿到自己的结果；改显示数量期间 data 是上一查询的占位数据，不能拿它下结论。 */
 const settled = computed(() => data.value !== undefined && !isPlaceholderData.value)
 
 /** 推荐卡列表正在显示：摘要行与脚注跟着它出现，空结果与加载错误态不配分段与脚注。 */

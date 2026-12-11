@@ -146,6 +146,36 @@ describe('前台课程推荐页（模拟响应）', () => {
     expect(listRecommendations).toHaveBeenCalledWith({ memberId: '14', topN: 3 }, expect.anything())
   })
 
+  it('编号框留有草稿时在关键字框按回车只调搜索：不发出选择，地址栏不变', async () => {
+    const { wrapper, router, listMembers, listRecommendations } = await mountPage('/front/recommendations')
+    await wrapper.get('#picker-member-id').setValue('12')
+    await wrapper.get('#picker-keyword').setValue('张')
+    // 输入法组合期间的上屏回车（isComposing）不触发搜索。
+    await wrapper.get('#picker-keyword').trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(listMembers).not.toHaveBeenCalled()
+    await wrapper.get('#picker-keyword').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(listMembers).toHaveBeenCalledTimes(1)
+    expect(listMembers).toHaveBeenCalledWith({ page: 1, pageSize: 10, keyword: '张' })
+    expect(listRecommendations).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.query.memberId).toBeUndefined()
+    expect(wrapper.findAll('.member-picker__results tbody tr')).toHaveLength(2)
+  })
+
+  it('按姓名选中会员后编号草稿同步：更换会员回到面板时编号框是所选会员', async () => {
+    const { wrapper, router } = await mountPage('/front/recommendations')
+    await wrapper.get('#picker-member-id').setValue('12')
+    await wrapper.get('.member-picker__btns .btn-secondary').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.member-picker__results tbody tr')[1].get('button').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.memberId).toBe('14')
+    await wrapper.get('.rec-member .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.member-picker').isVisible()).toBe(true)
+    expect(wrapper.get('#picker-member-id').element as HTMLInputElement).toHaveProperty('value', '14')
+  })
+
   it('搜索没有结果时提示换个关键字，失败时收在面板内并可重新搜索', async () => {
     const listMembers = vi.fn()
       .mockResolvedValueOnce(replyMembers([]))

@@ -204,9 +204,9 @@ test('mock：前台按姓名搜索会员并选择，查询目标会员的推荐'
   await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
   await expect(page.locator('.btn-primary:visible')).toHaveText('查询推荐')
 
-  // 姓名关键字搜索：请求带关键字，结果表两名会员。
+  // 姓名关键字搜索：在关键字框按回车调搜索（不触发「查询推荐」的表单提交），请求带关键字，结果表两名会员。
   await page.getByLabel('姓名关键字').fill('张')
-  await page.getByRole('button', { name: '搜索会员' }).click()
+  await page.getByLabel('姓名关键字').press('Enter')
   await expect(page.locator('.member-picker__results tbody tr')).toHaveCount(2)
   await expect.poll(() => memberSearches.at(-1)).toContain('keyword=')
 

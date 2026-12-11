@@ -4,7 +4,7 @@
       <p class="form__legend">带 * 的为必填项</p>
       <!-- 会员编号：必填；标签已经写了「会员编号」，编号是纯数字、没有格式可示例，输入框不带占位符 -->
       <FormField id="picker-member-id" label="会员编号" required :error="idError">
-        <template #default="{ id, invalid, describedby }">
+        <template #default="{ id, invalid, required, describedby }">
           <input
             :id="id"
             v-model="memberIdDraft"
@@ -12,6 +12,7 @@
             type="text"
             inputmode="numeric"
             :aria-invalid="invalid"
+            :aria-required="required"
             :aria-describedby="describedby"
             @input="onIdInput"
           />
@@ -19,7 +20,9 @@
       </FormField>
       <FormField id="picker-keyword" label="姓名关键字" hint="可留空">
         <template #default="{ id }">
-          <input :id="id" v-model="keywordDraft" class="input" type="search" placeholder="按姓名搜索" />
+          <!-- 回车只调搜索：拦下表单对回车的隐式提交，否则编号框留有草稿时会按旧编号查询推荐；
+               输入法组合期间的上屏回车（isComposing）不触发搜索 -->
+          <input :id="id" v-model="keywordDraft" class="input" type="search" placeholder="按姓名搜索" @keydown.enter.prevent="!$event.isComposing && onKeywordEnter()" />
         </template>
       </FormField>
       <div class="member-picker__btns">
@@ -48,7 +51,7 @@
             <td class="c-name" data-label="姓名">{{ member.name }}</td>
             <td class="c-status" data-label="状态"><StatusBadge :status="member.status" /></td>
             <td class="member-picker__action" data-label="操作">
-              <button type="button" class="btn btn-secondary" @click="emit('select', member.id)">选择</button>
+              <button type="button" class="btn btn-secondary" @click="choose(member.id)">选择</button>
             </td>
           </tr>
         </tbody>
@@ -68,7 +71,8 @@ import { truncateCodePoints } from '../listQuery'
 
 /**
  * 前台课程推荐页的选会员面板：输入会员编号或按姓名搜索（复用会员列表接口，固定 10 条不翻页），
- * 点「查询推荐」把编号交给页面写进地址栏；搜索只影响选择，不改动推荐查询。
+ * 点「查询推荐」把编号交给页面写进地址栏；搜索只影响选择，不改动推荐查询，
+ * 关键字框里按回车也只调搜索，不触发「查询推荐」。
  */
 const emit = defineEmits<{ select: [memberId: EntityId] }>()
 
@@ -110,6 +114,17 @@ function onIdInput(event: Event): void {
   const next = input.value.replace(/\D/g, '')
   if (input.value !== next) input.value = next
   memberIdDraft.value = next
+}
+
+/** 关键字框按回车调搜索，搜索进行中不重复触发。 */
+function onKeywordEnter(): void {
+  if (!searching.value) void search()
+}
+
+/** 搜索结果点「选择」：编号草稿先同步成所选会员（回面板时草稿与所选一致），再把编号交给页面写进地址栏。 */
+function choose(id: EntityId): void {
+  memberIdDraft.value = id
+  emit('select', id)
 }
 
 /** 编号合法才可提交：把编号交给页面写进地址栏，搜索结果与草稿保留。 */

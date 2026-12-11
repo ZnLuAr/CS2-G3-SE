@@ -147,6 +147,25 @@ describe('会员课程推荐页（模拟响应）', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
+  it('2xx 响应体不是合同形状的推荐分页时按加载失败处理，不渲染残缺内容，重试可恢复', async () => {
+    // 缺 reason 与 upcomingSessions 的记录过不了形状校验（HTTP 层是成功，类型只是标注）。
+    const malformed = { items: [{ courseId: '21', courseName: '体态评估体验课', score: 0.87 }], total: 1, page: 1, pageSize: 3 }
+    const listRecommendations = vi.fn()
+      .mockResolvedValueOnce(malformed as never)
+      .mockResolvedValueOnce(reply([recommendation()]))
+    const { wrapper } = await mountPage('/recommendations', MEMBER, listRecommendations)
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('课程推荐加载失败')
+    expect(alert.text()).toContain('推荐数据格式不正确，请稍后重试。')
+    expect(wrapper.find('.rec-card').exists()).toBe(false)
+    expect(wrapper.find('.rec-summary').exists()).toBe(false)
+    expect(wrapper.find('.footnote').exists()).toBe(false)
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.rec-card').exists()).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
   it('已有结果后的刷新失败保留卡片并在上方提示', async () => {
     const listRecommendations = vi.fn()
       .mockResolvedValueOnce(reply([recommendation()]))
