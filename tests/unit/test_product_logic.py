@@ -23,6 +23,10 @@ from src.models.contracts import (
     Actor,
     DurationGymCardProductTerms,
     DurationGymCardProductView,
+    GiftRuleRevisionInput,
+    LessonPackageGiftRuleInput,
+    LessonPackageGiftRuleQuery,
+    LessonPackageGiftRuleView,
     LessonPackageProductTerms,
     LessonPackageProductView,
     NamedQuery,
@@ -96,6 +100,37 @@ def _visit_terms():
 def _package_terms():
     return LessonPackageProductTerms(
         name="私教 20 节", price=Decimal("4000.00"), lesson_credits=20, valid_days=180
+    )
+
+
+def _gift_rule_view(rule_id=11):
+    return LessonPackageGiftRuleView(
+        id=rule_id,
+        trigger_product_id=9,
+        reward_gym_card_product_id=7,
+        reward_quantity=1,
+        activation_policy="immediate",
+        version=1,
+        is_active=True,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+
+
+def _gift_rule_input():
+    return LessonPackageGiftRuleInput(
+        trigger_product_id=9,
+        reward_gym_card_product_id=7,
+        reward_quantity=1,
+        activation_policy="immediate",
+    )
+
+
+def _gift_rule_revision_input():
+    return GiftRuleRevisionInput(
+        reward_gym_card_product_id=7,
+        reward_quantity=2,
+        activation_policy="immediate",
     )
 
 
@@ -195,6 +230,24 @@ class _FakePackageService(_FakeService):
 
     def set_lesson_package_product_sale_enabled(self, session, actor, product_id, enabled):
         return self._handle(("set_lesson_package_product_sale_enabled", product_id, enabled))
+
+    def get_gift_rule(self, session, actor, rule_id):
+        return self._handle(("get_gift_rule", rule_id))
+
+    def list_gift_rules(self, session, actor, query):
+        self.calls.append(("list_gift_rules", query))
+        if self._error is not None:
+            raise self._error
+        return self._page()
+
+    def create_gift_rule(self, session, actor, data):
+        return self._handle(("create_gift_rule", data))
+
+    def replace_gift_rule(self, session, actor, rule_id, data):
+        return self._handle(("replace_gift_rule", rule_id, data))
+
+    def set_gift_rule_active(self, session, actor, rule_id, active):
+        return self._handle(("set_gift_rule_active", rule_id, active))
 
 
 class ProductLogicTestBase(unittest.TestCase):
@@ -372,6 +425,45 @@ class PackageWriteLoggingTest(ProductLogicTestBase):
                 self.assert_success_log(expected, 9)
 
 
+class GiftRuleWriteLoggingTest(ProductLogicTestBase):
+    """赠卡规则三个写入口（创建、替换、启停）提交成功后记日志，日志晚于事务提交。"""
+
+    def test_create_logs_gift_rule_create_after_commit(self):
+        result = self._logic(package_service=_FakePackageService(result=_gift_rule_view())).create_gift_rule(
+            _actor(), _gift_rule_input()
+        )
+
+        self.assertEqual(result.id, 11)
+        self.assertEqual(len(self.transactions), 1)
+        self.assertTrue(self.transactions[0].entered)
+        self.assertIsNone(self.transactions[0].exited_with)
+        self.assertTrue(self.session.closed)
+        self.assert_success_log(Operation.GIFT_RULE_CREATE, 11)
+
+    def test_replace_logs_gift_rule_replace_after_commit(self):
+        result = self._logic(package_service=_FakePackageService(result=_gift_rule_view())).replace_gift_rule(
+            _actor(), 11, _gift_rule_revision_input()
+        )
+
+        self.assertEqual(result.id, 11)
+        self.assert_success_log(Operation.GIFT_RULE_REPLACE, 11)
+        self.assertIsNone(self.transactions[0].exited_with)
+
+    def test_set_active_logs_both_directions(self):
+        for active, expected in (
+            (True, Operation.GIFT_RULE_ACTIVATE),
+            (False, Operation.GIFT_RULE_DEACTIVATE),
+        ):
+            with self.subTest(active=active):
+                self.setUp()
+                result = self._logic(
+                    package_service=_FakePackageService(result=_gift_rule_view())
+                ).set_gift_rule_active(_actor(), 11, active)
+
+                self.assertEqual(result.id, 11)
+                self.assert_success_log(expected, 11)
+
+
 class ReadPathTest(ProductLogicTestBase):
     """详情与列表只读入口不记日志，与会员用例层一致。"""
 
@@ -386,6 +478,14 @@ class ReadPathTest(ProductLogicTestBase):
         self.assertEqual(logic.list_gym_card_products(_actor(), query).page, 1)
         self.assertEqual(logic.get_lesson_package_product(_actor(), 9).id, 9)
         self.assertEqual(logic.list_lesson_package_products(_actor(), query).page, 1)
+
+        self.assertEqual(self.logged, [])
+
+    def test_gift_rule_reads_do_not_log(self):
+        logic = self._logic(package_service=_FakePackageService(result=_gift_rule_view()))
+
+        self.assertEqual(logic.get_gift_rule(_actor(), 11).id, 11)
+        self.assertEqual(logic.list_gift_rules(_actor(), LessonPackageGiftRuleQuery()).page, 1)
 
         self.assertEqual(self.logged, [])
 
@@ -472,6 +572,30 @@ class UnknownCommitTest(ProductLogicTestBase):
 
                 self.assertEqual(ctx.exception.record_id, product_id)
                 self.assertIsNone(ctx.exception.request_id)
+                self.assertTrue(self.session.closed)
+                self.assertEqual(self.logged, [])
+                self.assertEqual(self.events, [])
+
+    def test_gift_rule_writes_carry_record_id(self):
+        """赠卡规则三个写入口提交结果未知时带上规则编号供核实：
+        启停把目标编号传给事务，创建与替换回填服务返回的新规则编号。"""
+        for call, args, view, rule_id, transaction_record_id in (
+            ("set_gift_rule_active", (11, False), _gift_rule_view(), 11, 11),
+            ("create_gift_rule", (_gift_rule_input(),), _gift_rule_view(rule_id=21), 21, None),
+            ("replace_gift_rule", (11, _gift_rule_revision_input()), _gift_rule_view(rule_id=21), 21, None),
+        ):
+            with self.subTest(entry=call):
+                self.setUp()
+                self._fail_commit = True
+                service = _FakePackageService(result=view)
+                with self.assertRaises(OutcomeUnknownError) as ctx:
+                    getattr(self._logic(package_service=service), call)(_actor(), *args)
+
+                self.assertEqual(ctx.exception.record_id, rule_id)
+                self.assertIsNone(ctx.exception.request_id)
+                # 启停入口的目标编号在开事务时已知，直接传给事务；
+                # 创建与替换的新编号在服务返回后才知道，只能回填到异常。
+                self.assertEqual(self.transactions[0].record_id, transaction_record_id)
                 self.assertTrue(self.session.closed)
                 self.assertEqual(self.logged, [])
                 self.assertEqual(self.events, [])

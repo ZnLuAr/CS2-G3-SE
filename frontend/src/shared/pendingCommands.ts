@@ -7,7 +7,7 @@ import { isRequestId } from './requests'
  * 支持请求结果核实的命令名（前端合同第 4 节的固定操作名）。
  * 其余命令随各自功能接入时在这里加一项，并在应用装配处登记对应的 OperationSpec。
  */
-export const OPERATIONS = ['create_member'] as const
+export const OPERATIONS = ['create_member', 'report_fault', 'sell_gym_card', 'sell_lesson_package'] as const
 export type OperationName = (typeof OPERATIONS)[number]
 
 /** 发送前保存的待核实记录：请求编号、操作名、冻结的规范化输入与保存时间。 */
@@ -21,12 +21,14 @@ export interface PendingCommand<TInput = unknown> {
 /**
  * 一个操作在前端的登记。读回记录时用 validate 校验输入形状，不合法的记录丢弃；
  * 横幅用 label 与 describe 说明是哪笔业务，path 是「去处理」跳转的处理页。
+ * 处理页路径带参数的操作另用 href 按记录里的输入拼出具体地址，没登记时用 path。
  */
 export interface OperationSpec {
   validate: (input: unknown) => boolean
   label: string
   describe: (input: unknown) => string
   path: string
+  href?: (input: unknown) => string
 }
 
 /** 每个操作名都要有登记：给 OPERATIONS 加名字时，缺少登记的装配代码过不了类型检查。 */

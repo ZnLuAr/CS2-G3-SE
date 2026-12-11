@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -137,7 +138,8 @@ def _seed_package(engine):
 
 # ===== 教练 =====
 def test_create_coach_persists_and_reads_back(course_logic):
-    view = course_logic.create_coach(ADMIN, COACH_DATA)
+    # 这些用例验证课程目录的业务规则，不测建档幂等；每次建档传入新的请求编号。
+    view = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     assert view.name == "张教练"
     assert view.phone == "13800000000"
     assert view.is_active is True
@@ -146,7 +148,7 @@ def test_create_coach_persists_and_reads_back(course_logic):
 
 
 def test_update_coach_overwrites_and_invalid_input_leaves_row_unchanged(course_logic, initialized_mysql_database):
-    view = course_logic.create_coach(ADMIN, COACH_DATA)
+    view = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     updated = course_logic.update_coach(ADMIN, view.id, CoachInput(name="李教练", phone=None))
     assert (updated.name, updated.phone) == ("李教练", None)
     assert course_logic.get_coach(ADMIN, view.id) == updated
@@ -157,7 +159,7 @@ def test_update_coach_overwrites_and_invalid_input_leaves_row_unchanged(course_l
 
 
 def test_list_coaches_stable_order_and_pagination(course_logic):
-    ids = [course_logic.create_coach(ADMIN, CoachInput(name=f"教练{n}", phone=None)).id for n in range(25)]
+    ids = [course_logic.create_coach(ADMIN, CoachInput(name=f"教练{n}", phone=None), str(uuid.uuid4())).id for n in range(25)]
     page1 = course_logic.list_coaches(ADMIN, NamedQuery(keyword="教练", paging=PageRequest(page=1, page_size=20)))
     page2 = course_logic.list_coaches(ADMIN, NamedQuery(keyword="教练", paging=PageRequest(page=2, page_size=20)))
     assert (page1.total, page1.page_size) == (25, 20)
@@ -167,7 +169,7 @@ def test_list_coaches_stable_order_and_pagination(course_logic):
 
 def test_deactivate_coach_rejected_with_scheduled_session(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
-    view = course_logic.create_coach(ADMIN, COACH_DATA)
+    view = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     _seed_session(initialized_mysql_database, session_id=90, course_id=course.id, coach_id=view.id, room_id=room.id)
@@ -183,7 +185,7 @@ def test_deactivate_coach_rejected_with_scheduled_session(course_logic, initiali
 
 def test_deactivate_coach_keeps_history(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
-    view = course_logic.create_coach(ADMIN, COACH_DATA)
+    view = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     course_logic.create_room(ADMIN, ROOM_DATA)
     _seed_session(initialized_mysql_database, session_id=91, course_id=course.id, coach_id=view.id, status="completed")
@@ -199,8 +201,8 @@ def test_deactivate_coach_keeps_history(course_logic, initialized_mysql_database
 
 
 def test_non_admin_sees_only_active_coaches(course_logic, initialized_mysql_database):
-    active = course_logic.create_coach(ADMIN, COACH_DATA)
-    inactive = course_logic.create_coach(ADMIN, CoachInput(name="停用教练", phone=None))
+    active = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
+    inactive = course_logic.create_coach(ADMIN, CoachInput(name="停用教练", phone=None), str(uuid.uuid4()))
     course_logic.set_coach_active(ADMIN, inactive.id, False)
 
     # 种子里的教练 20、21 仍启用，会员列表含它们与新启用教练，不含停用教练。
@@ -213,7 +215,7 @@ def test_non_admin_sees_only_active_coaches(course_logic, initialized_mysql_data
         course_logic.get_coach(MEMBER, inactive.id)
     assert course_logic.get_coach(ADMIN, inactive.id).is_active is False
     with pytest.raises(PermissionDenied):
-        course_logic.create_coach(MEMBER, COACH_DATA)
+        course_logic.create_coach(MEMBER, COACH_DATA, str(uuid.uuid4()))
 
 
 # ===== 课程模板 =====
@@ -231,7 +233,7 @@ def test_create_course_persists_and_validates_duration(course_logic):
 def test_list_sessions_ignores_course_active(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
     view = course_logic.create_course(ADMIN, COURSE_DATA)
-    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     _seed_session(initialized_mysql_database, session_id=92, course_id=view.id, coach_id=coach.id, room_id=room.id)
     course_logic.set_course_active(ADMIN, view.id, False)
@@ -243,7 +245,7 @@ def test_list_sessions_ignores_course_active(course_logic, initialized_mysql_dat
 
 def test_update_course_keeps_session_snapshots(course_logic, initialized_mysql_database):
     """修改模板名称与时长不改变已发布课次的快照列与起止时间。"""
-    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     _seed_session(initialized_mysql_database, session_id=110, course_id=course.id, coach_id=coach.id, room_id=room.id)
@@ -275,7 +277,7 @@ def test_create_room_persists_and_reads_back(course_logic):
 
 def test_deactivate_room_rejected_with_scheduled_session(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
-    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     _seed_session(initialized_mysql_database, session_id=93, course_id=course.id, coach_id=coach.id, room_id=room.id)
@@ -286,7 +288,7 @@ def test_deactivate_room_rejected_with_scheduled_session(course_logic, initializ
 
 def test_deactivate_room_keeps_history(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
-    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     _seed_session(initialized_mysql_database, session_id=94, course_id=course.id, coach_id=coach.id, room_id=room.id, status="completed")
@@ -297,7 +299,7 @@ def test_deactivate_room_keeps_history(course_logic, initialized_mysql_database)
 
 def test_update_room_keeps_sessions(course_logic, initialized_mysql_database):
     """修改场地名称与位置不改变该场地课次的关联与起止时间。"""
-    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     _seed_session(initialized_mysql_database, session_id=111, course_id=course.id, coach_id=coach.id, room_id=room.id)
@@ -319,7 +321,7 @@ def test_update_room_keeps_sessions(course_logic, initialized_mysql_database):
 # ===== 课次查询 =====
 def test_list_sessions_counts_occupied_correctly(course_logic, initialized_mysql_database, frozen_service_clock):
     _seed_package(initialized_mysql_database)
-    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     _seed_session(initialized_mysql_database, session_id=95, course_id=course.id, coach_id=coach.id, room_id=room.id)
@@ -338,7 +340,7 @@ def test_list_sessions_counts_occupied_correctly(course_logic, initialized_mysql
 
 def test_list_sessions_orders_by_starts_at_and_id(course_logic, initialized_mysql_database):
     _seed_package(initialized_mysql_database)
-    coach = course_logic.create_coach(ADMIN, COACH_DATA)
+    coach = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     # 96 在 97/98 之后开始但先插入；同开始的 97/98 按编号稳定排序。
@@ -400,7 +402,7 @@ def test_concurrent_deactivate_vs_schedule(course_logic, initialized_mysql_datab
     用例即失败——以此区分锁定读与快照读。
     """
     _seed_package(initialized_mysql_database)
-    view = course_logic.create_coach(ADMIN, COACH_DATA)
+    view = course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     course = course_logic.create_course(ADMIN, COURSE_DATA)
     room = course_logic.create_room(ADMIN, ROOM_DATA)
     engine = initialized_mysql_database
@@ -428,7 +430,7 @@ def test_concurrent_deactivate_vs_schedule(course_logic, initialized_mysql_datab
 
 def test_disabled_account_cannot_query_catalog(course_logic, initialized_mysql_database):
     """停用账号的 Actor 被身份复核拦截，仓储不触达。"""
-    course_logic.create_coach(ADMIN, COACH_DATA)
+    course_logic.create_coach(ADMIN, COACH_DATA, str(uuid.uuid4()))
     engine = initialized_mysql_database
     with engine.begin() as connection:
         connection.execute(text(
@@ -450,9 +452,9 @@ def test_disabled_account_cannot_query_catalog(course_logic, initialized_mysql_d
 # ===== 目录筛选与约束防线 =====
 def test_catalog_keyword_escapes_like_wildcards(course_logic):
     """关键词按字面匹配，% 与 _ 不当作 LIKE 通配符。"""
-    pct = course_logic.create_coach(ADMIN, CoachInput(name="百分%号教练", phone=None))
-    line = course_logic.create_coach(ADMIN, CoachInput(name="百分_号教练", phone=None))
-    plain = course_logic.create_coach(ADMIN, CoachInput(name="百分号教练", phone=None))
+    pct = course_logic.create_coach(ADMIN, CoachInput(name="百分%号教练", phone=None), str(uuid.uuid4()))
+    line = course_logic.create_coach(ADMIN, CoachInput(name="百分_号教练", phone=None), str(uuid.uuid4()))
+    plain = course_logic.create_coach(ADMIN, CoachInput(name="百分号教练", phone=None), str(uuid.uuid4()))
 
     hit_pct = course_logic.list_coaches(ADMIN, NamedQuery(keyword="百分%"))
     assert [item.id for item in hit_pct.items] == [pct.id]

@@ -15,7 +15,7 @@ export const courseRoutes: FeatureRoute[] = [
     page: () => import('./sessions/pages/CoachSchedulePage.vue'),
   },
   { path: '/coach/sessions/:sessionId/attendees', title: '学员名单', description: '查看本课学员及到课情况。', roles: ['coach'], navigation: false },
-  { path: '/admin/coaches', title: '教练管理', description: '维护教练资料与状态。', roles: ['admin'] },
+  { path: '/admin/coaches', title: '教练管理', description: '维护教练资料与状态。', roles: ['admin'], page: () => import('./coaches/pages/CoachListPage.vue') },
   { path: '/admin/courses', title: '课程管理', description: '维护课程模板与课程标签。', roles: ['admin'] },
   { path: '/admin/venues', title: '场地管理', description: '维护上课场地与可用状态。', roles: ['admin'] },
   { path: '/admin/sessions', title: '排课管理', description: '创建与管理课次安排。', roles: ['admin'] },
