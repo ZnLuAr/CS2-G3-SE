@@ -7,6 +7,12 @@
 
 ## 测试思路与策略
 
+### [2026-12-11] 课程推荐第一轮独立审计的采纳项修正与全量验证
+- **环境**：Windows 11，独立工作树（分支 `feat/web-recommendations`，修正前头 `faae38ba`）；本地虚拟环境跑 `pytest`，`frontend/` 下跑 Vitest、构建与 Edge 通道浏览器测试；串行运行。
+- **发现与定位**：审计指出选会员面板「姓名关键字」框的回车按 HTML 隐式提交规则触发表单的「查询推荐」——编号框留有草稿时（「更换会员」按设计保留草稿）回车按旧编号查询推荐并收起面板、搜索没有执行，编号框为空时按钮禁用、回车无反应；按姓名选中会员后编号草稿不同步，点「查询推荐」查到的是旧草稿编号。另指出编号输入框缺 `aria-required`、结果区组件注释描述了不会发生的「换会员期间沿用占位」、2xx 响应体的形状校验没有页面级用例、替身路由测试声明了管理员角色却没有用例。
+- **修正**：关键字框加回车处理只调搜索（搜索进行中不重复触发），浏览器用例里对应一处改为在关键字框按回车、钉住真实浏览器行为；点「选择」时编号草稿先同步成所选会员；补 `aria-required`；三处注释按实际行为改写；补两条页面级 Vitest（关键字回车不发出选择、草稿同步）与一条 2xx 形状校验的页面级用例（缺字段的 200 响应体按加载失败处理、重试可恢复）；替身路由测试补管理员角色用例。
+- **验证**：`pytest tests/api` 109 项通过（`test_recommendations.py` 18 项：四角色可见性、参数 422、业务 403 / 404 / 503、教练联系方式不出现、naive datetime 按 UTC 序列化）；Vitest 全量 386 项通过（27 个文件，本单元 `recommendations-api.test.ts` 11、`member-recommendations-page.test.ts` 12、`front-recommendations-page.test.ts` 13）；`npm run build`（`vue-tsc --noEmit` 加 vite build）通过；全量浏览器测试 106 项通过（Edge 通道、串行，约 2.1 分钟）。
+
 ### [2026-12-09] 独立审计定位课程推荐 e2e 失败用例：新查询键的失败不是后台刷新失败
 - **环境**：Windows 11，独立工作树（分支 `feat/web-recommendations`，审计基点 `ab870e2`）；Edge 通道浏览器测试，串行运行。
 - **发现与定位**：审计指出 `recommendations.spec.ts` 的失败用例后半段把「点选显示数量、新查询键的请求失败」当成「已有结果后的后台刷新失败」断言（期望保留卡片），而 `RecommendationsView` 依赖的 TanStack Query 只在查询处于 pending 时应用上一份数据作占位，新键失败后 `data` 回到 `undefined`，组件走替换式「课程推荐加载失败」——该用例正式运行必然失败。「保留卡片并在上方提示」的行为只在同一查询键的后台刷新失败时出现：单元测试 `member-recommendations-page.test.ts` 用同键 `refetchQueries` 模拟后台刷新，覆盖的就是这条路径，该用例仍然成立、未改。
