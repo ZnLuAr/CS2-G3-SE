@@ -336,15 +336,21 @@ test('mock：结果未知的售卡在整页跳转后仍由横幅提示：列表�
   await expect(banner.getByRole('link', { name: '去处理' })).toHaveAttribute('href', DESK_PATH)
   expect(await pendingKeys(page)).toEqual([`gym.pending.3.sell_gym_card.${requestId}`])
 
-  // 去处理：办理页收养记录并自动核实，这次查到结果；整个过程中只发过一次提交。
-  verified = true
+  // 去处理：办理页收养记录并自动核实，这次仍查不到结果（记录保留），由页面的待核实面板接手。
   await banner.getByRole('link', { name: '去处理' }).click()
   await expect(page).toHaveURL(new RegExp(`${DESK_PATH}$`))
+  await expect(pendingBlock(page).locator('.notice--warn')).toContainText('刚刚查询过')
+  // 办理页自己接管本账号的销售待核实记录：内容区顶部不再重复显示这条的横幅（其他页面上横幅照常，见上）。
+  await expect(page.locator('#main-content > .notice--warn')).toHaveCount(0)
+
+  // 用户点「查询销售结果」，这次查到结果；整个过程中只发过一次提交。
+  verified = true
+  await page.getByRole('button', { name: '查询销售结果' }).click()
   const result = resultBlock(page)
   await expect(result).toContainText('5001')
   await expect(result).toContainText('2026-12-10 至 2027-03-09')
-  // 两次核实：提交后的自动核实一次，从横幅回到办理页后一次；都用同一个编号。
-  expect(api.verifies).toEqual([`/api/sales/gym-cards/by-request/${requestId}`, `/api/sales/gym-cards/by-request/${requestId}`])
+  // 三次核实：提交后的自动核实、从横幅回到办理页后的自动核实、用户点击的查询；都用同一个编号。
+  expect(api.verifies).toEqual([`/api/sales/gym-cards/by-request/${requestId}`, `/api/sales/gym-cards/by-request/${requestId}`, `/api/sales/gym-cards/by-request/${requestId}`])
   expect(api.posts).toHaveLength(1)
   expect(await pendingKeys(page)).toEqual([])
 

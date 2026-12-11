@@ -7,8 +7,14 @@
 ---
 
 ## 测试思路与策略
+### [2026-12-12] 销售办理页横幅重复显示与重复样式段修正后的全量重跑
+- **环境**：Windows 11 独立工作树（分支 `feat/web-sale-orders`），被测提交 `2551e0a6`（修正提交 `0708b5b1` 与 `2551e0a6`）；Windows 宿主上不运行数据库全套，结果按两条核对沿用开发分支被测提交的全套结果。
+- **命令与结果**（各项检查串行运行）：工作树根目录 `python -B -X utf8 -m pytest tests/contracts tests/api -q -rs -p no:cacheprovider` 513 项通过（1 条 httpx 弃用警告）。`frontend/` 下 `npx vitest run` 59 个文件 914 项通过（较修正前的 913 项多 1 项，即外壳横幅的新用例）、`npm run build` 通过。全量浏览器测试 238 项通过 / 0 失败（Edge 通道、单工作进程串行，约 4.8 分钟；项数与按文件分布与上一条检查点条目相同，`sales.spec.ts` 第 5 条改了核实时序与断言、条数不变）。
+- **变异核对**：临时去掉接管函数里新加的销售办理页分支，`npx vitest run tests/unit/shell.test.ts` 中新用例失败（办理页上期望 1 条横幅、实际 2 条），同文件其余 6 项不受影响；恢复分支后 7 项通过。
+- **数据库测试的沿用**：真实 MySQL 全套不在本分支重跑，按两条核对沿用开发分支被测提交 `04c6b1a4` 的结果：排除前端、文档、Web 适配层与替身测试目录后的差异比对退出 0；后端导入闭包比对退出 0（两侧各 158 个模块逐模块相同）。
+
 ### [2026-12-12] 销售订单与销售办理检查点的全量验证
-- **环境**：Windows 11 独立工作树（分支 `feat/web-sale-orders`）。被测提交 `8a23ee81`：销售订单与销售办理经合并头 `9b973bb9`、`b9f5183f` 合入同一条链（链上另有修正 `116fc7b4` 与 `a1b4e54e`），其后并入开发分支 `4a950433`、`ba85852c`（合并头 `3e0d664e`、`b1d9c445`）；开发分支头核对时仍为 `ba85852c`，`frontend` 与 `src/web` 两个目录的树与并入时相同，本机没有 MySQL。
+- **环境**：Windows 11 独立工作树（分支 `feat/web-sale-orders`）。被测提交 `8a23ee81`：销售订单与销售办理经合并头 `9b973bb9`、`b9f5183f` 合入同一条链（链上另有修正 `116fc7b4` 与 `a1b4e54e`），其后并入开发分支 `4a950433`、`ba85852c`（合并头 `3e0d664e`、`b1d9c445`）；开发分支头核对时仍为 `ba85852c`，`frontend` 与 `src/web` 两个目录的树与并入时相同；Windows 宿主上不运行数据库全套，结果按两条核对沿用开发分支被测提交的全套结果。
 - **命令与结果**（各项检查串行运行）：工作树根目录 `python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 18 项通过；`python -B -X utf8 -m pytest tests/api -q -rs -p no:cacheprovider` 495 项通过（1 条 httpx 弃用警告）。`frontend/` 下 `npx vitest run` 59 个文件 913 项通过、`npm run build` 通过。全量浏览器测试 238 项通过 / 0 失败（Edge 通道、`--workers=1`，约 4.8 分钟；按文件：`design-system.spec.ts` 73、`equipment.spec.ts` 43、`coaches.spec.ts` 21、`accounts.spec.ts` 16、`products.spec.ts` 14、`schedule.spec.ts` 10、`notifications.spec.ts` 9、`member-edit.spec.ts` 9、`member-create.spec.ts` 9、`shell.spec.ts` 7、`members-list.spec.ts` 6、`member-detail.spec.ts` 6、`member-archive.spec.ts` 6、`sales.spec.ts` 5、`sale-orders.spec.ts` 4）。
 - **数据库测试的沿用**：真实 MySQL 全套不在本分支重跑，按两条核对沿用开发分支被测提交 `04c6b1a4` 的结果：排除前端、文档、Web 适配层与替身测试目录后的差异比对退出 0；后端导入闭包比对退出 0（两侧各 158 个模块逐模块相同）。
 - **本条回填**：只改文档，被测提交之后没有改代码与用例，上述数字沿用。
