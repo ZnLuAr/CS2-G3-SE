@@ -6,11 +6,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from src.models.contracts import SaleKind
+from src.models.contracts import PaymentView, SaleKind
 from src.models.gift_grant import GiftGrant
 from src.models.gym_card import GymCardAggregate
 from src.models.lesson_package import LessonPackage
-from src.models.payment import Payment
 from src.models.sale_item import SaleItem
 
 
@@ -33,7 +32,7 @@ class SaleOrderAggregate:
 
     order: SaleOrder
     items: tuple[SaleItem, ...]
-    payment: Payment
+    payment: PaymentView
     gym_cards: tuple[GymCardAggregate, ...]
     lesson_packages: tuple[LessonPackage, ...]
     gift_grants: tuple[GiftGrant, ...]
