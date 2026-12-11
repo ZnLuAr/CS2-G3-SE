@@ -4,7 +4,7 @@
     <ReviewResultPanel v-if="phase === 'success' && result" :review="result" @again="again" @browse="browse" />
 
     <ReviewCreateForm
-      v-else-if="phase !== 'pending'"
+      v-else-if="phase === 'form' || phase === 'submitting'"
       ref="formRef"
       :submitting="phase === 'submitting'"
       @submit="startSubmit"
@@ -12,6 +12,7 @@
       <NoticeBar v-if="formError" variant="err">{{ formError }}</NoticeBar>
     </ReviewCreateForm>
 
+    <!-- 待核实面板在待核实、核实进行中与面板发起的重发期间保持渲染；重发被拒留在面板显示原因，不换回表单。 -->
     <section v-else class="sheet result-block" aria-label="评价结果待核实">
       <NoticeBar variant="warn" title="评价结果待核实">
         <p>上次提交没有收到明确结果，这条预约可能已经评价过了。</p>
@@ -21,6 +22,7 @@
         </p>
         <p v-else>暂时无法查询这次提交的结果，可以直接重试；如果已经评价过，会提示已评价。</p>
       </NoticeBar>
+      <NoticeBar v-if="panelError" variant="err">{{ panelError }}</NoticeBar>
       <p v-if="lastInput" class="pending-note">以下是将要按原内容重新提交的内容。</p>
       <dl v-if="lastInput" class="kv">
         <dt>预约编号</dt><dd class="num">{{ lastInput.bookingId }}</dd>
@@ -60,8 +62,10 @@ import ReviewResultPanel from '../components/ReviewResultPanel.vue'
  * 提交结果未知时进待核实面板：评价不是请求编号操作，不走 sessionStorage 待核实记录与横幅，
  * 只按 503 verify 附带的 recordId 查详情核实；数据库 UNIQUE(booking_id) 保证重试不会重复写库。
  * 待核实面板用只读键值显示上次提交的原内容——「按原内容重试」前用户看得到将要重发什么。
+ * 面板在待核实、核实进行中与面板发起的重发期间保持渲染，重发被拒绝时留在面板显示原因，
+ * 用户输入不因核实或重发在途而被空表单替换。
  */
-type Phase = 'form' | 'submitting' | 'verifying' | 'pending' | 'success'
+type Phase = 'form' | 'submitting' | 'verifying' | 'pending' | 'resending' | 'success'
 /** 待核实面板里的查询说明：unchecked 还没有查询结果，notFound 查到「不存在」，failed 查询本身失败。 */
 type Note = 'unchecked' | 'notFound' | 'failed'
 
@@ -81,10 +85,10 @@ const lastInput = ref<ReviewCreateInput | null>(null)
 const recordId = ref<string | null>(null)
 const result = ref<ReviewView | null>(null)
 
-const busy = computed(() => phase.value === 'submitting' || phase.value === 'verifying')
-/** 待核实面板两个动作各自的进行中标记：面板只在 phase='pending' 之外显示，phase 的模板收窄不覆盖这两个值。 */
+const busy = computed(() => phase.value === 'submitting' || phase.value === 'verifying' || phase.value === 'resending')
+/** 待核实面板两个动作各自的进行中标记；面板在 verifying / resending 期间保持渲染，按钮文案随之切换并禁用。 */
 const verifying = computed(() => phase.value === 'verifying')
-const resending = computed(() => phase.value === 'submitting')
+const resending = computed(() => phase.value === 'resending')
 
 /** 提交入口：表单组件已做过前端校验，这里只发请求。 */
 async function startSubmit(input: ReviewFormInput): Promise<void> {
@@ -93,18 +97,19 @@ async function startSubmit(input: ReviewFormInput): Promise<void> {
   recordId.value = null
   lastInput.value = { bookingId: input.bookingId, rating: input.rating, comment: input.comment }
   phase.value = 'submitting'
-  await send(lastInput.value)
+  await send(lastInput.value, 'form')
 }
 
-/** 重试：原样重发上次结果未知的输入，输入冻结为原值。 */
+/** 重试：原样重发上次结果未知的输入；重发期间面板保持渲染，被拒时留在面板显示原因。 */
 async function retry(): Promise<void> {
   const input = lastInput.value
   if (!input || busy.value) return
-  phase.value = 'submitting'
-  await send(input)
+  phase.value = 'resending'
+  await send(input, 'panel')
 }
 
-async function send(input: ReviewCreateInput): Promise<void> {
+/** source 区分这次发送从哪一侧发起：表单提交被拒不进待核实面板，面板重发被拒不回到表单。 */
+async function send(input: ReviewCreateInput, source: 'form' | 'panel'): Promise<void> {
   try {
     const review = await api.createReview(input)
     // 2xx 但响应体不是评价对象（空串、null 等）：结果按未知处理，不能带着它进成功态。
@@ -138,21 +143,35 @@ async function send(input: ReviewCreateInput): Promise<void> {
       enterPanel()
       return
     }
-    rejected(error)
+    rejected(error, source)
   }
 }
 
-/** 明确被拒绝（422 / 403 / 404 / 409）：回到表单显示原因，保留已填内容。 */
-function rejected(error: ApiError): void {
-  phase.value = 'form'
+/**
+ * 明确被拒绝（422 / 403 / 404 / 409）：表单发起的提交回到表单显示原因，保留已填内容；
+ * 面板发起的重发留在待核实面板显示原因，只读清单里的原内容仍可见。
+ */
+function rejected(error: ApiError, source: 'form' | 'panel'): void {
   if (error.status === 409 && error.payload.errorType === 'ConflictError') {
     // 重复评价：极大概率是上次「结果未知」的那次已经成功，按已提交处理并刷新列表。
     // 这里刻意不用 error.payload.message：后端消息「这条预约已有评价」解释的是冲突原因，
     // 页面要把 409 转述成「上次提交已成功」的结论，固定文案不随 backend 措辞变化。
     void queryClient.invalidateQueries({ queryKey: ['reviews', owner] })
+    if (source === 'panel') {
+      phase.value = 'pending'
+      panelError.value = '这条预约已经评价过了。'
+      return
+    }
+    phase.value = 'form'
     formError.value = '这条预约已经评价过了。'
     return
   }
+  if (source === 'panel') {
+    phase.value = 'pending'
+    panelError.value = statusMessage(error)
+    return
+  }
+  phase.value = 'form'
   formError.value = statusMessage(error)
   const fields = error.status === 422 ? invalidFields(error) : []
   const inline: Array<'bookingId' | 'rating' | 'comment'> = []
@@ -209,10 +228,16 @@ function confirmed(review: ReviewView): void {
   note.value = 'unchecked'
   recordId.value = null
   lastInput.value = null
+  // 成功确认后清掉两侧的失败提示，避免「再评价一条」回到表单时残留上一次的原因。
+  formError.value = null
+  panelError.value = null
 }
 
 /** 待核实/成功面板之外提交失败时的表单顶部说明；字段行内错误由表单组件在提交前自查，服务端 422 的字段消息进这里。 */
 const formError = ref<string | null>(null)
+
+/** 待核实面板里上一次重发被拒绝的原因；再次重发的在途期间保留显示，提交确认成功时清掉。 */
+const panelError = ref<string | null>(null)
 
 function statusMessage(error: ApiError): string {
   return error.payload.message

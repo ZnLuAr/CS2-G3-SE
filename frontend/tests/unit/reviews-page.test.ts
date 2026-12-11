@@ -201,7 +201,7 @@ describe('评价提交表单（模拟响应）', () => {
     const createReview = vi.fn()
       .mockRejectedValueOnce(failure(422, '评分必须是 1 至 5 的整数', 'continue', ['rating']))
       .mockRejectedValueOnce(failure(422, '评价留言最多 1000 字', 'continue', ['comment']))
-      .mockRejectedValueOnce(failure(404, '这条预约编号不存在，或不是你本人的预约。'))
+      .mockRejectedValueOnce(failure(404, '预约不存在或不可见'))
       .mockRejectedValueOnce(failure(403, '只有会员可以提交本人课程的评价'))
     const { page } = await mountPage({ createReview })
     await fill(page, '8', 4, '好')
@@ -213,7 +213,7 @@ describe('评价提交表单（模拟响应）', () => {
     expect(page.get('#review-comment-error').text()).toBe('评价留言最多 1000 字')
 
     await submit(page)
-    expect(page.get('.notice--err').text()).toBe('这条预约编号不存在，或不是你本人的预约。')
+    expect(page.get('.notice--err').text()).toBe('预约不存在或不可见')
 
     await submit(page)
     expect(page.get('.notice--err').text()).toBe('只有会员可以提交本人课程的评价')
@@ -221,13 +221,13 @@ describe('评价提交表单（模拟响应）', () => {
 
   it('409 InvalidState 提示预约未完成；409 ConflictError 提示已评价并刷新列表', async () => {
     const createReview = vi.fn()
-      .mockRejectedValueOnce(failure(409, '这条预约还没有完成，完成后才能评价。', 'continue', undefined, 'InvalidState'))
+      .mockRejectedValueOnce(failure(409, '只有已完成的预约可以评价', 'continue', undefined, 'InvalidState'))
       .mockRejectedValueOnce(failure(409, '这条预约已有评价', 'continue', undefined, 'ConflictError'))
     const { page, queryClient } = await mountPage({ createReview })
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     await fill(page, '8', 4, '')
     await submit(page)
-    expect(page.get('.notice--err').text()).toBe('这条预约还没有完成，完成后才能评价。')
+    expect(page.get('.notice--err').text()).toBe('只有已完成的预约可以评价')
 
     await submit(page)
     // 页面不透传后端消息「这条预约已有评价」，固定按「上次提交已成功」的结论提示。
@@ -276,6 +276,87 @@ describe('评价提交表单（模拟响应）', () => {
     expect(page.get('.result-block').text()).toContain('已提交')
   })
 
+  it('503 verify 自动核实进行中：面板保持渲染并显示原内容，两个按钮禁用', async () => {
+    const createReview = vi.fn().mockRejectedValue(failure(503, '提交结果未知', 'verify', undefined, 'OutcomeUnknownError', '1062'))
+    const detail = deferred<ReviewView>()
+    const getReview = vi.fn().mockReturnValue(detail.promise)
+    const { page } = await mountPage({ createReview, getReview })
+    await fill(page, '8', 4, '教练很专业')
+    await submit(page)
+    // 核实在途：面板渲染（不是可编辑的空表单），上次提交的原内容与两个动作都在。
+    expect(page.get('.notice--warn').text()).toContain('评价结果待核实')
+    expect(page.get('.result-block .kv').text()).toContain('教练很专业')
+    expect(page.find('form[aria-label="提交评价"]').exists()).toBe(false)
+    const buttons = page.findAll('.result-block .form__actions button')
+    expect(buttons.map(button => button.text())).toEqual(['正在查询…', '按原内容重试'])
+    expect(buttons.every(button => button.attributes('disabled') !== undefined)).toBe(true)
+
+    detail.resolve(REVIEW)
+    await flushPromises()
+    expect(page.get('.result-block').text()).toContain('已提交')
+  })
+
+  it('待核实面板点「再查一次」：核实进行中面板不被空表单替换，原内容保留，查到后进成功面板', async () => {
+    const createReview = vi.fn().mockRejectedValue(failure(503, '提交结果未知', 'verify', undefined, 'OutcomeUnknownError', '1062'))
+    const first = deferred<ReviewView>()
+    const second = deferred<ReviewView>()
+    const getReview = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const { page } = await mountPage({ createReview, getReview })
+    await fill(page, '8', 4, '教练很专业')
+    await submit(page)
+    // 自动核实 404：停在待核实面板。
+    first.reject(failure(404, '评价不存在或不可见'))
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('刚刚查询过')
+
+    await page.findAll('button').find(button => button.text() === '再查一次')!.trigger('click')
+    await flushPromises()
+    // 核实在途：面板保持渲染，原内容不丢，主按钮显示进行中文案。
+    expect(page.get('.result-block .kv').text()).toContain('教练很专业')
+    expect(page.find('form[aria-label="提交评价"]').exists()).toBe(false)
+    expect(page.findAll('.result-block .btn-primary').map(button => button.text())).toEqual(['正在查询…'])
+
+    second.resolve(REVIEW)
+    await flushPromises()
+    expect(page.get('.result-block').text()).toContain('已提交')
+  })
+
+  it('面板「按原内容重试」被拒：留在面板显示原因、原内容可见；再次重发在途时原因仍显示，成功后清掉', async () => {
+    const createReview = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知', 'verify', undefined, 'OutcomeUnknownError', '1062'))
+    const getReview = vi.fn().mockRejectedValue(failure(404, '评价不存在或不可见'))
+    const { page } = await mountPage({ createReview, getReview })
+    await fill(page, '8', 4, '教练很专业')
+    await submit(page)
+    expect(page.get('.notice--warn').text()).toContain('刚刚查询过')
+
+    const resending = deferred<ReviewView>()
+    createReview.mockReturnValue(resending.promise)
+    await page.findAll('button').find(button => button.text() === '按原内容重试')!.trigger('click')
+    await flushPromises()
+    // 重发在途：面板保持渲染，按钮显示进行中文案。
+    expect(page.get('.result-block .kv').text()).toContain('教练很专业')
+    expect(page.findAll('.result-block .btn-secondary').map(button => button.text())).toEqual(['正在提交…'])
+
+    resending.reject(failure(404, '预约不存在或不可见'))
+    await flushPromises()
+    // 被拒：留在面板显示后端原因，只读清单里的原内容仍可见，不换回空表单。
+    expect(page.get('.notice--err').text()).toBe('预约不存在或不可见')
+    expect(page.get('.result-block .kv').text()).toContain('教练很专业')
+    expect(page.find('form[aria-label="提交评价"]').exists()).toBe(false)
+
+    // 再次重发：在途期间上一次被拒的原因仍显示；这次成功确认后清掉并进成功面板。
+    const confirmedSend = deferred<ReviewView>()
+    createReview.mockReturnValue(confirmedSend.promise)
+    await page.findAll('button').find(button => button.text() === '按原内容重试')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--err').text()).toBe('预约不存在或不可见')
+    confirmedSend.resolve(REVIEW)
+    await flushPromises()
+    expect(page.find('.notice--err').exists()).toBe(false)
+    expect(page.get('.result-block').text()).toContain('已提交')
+  })
+
   it('网络错误（无 recordId）：待核实面板只有「按原内容重试」与说明；重试收到 409 已评价按成功处理', async () => {
     const createReview = vi.fn()
       .mockRejectedValueOnce(failure(null, '暂时无法连接服务，请稍后重试。'))
@@ -294,6 +375,9 @@ describe('评价提交表单（模拟响应）', () => {
     await flushPromises()
     // 重试的 409 用与页面固定文案不同的后端消息 mock，断言页面显示的仍是固定结论。
     expect(page.get('.notice--err').text()).toBe('这条预约已经评价过了。')
+    // 面板发起的重发被拒：留在待核实面板（不换回表单），只读清单里的原内容仍可见。
+    expect(page.get('.result-block .kv').text()).toContain('（无留言）')
+    expect(page.find('form[aria-label="提交评价"]').exists()).toBe(false)
   })
 
   it('2xx 但响应体不是评价对象：按结果未知进入待核实面板', async () => {
@@ -336,11 +420,11 @@ describe('评价提交表单（模拟响应）', () => {
   })
 
   it('提交失败回到表单时保留已填内容，输入不再只读', async () => {
-    const createReview = vi.fn().mockRejectedValue(failure(404, '这条预约编号不存在，或不是你本人的预约。'))
+    const createReview = vi.fn().mockRejectedValue(failure(404, '预约不存在或不可见'))
     const { page } = await mountPage({ createReview })
     await fill(page, '8', 4, '教练很专业')
     await submit(page)
-    expect(page.get('.notice--err').text()).toBe('这条预约编号不存在，或不是你本人的预约。')
+    expect(page.get('.notice--err').text()).toBe('预约不存在或不可见')
     expect((page.get('#review-booking').element as HTMLInputElement).value).toBe('8')
     expect((page.get('#review-comment').element as HTMLTextAreaElement).value).toBe('教练很专业')
     expect(page.get('#review-booking').attributes('readonly')).toBeUndefined()

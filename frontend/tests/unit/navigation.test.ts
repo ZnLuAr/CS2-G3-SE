@@ -27,7 +27,7 @@ describe('侧栏导航分组', () => {
     expect(admin.filter(entry => entry.implemented).map(entry => entry.path).sort())
       .toEqual(['/admin/members', '/admin/reviews', '/front/members'])
     expect(admin.find(entry => entry.path === '/admin/accounts')).toMatchObject({ implemented: false })
-    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；「我的评价」随本单元上线。
+    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；「我的评价」入口指向已实现的评价页。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
     expect(member.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/profile', '/reviews'])
     expect(member.find(entry => entry.path === '/orders')).toMatchObject({ implemented: false })

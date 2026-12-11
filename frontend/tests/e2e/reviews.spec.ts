@@ -61,14 +61,14 @@ test('mock：会员提交评价成功，表单校验与结果面板', async ({ p
   await expect(page.locator('form[aria-label="提交评价"]')).toBeVisible()
 })
 
-test('mock：会员本人评价列表分页与空态', async ({ page }) => {
+test('mock：会员本人评价列表显示刚提交的记录与空态', async ({ page }) => {
   await signIn(page, MEMBER)
   let recent = false
   await page.route(LIST_URL, route => {
     if (route.request().method() !== 'GET') return route.fulfill({ json: REVIEW })
     return route.fulfill({ json: recent ? PAGE_OF([REVIEW]) : EMPTY_PAGE })
   })
-  // 提交成功后本人列表拿到数据：先拦截 POST，成功后切换 GET 响应，再滚动到列表段核对分页条。
+  // 提交成功后本人列表拿到数据：先拦截 POST，成功后切换 GET 响应，再滚动到列表段核对列表内容与记分牌。
   await page.route(DETAIL_URL, route => route.fulfill({ json: REVIEW }))
   await page.goto('/reviews')
   await page.locator('#review-booking').fill('8')
@@ -152,7 +152,7 @@ test('mock：409 两种提示与列表刷新', async ({ page }) => {
   await page.route(LIST_URL, route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: EMPTY_PAGE })
     return route.fulfill({ status: 409, json: state === 0
-      ? errorPayload('这条预约还没有完成，完成后才能评价。', 'continue', 'InvalidState')
+      ? errorPayload('只有已完成的预约可以评价', 'continue', 'InvalidState')
       : errorPayload('这条预约已有评价', 'continue', 'ConflictError') })
   })
   await page.goto('/reviews')
@@ -160,7 +160,7 @@ test('mock：409 两种提示与列表刷新', async ({ page }) => {
   await page.locator('input[name="rating"]').nth(3).check()
 
   await page.getByRole('button', { name: '提交评价', exact: true }).click()
-  await expect(page.locator('.notice--err')).toContainText('还没有完成')
+  await expect(page.locator('.notice--err')).toContainText('只有已完成的预约可以评价')
 
   // 已评价：mock 用后端消息「已有评价」，页面固定显示自己的结论「已经评价过了」。
   state = 1
@@ -178,7 +178,7 @@ test('mock：教练课次评价列表', async ({ page }) => {
   await expect(page.locator('.board__big')).toHaveText('1')
 })
 
-test('mock：管理员筛选与分页', async ({ page }) => {
+test('mock：管理员编号筛选与地址栏参数', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.route(LIST_URL, route => route.fulfill({ json: PAGE_OF([REVIEW]) }))
   await page.goto('/admin/reviews')
