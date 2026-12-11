@@ -19,6 +19,14 @@
 
 ## 决策记录
 
+### [2026-12-11] 部署的统一路径前缀由单一 WEB_BASE 驱动，回环端口取代共享网关网络，VM 直接构建且不增加健康路由
+
+- **背景**：目标环境经既有 Caddy 网关（宿主机网络）以 `/gym/` 路径树发布站点；前端资源、路由与 API 基址原先固定在站点根路径，容器编排又依赖「网关与自己共处一个 Docker 网络」的接入假设，该假设在实际环境不成立。
+- **选项**：路径前缀在前端逐处拼接，或由一个构建参数统一驱动；网关接入用 external Docker 网络加容器别名，或把站点发布到宿主机回环端口由网关转发；镜像在 VM 直接构建，或由 CI 构建推送后拉取；就绪探测新增 `GET /api/health`，或沿用 db 健康检查与登录路由探测。
+- **决定**：单一 compose 变量 `WEB_BASE` 经前端镜像构建参数 `VITE_BASE` 同时驱动资源 base、路由 history base 与 API 回退基址，不在容器运行阶段拼前缀；web 端口默认发布到宿主机回环 `127.0.0.1:30022`（`SITE_BIND`/`SITE_PORT` 可改），删除 external 网络与 `GATEWAY_NETWORK`，网关侧以 `handle_path /gym/*` 剥前缀转发（网关配置由环境管理员执行）；镜像在 VM 直接构建，先 api 后 web，前端构建的 Node 堆封顶 1280 MB，CI 构建推送仅作内存不足时的后备，不预先实现；不新增健康路由。
+- **理由**：三处前缀同源，避免「资源带前缀而 API 不带」的漂移，也保留根路径构建的现有行为；回环发布比共享 Docker 网络少一条网络耦合，网关在宿主机网络时本来就能从回环访问发布端口；VM 直接构建让提交与镜像天然一致，收口期新增 CI 镜像链路的维护成本不成比例；健康路由要连动后端路由表与契约测试，现有编排没有它的消费方（db 有健康检查、就绪探测用登录路由已在演练验证），负载均衡需求出现时再另立合同变更。
+- **影响**：`frontend/vite.config.ts`、`frontend/src/app/router.ts`、`frontend/src/app/createApplication.ts`、`frontend/Dockerfile`、`frontend/Caddyfile`、`compose.yml`、`.env.example`、`.github/workflows/deploy-rehearsal.yml`；`docs/deployment.md`、`docs/architecture/backend.md` §17.1、`docs/architecture/frontend.md` §9、`frontend/README.md` 生产部署段。
+
 ### [2026-12-11] 重新提交归档或恢复时保留上一条待核实记录，被明确拒绝时放回
 
 - **背景**：待核实态下点「重新归档 / 重新恢复」，页面原来在新命令有结论之前就清掉待核实记录。新命令被后端明确拒绝（403、422）时，上一条命令的结果其实仍未知，但待核实提示已经消失，离开页面也不再让该会员的详情与列表缓存过期，30 秒内再进来显示的是命令前的旧状态。

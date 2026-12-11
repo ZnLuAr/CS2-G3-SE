@@ -96,12 +96,12 @@ npx playwright install chromium
 
 ## 生产部署
 
-部署采用容器方案：`frontend/Dockerfile` 多阶段构建（Node 22 执行 `npm ci && npm run build`，产物交给以非 root 用户运行的 Caddy 托管），由根目录的 `compose.yml` 与后端、MySQL 一起拉起。镜像内的 `frontend/Caddyfile` 负责：托管站点根路径的静态资源、页面地址回退 `index.html`（页面路由使用 History 模式）、把 `/api/` 原路径反向代理到 `backend:8000`、响应压缩。
+部署采用容器方案：`frontend/Dockerfile` 多阶段构建（Node 22 执行 `npm ci && npm run build`，产物交给以非 root 用户运行的 Caddy 托管），由根目录的 `compose.yml` 与后端、MySQL 一起拉起。镜像内的 `frontend/Caddyfile` 负责：托管静态资源、页面地址回退 `index.html`（页面路由使用 History 模式）、把 `/api/` 原路径反向代理到 `api:8000`、响应压缩。资源地址、路由 base 与默认 API 基址由同一构建 base 驱动，经镜像构建参数 `VITE_BASE` 注入（compose 变量 `WEB_BASE`）：根路径构建为 `/`、`/api`；`/gym/` 前缀构建为 `/gym/`、`/gym/api`，由前置网关剥掉前缀后转发。
 
-两种接入方式（前提、步骤、预期结果与常见失败都写在[容器部署](../docs/deployment.md)）：
+两种发布形态（前提、步骤、预期结果与常见失败都写在[容器部署](../docs/deployment.md)）：
 
-- 独立运行（干净机器演示）：compose 直接发布站点端口，纯 HTTP，`docker compose up -d` 后浏览器打开 `/login` 用演示账号登录验收。
-- 接入既有 Caddy 网关（生产环境）：前端容器以固定别名加入网关所在的 Docker 网络并撤销端口发布，网关侧为站点加一段 `reverse_proxy gym-frontend:8080`，TLS 由网关终结（公网域名自动签发证书，内网演示用 `tls internal`）。
+- 独立运行（干净机器演示）：`WEB_BASE=/` 根路径构建，compose 把站点发布到宿主机端口（默认回环 30022），纯 HTTP，`docker compose up -d` 后浏览器打开 `/login` 用演示账号登录验收。
+- 经前置网关的路径前缀发布（生产环境）：`WEB_BASE=/gym/` 前缀构建，web 发布宿主机回环端口，网关站点块以 `handle_path /gym/*` 剥前缀转发到该端口，TLS 由网关终结；网关配置的修改与重载由环境管理员执行。
 
 验收时应能打开 `/login`，直接刷新 `/profile` 或 `/orders/17` 应进入身份复核与对应页面，`/api/auth/me` 应由后端返回 JSON。真实登录验收需要已完成的认证 Logic 和数据库配置。
 

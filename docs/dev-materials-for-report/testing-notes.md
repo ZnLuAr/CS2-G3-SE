@@ -7,6 +7,15 @@
 ---
 
 ## 测试思路与策略
+### [2026-12-11] 部署单元：统一路径前缀、回环端口与容器引导测试的本地验证（deploy/compose）
+- **环境**：Windows 11 的 Git Bash，独立工作树（分支 `deploy/compose`，已并入开发分支头 `399730fe`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 Docker，不跑 Playwright、不启动 5173、不连接 MySQL；前端全量测试、两次构建与 Python 全量单元串行执行。
+- **定向引导测试**：`python -B -X utf8 -m pytest tests/unit/test_deploy_bootstrap.py -q -p no:cacheprovider` 21 项通过（新增文件，只测现有 `deploy/bootstrap.py`，全程替身：等待数据库的成功、重试两次第三次成功且 sleep 间隔 2 秒、达到尝试上限退出码 1；空库判断的表与视图统计口径；子命令零退出正常返回、非零退出码透传为 `SystemExit`；演示密码缺失、过短、非法字符、超长均退出且错误输出不回显输入，6 位与 32 位边界返回；演示数据已存在跳过且不读密码，不存在时以同一密码构造四字段输入并输出实际计数；主流程空库 init、非空 check、演示数据开关、init/check/ensure 任一步失败时 `close_engine` 仍调用一次）。
+- **全量单元**：`python -B -X utf8 -m src.cmd.test unit` 2622 项通过、315 项未选、201 条警告（并入基线的 2601 项加新增 21 项引导用例）。
+- **前端全量**：`npm test`（`frontend/` 内）42 个测试文件 705 项通过，含新增 2 项：`BASE_URL=/gym/` 时空 API 地址回退到 `/gym/api`（`vi.stubEnv('BASE_URL', ...)` 对 `import.meta.env.BASE_URL` 生效，用例后 `vi.unstubAllEnvs()`）；不传 history 时默认路由 base 跟随构建 `BASE_URL`（解析 `/login` 得 `/gym/login`，不做真实导航）。
+- **两种构建**：默认 `npm run build` 通过，`dist/index.html` 的资源引用全部为 `/assets/...` 且不含 `/gym/`；`VITE_BASE=/gym/ npm run build` 通过，脚本与样式引用全部带 `/gym/` 前缀、不存在 `src="/assets/` 或 `href="/assets/`（两种均用 Python 脚本断言核对）。
+- **静态核对（无 Docker）**：`compose.yml` 含 `api:`、`web:` 服务、`VITE_BASE: ${WEB_BASE:-/}` 构建参数与回环端口 `"${SITE_BIND:-127.0.0.1}:${SITE_PORT:-30022}:8080"`，不含 external `GATEWAY_NETWORK` 与旧服务名/旧上游（`backend-logs` 卷名按设计保留）；`frontend/Caddyfile` 上游为 `api:8000`；`.env.example` 的 `WEB_BASE=/`、`SITE_BIND=127.0.0.1`、`SITE_PORT=30022` 与 compose 默认一致。`docker compose config` 的真实校验在 PR 部署演练工作流与目标服务器上执行。
+- **未执行项**：Docker 构建与启动、真实 compose 演练、VM 部署与经网关 `/gym/` 的端到端验证（清单在 `docs/deployment.md`，标注计划中待 VM 验证）；专用测试环境（真实 MySQL）未运行，本轮不改 `deploy/bootstrap.py`、`src/` 与 `sql/`，依赖 MySQL 的测试所用模块闭包未变。
+
 ### [2026-12-11] 候补分支并入开发分支的查询参数声明守卫勘误：合并核对与全套结果的沿用（WAI-01～05、NOTIFY-04、JOB-01、JOB-02）
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/waitlist`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，全套只在专用测试环境（真实 MySQL）上运行，这一轮没有重跑。
 - **合并提交**：`07b2dc01` 并入开发分支的 `d7167a84`（查询参数声明守卫的勘误合入之后的头，PR #77），合并基 `e716da6d`，带入 8 个文件（`docs/` 下 6 个，`tests/contracts/` 与 `tests/api/` 各 1 个；新增 379 行、删除 46 行）。冲突 4 个文件。`docs/architecture.md` 以并入一侧的整份文件为底，放回本分支改写的状态表两行（「候补、通知与课程推荐」「周期任务」），并入一侧改的开头状态段末句与另外两行不变。三份开发记录以并入一侧的整份记录为底，放回本分支新增的条目：开发日志、设计决策、测试笔记分别 7、4、6 条，本分支改过正文的条目 0 条。

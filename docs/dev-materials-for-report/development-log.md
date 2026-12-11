@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-11] 部署编排支持统一路径前缀并收紧站点端口发布，补容器数据库引导的替身单元测试
+- **变更内容**：前端统一路径前缀（代码提交 `f43413e6`）：`frontend/vite.config.ts` 增加 `base: env.VITE_BASE || '/'`，`frontend/src/app/router.ts` 默认 history 改为 `createWebHistory(import.meta.env.BASE_URL)`，`frontend/src/app/createApplication.ts` 的空值 API 回退从 `'/api'` 改为按构建 base 派生（`` `${import.meta.env.BASE_URL}api` ``），显式 `baseURL` 与 `VITE_API_BASE_URL` 的覆盖优先级不变；`frontend/Dockerfile` 构建阶段在依赖安装后加入 `ARG VITE_BASE` 并把 Node 堆上限设为 1280 MB，`frontend/Caddyfile` 上游改 `api:8000`；`compose.yml` 服务更名 `backend/frontend` 为 `api/web`，web 构建参数 `VITE_BASE: ${WEB_BASE:-/}`，端口发布改为 `"${SITE_BIND:-127.0.0.1}:${SITE_PORT:-30022}:8080"`，删除 external gateway 网络块；`.env.example` 新增 `WEB_BASE`/`SITE_BIND`、`SITE_PORT` 默认 30022、删除 `GATEWAY_NETWORK`；部署演练工作流显式 `WEB_BASE=/`。新增 `tests/unit/test_deploy_bootstrap.py`（21 条替身用例，提交 `e7f92f2d`）；前端补子路径 API 回退与默认路由 base 守护用例各 1 条。`docs/deployment.md` 重写为独立根路径与 `/gym/` 前置网关两种形态并补目标服务器部署清单（标注计划中待验证），`docs/architecture/backend.md` §17.1、`docs/architecture/frontend.md` §9、`frontend/README.md` 生产部署段同步。
+- **原因**：目标环境经前置网关以 `/gym/` 路径树发布，现有前端把资源、路由与 API 固定在站点根路径，根绝对 `/api` 会绕过网关前缀直接失败；容器编排把 web 端口发布到所有网卡并依赖共享 Docker 网关网络，与网关运行在宿主机网络的实际不符。
+- **测试**：全量单元 2622 项通过（315 项未选）；前端 Vitest 42 个文件 705 项通过；默认与 `/gym/` 两种构建通过，`dist/index.html` 资源引用分别核对为根路径与带前缀；compose、Caddyfile 与 `.env.example` 静态核对通过。命令、环境与数字见测试笔记同日条目。
+- **遗留问题**：目标服务器（VM）上的真实构建、启动与经网关的端到端验证待执行。
+
 ### [2026-12-11] 候补分支并入开发分支的查询参数声明守卫勘误，并补记此前漏记的一次并入的合并核对
 - **变更内容**：并入开发分支的头 `d7167a84`（查询参数声明守卫的勘误合入之后的头，PR #77；合并提交 `07b2dc01`，冲突是 `docs/architecture.md` 与三份开发记录：总览状态表的两行按本分支的写法保留，两边新增的条目都保留；合并核对与全套结果的沿用依据记在测试笔记同一天的条目里）。测试笔记里给「候补分支并入开发分支：合并核对与最终头的全套结果」一条补记合并提交 `1dc154ed`（并入开发分支的 `ca7f4965`，会员档案的浏览器页面合入之后的头）的合并核对与当时结果的沿用范围。
 - **原因**：开发分支合入了查询参数声明守卫的勘误，本分支并入之后才与开发分支并线；合并提交 `1dc154ed` 的提交消息写了「合并核对与专用测试环境结果的沿用依据随后记入测试笔记」，当时漏记，现在对着合并提交补上。
