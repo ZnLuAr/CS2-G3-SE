@@ -7,6 +7,11 @@
 
 ## 测试思路与策略
 
+### [2026-12-11] 教练建档两条 1213 边界用例（非死锁错误与第二次死锁）的验证
+- **用例**：`tests/unit/test_course_logic.py` 的 `CoachRequestTest` 新增两条——一条让服务替身抛错误码 1214 的 `OperationalError`（锁等待超时，不是死锁），断言抛 `StorageError("保存教练档案失败")`、异常的 `__cause__` 是这个 `OperationalError`、只开一个会话和一个事务、服务只被调用一次（替身预置的教练视图不被消费）、事务的 request_id 就是本编号、不记日志；另一条让替身连续抛两次 1213，断言第二次死锁不再换事务重试、转成 `StorageError`，恰好两个会话、两个事务、两次服务调用，两个事务的 request_id 都是本编号，两个会话都关闭，不记日志。
+- **结果**：`python -X utf8 -m pytest tests/unit/test_course_logic.py -q -p no:cacheprovider` 28 项通过（此前 26）；五个定向单元文件逐文件为 `test_coach_service.py` 34、`test_course_logic.py` 28、`test_course_catalog_cli.py` 31、`test_course_session_cli.py` 11、`test_menu_operations.py` 17，合计 121 项通过（此前 119）；契约 `tests/contracts/test_backend_contracts.py`（unittest）9 项、`pytest tests/contracts tests/api` 66 项通过；集成 `pytest tests/integration --collect-only -q` 收集 204 项（与改前一致，本轮未改集成）；全量 `python -X utf8 -m src.cmd.test unit` 1563 项通过、204 项按入口 deselect。
+- **变异核对**（临时改源码、跑完按字节还原并核对 SHA-256；只运行 `test_course_logic.py`）：m1——把 `_create_coach_once` 的 1213 判别改成「任意 OperationalError 都重试一次」，只有新用例 `test_non_deadlock_operational_error_raises_without_retry` 失败于 `StorageError not raised`（替身被重试、消费了预置的教练视图），其余 27 项通过；m2——把一次性开关改成计数 2（允许两次重试，有限变异），只有新用例 `test_second_deadlock_1213_raises_storage_error` 失败于 `StorageError not raised`（替身第三次返回视图、正常返回），其余 27 项通过，无挂起。两次变异后按字节还原，`src/logic/course_logic.py` 的 SHA-256 均回到 31c4ac5b75c60e32097c6a21f40d1be386477da0e16a2fa154640eeec90cd222。
+
 ### [2026-12-11] 教练请求编号补「非重复键的完整性错误」用例的验证
 - **用例**：`tests/unit/test_course_logic.py` 的 `CoachRequestTest` 新增一条——服务替身抛错误码 1452 的 `IntegrityError`，断言抛 `StorageError("保存教练档案失败")`、异常的 `__cause__` 是这个 `IntegrityError`、只开一个会话和一个事务、服务只被调用一次（没有换事务重试）、不记日志。
 - **结果**：`python -B -X utf8 -m pytest tests/unit/test_course_logic.py -q -p no:cacheprovider` 26 项通过（此前 25）；五个定向单元文件（`test_coach_service.py`、`test_course_logic.py`、`test_course_catalog_cli.py`、`test_course_session_cli.py`、`test_menu_operations.py`）合计 119 项通过（此前 118）；契约 `tests/contracts/test_backend_contracts.py` 9 项、`tests/contracts tests/api` 66 项通过；全量 `python -B -X utf8 -m src.cmd.test unit` 1561 项通过、204 项按入口 deselect。

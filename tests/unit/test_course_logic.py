@@ -59,6 +59,15 @@ def _deadlock_error():
     return OperationalError("UPDATE coaches SET ...", {}, _Deadlock(1213, "Deadlock found"))
 
 
+class _LockTimeout(Exception):
+    """伪装的 DBAPI 异常：带 1214 参数，模仿驱动层的锁等待超时错误。"""
+
+
+def _lock_timeout_error():
+    return OperationalError(
+        "UPDATE coaches SET ...", {}, _LockTimeout(1214, "Lock wait timeout exceeded"))
+
+
 class _Duplicate(Exception):
     """伪装的 DBAPI 异常：args[0] 模仿 MySQL 错误码。"""
 
@@ -541,6 +550,38 @@ class CoachRequestTest(CourseLogicTestBase):
         self.assertEqual(service.calls[0][2], REQUEST_ID)
         self.assertEqual(service.calls[1][2], REQUEST_ID)
         self.assertEqual(len(self.request_logged), 1)
+
+    def test_non_deadlock_operational_error_raises_without_retry(self):
+        """错误码 1214（锁等待超时）不是死锁：不换事务重试，直接转成 StorageError。"""
+        service = _FakeService([_lock_timeout_error(), _coach_view()])
+        self._wire(service, "_coach_service")
+
+        with self.assertRaises(StorageError) as ctx:
+            self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
+        self.assertEqual(str(ctx.exception), "保存教练档案失败")
+        self.assertIsInstance(ctx.exception.__cause__, OperationalError)
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual(len(self.transactions), 1)
+        self.assertEqual([tx.request_id for tx in self.transactions], [REQUEST_ID])
+        self.assertEqual(len(service.calls), 1)
+        self.assertTrue(self.opened[0].closed)
+        self.assertEqual(self.request_logged, [])
+
+    def test_second_deadlock_1213_raises_storage_error(self):
+        """一次性重试机会用掉之后再遇 1213：不再换事务，转成 StorageError。"""
+        service = _FakeService([_deadlock_error(), _deadlock_error(), _coach_view()])
+        self._wire(service, "_coach_service")
+
+        with self.assertRaises(StorageError) as ctx:
+            self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
+        self.assertEqual(str(ctx.exception), "保存教练档案失败")
+        self.assertIsInstance(ctx.exception.__cause__, OperationalError)
+        self.assertEqual(len(self.opened), 2)
+        self.assertEqual(len(self.transactions), 2)
+        self.assertEqual([tx.request_id for tx in self.transactions], [REQUEST_ID, REQUEST_ID])
+        self.assertEqual(len(service.calls), 2)
+        self.assertTrue(all(session.closed for session in self.opened))
+        self.assertEqual(self.request_logged, [])
 
     def test_commit_unknown_raises_outcome_unknown_with_request_and_record_id(self):
         self._fail_commit = True
