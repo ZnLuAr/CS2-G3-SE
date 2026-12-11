@@ -170,6 +170,15 @@ def test_list_maps_query_to_recommendation_query(client):
     assert logic().calls[-1][2] == RecommendationQuery(member_id=12, top_n=3)
 
 
+def test_list_accepts_admin_role(client):
+    """管理员可查任意会员的推荐；会员、前台、教练分别在其余用例中覆盖。"""
+    response = client.get("/api/recommendations?memberId=12", headers=auth(ADMIN))
+    assert response.status_code == 200
+    name, actor, query = logic().calls[-1]
+    assert name == "recommend" and actor == ADMIN
+    assert query == RecommendationQuery(member_id=12, top_n=3)
+
+
 def test_list_accepts_bigint_member_id(client):
     member = Actor(account_id=7, role="member", member_id=BIG_MEMBER_ID, coach_id=None)
     response = client.get(f"/api/recommendations?memberId={BIG_MEMBER_ID}", headers=auth(member))
