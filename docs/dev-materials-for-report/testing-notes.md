@@ -7,18 +7,27 @@
 ---
 
 ## 测试思路与策略
+
+### [2026-12-12] 固定名称部署的 VM、VPS 与重启数据保留复测（deploy/compose）
+- **环境与版本**：Windows 11 宿主只负责编排和记录；Docker、MySQL 8.4 与 Compose v2 在同机 VM 执行，VPS 提供公网入口。首次启动检出 `f51ae137`，固定名称重建、镜像构建与重启复测检出 `f1406bc3`；`fc94a091` 相对它只改两份开发记录，不改变运行代码或编排。VM 保留既有 `.env`、`config.json`、`gym_db-data` 和 `gym_backend-logs`，没有输出配置或凭据。
+- **构建与启动**：`docker compose config --quiet` 通过；在 VM 依次执行 `docker compose build api`、`docker compose build web`，随后 `docker compose up -d` 成功。旧 `gym-db-1/gym-api-1/gym-web-1` 被 `gym-db/gym-api/gym-web` 替换；`docker compose ps` 显示 db healthy、api/web 运行，web 只发布回环 30022，两个命名卷仍存在。
+- **网关与访问验收**：目标应用路由精确改为 `/gym` 308 到 `/gym/`、`handle_path /gym/*` 剥前缀转发到回环 30022，配置验证通过后按运维正源应用。相同标准库脚本分别经 VM 回环和 VPS 公网执行：308、首页 200（1851 字节）、22 个带前缀静态资源、登录页与个人页 history 回退、匿名会员列表 401、演示会员登录和 `/auth/me` 均通过；至少一个 JavaScript 分包含 `/gym/api`，`/auth/me` 与登录 actor 完全相等。
+- **重启复测**：执行 `docker compose restart`，三个固定名称容器均恢复，接口就绪探测通过；随后 VM 回环再次完整通过上述检查，VPS 公网也再次完整通过。演示会员在重启后仍能登录且身份一致，作为本轮既有数据保留的业务验收证据。
+- **失败定位**：首次 `up -d` 因旧健康窗口不足留下 api/web Created，数据库日志显示初始化仍推进，待其健康后第二次同一命令成功；没有 `down -v` 或删除卷。验收脚本第一次误要求每个 JavaScript 分包都含 `/gym/api`，第二次误读 Actor 合同中不存在的 `username`；修正为聚合检查 API 基址、按真实 Actor 合同核对后，旧部署与固定名部署的 VM/VPS 链路均通过。
+- **未覆盖项**：固定名复测保留既有卷，不覆盖全新数据卷的冷初始化耗时；未做生产备份恢复。最终并线头的真实 MySQL 全套尚未运行，PR 部署演练与三项 CI 待最终头运行，不能用本次生产访问结果替代。
+
 ### [2026-12-11] 部署编排固定容器名与冷启动健康窗口的本地验证（deploy/compose）
 - **环境**：Windows 11 的 Git Bash，独立工作树（分支 `deploy/compose`，基于部署候选头 `d6f4a5f3`），用主检出的虚拟环境解释器在工作树根目录运行；本轮在 Windows 宿主只做静态解析与替身验证，不启动容器、不连接 MySQL、不登录 VM、不推远端；本轮只改 `compose.yml`、`tests/contracts/` 与文档。
 - **问题来源**：目标服务器（VM）首次 `docker compose up -d` 实测：`db` 的 MySQL 首次初始化未在当时的健康窗口（`start_period: 60s`，加 `retries: 20 × interval: 5s` 的重试预算共 160 秒）内完成，`api` 与 `web` 保持 Created；数据库随后实际转为健康，第二次执行同一命令成功，判定为冷启动窗口不足而非初始化失败。容器名来自用户询问生产环境是否保留 `gym-db-1` 这类 Compose 默认名，按固定单实例名称处理。
 - **改动**：`compose.yml` 三个服务增加 `container_name: gym-db/gym-api/gym-web`；db 健康检查 `start_period` 60s 改 300s（`interval: 5s`、`timeout: 5s`、`retries: 20` 保留）。新增 `tests/contracts/test_compose_contracts.py`：标准库解析编排用到的受限 YAML 子集，不引入第三方依赖，固定服务名恰为 db/api/web、三个容器名、web 独占发布且默认回环 `127.0.0.1:30022`、db 健康探测走 TCP、冷启动窗口 ≥ 300 秒且其余参数保留、api 等 db healthy、web 等 api、顶层卷仍为 db-data 与 backend-logs，共 8 项。
 - **本地结果**：系统解释器运行 `python -B -X utf8 -m unittest discover -s tests/contracts -p test_compose_contracts.py -v`，8 项通过；虚拟环境运行 `python -B -X utf8 -m pytest tests/unit/test_deploy_bootstrap.py tests/contracts -q`，47 项通过（21 项引导替身用例沿用，合同 26 项含新增 8 项）。测试源码只导入标准库；独立复核另以禁用 `yaml` 模块的方式重跑同一 unittest 入口，8 项通过，排除对 PyYAML 的隐式依赖。
 - **变异核对**：临时删掉 `gym-web` 的 `container_name` 行，容器名用例失败（`'web': None != 'gym-web'`）；临时把 `start_period` 缩回 `60s`，冷启动窗口用例失败（`60 not greater than or equal to 300`）。两次变异均按字节还原（`cmp` 核对无差异）后复跑 8 项通过。独立复核加做第三组变异，把 web 默认绑定地址改为 `0.0.0.0`，回环发布用例按预期失败。
-- **未执行项**：VM 上固定容器名与放宽窗口后的复测待在目标服务器执行；本轮保留既有数据卷，不通过删除卷重造冷启动场景，全新数据卷的实测初始化耗时仍未取得。网关链路、VPS 与重启复测不在本轮范围；专用测试环境（真实 MySQL）未运行——本轮不改 `deploy/bootstrap.py`、`src/` 与 `sql/`，依赖 MySQL 的测试模块闭包未变。
+- **未执行项**：本条目只记录 Windows 本地验证，未执行目标服务器复测；后续 VM、VPS 与 restart 结果见 2026-12-12 条目。复测保留既有数据卷，不通过删除卷重造冷启动场景，全新数据卷的实测初始化耗时仍未取得。专用测试环境（真实 MySQL）未在本条目中运行——本轮不改 `deploy/bootstrap.py`、`src/` 与 `sql/`，依赖 MySQL 的测试模块闭包未变。
 
 ### [2026-12-11] 部署单元独立审核的历史验证状态修正
 - **审核范围**：`399730fe..ecd8e2ad` 的 18 个文件。审核在提交快照中重跑 `tests/unit/test_deploy_bootstrap.py`，21 项通过；去掉 `close_engine` 后 6 项失败，翻转空库分支与演示数据开关后 2 项失败，说明资源关闭和分支开关断言有效。两次临时变异均按字节还原。
 - **发现与修正**：`docs/deployment.md` 把 `f82cbf7b` 的历史演练归到了当时尚不存在的 `WEB_BASE=/` 配置，现把历史通过结果与当前编排的待复验项目分开写；`frontend/Caddyfile` 顶部注释改为只在需要按具体地址匹配站点时设置 `SITE_ADDRESS`，经前置网关转发通常不需要设置。本次没有修改可执行代码与配置值。
-- **修正后验证**：在工作树重跑同一引导测试文件，21 项通过；`git diff --check` 干净。前端全量测试与两种构建没有因这两处文字修正重跑；当前编排的真实 compose 演练、VM 部署与网关链路仍按上一条列为未执行。
+- **修正后验证**：在工作树重跑同一引导测试文件，21 项通过；`git diff --check` 干净。前端全量测试与两种构建没有因这两处文字修正重跑；本条目审核时这些外部验证尚未执行，VM 与网关实测见 2026-12-12 条目，PR 部署演练仍以最终头运行为准。
 
 ### [2026-12-11] 部署单元：统一路径前缀、回环端口与容器引导测试的本地验证（deploy/compose）
 - **环境**：Windows 11 的 Git Bash，独立工作树（分支 `deploy/compose`，已并入开发分支头 `399730fe`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 Docker，不跑 Playwright、不启动 5173、不连接 MySQL；前端全量测试、两次构建与 Python 全量单元串行执行。
@@ -27,7 +36,7 @@
 - **前端全量**：`npm test`（`frontend/` 内）42 个测试文件 705 项通过，含新增 2 项：`BASE_URL=/gym/` 时空 API 地址回退到 `/gym/api`（`vi.stubEnv('BASE_URL', ...)` 对 `import.meta.env.BASE_URL` 生效，用例后 `vi.unstubAllEnvs()`）；不传 history 时默认路由 base 跟随构建 `BASE_URL`（解析 `/login` 得 `/gym/login`，不做真实导航）。
 - **两种构建**：默认 `npm run build` 通过，`dist/index.html` 的资源引用全部为 `/assets/...` 且不含 `/gym/`；`VITE_BASE=/gym/ npm run build` 通过，脚本与样式引用全部带 `/gym/` 前缀、不存在 `src="/assets/` 或 `href="/assets/`（两种均用 Python 脚本断言核对）。
 - **静态核对（无 Docker）**：`compose.yml` 含 `api:`、`web:` 服务、`VITE_BASE: ${WEB_BASE:-/}` 构建参数与回环端口 `"${SITE_BIND:-127.0.0.1}:${SITE_PORT:-30022}:8080"`，不含 external `GATEWAY_NETWORK` 与旧服务名/旧上游（`backend-logs` 卷名按设计保留）；`frontend/Caddyfile` 上游为 `api:8000`；`.env.example` 的 `WEB_BASE=/`、`SITE_BIND=127.0.0.1`、`SITE_PORT=30022` 与 compose 默认一致。`docker compose config` 的真实校验在 PR 部署演练工作流与目标服务器上执行。
-- **未执行项**：Docker 构建与启动、真实 compose 演练、VM 部署与经网关 `/gym/` 的端到端验证（清单在 `docs/deployment.md`，标注计划中待 VM 验证）；专用测试环境（真实 MySQL）未运行，本轮不改 `deploy/bootstrap.py`、`src/` 与 `sql/`，依赖 MySQL 的测试所用模块闭包未变。
+- **未执行项**：本条目提交时未执行 Docker 构建与启动、真实 compose 演练、VM 部署与经网关 `/gym/` 的端到端验证；后续生产复测见 2026-12-12 条目。专用测试环境（真实 MySQL）未在本条目中运行，本轮不改 `deploy/bootstrap.py`、`src/` 与 `sql/`，依赖 MySQL 的测试所用模块闭包未变。
 ### [2026-12-11] 产品管理分支的待核实缓存失效修正与两次并入：合并核对、用例补充与验证
 - **环境**：Windows 11，独立工作树（分支 `feat/web-products`）；合同测试、后端替身路由测试、Vitest、生产构建与浏览器用例在本机运行，浏览器用例用模拟响应、不连数据库；前端命令在 `frontend/` 目录串行运行。
 - **修正与用例补充**（`d32b6432` 与 `95a0f2a6`）：`d32b6432` 在创建结果未知进入待核实面板的分支里让本账号的产品查询过期（失效的键与创建成功后用的相同；建档页上没有在用的产品查询，失效只是把缓存标记为过期；列表页沿用应用默认的 30 秒保鲜期，挂载时重新读取）。`95a0f2a6` 补的用例：创建请求在途时确认离开（选「放弃」），请求随后以网络错误收场，断言本账号的产品查询被失效一次、地址栏停在列表页、没有跳转——这条路径此前没有用例守护，卸载标记只在创建成功与按编号核对一致的分支里读，以后有人在结果未知分支开头加「页面已卸载就返回」，其余用例都不会失败。同提交把上一条用例标题里断言没有覆盖的「回到列表会重新读取」改成「产品查询随即失效，选「放弃」后回到列表页」。

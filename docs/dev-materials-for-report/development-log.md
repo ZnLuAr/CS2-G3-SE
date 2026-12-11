@@ -17,17 +17,23 @@
 
 ## 日志
 
+### [2026-12-12] 容器部署完成固定名称、网关与重启后的生产复测
+- **变更内容**：在 VM 的既有部署目录保留 `.env`、`config.json` 与命名卷，检出 `f1406bc3` 并顺序重建 api、web 镜像；旧默认名称容器由 `gym-db/gym-api/gym-web` 替换，服务发现仍使用 `db/api/web`。`docs/deployment.md` 将目标服务器清单和验证状态改为实测结果，本次只更新文档，不改变运行代码或编排。
+- **生产验证**：VM 回环与 VPS 公网均通过 `/gym` 308、首页、22 个带前缀静态资源、history 回退、匿名 401、演示会员登录及 `/auth/me` 身份一致性检查。固定名重建后 `gym-db` healthy，api/web 正常运行，`gym_db-data` 与 `gym_backend-logs` 保留；`docker compose restart` 后重复同一验收，VM 与 VPS 均通过，演示账号和既有数据可用。
+- **问题处理**：首次启动的冷初始化超过旧健康窗口，数据库随后健康，第二次 `up -d` 成功，永久修正已落在 `f1406bc3`。验收脚本曾误要求每个 JavaScript 分包都含 API 基址、又误读 Actor 合同中不存在的 `username`；分别改为聚合检查 API 基址和按真实 Actor 合同核对后通过，没有把脚本错误记成应用故障。
+- **遗留问题**：复测沿用既有数据卷，没有为测冷启动删除数据，因此全新数据卷的 300 秒窗口仍未取得实测耗时；生产备份与恢复不在本单元范围。真实 MySQL 全套、PR 部署演练和三项 CI 以各自最终运行为准，生产访问通过不替代这些门槛。
+
 ### [2026-12-11] 部署编排固定单实例容器名并放宽数据库冷启动健康窗口
 - **变更内容**：`compose.yml` 为 `db`/`api`/`web` 三个服务设置 `container_name: gym-db/gym-api/gym-web`，取代 Compose 依项目名生成的默认名（`gym-db-1` 这类带实例序号）；db 健康检查 `start_period` 由 60s 放宽到 300s，`interval: 5s`、`timeout: 5s`、`retries: 20` 保留。新增 `tests/contracts/test_compose_contracts.py`，用标准库静态解析编排固定服务名、容器名、web 回环默认发布、冷启动窗口下限与依赖条件（8 项）。`docs/deployment.md` 补容器名约定（默认名与固定名的关系、不影响服务间连接、单实例取舍）、首次启动 db 冷初始化的预期过程与对应常见失败条目，验证状态补记 VM 首次启动暴露的问题与本地修正；`tests/README.md` 合同目录职责同步。
 - **原因**：用户询问生产环境是否保留 `gym-db-1` 这类默认容器名，部署合同为单实例，固定名让运维输出有稳定引用；VM 首次 `docker compose up -d` 实测 db 首次初始化超出当时 160 秒的健康窗口（60s start_period 加 100s 重试预算），api/web 保持 Created，第二次 up 才成功，判定为窗口不足而非初始化失败。
 - **测试**：标准库入口新合同 8 项通过；`pytest tests/unit/test_deploy_bootstrap.py tests/contracts` 47 项通过；删一个 `container_name` 与把 `start_period` 缩回 60s 两组变异分别被对应用例抓住，按字节还原后复跑通过。命令与数字见测试笔记同日条目。
-- **遗留问题**：VM 上固定容器名与放宽窗口后的复测待在目标服务器执行；`docs/deployment.md` 的 VM 部署清单整体仍标注待验证。复测保留既有数据卷，不覆盖全新数据卷的冷启动耗时。
+- **遗留问题**：本条目提交时的 Windows 本地验证不覆盖目标服务器；后续 VM、VPS 与 restart 复测见 2026-12-12 条目。复测保留既有数据卷，不覆盖全新数据卷的冷启动耗时。
 
 ### [2026-12-11] 部署编排支持统一路径前缀并收紧站点端口发布，补容器数据库引导的替身单元测试
 - **变更内容**：前端统一路径前缀（代码提交 `f43413e6`）：`frontend/vite.config.ts` 增加 `base: env.VITE_BASE || '/'`，`frontend/src/app/router.ts` 默认 history 改为 `createWebHistory(import.meta.env.BASE_URL)`，`frontend/src/app/createApplication.ts` 的空值 API 回退从 `'/api'` 改为按构建 base 派生（`` `${import.meta.env.BASE_URL}api` ``），显式 `baseURL` 与 `VITE_API_BASE_URL` 的覆盖优先级不变；`frontend/Dockerfile` 构建阶段在依赖安装后加入 `ARG VITE_BASE` 并把 Node 堆上限设为 1280 MB，`frontend/Caddyfile` 上游改 `api:8000`；`compose.yml` 服务更名 `backend/frontend` 为 `api/web`，web 构建参数 `VITE_BASE: ${WEB_BASE:-/}`，端口发布改为 `"${SITE_BIND:-127.0.0.1}:${SITE_PORT:-30022}:8080"`，删除 external gateway 网络块；`.env.example` 新增 `WEB_BASE`/`SITE_BIND`、`SITE_PORT` 默认 30022、删除 `GATEWAY_NETWORK`；部署演练工作流显式 `WEB_BASE=/`。新增 `tests/unit/test_deploy_bootstrap.py`（21 条替身用例，提交 `e7f92f2d`）；前端补子路径 API 回退与默认路由 base 守护用例各 1 条。`docs/deployment.md` 重写为独立根路径与 `/gym/` 前置网关两种形态并补目标服务器部署清单（标注计划中待验证），`docs/architecture/backend.md` §17.1、`docs/architecture/frontend.md` §9、`frontend/README.md` 生产部署段同步。
 - **原因**：目标环境经前置网关以 `/gym/` 路径树发布，现有前端把资源、路由与 API 固定在站点根路径，根绝对 `/api` 会绕过网关前缀直接失败；容器编排把 web 端口发布到所有网卡并依赖共享 Docker 网关网络，与网关运行在宿主机网络的实际不符。
 - **测试**：全量单元 2622 项通过（315 项未选）；前端 Vitest 42 个文件 705 项通过；默认与 `/gym/` 两种构建通过，`dist/index.html` 资源引用分别核对为根路径与带前缀；compose、Caddyfile 与 `.env.example` 静态核对通过。命令、环境与数字见测试笔记同日条目。
-- **遗留问题**：目标服务器（VM）上的真实构建、启动与经网关的端到端验证待执行。
+- **遗留问题**：本条目提交时目标服务器（VM）上的真实构建、启动与经网关的端到端验证尚未执行；后续结果见 2026-12-12 条目。
 ### [2026-12-11] 勘误：产品管理分支并入开发分支的合并提交消息两处失实
 - **变更内容**：勘误对象是合并提交 `f292c580`（并入开发分支的头 `824e1bd4`）。原消息两处陈述与实际不符。(1) 原消息写「自动合并没有冲突」，实际有 1 个冲突文件 `development-log.md`（本分支新增条目与开发分支改过标题的条目相邻），由固定工具按「以并入对象整份为底、只加本分支新增条目、共有条目用并入对象正文」整体重写三份记录解决；合并核对脚本重放两个父提交的合并，证实有冲突的文件就是这 1 个。(2) 原消息写「合并结果相对本分支只有这一处标题变化」，实际相对本分支文档提交 `8532e38e` 改了两个文件——除那一处条目标题变化外，`development-log.md` 还有同日条目的顺序对调，`testing-notes.md` 还有一个空行差异，都是工具按同一条规则整体重写三份记录的结果。
 - **合并核对**：合并树本身经合并核对核验正确——除三份开发记录外与真实自动合并逐文件一致、无无法解释的删除，三份记录相对开发分支只新增 45 / 60 / 65 行，功能清单只有产品 8 行的状态与备注列变化，`frontend/`、`src/`、`tests/` 相对本分支文档提交 `8532e38e` 无变化。处置为补记本勘误，不改写提交。
