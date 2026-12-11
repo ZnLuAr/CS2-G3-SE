@@ -118,6 +118,7 @@ def summarize_equipment(
         retired_count=status_counts["retired"],
         available_rate_pct=_rate(status_counts["available"], total),
         maintenance_rate_pct=_rate(status_counts["maintenance"], total),
+        retired_rate_pct=_rate(status_counts["retired"], total),
         maintenance_record_count=len(maintenance_rows),
         open_maintenance_count=open_count,
         resolved_maintenance_count=resolved,

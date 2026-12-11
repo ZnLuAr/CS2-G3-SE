@@ -6,6 +6,12 @@
 ---
 
 ## 测试思路与策略
+### [2026-12-11] 器械统计结果补报废百分比之后的验证
+- **单元**：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 10 项通过（断言补在原有两条用例里，用例数不变）。
+- **示例**：`python -B -X utf8 -m examples.statistics_demo` 正常运行，器械统计里「已报废」一行是 `已报废：1（25.00%）`。
+- **变异核对**（在用完即弃的快照副本里把报废百分比的分子换成可用数量）：`test_equipment_statistics_counts_status_locations_and_repairs` 失败，其余 9 项通过。
+- **合同与接口**：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 284 项通过（1 条警告）；三份开发记录的格式检查无输出、退出码 0。
+
 ### [2026-12-11] 统计函数分支并入开发分支：合并核对、本地结果与全套结果
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，全套在专用测试环境（真实 MySQL）上运行。
 - **合并提交**：`461787db` 并入开发分支的 `1d48acf4`，合并基 `87e63ef1`。冲突只有设计决策与开发日志；测试笔记由 git 自动合并后按同一条规则重写（本分支新增的 2 条按日期插回，内容不变）。三份开发记录以开发分支的整份记录为底，放回本分支新增的条目（开发日志 2 条、设计决策 1 条、测试笔记 2 条）。合并提交 `461787db` 相对开发分支 `1d48acf4` 的三份记录只有新增行（开发日志 13 行、设计决策 8 行、测试笔记 16 行）。

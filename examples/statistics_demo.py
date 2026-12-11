@@ -105,7 +105,7 @@ def format_equipment_statistics(stats: EquipmentStatistics) -> str:
         f"器械总数：{stats.total_count}",
         f"可用：{stats.available_count}（{_percent(stats.available_rate_pct)}）",
         f"维修中：{stats.maintenance_count}（{_percent(stats.maintenance_rate_pct)}）",
-        f"已报废：{stats.retired_count}",
+        f"已报废：{stats.retired_count}（{_percent(stats.retired_rate_pct)}）",
         f"维修记录：{stats.maintenance_record_count}；未完成：{stats.open_maintenance_count}；"
         f"已完成：{stats.resolved_maintenance_count}；解决率："
         f"{_percent(stats.maintenance_resolution_rate_pct)}",

@@ -34,6 +34,7 @@ class EquipmentStatistics:
     retired_count: int
     available_rate_pct: Decimal | None
     maintenance_rate_pct: Decimal | None
+    retired_rate_pct: Decimal | None
     maintenance_record_count: int
     open_maintenance_count: int
     resolved_maintenance_count: int

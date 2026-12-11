@@ -73,6 +73,7 @@ def test_equipment_statistics_counts_status_locations_and_repairs():
     assert (stats.total_count, stats.available_count, stats.maintenance_count, stats.retired_count) == (4, 2, 1, 1)
     assert stats.available_rate_pct == Decimal("50.00")
     assert stats.maintenance_rate_pct == Decimal("25.00")
+    assert stats.retired_rate_pct == Decimal("25.00")
     assert (stats.maintenance_record_count, stats.open_maintenance_count, stats.resolved_maintenance_count) == (2, 1, 1)
     assert stats.maintenance_resolution_rate_pct == Decimal("50.00")
     assert [(item.location, item.total_count, item.available_count) for item in stats.by_location] == [
@@ -86,6 +87,7 @@ def test_empty_equipment_uses_zero_counts_and_undefined_rates():
 
     assert stats.total_count == 0
     assert stats.available_rate_pct is None
+    assert stats.retired_rate_pct is None
     assert stats.maintenance_resolution_rate_pct is None
     assert stats.by_location == ()
 
