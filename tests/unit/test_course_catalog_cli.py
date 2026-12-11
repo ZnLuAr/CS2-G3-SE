@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
@@ -13,6 +14,7 @@ from src.logging import Operation
 from src.models.contracts import (
     Actor, CoachView, CourseView, DateWindow, NamedQuery, Page, RoomView, SessionView,
 )
+from src.ui.cli import prompts
 from src.ui.cli.handlers.course import CourseHandler
 from src.ui.cli.menus import course_menu
 
@@ -55,18 +57,19 @@ def _input(monkeypatch, values):
 
 # ===== 菜单结构 =====
 ADMIN_ITEMS = [
-    ("1", "创建教练", "coach.create"), ("2", "修改教练", "coach.update"),
-    ("3", "教练详情", "coach.query"), ("4", "教练列表", "coach.query"),
-    ("5", "停用教练", "coach.deactivate"), ("6", "恢复教练", "coach.activate"),
-    ("7", "创建课程模板", "course.create"), ("8", "修改课程模板", "course.update"),
-    ("9", "课程模板详情", "course.query"), ("10", "课程模板列表", "course.query"),
-    ("11", "归档课程模板", "course.deactivate"), ("12", "恢复课程模板", "course.activate"),
-    ("13", "课次详情", "session.query"), ("14", "课表浏览", "session.query"),
-    ("15", "新增场地", "room.create"), ("16", "修改场地", "room.update"),
-    ("17", "场地详情", "room.query"), ("18", "场地列表", "room.query"),
-    ("19", "停用场地", "room.deactivate"), ("20", "恢复场地", "room.activate"),
-    ("21", "排课", "session.create"), ("22", "按请求编号核实课次", "session.query"),
-    ("23", "结束课次", "session.complete"),
+    ("1", "创建教练", "coach.create"), ("2", "按请求编号核实教练", "coach.query"),
+    ("3", "修改教练", "coach.update"), ("4", "教练详情", "coach.query"),
+    ("5", "教练列表", "coach.query"),
+    ("6", "停用教练", "coach.deactivate"), ("7", "恢复教练", "coach.activate"),
+    ("8", "创建课程模板", "course.create"), ("9", "修改课程模板", "course.update"),
+    ("10", "课程模板详情", "course.query"), ("11", "课程模板列表", "course.query"),
+    ("12", "归档课程模板", "course.deactivate"), ("13", "恢复课程模板", "course.activate"),
+    ("14", "课次详情", "session.query"), ("15", "课表浏览", "session.query"),
+    ("16", "新增场地", "room.create"), ("17", "修改场地", "room.update"),
+    ("18", "场地详情", "room.query"), ("19", "场地列表", "room.query"),
+    ("20", "停用场地", "room.deactivate"), ("21", "恢复场地", "room.activate"),
+    ("22", "排课", "session.create"), ("23", "按请求编号核实课次", "session.query"),
+    ("24", "结束课次", "session.complete"),
 ]
 
 MEMBER_ITEMS = [
@@ -155,11 +158,67 @@ def test_create_coach_collects_and_calls_logic(monkeypatch, capsys):
     handler = CourseHandler(logic, lambda: actor, timezone_name="Asia/Shanghai")
     _input(monkeypatch, ["  张教练  ", " 13800 ", "y"])
     handler.create_coach()
-    called_actor, data = logic.create_coach.call_args.args
+    called_actor, data, request_id = logic.create_coach.call_args.args
     assert called_actor == actor
     assert data.name == "张教练"
     assert data.phone == "13800"
+    assert request_id == str(uuid.UUID(request_id))
     assert "编号：7" in capsys.readouterr().out
+
+
+def test_create_coach_prints_request_id_after_confirmation_before_submit(monkeypatch, capsys):
+    """请求编号在确认之后生成、在提交之前已打印：用户否认时不留作废编号，提交结果未知时用户已握有核实凭据。"""
+    import re
+
+    logic = Mock()
+    handler = CourseHandler(logic, lambda: _actor(), timezone_name="Asia/Shanghai")
+    _input(monkeypatch, ["张教练", "", "y"])
+
+    # 确认提问与提交两处都用替身截取当时的标准输出，钉住「编号在确认之后、提交之前打印」。
+    snapshots: dict[str, str] = {}
+
+    def confirm_snapshot(message):
+        snapshots["confirm"] = capsys.readouterr().out
+        return True
+
+    def create_snapshot(actor, data, request_id):
+        snapshots["submit"] = capsys.readouterr().out
+        return _coach_view()
+
+    monkeypatch.setattr(prompts, "prompt_confirm", confirm_snapshot)
+    logic.create_coach.side_effect = create_snapshot
+    handler.create_coach()
+
+    assert "请求编号" not in snapshots["confirm"]
+    printed = re.search(r"本次教练建档请求编号：([0-9a-f-]{36})", snapshots["submit"])
+    assert printed is not None
+    assert "如提交后未显示结果，请用该编号在课程菜单中核实。" in snapshots["submit"]
+    assert logic.create_coach.call_args.args[2] == printed.group(1)
+    # 提交后的输出里有教练视图（姓名）。
+    assert "张教练" in capsys.readouterr().out
+
+
+def test_create_coach_declined_confirmation_prints_no_request_id(monkeypatch, capsys):
+    """拒绝确认时不生成、不打印请求编号，也不提交。"""
+    logic = Mock()
+    handler = CourseHandler(logic, lambda: _actor(), timezone_name="Asia/Shanghai")
+    _input(monkeypatch, ["张教练", "", "n"])
+    handler.create_coach()
+    assert "请求编号" not in capsys.readouterr().out
+    logic.create_coach.assert_not_called()
+
+
+def test_get_coach_by_request_prompts_and_prints_view(monkeypatch, capsys):
+    logic = Mock()
+    logic.get_coach_by_request.return_value = _coach_view()
+    actor = _actor()
+    handler = CourseHandler(logic, lambda: actor, timezone_name="Asia/Shanghai")
+    _input(monkeypatch, ["6f1c1c2a-8f8f-4f6a-9d2b-2a7f4c0f5e11"])
+    handler.get_coach_by_request()
+    called_actor, request_id = logic.get_coach_by_request.call_args.args
+    assert called_actor == actor
+    assert request_id == "6f1c1c2a-8f8f-4f6a-9d2b-2a7f4c0f5e11"
+    assert "张教练" in capsys.readouterr().out
 
 
 def test_create_course_writes_private_kind_and_duration_bound(monkeypatch):
