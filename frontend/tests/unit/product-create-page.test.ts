@@ -557,7 +557,7 @@ describe('产品建档页（模拟响应）', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['products', '4'] })
   })
 
-  it('创建结果未知后停在待核实面板：产品列表的缓存随即过期，选「放弃」回到列表会重新读取', async () => {
+  it('创建结果未知后停在待核实面板：产品查询随即失效，选「放弃」后回到列表页', async () => {
     const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。'))
     const { page, router, queryClient } = await mountCreate({ createGymCardProduct })
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
@@ -571,6 +571,28 @@ describe('产品建档页（模拟响应）', () => {
     await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
     await leaving
     await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+  })
+
+  it('提交在途时确认离开、随后请求以结果未知收场：页面已卸载也让产品查询过期，不再跳转', async () => {
+    const pending = deferred<GymCardProductView>()
+    const { page, router, queryClient } = await mountCreate({ createGymCardProduct: vi.fn().mockReturnValue(pending.promise) })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+
+    const leaving = router.push('/admin/products')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+    expect(invalidate).not.toHaveBeenCalled()
+
+    pending.reject(failure(null, '暂时无法连接服务，请稍后重试。'))
+    await flushPromises()
+    // 页面已经卸载：产品可能已经建立，这次结果未知照样让本账号的产品查询过期；面板不再显示，也不跳转。
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['products', '4'] })
     expect(router.currentRoute.value.path).toBe('/admin/products')
   })
 })
