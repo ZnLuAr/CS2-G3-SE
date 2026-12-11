@@ -1,3 +1,4 @@
+import { isEntityId, type EntityId } from '../../shared/api/types'
 import type { EquipmentInput, EquipmentUpdateInput } from './api'
 
 export const ASSET_CODE_MAX_LENGTH = 50
@@ -55,4 +56,19 @@ export function normalizeDescription(raw: string): { description: string | null;
   if (!description) return { description: null, errors: { description: '请填写故障描述。' } }
   if (length(description) > DESCRIPTION_MAX_LENGTH) return { description: null, errors: { description: `故障描述不能超过 ${DESCRIPTION_MAX_LENGTH} 个字符。` } }
   return { description, errors: {} }
+}
+
+/** 待核实记录里冻结的报修输入：器械编号与提交时已规范化的故障描述。 */
+export interface FaultReportInput {
+  equipmentId: EntityId
+  description: string
+}
+
+/** 判断读回的报修输入是不是合法形状：描述必须原样通过 normalizeDescription（已去首尾空白、1～1000 个码点）。 */
+export function isFaultReportInput(value: unknown): value is FaultReportInput {
+  if (!value || typeof value !== 'object') return false
+  const { equipmentId, description } = value as Record<string, unknown>
+  return isEntityId(equipmentId)
+    && typeof description === 'string'
+    && description === normalizeDescription(description).description
 }

@@ -96,13 +96,17 @@ export function createEquipmentApi(client: ApiClient) {
       client.request<EquipmentView>({ method: 'GET', url: `/equipment/${equipmentId}`, signal }),
     listMaintenance: (equipmentId: EntityId, params: MaintenanceListParams, signal?: AbortSignal) =>
       client.request<Page<MaintenanceView>>({ method: 'GET', url: `/equipment/${equipmentId}/maintenance`, params, signal }),
-    /** 器械写操作没有请求编号（后端没有按请求编号查询的通道），结果未知时按详情或列表核对，不自动重发。 */
+    /** 器械建档与资料修改没有请求编号（后端没有按请求编号查询的通道），结果未知时按详情或列表核对，不自动重发。 */
     createEquipment: (input: EquipmentInput) =>
       client.request<EquipmentView>({ method: 'POST', url: '/equipment', data: input }),
     updateEquipment: (equipmentId: EntityId, input: EquipmentUpdateInput) =>
       client.request<EquipmentView>({ method: 'PUT', url: `/equipment/${equipmentId}`, data: input }),
-    reportFault: (equipmentId: EntityId, description: string) =>
-      client.request<MaintenanceView>({ method: 'POST', url: `/equipment/${equipmentId}/faults`, data: { description } }),
+    /** 报修带请求编号：同一编号重试时服务端回放原维修记录，结果未知时按 getFaultReportByRequest 核实。 */
+    reportFault: (equipmentId: EntityId, description: string, requestId: string) =>
+      client.request<MaintenanceView>({ method: 'POST', url: `/equipment/${equipmentId}/faults`, data: { description, requestId } }),
+    /** 按请求编号查询报修结果；报修页对待核实记录的核实只发这一个查询。 */
+    getFaultReportByRequest: (requestId: string) =>
+      client.request<MaintenanceView>({ method: 'GET', url: `/equipment/faults/by-request/${requestId}` }),
     finishMaintenance: (equipmentId: EntityId, maintenanceId: EntityId) =>
       client.request<MaintenanceView>({ method: 'POST', url: `/equipment/${equipmentId}/maintenance/${maintenanceId}/finish` }),
     retireEquipment: (equipmentId: EntityId) =>

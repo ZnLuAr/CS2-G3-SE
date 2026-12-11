@@ -7,7 +7,7 @@
         v-model="draftStart"
         class="input"
         type="date"
-        :aria-invalid="dateError === 'missing' || dateError === 'order' ? true : undefined"
+        :aria-invalid="dateError ? true : undefined"
         :aria-describedby="dateError ? 'session-filter-date-error' : undefined"
       />
     </div>
@@ -18,7 +18,7 @@
         v-model="draftEnd"
         class="input"
         type="date"
-        :aria-invalid="dateError === 'missing' || dateError === 'order' ? true : undefined"
+        :aria-invalid="dateError ? true : undefined"
         :aria-describedby="dateError ? 'session-filter-date-error' : undefined"
       />
     </div>
@@ -43,6 +43,7 @@
     </span>
     <p v-if="dateError === 'missing'" id="session-filter-date-error" class="field__error" role="alert">请同时填写开始日期和结束日期。</p>
     <p v-else-if="dateError === 'order'" id="session-filter-date-error" class="field__error" role="alert">结束日期不能早于开始日期。</p>
+    <p v-else-if="dateError === 'maxDay'" id="session-filter-date-error" class="field__error" role="alert">起止日期不能都是 9999-12-31，请选更早的日期。</p>
   </form>
 </template>
 <script setup lang="ts">
@@ -89,11 +90,13 @@ watch(() => [props.start, props.end], ([nextStart, nextEnd]) => {
 })
 
 // 用户改动日期后对应的错误说明消失。
-const dateError = computed((): 'missing' | 'order' | null => {
+// 起止都是最大日期 9999-12-31 时窗口发不出去（结束日期无法再加一天，接口只接受 start < end），按校验错误处理。
+const dateError = computed((): 'missing' | 'order' | 'maxDay' | null => {
   if (draftStart.value === '' && draftEnd.value === '') return null
   if (draftStart.value === '' || draftEnd.value === '') return 'missing'
   if (!isCalendarDate(draftStart.value) || !isCalendarDate(draftEnd.value)) return null
   if (draftStart.value > draftEnd.value) return 'order'
+  if (draftStart.value === '9999-12-31' && draftEnd.value === '9999-12-31') return 'maxDay'
   return null
 })
 
@@ -112,10 +115,13 @@ function removeCoach(): void {
   emit('removeCoach')
 }
 
-/** 清除筛选前先清掉输入框里的草稿：只清日期时地址栏变化后的 watch 会同步，但输入框里的未提交值要一并清掉。 */
+/** 清除筛选前先清掉输入框里的草稿：只清日期时地址栏变化后的 watch 会同步，但输入框里的未提交值要一并清掉。
+ *  公开给页面：空状态里的「清除筛选」也要走这里，地址栏的日期本来是空时 watch 不触发，草稿只有这里能清。 */
 function clear(): void {
   draftStart.value = ''
   draftEnd.value = ''
   emit('clear')
 }
+
+defineExpose({ clear })
 </script>

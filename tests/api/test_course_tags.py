@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from src.config import AppSettings, DatabaseConfig, WebConfig
 from src.errors.business import ConflictError, NotFoundError, PermissionDenied
+from src.errors.storage import OutcomeUnknownError
 from src.models.contracts import (
     Actor,
     CourseTagInput,
@@ -193,8 +194,26 @@ def test_business_errors_keep_the_shared_contract(client):
     assert conflict.json()["errorType"] == "ConflictError"
 
 
+def test_add_reports_unknown_outcome(client):
+    # 提交结果未知：503、动作是核实，两个编号为 null，消息固定，异常自带的消息不进响应。
+    logic().error = OutcomeUnknownError("提交结果未知")
+    response = client.post("/api/courses/7/tags", headers=auth(ADMIN), json={"tag": "strength"})
+    assert response.status_code == 503
+    body = response.json()
+    assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
+    assert body["requestId"] is None and body["recordId"] is None
+    assert body["message"] == "请求结果尚未确认，请查询原请求"
+    assert "提交结果未知" not in response.text
+
+
 def test_naive_created_at_is_serialized_as_utc(client):
-    logic().view = CourseTagView(course_id=7, tag="strength", created_at=datetime(2026, 10, 19, 2, 0, 0))
+    # 列表路由经 from_page 逐项调用 from_view：无时区的 created_at 按 UTC 解释，输出带 Z 后缀。
+    logic().page = Page(
+        items=[CourseTagView(course_id=7, tag="strength", created_at=datetime(2026, 10, 19, 2, 0, 0))],
+        total=1,
+        page=1,
+        page_size=20,
+    )
     response = client.get("/api/courses/7/tags", headers=auth(RECEPTIONIST))
     assert response.status_code == 200
     assert response.json()["items"][-1]["createdAt"] == "2026-10-19T02:00:00Z"

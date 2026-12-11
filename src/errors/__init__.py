@@ -18,6 +18,7 @@ from .business import (
     PermissionDenied,
     ResourceError,
     ScheduleConflict,
+    SessionNotFull,
 )
 from .handler import handle_error
 from .storage import InitializationError, OutcomeUnknownError, StorageError
@@ -40,6 +41,7 @@ __all__ = [
     "InsufficientCredits",
     "ScheduleConflict",
     "CapacityExceeded",
+    "SessionNotFull",
     "InputCancelled",
     "ResourceError",
     "OutcomeUnknownError",

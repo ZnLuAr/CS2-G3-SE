@@ -141,6 +141,17 @@ describe('器械列表页（模拟响应）', () => {
     expect(wrapper.get('.board__cell--filter .board__text').text()).toBe('未筛选')
   })
 
+  it('筛选关键词输入按 Unicode 码点截断到 100：增补平面字符后的尾字保留，超出部分截断', async () => {
+    const { wrapper } = await mountList('/equipment')
+    const input = wrapper.get('input[aria-label="关键词"]')
+    // 输入框不用原生 maxlength（按 UTF-16 单元计数），改用与地址栏解析同一个码点截断函数。
+    expect(input.attributes('maxlength')).toBeUndefined()
+    await input.setValue('𝐀'.repeat(50) + 'B')
+    expect((input.element as HTMLInputElement).value).toBe('𝐀'.repeat(50) + 'B')
+    await input.setValue('𝐀'.repeat(101) + '尾')
+    expect((input.element as HTMLInputElement).value).toBe('𝐀'.repeat(100))
+  })
+
   it('有数据时管理员的筛选条上是本页唯一的主按钮，非管理员没有主按钮；点击行或名称进入器械详情', async () => {
     const admin = await mountList('/admin/equipment', ADMIN)
     expect(admin.wrapper.findAll('.btn-primary').map(button => button.text())).toEqual(['录入器械'])

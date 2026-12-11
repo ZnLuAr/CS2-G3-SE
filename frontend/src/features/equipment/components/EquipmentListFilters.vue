@@ -2,7 +2,7 @@
   <form class="filters" aria-label="筛选器械" @submit.prevent="submit">
     <label class="search">
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="8" cy="8" r="5.25" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M12 12l3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
-      <input v-model="keyword" class="input" type="search" placeholder="按资产编号、名称或位置搜索" aria-label="关键词" :maxlength="KEYWORD_MAX_LENGTH" />
+      <input v-model="keyword" class="input" type="search" placeholder="按资产编号、名称或位置搜索" aria-label="关键词" />
       <kbd>回车</kbd>
     </label>
     <div class="seg" role="group" aria-label="器械状态">
@@ -19,7 +19,7 @@
 import { ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { EquipmentStatus } from '../api'
-import { CREATE_EQUIPMENT_PATH, KEYWORD_MAX_LENGTH } from '../listQuery'
+import { CREATE_EQUIPMENT_PATH, KEYWORD_MAX_LENGTH, truncateCodePoints } from '../listQuery'
 
 export interface EquipmentFilterDraft {
   keyword: string
@@ -40,6 +40,12 @@ const keyword = ref(props.keyword)
 
 // 地址栏变化（前进后退、清除筛选）时同步到输入框。
 watch(() => props.keyword, next => { keyword.value = next })
+
+// 输入按码点截断到上限：原生 maxlength 按 UTF-16 单元计数，增补平面字符会被当成两个字符，改用与解析同一个函数。
+watch(keyword, next => {
+  const truncated = truncateCodePoints(next, KEYWORD_MAX_LENGTH)
+  if (truncated !== next) keyword.value = truncated
+})
 
 function draft(status: EquipmentStatus | undefined): EquipmentFilterDraft {
   return { keyword: keyword.value.trim(), status }

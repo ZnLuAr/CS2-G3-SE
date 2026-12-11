@@ -1,4 +1,5 @@
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
+import type { EntityId } from '../../shared/api/types'
 import type { EquipmentListParams, EquipmentStatus } from './api'
 
 export const PAGE_SIZES: readonly number[] = [20, 50, 100]
@@ -19,6 +20,11 @@ function text(query: LocationQuery, key: string): string {
   return typeof value === 'string' ? value : ''
 }
 
+/** 按 Unicode 码点截断：后端按码点计数，增补平面字符在 UTF-16 里占两个码元，直接 slice 会把它当成两个字符。 */
+export function truncateCodePoints(value: string, limit: number): string {
+  return Array.from(value).slice(0, limit).join('')
+}
+
 /** 读取地址栏里的筛选与分页；无效值回落到默认值，不报错。 */
 export function parseListQuery(query: LocationQuery): EquipmentListQuery {
   const page = Number(text(query, 'page'))
@@ -27,7 +33,7 @@ export function parseListQuery(query: LocationQuery): EquipmentListQuery {
   return {
     page: Number.isInteger(page) && page >= 1 ? page : 1,
     pageSize: PAGE_SIZES.includes(size) ? size : 20,
-    keyword: text(query, 'keyword').trim().slice(0, KEYWORD_MAX_LENGTH),
+    keyword: truncateCodePoints(text(query, 'keyword').trim(), KEYWORD_MAX_LENGTH),
     status: status === 'available' || status === 'maintenance' || status === 'retired' ? status : undefined,
   }
 }
@@ -65,5 +71,12 @@ export function equipmentEditPath(equipmentId: string): string {
 }
 
 export function equipmentFaultReportPath(equipmentId: string): string {
+  return `/equipment/${equipmentId}/fault-report`
+}
+
+/** 报修页的路由模式串，与 routes.ts 里登记的路径逐字相同；待核实登记用它识别处理页。 */
+export const FAULT_REPORT_PATH = '/equipment/:equipmentId/fault-report'
+
+export function faultReportPath(equipmentId: EntityId): string {
   return `/equipment/${equipmentId}/fault-report`
 }

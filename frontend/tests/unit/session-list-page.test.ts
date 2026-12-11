@@ -166,6 +166,27 @@ describe('课表页（会员，模拟响应）', () => {
     expect(router.currentRoute.value.query).toEqual({ start: '2099-01-05', end: '2099-01-06' })
   })
 
+  it('起止日期都是 9999-12-31 时不发请求并提示，输入保留', async () => {
+    const { wrapper, router, listSessions } = await mountMember('/sessions')
+    await wrapper.get('#session-filter-start').setValue('9999-12-31')
+    await wrapper.get('#session-filter-end').setValue('9999-12-31')
+    await wrapper.get('form.filters').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('起止日期不能都是 9999-12-31，请选更早的日期。')
+    expect(wrapper.get('#session-filter-start').attributes('aria-invalid')).toBe('true')
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(listSessions).toHaveBeenCalledTimes(1)
+    expect((wrapper.get('#session-filter-start').element as HTMLInputElement).value).toBe('9999-12-31')
+
+    // 改回普通日期后错误说明消失，多日范围到最大日期仍可提交（结束日期原样发送）。
+    await wrapper.get('#session-filter-start').setValue('9999-12-30')
+    expect(wrapper.find('.field__error').exists()).toBe(false)
+    await wrapper.get('form.filters').trigger('submit')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ start: '9999-12-30', end: '9999-12-31' })
+    expect(listSessions).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, status: 'scheduled', start: '9999-12-30', end: '9999-12-31' }, expect.any(AbortSignal))
+  })
+
   it('进入时从地址栏还原日期与页码', async () => {
     const { wrapper, listSessions } = await mountMember('/sessions?start=2099-01-05&end=2099-01-06&page=2&pageSize=50')
     expect((wrapper.get('#session-filter-start').element as HTMLInputElement).value).toBe('2099-01-05')
@@ -212,6 +233,22 @@ describe('课表页（会员，模拟响应）', () => {
     const coachOnly = await mountMember('/sessions?coachId=13', vi.fn().mockResolvedValue(reply([], 0)))
     expect(coachOnly.wrapper.text()).toContain('这位教练暂时没有可约的课次')
     expect(coachOnly.wrapper.get('.state button').text()).toBe('清除筛选')
+  })
+
+  it('只按教练筛选的空结果里点清除筛选，输入框里的日期草稿一并清掉', async () => {
+    const { wrapper, router, listSessions } = await mountMember('/sessions?coachId=13', vi.fn().mockResolvedValue(reply([], 0)))
+    await wrapper.get('#session-filter-start').setValue('2099-01-05')
+    await wrapper.get('#session-filter-end').setValue('2099-01-06')
+    // 地址栏的日期本来是空：点空状态的「清除筛选」后，未提交的草稿也要清空，否则再点「查询」会把旧日期重新套上。
+    await wrapper.get('.state button').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({})
+    expect((wrapper.get('#session-filter-start').element as HTMLInputElement).value).toBe('')
+    expect((wrapper.get('#session-filter-end').element as HTMLInputElement).value).toBe('')
+    await wrapper.get('form.filters').trigger('submit')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(listSessions).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, status: 'scheduled' }, expect.any(AbortSignal))
   })
 
   it('页码超出范围时回到第 1 页', async () => {
