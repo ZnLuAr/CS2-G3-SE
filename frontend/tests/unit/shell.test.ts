@@ -227,7 +227,12 @@ describe('外壳的待核实横幅', () => {
     })
     router.push('/admin/members')
     await router.isReady()
-    const wrapper = mount(App, { global: { plugins: [router], provide: contextFor(actor, [create, cancel]) } })
+    const wrapper = mount(App, {
+      global: {
+        plugins: [router, [VueQueryPlugin, { queryClient: shellQueryClient() }]],
+        provide: { ...contextFor(actor, [create, cancel]), [notificationApiKey as symbol]: notificationApiStub() },
+      },
+    })
     await flushPromises()
     // 每条记录一条横幅；摘要里的时间按浏览器时区（UTC+8）显示：2099-01-05T02:00:00Z 是 01-05 10:00。
     const banners = wrapper.findAll('.notice--warn')
