@@ -223,9 +223,23 @@ test('mock：结果未知的建档在刷新后仍由横幅提示：列表页顶�
   await expect(banner.getByRole('link', { name: '去处理' })).toHaveAttribute('href', CREATE_PATH)
   expect(await pendingKeys(page)).toEqual([`gym.pending.3.create_member.${requestId}`])
 
+  // 390 宽：共享提示条的文字列保底 18em 后，「去处理」链接折到说明文字下方（横幅变高是接受的变化），
+  // 链接仍可见、可用、高度不小于触控目标，页面不出现横向滚动。通用布局用例的触控口径开着没有待处理
+  // 记录的页面（横幅不渲染），覆盖不到横幅里的链接，这里补上。
+  const originalViewport = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const handleLink = banner.getByRole('link', { name: '去处理' })
+  await expect(handleLink).toBeVisible()
+  await expect(handleLink).toBeEnabled()
+  expect((await handleLink.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  const [bannerScrollWidth, bannerClientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(bannerScrollWidth).toBe(bannerClientWidth)
+
   // 去处理：建档页接管记录并自动核实，这次查到结果。整个过程中只发过一次 POST。
   verified = true
-  await banner.getByRole('link', { name: '去处理' }).click()
+  await handleLink.click()
+  await page.setViewportSize(originalViewport!)
   await expect(page).toHaveURL(new RegExp(`${CREATE_PATH}$`))
   await expect(resultBlock(page)).toContainText('顾清言的档案已建立，会员编号 1062。')
   // 两次核实：提交后的自动核实一次，从横幅回到建档页后一次；都用同一个编号。
