@@ -193,12 +193,12 @@ def test_course_menu_items_by_role(role, visible_labels):
 def test_course_menu_new_items_operations_and_actions():
     handler = CourseHandler(Mock(), lambda: _actor("admin"), timezone_name="Asia/Shanghai")
     items = {item.key: item for item in course_menu(handler)}
-    assert items["21"].operation == Operation.SESSION_CREATE.value
-    assert items["21"].action == handler.create_session
-    assert items["22"].operation == Operation.SESSION_QUERY.value
-    assert items["22"].action == handler.get_session_by_request
-    assert items["23"].operation == Operation.SESSION_COMPLETE.value
-    assert items["23"].action == handler.complete_session
+    assert items["22"].operation == Operation.SESSION_CREATE.value
+    assert items["22"].action == handler.create_session
+    assert items["23"].operation == Operation.SESSION_QUERY.value
+    assert items["23"].action == handler.get_session_by_request
+    assert items["24"].operation == Operation.SESSION_COMPLETE.value
+    assert items["24"].action == handler.complete_session
     coach_handler = CourseHandler(Mock(), lambda: _actor("coach"), timezone_name="Asia/Shanghai")
     coach_items = {item.key: item for item in course_menu(coach_handler)}
     assert coach_items["9"].operation == Operation.SESSION_COMPLETE.value
