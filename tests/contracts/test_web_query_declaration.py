@@ -286,10 +286,11 @@ def test_violations_are_reported():
     ]
 
 
-# 每项是（模块层的一行导入, 参数注解）：改名导入、模块限定与带引号的属性写法都引用约束别名。
+# 每项是（模块层的一行导入, 参数注解）：改名导入、星号导入、模块限定与带引号的属性写法都引用约束别名。
 _IMPORT_VIOLATION_CASES = [
     ("from src.web.schemas import BusinessId as Id", "Id"),
     ("from src.web.schemas import CourseSessionDate as Date", "Date"),
+    ("from src.web.schemas import *", "BusinessId"),
     ("import src.web.schemas as schemas", "schemas.BusinessId"),
     ("from src.web import schemas", "schemas.BusinessId"),
     ("import src.web.schemas", "src.web.schemas.BusinessId"),
@@ -298,7 +299,7 @@ _IMPORT_VIOLATION_CASES = [
 
 
 def test_violations_follow_import_bindings():
-    """约束别名经改名导入或模块限定写法出现在注解里时，同样按违规报出。"""
+    """约束别名经改名、星号导入或模块限定写法出现在注解里时，同样按违规报出。"""
     for import_line, annotation in _IMPORT_VIOLATION_CASES:
         source = (
             f"{import_line}\nfrom fastapi import Query\n\n\n"
