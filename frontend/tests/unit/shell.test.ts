@@ -58,7 +58,7 @@ describe('侧栏与占位页', () => {
     expect(members.classes()).not.toContain('todo')
     const sales = links[1]!
     expect(sales.text()).toBe('销售办理')
-    expect(sales.classes()).toContain('todo')
+    expect(sales.classes()).not.toContain('todo')
     expect(sales.attributes('aria-current')).toBeUndefined()
     await sales.trigger('click')
     await flushPromises()
@@ -206,5 +206,47 @@ describe('外壳的待核实横幅', () => {
     expect(everywhere[0]!.get('a').text()).toBe('去处理')
     expect(everywhere[0]!.get('a').attributes('href')).toBe('/front/members/new')
     expect(everywhere[1]!.get('a').attributes('href')).toBe('/equipment/9007199254740993/fault-report')
+  })
+
+  it('销售办理页接管销售待核实记录，建档横幅照常；其他页面上销售横幅照常显示', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+    const actor: Actor = { accountId: '1', role: 'receptionist', memberId: null, coachId: null }
+    const sale: PendingCommand = {
+      requestId: '9c1f2a34-5b6e-4d78-9a0b-1c2d3e4f5a60', operation: 'sell_gym_card',
+      input: { memberId: '12', gymCardProductId: '201', method: 'cash' }, savedAt: '2026-12-12T07:00:00.000Z',
+    }
+    const member: PendingCommand = {
+      requestId: '550e8400-e29b-41d4-a716-446655440000', operation: 'create_member', input: { name: '顾清言', phone: null }, savedAt: '2026-12-12T07:05:00.000Z',
+    }
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/front/sales', component: { template: '<div>办理页</div>' }, meta: { title: '销售办理', roles: ['receptionist'] } },
+        { path: '/front/members', component: { template: '<div>会员列表</div>' }, meta: { title: '会员资料', roles: ['receptionist'] } },
+      ],
+    })
+    router.push('/front/sales')
+    await router.isReady()
+    const wrapper = mount(App, {
+      global: {
+        plugins: [router, [VueQueryPlugin, { queryClient: shellQueryClient() }]],
+        provide: { ...contextFor(actor, [sale, member]), [notificationApiKey as symbol]: notificationApiStub() },
+      },
+    })
+    await flushPromises()
+    // 办理页有自己的待核实面板，横幅只显示建档那条，不再重复显示本页接管的销售记录。
+    expect(wrapper.get('.content').text()).toContain('办理页')
+    const onDesk = wrapper.findAll('.notice--warn')
+    expect(onDesk).toHaveLength(1)
+    expect(onDesk[0]!.text()).toContain('建档结果待核实：顾清言')
+
+    // 离开办理页后销售横幅照常显示，「去处理」指回办理页。
+    await router.push('/front/members')
+    await flushPromises()
+    const elsewhere = wrapper.findAll('.notice--warn')
+    expect(elsewhere).toHaveLength(2)
+    expect(elsewhere[0]!.text()).toContain('售卡结果待核实：会员 12 的健身房卡')
+    expect(elsewhere[0]!.get('a').attributes('href')).toBe('/front/sales')
+    expect(elsewhere[1]!.text()).toContain('建档结果待核实：顾清言')
   })
 })
