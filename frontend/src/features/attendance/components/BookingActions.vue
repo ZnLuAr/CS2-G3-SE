@@ -83,14 +83,14 @@ function dialogFor(action: RosterActionType): { title: string; message: string; 
     case 'complete':
       return {
         title: '确认消课？',
-        message: `将从课包（编号 ${props.booking.lessonPackageId}）扣除 1 节并完成结算；结算后不能再更正到场状态。`,
+        message: `将为 ${props.booking.memberName}（会员编号 ${props.booking.memberId}）从课包（编号 ${props.booking.lessonPackageId}）扣除 1 节并完成结算；结算后不能再更正到场状态。`,
         confirmLabel: '消课',
         danger: true,
       }
     case 'no-show':
       return {
         title: '确认标记为缺席？',
-        message: '将释放 1 节课包占用、不扣除课节；标记后不能再补签。',
+        message: `将为 ${props.booking.memberName}（会员编号 ${props.booking.memberId}）标记缺席：释放 1 节课包占用、不扣除课节；标记后不能再补签。`,
         confirmLabel: '标记缺席',
         danger: true,
       }

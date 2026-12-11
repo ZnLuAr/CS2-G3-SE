@@ -541,7 +541,16 @@ svg { display: block; }
 /* 签到、补签、更正、消课、缺席至多两个按钮，排不下一行时折行；动作单元格不用 nowrap（.data td 默认） */
 .roster-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .data td:has(> .roster-actions) { white-space: normal; }
+/* 720 宽以上单元格的横向内边距收到 8px（与课表同一取值）：七列共收 112px，1024 宽下表格放得进面板，
+   行内的动作按钮不再被面板右缘裁切。限定 720 以上，是因为 719 以下的卡片态单元格不带内边距。 */
+@media (min-width: 720px) {
+  .data.roster-table th, .data.roster-table td { padding: 0 var(--s-1); }
+}
+/* 长姓名在单元格内折行，不把表格撑出面板 */
+.data.roster-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 719px) {
   /* 卡片态：动作单元格通栏占一行，按钮折行排布 */
   .data td:has(> .roster-actions) { grid-column: 1 / -1; grid-row: auto; }
+  /* 卡片态的通栏字段（课包编号、签到时间、结算 / 关闭时间）的值本身不说明是什么，前面带列名（与课表卡片同一写法） */
+  .roster-table td.c-phone::before, .roster-table td.c-created::before { content: attr(data-label) " "; color: var(--text-3); }
 }

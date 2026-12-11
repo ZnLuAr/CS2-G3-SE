@@ -101,12 +101,12 @@
           <div class="table-block">
             <span v-if="bookingsQuery.isFetching.value" class="updating" role="status">正在更新…</span>
             <div class="sheet">
-              <table class="data">
+              <table class="data roster-table">
                 <thead>
                   <tr>
                     <th class="c-name" scope="col">会员</th>
                     <th class="c-id" scope="col">会员编号</th>
-                    <th class="c-phone" scope="col">课包</th>
+                    <th class="c-phone" scope="col">课包编号</th>
                     <th class="c-status" scope="col">状态</th>
                     <th class="c-created" scope="col">签到时间</th>
                     <th class="c-created" scope="col">结算 / 关闭时间</th>
@@ -117,10 +117,10 @@
                   <tr v-for="row in bookingsQuery.data.value.items" :key="row.id">
                     <td class="c-name">{{ row.memberName }}</td>
                     <td class="c-id num">{{ row.memberId }}</td>
-                    <td class="c-phone num">{{ row.lessonPackageId }}</td>
+                    <td class="c-phone num" data-label="课包编号">{{ row.lessonPackageId }}</td>
                     <td class="c-status"><BookingStatusBadge :status="row.status" /></td>
-                    <td class="c-created num" :class="{ 'empty-cell': row.checkedInAt === null }">{{ formatDateTime(row.checkedInAt) || '—' }}</td>
-                    <td class="c-created num" :class="{ 'empty-cell': row.closedAt === null }">{{ formatDateTime(row.closedAt) || '—' }}</td>
+                    <td class="c-created num" data-label="签到时间" :class="{ 'empty-cell': row.checkedInAt === null }">{{ formatDateTime(row.checkedInAt) || '—' }}</td>
+                    <td class="c-created num" data-label="结算 / 关闭时间" :class="{ 'empty-cell': row.closedAt === null }">{{ formatDateTime(row.closedAt) || '—' }}</td>
                     <td>
                       <BookingActions :booking="row" :now="now" :busy="busyFor(row.id)" :any-busy="actionState !== null" @submit="action => submit(row, action)" />
                     </td>

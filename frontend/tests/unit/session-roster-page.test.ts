@@ -173,7 +173,7 @@ describe('学员名单页（教练，模拟响应）', () => {
     expect(wrapper.get('.session-identity__name').text()).toBe('体态评估体验课')
     expect(wrapper.text()).toContain('课次编号')
     expect(wrapper.findAll('thead th').map(th => th.text()))
-      .toEqual(['会员', '会员编号', '课包', '状态', '签到时间', '结算 / 关闭时间', '动作'])
+      .toEqual(['会员', '会员编号', '课包编号', '状态', '签到时间', '结算 / 关闭时间', '动作'])
     const rows = wrapper.findAll('tbody tr')
     expect(rows[0]!.findAll('td')[1]!.text()).toBe('12')
     expect(rows[0]!.findAll('td')[2]!.text()).toBe('55')
@@ -374,7 +374,7 @@ describe('学员名单页（教练，模拟响应）', () => {
     })
     // 课后已预约行的第二个动作是「标记缺席」。
     await absent.wrapper.findAll('.roster-actions > button')[1]!.trigger('click')
-    expect(absent.wrapper.get('.dialog__message').text()).toContain('释放 1 节课包占用、不扣除课节')
+    expect(absent.wrapper.get('.dialog__message').text()).toBe('将为 测试会员（会员编号 12）标记缺席：释放 1 节课包占用、不扣除课节；标记后不能再补签。')
     await absent.wrapper.get('.dialog__actions').findAll('button')[1]!.trigger('click')
     await flushPromises()
     expect(markNoShow).toHaveBeenCalledWith('8001')
@@ -425,7 +425,8 @@ describe('学员名单页（教练，模拟响应）', () => {
     expect(checkIn).toHaveBeenCalledTimes(1)
     expect(listSessionBookings).toHaveBeenCalledTimes(2)
     const panel = wrapper.get('.notice--warn')
-    expect(panel.text()).toContain('操作结果待核实')
+    expect(panel.text()).toContain('已核对服务端记录')
+    expect(panel.text()).not.toContain('操作结果待核实')
     expect(panel.text()).toContain('服务端记录：这条预约已签到，签到时间')
     expect(panel.text()).toContain('结果以服务端记录为准。')
     // 措辞不声称由本次提交建立。
@@ -455,7 +456,7 @@ describe('学员名单页（教练，模拟响应）', () => {
     await flushPromises()
     await flushPromises()
     const panel = wrapper.get('.notice--warn')
-    expect(panel.text()).toContain('服务端这条预约仍是已预约，上次的签到没有生效或还在处理中。')
+    expect(panel.text()).toContain('名单上这条预约仍是已预约，上次的签到可能没有生效，或还在处理中。点「再查一次」只会重新读取名单，不会重复提交上次的操作。')
     expect(panel.findAll('button').map(button => button.text())).toEqual(['再查一次'])
     expect(checkIn).toHaveBeenCalledTimes(1)
   })
@@ -472,7 +473,7 @@ describe('学员名单页（教练，模拟响应）', () => {
     await wrapper.get('.dialog__actions').findAll('button')[1]!.trigger('click')
     await flushPromises()
     await flushPromises()
-    expect(wrapper.get('.notice--warn').text()).toContain('暂时无法查询名单，请点「再查一次」。')
+    expect(wrapper.get('.notice--warn').text()).toContain('暂时读不到名单。点「再查一次」只会重新读取名单，不会重复提交上次的操作。')
     // 名单区同时显示刷新失败（保留旧表格），重试入口在名单错误卡上。
     expect(wrapper.text()).toContain('学员名单刷新失败')
 

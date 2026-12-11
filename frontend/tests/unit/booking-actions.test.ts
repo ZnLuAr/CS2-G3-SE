@@ -137,7 +137,8 @@ describe('待核实面板（RosterVerifyPanel）', () => {
   it('签到核实成功：文案只描述服务端记录，不含「已生效」；再查一次发出 recheck', async () => {
     const wrapper = mountPanel('check-in', 'confirmed', booking('checked_in', -10, 50, { checkedInAt: '2026-12-08T10:00:00Z' }))
     const text = wrapper.text()
-    expect(text).toContain('操作结果待核实')
+    expect(text).toContain('已核对服务端记录')
+    expect(text).not.toContain('操作结果待核实')
     expect(text).toContain('服务端记录：这条预约已签到，签到时间 2026-12-08 18:00')
     expect(text).toContain('结果以服务端记录为准。')
     expect(text).not.toContain('已生效')
@@ -147,19 +148,19 @@ describe('待核实面板（RosterVerifyPanel）', () => {
 
   it('签到核实未达成：说明仍是已预约', () => {
     const wrapper = mountPanel('check-in', 'unconfirmed', booking('reserved', -10, 50))
-    expect(wrapper.text()).toContain('服务端这条预约仍是已预约，上次的签到没有生效或还在处理中。')
+    expect(wrapper.text()).toContain('名单上这条预约仍是已预约，上次的签到可能没有生效，或还在处理中。点「再查一次」只会重新读取名单，不会重复提交上次的操作。')
   })
 
   it('补签与签到的称呼分开；更正为未到场的两种结论', () => {
     const present = mountPanel('present', 'unconfirmed', booking('reserved', -120, -60))
-    expect(present.text()).toContain('上次的补签没有生效或还在处理中。')
+    expect(present.text()).toContain('上次的补签可能没有生效，或还在处理中。')
 
     const absentOk = mountPanel('absent', 'confirmed', booking('reserved', -10, 50, { checkedInAt: null }))
     expect(absentOk.text()).toContain('服务端记录：这条预约已回到已预约，签到时间已清空。')
     expect(absentOk.text()).toContain('结果以服务端记录为准。')
 
     const absentNo = mountPanel('absent', 'unconfirmed', booking('checked_in', -10, 50))
-    expect(absentNo.text()).toContain('服务端这条预约仍是已签到，上次的更正没有生效或还在处理中。')
+    expect(absentNo.text()).toContain('名单上这条预约仍是已签到，上次的更正可能没有生效，或还在处理中。点「再查一次」只会重新读取名单，不会重复提交上次的操作。')
   })
 
   it('消课的两种结论：成功写明结算时间与扣 1 节；未达成说明当前状态', () => {
@@ -168,7 +169,7 @@ describe('待核实面板（RosterVerifyPanel）', () => {
     expect(ok.text()).toContain('结果以服务端记录为准。')
 
     const no = mountPanel('complete', 'unconfirmed', booking('checked_in', -120, -60))
-    expect(no.text()).toContain('服务端这条预约是已签到，上次的消课没有生效或还在处理中。')
+    expect(no.text()).toContain('名单上这条预约是已签到，上次的消课可能没有生效，或还在处理中。点「再查一次」只会重新读取名单，不会重复提交上次的操作。')
   })
 
   it('缺席的两种结论', () => {
@@ -177,12 +178,28 @@ describe('待核实面板（RosterVerifyPanel）', () => {
     expect(ok.text()).toContain('结果以服务端记录为准。')
 
     const no = mountPanel('no-show', 'unconfirmed', booking('reserved', -120, -60))
-    expect(no.text()).toContain('服务端这条预约仍是已预约，上次的缺席标记没有生效或还在处理中。')
+    expect(no.text()).toContain('名单上这条预约仍是已预约，上次的缺席标记可能没有生效，或还在处理中。点「再查一次」只会重新读取名单，不会重复提交上次的操作。')
+  })
+
+  // 评审应修 2 的回归：消课与标记缺席是破坏性操作，确认框正文要写明对谁执行（姓名、会员编号）与动到哪个课包。
+  it('消课与标记缺席的确认框正文写明目标会员、会员编号与课包编号', async () => {
+    const complete = mountActions({ booking: booking('checked_in', -120, -60) })
+    await complete.get('.roster-actions > button').trigger('click')
+    expect(complete.get('.dialog__title').text()).toBe('确认消课？')
+    expect(complete.get('.dialog__message').text()).toBe('将为 测试会员（会员编号 12）从课包（编号 55）扣除 1 节并完成结算；结算后不能再更正到场状态。')
+
+    // 课后已预约行的两枚按钮是「补签」「标记缺席」，第二枚打开标记缺席对话框。
+    const noShow = mountActions({ booking: booking('reserved', -120, -60) })
+    const buttons = noShow.findAll('.roster-actions > button')
+    expect(buttons.map(button => button.text())).toEqual(['补签', '标记缺席'])
+    await buttons[1]!.trigger('click')
+    expect(noShow.get('.dialog__title').text()).toBe('确认标记为缺席？')
+    expect(noShow.get('.dialog__message').text()).toBe('将为 测试会员（会员编号 12）标记缺席：释放 1 节课包占用、不扣除课节；标记后不能再补签。')
   })
 
   it('名单查询失败：停留查询失败提示，可再查一次', async () => {
     const wrapper = mountPanel('check-in', 'unavailable', booking('reserved', -10, 50))
-    expect(wrapper.text()).toContain('暂时无法查询名单，请点「再查一次」。')
+    expect(wrapper.text()).toContain('暂时读不到名单。点「再查一次」只会重新读取名单，不会重复提交上次的操作。')
     expect(wrapper.get('button').text()).toBe('再查一次')
     expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
     await wrapper.get('button').trigger('click')

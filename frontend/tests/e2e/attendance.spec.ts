@@ -183,6 +183,8 @@ test('mock：消课需先确认，破坏性按钮为红、确认键实色红，�
   await actions.nth(0).click()
   const dialog = page.locator('dialog')
   await expect(dialog).toContainText('确认消课？')
+  // 评审应修 2：破坏性确认的正文以目标会员开头，写明会员编号与课包编号。
+  await expect(dialog).toContainText('将为 测试会员（会员编号 12）从课包（编号 55）扣除 1 节并完成结算')
   const confirm = dialog.getByRole('button', { name: '消课', exact: true })
   await expect(confirm).toHaveClass(/btn-danger--solid/)
   // 拦截写接口：替身返回合同形状的消费记录（id、bookingId、lessonPackageId、lessonsUsed、completedAt、operatorId），
@@ -235,6 +237,8 @@ test('mock：标记缺席释放占用，课次头余位与行徽标同步', asyn
   await expect(occupiedCell).toHaveText('1')
   // 课后已预约行：补签与标记缺席两个动作。
   await row.locator('.roster-actions > button').nth(1).click()
+  // 评审应修 2：标记缺席的确认正文同样写明目标会员与会员编号。
+  await expect(page.locator('dialog')).toContainText('将为 测试会员（会员编号 12）标记缺席')
   await page.locator('dialog').getByRole('button', { name: '标记缺席', exact: true }).click()
   await expect(page.locator('.notice--ok')).toContainText('已标记缺席')
   // 名单与课次头失效重取：课次头已约从 1 减到 0、行徽标变「缺席」。
@@ -267,7 +271,7 @@ test('mock：结果未知进入核实面板，没有重发按钮，再查一次�
   await expect(panel).toContainText('操作结果待核实')
   // 名单 GET 恰好 2 次：初始加载 1 次 + 提交后自动核实 1 次。
   await expect.poll(() => bookingGets).toBe(2)
-  await expect(panel).toContainText('服务端这条预约仍是已预约，上次的签到没有生效或还在处理中。')
+  await expect(panel).toContainText('名单上这条预约仍是已预约，上次的签到可能没有生效，或还在处理中。点「再查一次」只会重新读取名单，不会重复提交上次的操作。')
   // 面板内没有指向写路由的按钮：唯一的按钮是「再查一次」。
   const panelButtons = panel.locator('button')
   await expect(panelButtons).toHaveText(['再查一次'])
@@ -276,7 +280,7 @@ test('mock：结果未知进入核实面板，没有重发按钮，再查一次�
   await panelButtons.first().click()
   await expect.poll(() => bookingGets).toBe(3)
   await expect.poll(() => writeCalls).toBe(1)
-  await expect(panel).toContainText('服务端这条预约仍是已预约')
+  await expect(panel).toContainText('名单上这条预约仍是已预约')
 })
 
 test('mock：核实成功文案只描述服务端记录，不含「已生效」', async ({ page }) => {
@@ -295,6 +299,8 @@ test('mock：核实成功文案只描述服务端记录，不含「已生效」'
   await page.locator('dialog').getByRole('button', { name: '签到', exact: true }).click()
 
   const panel = page.locator('.notice--warn')
+  await expect(panel).toContainText('已核对服务端记录')
+  await expect(panel).not.toContainText('操作结果待核实')
   await expect(panel).toContainText('服务端记录：这条预约已签到，签到时间')
   await expect(panel).toContainText('结果以服务端记录为准。')
   await expect(panel).not.toContainText('已生效')
@@ -374,4 +380,48 @@ test('mock：名单响应延迟时改条件，只渲染最后条件的行', asyn
   await page.getByRole('button', { name: '已完成' }).click()
   await expect(page.locator('tbody tr')).toHaveCount(1)
   await expect(page.locator('tbody tr').first()).toContainText('力量训练入门')
+})
+
+// 评审应修 1 的回归：1024 宽下七列的名单表要放得进面板，行内动作按钮不被面板右缘裁切。
+test('mock：1024 宽下名单表不超出面板，行内动作按钮不被裁切', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await mockRoster(page, {
+    bookings: [
+      booking('reserved', { session: session({ startsAt: iso(-120), endsAt: iso(-60) }) }),
+      booking('checked_in', { id: '8002', session: session({ startsAt: iso(-120), endsAt: iso(-60) }) }),
+    ],
+  })
+  await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
+  const rows = page.locator('tbody tr')
+  // 先确认页面到了要量的状态：课后已预约与课后已签到各一行，两行的动作按钮组都渲染出来。
+  await expect(rows.nth(0).locator('.roster-actions > button')).toHaveText(['补签', '标记缺席'])
+  await expect(rows.nth(1).locator('.roster-actions > button')).toHaveText(['消课', '更正为未到场'])
+
+  const sheet = page.locator('.table-block .sheet')
+  const { client, scroll } = await sheet.evaluate(el => ({ client: el.clientWidth, scroll: el.scrollWidth }))
+  expect(scroll, '1024 宽下面板的可视宽度与内容宽度，内容更宽就出现横向滚动、右缘的按钮被裁切').toBeLessThanOrEqual(client)
+
+  const sheetBox = (await sheet.boundingBox())!
+  const buttons = page.locator('.roster-actions > button')
+  const buttonCount = await buttons.count()
+  for (let i = 0; i < buttonCount; i++) {
+    const box = (await buttons.nth(i).boundingBox())!
+    expect(box.x + box.width, '名单行动作按钮的右缘在面板右缘以内（留 4px 容差）').toBeLessThanOrEqual(sheetBox.x + sheetBox.width - 4)
+  }
+})
+
+// 评审应修 4 的回归：390 宽卡片态里课包编号与两个时间字段的值本身不说明是什么，前面要带列名。
+test('mock：390 宽下名单卡片的课包与两个时间字段带列名', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockRoster(page, { bookings: [booking('completed', { checkedInAt: iso(-5) })] })
+  await page.goto(`/coach/sessions/${SESSION_ID}/attendees`)
+  // 先确认页面到了要量的状态：唯一的名单行是已完成（签到时间与结算时间都有值）。
+  const row = page.locator('tbody tr').first()
+  await expect(row.locator('.badge')).toHaveText('已完成')
+  // 第一行的课包格与签到、结算两个时间格；卡片态的列名写在单元格的 ::before 里。
+  const contents = await row.locator('td.c-phone, td.c-created').evaluateAll(cells =>
+    cells.map(cell => getComputedStyle(cell, '::before').content))
+  expect(contents[0], '卡片态课包编号格的列名').toContain('课包编号')
+  expect(contents[1], '卡片态签到时间格的列名').toContain('签到时间')
+  expect(contents[2], '卡片态结算 / 关闭时间格的列名').toContain('结算 / 关闭时间')
 })

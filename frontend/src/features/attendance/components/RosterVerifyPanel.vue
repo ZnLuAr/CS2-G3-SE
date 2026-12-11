@@ -1,5 +1,5 @@
 <template>
-  <NoticeBar variant="warn" title="操作结果待核实">
+  <NoticeBar variant="warn" :title="phase === 'confirmed' ? '已核对服务端记录' : '操作结果待核实'">
     <p>{{ line }}</p>
     <template #actions>
       <button type="button" class="btn btn-secondary" :disabled="phase === 'checking'" @click="$emit('recheck')">再查一次</button>
@@ -13,7 +13,7 @@ import { formatDateTime } from '../../../shared/format'
 import { BOOKING_STATUS_LABELS, type BookingView, type RosterActionType, type VerifyPhase } from '../api'
 
 /**
- * 「操作结果待核实」面板。提交结果未知（网络错误、超时、5xx、action=verify）后进入；
+ * 「操作结果待核实」面板（核实达成后标题换成「已核对服务端记录」）。提交结果未知（网络错误、超时、5xx、action=verify）后进入；
  * 结论只来自只读重取的学员名单按预约编号比对状态字段，文案只陈述服务端记录现状，
  * 不声称「本次提交已生效」；面板只有「再查一次」（只发 GET），不提供对同一次提交的重发按钮。
  */
@@ -36,29 +36,32 @@ const ACTION_NOUNS: Record<RosterActionType, string> = {
   'no-show': '缺席标记',
 }
 
+/** 「再查一次」只重新读取一次名单：未达成与名单读取失败时的句子都写明这一点，读者不必靠按钮文字推断不会重复提交。 */
+const RECHECK_HINT = '点「再查一次」只会重新读取名单，不会重复提交上次的操作。'
+
 const line = computed(() => {
   if (props.phase === 'checking') return '正在重读学员名单，核对上次操作的结果…'
-  if (props.phase === 'unavailable') return '暂时无法查询名单，请点「再查一次」。'
+  if (props.phase === 'unavailable') return `暂时读不到名单。${RECHECK_HINT}`
   const status = props.booking.status
   if (props.action === 'absent') {
     return props.phase === 'confirmed' && status === 'reserved' && props.booking.checkedInAt === null
       ? '服务端记录：这条预约已回到已预约，签到时间已清空。结果以服务端记录为准。'
-      : `服务端这条预约仍是${BOOKING_STATUS_LABELS[status]}，上次的更正没有生效或还在处理中。`
+      : `名单上这条预约仍是${BOOKING_STATUS_LABELS[status]}，上次的更正可能没有生效，或还在处理中。${RECHECK_HINT}`
   }
   if (props.action === 'complete') {
     return props.phase === 'confirmed' && status === 'completed'
       ? `服务端记录：这条预约已完成消课，结算完成时间 ${formatDateTime(props.booking.closedAt) || '—'}，课包扣除 1 节。结果以服务端记录为准。`
-      : `服务端这条预约是${BOOKING_STATUS_LABELS[status]}，上次的消课没有生效或还在处理中。`
+      : `名单上这条预约是${BOOKING_STATUS_LABELS[status]}，上次的消课可能没有生效，或还在处理中。${RECHECK_HINT}`
   }
   if (props.action === 'no-show') {
     return props.phase === 'confirmed' && status === 'no_show'
       ? `服务端记录：这条预约已标记缺席，处理时间 ${formatDateTime(props.booking.closedAt) || '—'}，不扣除课节。结果以服务端记录为准。`
-      : `服务端这条预约仍是${BOOKING_STATUS_LABELS[status]}，上次的缺席标记没有生效或还在处理中。`
+      : `名单上这条预约仍是${BOOKING_STATUS_LABELS[status]}，上次的缺席标记可能没有生效，或还在处理中。${RECHECK_HINT}`
   }
   // 签到与补签：目标状态都是 checked_in，文案按入口称呼区分。
   const noun = ACTION_NOUNS[props.action]
   return props.phase === 'confirmed' && status === 'checked_in'
     ? `服务端记录：这条预约已签到，签到时间 ${formatDateTime(props.booking.checkedInAt) || '—'}。结果以服务端记录为准。`
-    : `服务端这条预约仍是${BOOKING_STATUS_LABELS[status]}，上次的${noun}没有生效或还在处理中。`
+    : `名单上这条预约仍是${BOOKING_STATUS_LABELS[status]}，上次的${noun}可能没有生效，或还在处理中。${RECHECK_HINT}`
 })
 </script>
