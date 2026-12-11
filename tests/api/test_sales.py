@@ -74,6 +74,7 @@ def gym_card_result(naive: bool = False) -> GymCardSaleResultView:
         payment=PaymentView(
             id=6101, sale_order_id=9001, member_id=BIG_ID,
             amount=PRICE, method="cash", paid_at=when, operator_id=4,
+            member_name="大编号会员", operator_name="前台甲",
         ),
         card=DurationGymCardView(
             kind="duration", id=5201, member_id=BIG_ID, product_id=31,
@@ -102,6 +103,7 @@ def lesson_package_result(naive: bool = False) -> LessonPackageSaleResultView:
         payment=PaymentView(
             id=6102, sale_order_id=9002, member_id=12,
             amount=PRICE, method="transfer", paid_at=when, operator_id=4,
+            member_name="会员乙", operator_name="前台甲",
         ),
         package=LessonPackageView(
             id=4201, member_id=12, product_id=41, sale_order_id=9002,
@@ -159,6 +161,7 @@ def detail_view(naive: bool = False) -> SaleOrderDetailView:
         payment=PaymentView(
             id=6103, sale_order_id=BIG_ID, member_id=12,
             amount=PRICE, method="card", paid_at=when, operator_id=4,
+            member_name="会员乙", operator_name="前台甲",
         ),
         gym_cards=(
             DurationGymCardView(
