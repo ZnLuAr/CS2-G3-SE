@@ -2356,7 +2356,7 @@ test('产品建档页：主按钮唯一，必填标记与行内错误可读，�
 const COACH_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const COACH_CREATED = '2026-10-19T02:00:00Z'
 // 形状按合同 CoachView；前三位固定：启用、停用、40 个汉字的姓名，其余补足 20 行（total 41）。
-const COACH_ROWS = [
+const COACH_PROFILE_ROWS = [
   { id: '5', name: '陈一', phone: '13812345344', isActive: true, createdAt: COACH_CREATED, updatedAt: COACH_CREATED },
   { id: '7', name: '陈二', phone: null, isActive: false, createdAt: COACH_CREATED, updatedAt: COACH_CREATED },
   { id: '9', name: '龙'.repeat(40), phone: null, isActive: true, createdAt: COACH_CREATED, updatedAt: COACH_CREATED },
@@ -2369,7 +2369,7 @@ const COACH_ROWS = [
     updatedAt: COACH_CREATED,
   })),
 ]
-const COACH_PAGE = { items: COACH_ROWS, total: 41, page: 1, pageSize: 20 }
+const COACH_PAGE = { items: COACH_PROFILE_ROWS, total: 41, page: 1, pageSize: 20 }
 const COACH_LIST_URL = /\/api\/coaches(\?|$)/
 const COACH_DETAIL_URL = /\/api\/coaches\//
 // 建档结果未知时自动按请求编号核实的地址；挂在第一个路由（LIST）上处理 503。
@@ -2516,7 +2516,7 @@ test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
 })
 
 test('教练详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、动作按钮 ≥ 44px', async ({ page }) => {
-  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[1] }))
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[1] }))
   await openCoachList(page)
   await openCoachDetail(page, 1)
   for (const width of [1440, 1024, 390]) {
@@ -2537,7 +2537,7 @@ test('教练详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、�
   await expect(page.locator('.coach-panel .btn-primary:visible')).toHaveCount(1)
   await expect(page.locator('.coach-panel .btn-primary:visible')).toHaveText('恢复教练')
   // 启用教练的详情里没有主按钮：「停用教练」按样式表约定用次按钮，不用实色红。
-  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[0] }))
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[0] }))
   await page.getByRole('button', { name: '收起', exact: true }).click()
   await openCoachDetail(page, 0)
   await expect(page.locator('.coach-panel .badge')).toHaveText('启用')
@@ -2545,7 +2545,7 @@ test('教练详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、�
 })
 
 test('教练管理页一页只有一个主按钮：列表在筛选条、新建面板在表单、编辑态是保存', async ({ page }) => {
-  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[0] }))
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[0] }))
   await openCoachList(page)
   // 有数据的列表：主按钮是筛选条上的「新建教练」。
   await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
@@ -2567,7 +2567,7 @@ test('教练管理页一页只有一个主按钮：列表在筛选条、新建�
 })
 
 test('教练管理页焦点环：表格行画墨黑 2px 实线且落在行内，面板标题可聚焦', async ({ page }) => {
-  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[0] }))
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[0] }))
   await openCoachList(page)
   const row = page.locator('.coach-table tbody tr').first()
   await row.focus()
@@ -2613,12 +2613,12 @@ async function walkCoachContrastTargets(
   // 详情按流程返回「当前是否启用」：恢复成功后置为启用，停用回 503 时不改。
   // 停用待核实的自动核实因此拿到「仍启用」，与目标不一致，停在待核实的警告条，用例才量得到它。
   let active = false
-  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: { ...COACH_ROWS[1], isActive: active } }))
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: { ...COACH_PROFILE_ROWS[1], isActive: active } }))
   await page.route(COACH_ACTIVE_URL, route => {
     const body = route.request().postDataJSON() as { isActive: boolean }
     if (!body.isActive) return route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
     active = true
-    return route.fulfill({ json: { ...COACH_ROWS[1], isActive: true } })
+    return route.fulfill({ json: { ...COACH_PROFILE_ROWS[1], isActive: true } })
   })
   await openCoachList(page)
   if (options.dark) await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
@@ -2676,7 +2676,7 @@ test('教练管理页对比度：深色主题下详情面板、徽标、提示�
 
 test('教练管理页 390 宽：长姓名折行不裁切，停用教练的动作行每个按钮 ≥ 44px', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_ROWS[1] }))
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[1] }))
   await openCoachList(page)
   // 长姓名在姓名格里折行（overflow-wrap: anywhere），不撑破也不裁切。
   const cell = page.locator('tbody tr td.c-name').nth(2)
