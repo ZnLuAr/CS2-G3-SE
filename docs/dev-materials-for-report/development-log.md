@@ -820,6 +820,13 @@
 - **遗留问题**：归档后拒绝新销售、新预约与卡来源入场的校验随预约、销售与入场功能落地后验收；MySQL 集成用例的专用测试环境运行结果以测试笔记为准。
 
 
+### [2026-12-03] 权益查询（卡侧）：单卡、列表、会员资格与作废（CARD-03/09/10/12）
+
+- **变更内容**：`GymCardRepository` 实现 `get`/`lock`/`lock_duration`/`lock_visit`/`list`/`list_eligible_ids`/`set_status`/`decrement_visit_entry`/`create_*` 与批量来源 `origins`；`EntitlementQueryService` 实现 `get_gym_card`、`list_gym_cards`、`get_gym_membership`、`void_gym_card`，会员只能查本人（列表在计数与分页前强制范围）、前台与管理员可查全部、教练拒绝；作废仅管理员，锁卡后置 void，重复作废返回当前视图；`EntitlementLogic` 只读查询开只读会话、作废开事务并在提交后记 `gym_card.void`。
+- **原因**：CARD-03/09/10/12 的合同与仓储骨架早已就位，卡侧查询与作废不依赖销售与预约；`origins` 解决“服务构造 origin 又不能逐卡查库”的缺口，已同步到 12.5.5。
+- **测试**：新增 `tests/unit/db/test_gym_card_entitlement_repo.py`（12 项）与 `tests/unit/test_entitlement_query_service.py`（22 项），共用 `tests/support/sqlalchemy_stub.py`；契约测试 9 项通过。
+- **遗留问题**：课包侧查询与作废（PKG-05/06/08）、销售（CARD-02/PKG-04）与三路入场（CARD-11）仍未实现；CLI/Web 入口未接入。
+
 ### [2026-12-01] 会员资料修改页的第四轮审计修正（PR #31）
 - **变更内容**：`MemberEditPage.vue` 两处：① `verify()`——核实 `GET` 返回并通过 `isMemberView` 后，若详情缓存在发出 `GET` 之后被别的查询写过（`cacheWrittenAt > snapshotAt`）且缓存里是会员对象，就用缓存里那份作为比较与 `syncCache` 的输入（`observed`）：等于提交值 → 已保存、回详情留标记；第三方值 → 冲突提示并可“载入最新值”；等于原值 → 仍是“保存没有成功”；`syncCache` 照旧只失效不覆盖；缓存里没有可用的值时退回核实读数。② `resolveLeave(true)` 在 `attempt` 存在且 `phase === 'unresolved'` 时先 `expireCache(attempt)`；`resolveLeave(false)` 不失效；不重发 `PUT`。合同措辞：前端架构分册第 7 节把“页面已不拥有这次提交”与“缓存已被写过”拆开——`PUT` 已被服务器确认时即使缓存被写过也照常回详情并留标记，只有页面已不拥有才不改界面。
 - **原因**：PR #31 第五轮修正后 CodeRabbit 的增量审计 4 条：① 核实期间缓存被刷新写成提交值 B 后，`verify()` 仍拿核实读到的 A 比较，提示“保存没有成功”并允许再保存，与缓存矛盾（Major）；② 核实失败进入“未得出结论”后页面上没有在途请求，用户确认离开或换会员后不再有人失效原会员缓存，30 秒内详情显示保存前的值；③ 合同把两种情况混在一句；④ “正在确认…”用例的 `getMember` 替身立即返回，一次 `flushPromises` 后核实、缓存同步与回详情都完成，断言读到的是卸载前的最后一个标签。
