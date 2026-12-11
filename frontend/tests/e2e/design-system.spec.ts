@@ -2589,6 +2589,9 @@ test('赠卡规则新建页：主按钮唯一，必填标记与行内错误可�
   await expect(page.locator('#gift-reward-error')).toBeVisible()
   for (const selector of ['#gift-trigger-error', '#gift-reward-error', '.form__legend']) {
     expect(await contrast(page, selector, '.sheet'), `${selector} 对表单纸面`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
 // ===== 教练管理页（/admin/coaches，只对管理员开放） =====
 const COACH_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const COACH_CREATED = '2026-10-19T02:00:00Z'
