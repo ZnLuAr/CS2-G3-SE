@@ -1,6 +1,7 @@
 <template>
   <div class="page">
-    <!-- 全部已读的结果反馈（成功 / 明确拒绝 / 结果未知），保留至下一次切换页签、翻页或改每页条数 -->
+    <!-- 全部已读的结果反馈（成功 / 明确拒绝 / 结果未知），保留至下一次切换页签、翻页或改每页条数；
+         从顶栏或侧栏的通知入口回到不带参数的通知页、直接改地址栏参数时不清：页面组件被复用，提示内容仍然属实 -->
     <NoticeBar v-if="topNotice" :variant="topNotice.variant">
       <!-- 成功提示用整句一个节点：默认插槽若拆成多个节点会被 .notice__body 的 grid 切成多行 -->
       <p v-if="topNotice.count !== undefined" class="notice__line">已将 {{ topNotice.count }} 条通知标记为已读。</p>

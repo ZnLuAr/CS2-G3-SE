@@ -16,10 +16,10 @@
   - 「单条已读结果未知的行内警告在该条显示为已读后清掉；重取后仍是未读则保留」：注释掉新增的监听后失败（1 failed | 17 passed）。
   - 「页码越界自动回到第 1 页时保留上一轮操作的提示」：把原先随列表变化清提示的监听加回来后失败（1 failed | 17 passed）。
   - 「翻页与改每页条数清掉上一轮操作的提示」与既有的「全部已读结果未知显示警告并刷新列表；切换页签清掉上一轮提示」：分别删掉翻页、改每页条数、切换页签三处的清除后失败（每次 1 failed | 17 passed）。
-- **本机验证**（Windows 11，独立工作树，解释器为项目虚拟环境，前端命令在 `frontend/` 目录串行运行，浏览器用 Edge 通道、`--workers=1`）：头 `13a511f2` 上工作树根目录 `pytest tests/contracts` 15 项通过、`pytest tests/api` 307 项通过；`frontend/` 下通知域三个单元测试文件 31 项通过（6、7、18），全量 `npx vitest run` 42 个文件 703 项通过，类型检查与 `npm run build` 通过；浏览器用例 `notifications.spec.ts` 9 项连续两次通过，受影响的四个文件（`notifications.spec.ts`、`design-system.spec.ts`、`member-archive.spec.ts`、`member-detail.spec.ts`）合计 80 项通过（1.8 分钟）。修正只改了通知页的两个组件与它们的用例，其余七个浏览器用例文件（100 项）到达的页面代码没有变化。
-- **更正此前的两条记录**：
-  - 修正前的最终头 `b3485267` 上全量浏览器测试 180 项通过（4.3 分钟；按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 59、`equipment.spec.ts` 43、`member-archive.spec.ts` 6、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`notifications.spec.ts` 9、`schedule.spec.ts` 10、`shell.spec.ts` 7），上一条只写了结果来自 `0c86739d`。
-  - 上一条写「会员详情页对应的浏览器用例就是这次重跑的两个文件」不准确：`design-system.spec.ts` 里还有会员详情页的两条核对项（详情页管理员态、待核实态窄屏），那两次重跑没有包含它们；本条的 80 项包含这两条。
+- **本机验证**（Windows 11，独立工作树，解释器为项目虚拟环境，前端命令在 `frontend/` 目录串行运行，浏览器用 Edge 通道、`--workers=1`）：头 `13a511f2` 上工作树根目录 `pytest tests/contracts` 15 项通过、`pytest tests/api` 307 项通过；`frontend/` 下通知域三个单元测试文件 31 项通过（6、7、18），全量 `npx vitest run` 42 个文件 703 项通过，类型检查与 `npm run build` 通过；浏览器用例 `notifications.spec.ts` 9 项连续两次通过；重跑的四个文件（`notifications.spec.ts`、`design-system.spec.ts`、`member-archive.spec.ts`、`member-detail.spec.ts`）合计 80 项通过（1.8 分钟），其中到达通知页的是前两个（`design-system.spec.ts` 里有通知页布局与通知页对比度两条核对项），后两个是顺带重跑。修正只改了通知页的两个组件与它们的用例，其余七个浏览器用例文件（100 项）到达的页面代码没有变化。
+- **补记与更正此前的两条记录**：
+  - 补记：修正前的最终头 `b3485267` 上全量浏览器测试 180 项通过（4.3 分钟；按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 59、`equipment.spec.ts` 43、`member-archive.spec.ts` 6、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`notifications.spec.ts` 9、`schedule.spec.ts` 10、`shell.spec.ts` 7）。上一条写全量结果来自 `0c86739d` 是当时的事实，这次是在 `b3485267` 上重跑了全量。
+  - 更正：上一条在 `9f5ad627` 上重跑了 `member-archive.spec.ts` 与 `member-detail.spec.ts`，其中「会员详情页对应的浏览器用例就是这次重跑的两个文件」不准确：`design-system.spec.ts` 里还有会员详情页的两条核对项（详情页管理员态、待核实态窄屏），那次重跑没有包含它们；本条的 80 项包含这两条。
 - **合并核对**：专用测试环境结果沿用入场修正头 `dd8a14f2` 的全套结果（全套收集 2610 项、2609 项通过，唯一失败是已知基线项 `test_mysql_cli_reaches_login_and_exits`）。命令行入口与依赖 MySQL 的后端源码相对被测提交没有变化，依赖闭包逐模块相同（156 个模块）；被测提交到本头在 `frontend/`、`docs/`、`src/web/`、`tests/api`、`tests/unit`、`tests/contracts` 之外没有差异。功能清单相对 `b3485267` 没有变化。
 - **遗留问题**：真实接口联调待执行。
 

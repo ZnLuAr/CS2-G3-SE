@@ -38,7 +38,7 @@ import { useNotificationApi, type NotificationView } from '../api'
  * 单条通知：未读条目加粗并前置青柠圆点，已读弱化；「标为已读」的 mutation 在组件内部，
  * 错误提示天然落在行内（行内提示保持未读态、可重试），成功后使通知域查询失效、由列表重取呈现。
  * 已读是幂等的自然操作，不做乐观更新，也不登记待核实记录：结果未知（网络 / 5xx / verify）时
- * 直接刷新列表，该条已读即收场，仍为未读则用户可再点；结果未知的行内警告在这条通知显示为已读后清掉。
+ * 直接刷新列表，该条已读即收场，仍为未读则用户可再点；结果未知或明确失败时的行内提示（警告与错误两种）在这条通知显示为已读后清掉。
  */
 const props = defineProps<{ notification: NotificationView; owner: string }>()
 
@@ -46,8 +46,8 @@ const api = useNotificationApi()
 const queryClient = useQueryClient()
 const inline = ref<{ variant: 'err' | 'warn'; message: string } | null>(null)
 
-// 「全部」页签下同一个键的行保留组件实例：列表重取后这条通知显示为已读时，上一轮「结果未确认」的警告不再成立，在这里清掉；
-// 仍是未读则不动，警告留着，用户可以再点。
+// 「全部」页签下同一个键的行保留组件实例：列表重取后这条通知显示为已读时，上一轮的行内提示（警告与错误两种）不再成立，
+// 在这里清掉；仍是未读则不动，提示留着，用户可以再点。
 watch(() => props.notification.readAt, (value) => {
   if (value !== null) inline.value = null
 })

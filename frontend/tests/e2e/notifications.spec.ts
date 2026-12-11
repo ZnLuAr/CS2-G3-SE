@@ -151,7 +151,7 @@ test('mock：全部已读经确认对话框后显示实际更新数并刷新列�
   await signIn(page, MEMBER)
   await mockList(page, [PROMOTED, CLOSED], 2)
   await page.route(READ_ALL_URL, route => route.fulfill({ json: { memberId: '7', updatedCount: 2, readAt: CREATED } }))
-  // 先记下对未读数探测应答的等待：等的是顶栏探测请求（列表成功后随失效重取发起）的应答与随后的缓存写入。
+  // 先记下对未读数探测应答的等待：等的是顶栏挂载后发出的未读数探测请求（与列表请求同时发出）的应答与随后的缓存写入。
   const probeSettled = waitUnreadProbe(page)
   await page.goto('/notifications')
   await probeSettled
@@ -169,7 +169,7 @@ test('mock：全部已读无未读时提示没有未读通知', async ({ page })
   await signIn(page, MEMBER)
   await mockList(page, [])
   await page.route(READ_ALL_URL, route => route.fulfill({ json: { memberId: '7', updatedCount: 0, readAt: CREATED } }))
-  // 先记下对未读数探测应答的等待：等的是顶栏探测请求（列表成功后随失效重取发起）的应答与随后的缓存写入。
+  // 先记下对未读数探测应答的等待：等的是顶栏挂载后发出的未读数探测请求（与列表请求同时发出）的应答与随后的缓存写入。
   const probeSettled = waitUnreadProbe(page)
   await page.goto('/notifications')
   await probeSettled
