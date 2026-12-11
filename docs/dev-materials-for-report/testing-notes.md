@@ -743,6 +743,32 @@
 - **环境**：Windows 11，独立工作树（分支 `feat/web-equipment`）；第二轮修正的四个提交在同一条链上（表单组 `dedf87a`、`253178a`，拣选自另一分支的核实组 `df69a02`、`4854c27`），文档对齐提交 `da770db` 只改 `docs/architecture/frontend.md` 一行，`frontend/`、`src/`、`tests/`、`sql/` 子树与 `4854c27` 相同（`git diff 4854c27 HEAD --stat -- frontend src tests sql` 无输出），全量结果沿用到 `da770db`。
 - **运行**：提交 `4854c27` 上全量浏览器测试 132 项通过，0 项不稳定 / 失败 / 跳过（按文件：`design-system.spec.ts` 54、`equipment.spec.ts` 32、`schedule.spec.ts` 10、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7；Edge 通道、`--workers=1`，约 3.3 分钟）；Vitest 全量 463 项通过（31 个文件）；生产构建 `npm run build`（含 `vue-tsc --noEmit`）通过；替身路由测试 `pytest tests/api` 150 项通过。
 - **数据库测试结果的沿用**：本轮改动只在 `frontend/` 与文档，无 Python 与 SQL 改动；集成测试与命令行入口导入的模块与被测提交 `2219eae` 逐个相同（两条导入闭包核对都通过），该提交的全套结果共 1689 项，1688 项通过、1 项已知基线失败（`test_mysql_cli_reaches_login_and_exits`，周期任务回调占位所致），结果沿用。两条核对命令输出的最后一行：「改动 Python 文件 4 个，闭包内 0 个；数据库输入 0 个；其他改动按目录：{'docs': 6, 'frontend/src': 17, 'frontend/tests': 11}」；「被测 2219eae 闭包 133 个模块，头 da770db 闭包 133 个模块；只在被测 0，只在头 0，内容不同 0」。
+### [2026-12-11] 销售办理页第一轮独立审计后的用例补充与全量验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-sales-desk`）；在最终头 `7a290c5f` 上做全量验证。前端命令在 `frontend/` 目录运行，单元与浏览器测试固定在 UTC+8；合同测试与替身路由测试在工作树根目录用项目虚拟环境运行，不连接数据库。
+- **用例补充**：`7a290c5f` 在 `sales-desk-page.test.ts` 末尾补两条。浏览器存储不可用：点「确认销售」后出现「浏览器存储不可用」的提示，销售接口没有被调用，存储里没有待核实记录，已选的会员、产品与付款方式保留。提交返回 401：停在待核实面板，待核实记录保留一条，核实接口没有被调用，也没有重发提交。产品代码不变。
+- **数字更正**：12-10 条目「销售办理页的本地验证」里「与相邻四个销售相关文件合计 49 项」应为「相邻三个」：49 项是 `sales-desk-page.test.ts` 15、`sales-api.test.ts` 13、`sales-pending.test.ts` 6 与 `pending-commands.test.ts` 运行 15 之和，办理页文件单列之后相邻的是后三个。补两条用例之后这四个文件合计 51 项。
+- **验证**（`7a290c5f`）：`pytest tests/contracts` 12 项通过；`pytest tests/api` 164 项通过。`frontend/` 下 `npx vitest run` 全量 31 个文件 428 项通过；`npm run build` 通过。开发服务器运行时 `frontend/` 下 `PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1` 全量 101 项通过、0 失败（约 1.9 分钟；按文件：`design-system.spec.ts` 46、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`sale-orders.spec.ts` 4、`sales.spec.ts` 5、`schedule.spec.ts` 10、`shell.spec.ts` 7）。
+- **遗留问题**：真实接口联调待执行；并入前面的分支之后在全量上再跑一遍。
+
+### [2026-12-10] 销售办理页最终头的全量验证与类型修正
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-sales-desk`）；前端命令在 `frontend/` 目录串行运行，单元与浏览器测试固定在 UTC+8；后端替身路由测试用项目虚拟环境运行，不连接数据库。
+- **处理**：文档提交 `fb5efc0` 上全量验证失败：生产构建（含 `vue-tsc --noEmit`）报 15 处类型错误，全量 Vitest 2 项失败（导航守卫与外壳的用例把 `/front/sales` 当作未实现入口），全量浏览器测试 101 项里 1 项失败（会员列表页用例对销售办理链接的变暗样式断言）。修正提交 `80049d3`（5 个文件，新增 22 行、删除 7 行）与 `a67f8af`（3 个文件，新增 3 行、删除 3 行）之后重跑，全部通过。
+- **命令与结果**（均在 `a67f8af`）：
+  - 工作树根目录 `pytest tests/api -q -rs -p no:cacheprovider`：164 项通过（本单元不改 Python 代码）。
+  - `frontend/` 下 `npx vitest run`：31 个文件 426 项通过。
+  - `frontend/` 下 `npm run build`：类型检查与打包通过。
+  - `frontend/` 下先启动开发服务器（`npx vite --host 127.0.0.1 --port 5173 --strictPort`），再运行 `PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1`：101 项通过、0 项失败，约 2 分钟。按文件：`design-system.spec.ts` 46、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`sale-orders.spec.ts` 4、`sales.spec.ts` 5、`schedule.spec.ts` 10、`shell.spec.ts` 7。
+- **说明**：`members-list.spec.ts`、`navigation.test.ts`、`shell.test.ts` 的更正只是把销售办理从「未实现入口」名单里拿掉，用例条数不变。真实接口联调待执行。
+
+### [2026-12-10] 销售办理页的本地验证
+- **环境**：Windows 11，独立工作树（分支 `feat/web-sales-desk`，起点并入销售订单分支后的合并提交）；前端依赖已安装，单元与浏览器测试固定在 UTC+8、串行运行。
+- **命令与结果**：在 `frontend/` 执行 Vitest——起点合并提交上全量 29 个文件 400 项通过；接口与待核实登记提交（`c949401`）后 `sales-api.test.ts`（追加 5 项）与 `sales-pending.test.ts`（6 项）通过；页面提交（`daaa295`）后 `sales-desk-page.test.ts` 15 项通过与相邻三个销售相关文件合计 49 项通过。Playwright 过滤集（`sales.spec.ts` 与 `design-system.spec.ts`）在浏览器用例提交 `5995fdc` 上通过：首轮 48 项通过、3 项失败（根因与修正见下，都在用例侧），修正后 51 项全部通过（本机浏览器测试脚本、Edge 通道、串行运行，约 1.2 分钟）。本轮不含 Python 改动，未运行 `pytest`。
+- **踩过的点**：
+  - 确认对话框打开时的可见主按钮不是「确认」而是「再检查一下」：确认对话框的安全选项（取消）是主按钮、确认按钮非破坏性时是次按钮，对话框打开时页面自己的主按钮降为次按钮；设计系统用例改按「再检查一下」断言这一层级。
+  - 提交网络中断与 503 `verify` 同样按结果未知处理：HTTP 适配把网络错误包成没有状态码的 `ApiError`，结果未知的判断对「没有状态码」同样成立，页面照样自动按编号核实；用例最初按「网络错误不自动核实」写，改为「核实一次、404 停在待核实面板、记录保留」后与实现一致。
+  - 结果面板赠卡行的 `toHaveText` 按整段 `textContent` 比较：序号、名称与生效期是相邻 `span`、中间没有空白文本节点，拼接后没有空格（「1赠周卡2026-12-10 至 2026-12-17」），带 `\s+` 的正则不匹配，改用精确字符串断言。
 
 ### [2026-12-10] 销售订单页面独立审计意见修正的验证（含越界空页文案的变异核对）
 - **环境**：Windows 11，独立工作树（分支 `feat/web-sale-orders`）；前端依赖已安装，单元与浏览器测试固定在 UTC+8。

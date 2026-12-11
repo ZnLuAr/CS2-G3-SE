@@ -9,7 +9,10 @@ export const salesRoutes: FeatureRoute[] = [
     path: '/orders/:orderId', title: '订单详情', description: '查看本人订单的付款、权益及赠送记录。', roles: ['member'], navigation: false,
     page: () => import('./pages/OrderDetailPage.vue'),
   },
-  { path: '/front/sales', title: '销售办理', description: '办理健身卡与私教课包销售。', roles: frontRoles },
+  {
+    path: '/front/sales', title: '销售办理', description: '办理健身卡与私教课包销售。', roles: frontRoles,
+    page: () => import('./pages/SalesDeskPage.vue'),
+  },
   {
     path: '/front/orders', title: '订单查询', description: '查询会员订单与销售结果。', roles: frontRoles,
     page: () => import('./pages/OrderListPage.vue'),

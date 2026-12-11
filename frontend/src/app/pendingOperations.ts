@@ -5,6 +5,7 @@ import { isMemberInput } from '../features/members/validation'
 import { FAULT_REPORT_PATH, faultReportPath, truncateCodePoints } from '../features/equipment/listQuery'
 import { isFaultReportInput } from '../features/equipment/validation'
 import { isEntityId } from '../shared/api/types'
+import { isGymCardSaleInput, isLessonPackageSaleInput } from '../features/sales/validation'
 
 /**
  * 可核实操作在前端的登记：读回记录时校验输入形状，横幅据此说明是哪笔业务并给出处理页。
@@ -28,6 +29,18 @@ export const pendingSpecs: OperationSpecs = {
     },
     path: FAULT_REPORT_PATH,
     href: input => (isFaultReportInput(input) ? faultReportPath(input.equipmentId) : '/equipment'),
+  },
+  sell_gym_card: {
+    validate: isGymCardSaleInput,
+    label: '售卡结果待核实',
+    describe: input => (isGymCardSaleInput(input) ? `会员 ${input.memberId} 的健身房卡` : ''),
+    path: '/front/sales',
+  },
+  sell_lesson_package: {
+    validate: isLessonPackageSaleInput,
+    label: '售课包结果待核实',
+    describe: input => (isLessonPackageSaleInput(input) ? `会员 ${input.memberId} 的私教课包` : ''),
+    path: '/front/sales',
   },
 }
 
