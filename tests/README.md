@@ -4,7 +4,7 @@
 
 | 目录 | 职责 | 当前用例 |
 |---|---|---|
-| `contracts/` | 通过静态解析核对类型、公开签名、SQL 与架构合同、功能清单交付格式 | 后端声明与 v4 结构一致性、功能清单格式契约（编码、列结构、取值白名单、引用完整性、模块归组与模块内编号顺序） |
+| `contracts/` | 通过静态解析核对类型、公开签名、SQL 与架构合同 | 后端声明与 v4 结构一致性 |
 | `unit/` | 使用替身隔离数据库、输入和外部资源 | 配置、CLI、数据库命令、初始脚本的外键自动索引规则、会员档案、资源清理、Worker |
 | `api/` | 使用 FastAPI TestClient 与 Logic 替身验证 HTTP 适配 | 登录、身份、退出、令牌和错误响应 |
 | `integration/` | 使用独立 MySQL 测试库验证持久化与完整调用 | CLI 启停、结构初始化与版本检查、演示数据、体测、报表、收款查询（`test_payment_query.py`）、课程评价、会员建档并发与档案读写、卡产品与课包产品仓储、赠卡规则约束与并发（`test_gift_rules.py`）、MySQL 完整性错误的异常类别、预约落行与并发竞争（`test_bookings.py`）、取消课次整体取消与候选漂移重开（`test_course_cancellation.py`）、候补入队退出查询与递补关闭、并发竞争（`test_waitlist.py`）、教练建档请求编号的落行、重试回放与并发（`test_coach_request.py`）、排课与结束课次的并发与幂等（`test_course_sessions.py`）、门禁入场登记与并发（`test_gym_entries.py`） |
@@ -37,7 +37,7 @@ python -m pytest tests/contracts -q
 
 测试报告列出运行数、失败数和跳过原因。断言失败时同时检查业务输入、返回值和副作用；导入失败时确认已激活虚拟环境，且终端所在目录包含 `main.py`。
 
-完整合同目录还核对销售来源与规则版本的复合外键；单文件的标准库命令只运行公开声明检查。单元测试包含推荐快照交换期间保留新刷新请求的用例；API 测试包含 BIGINT 字符串编号和统一错误响应。功能清单格式契约的换行符检查按字节进行：`.gitattributes` 把 `*.csv` 声明为文本，Windows 上 Git 的 `core.autocrlf` 不是 `input` 时，该文件会按 CRLF 检出，真实清单用例会报「文件包含回车符（CR）」；这是本机检出设置造成的，在仓库根目录执行 `git config core.autocrlf input`，删除工作树里的 `docs/feature-list.csv` 后执行 `git checkout -- docs/feature-list.csv`，再跑该用例即可通过。实际执行结果记录在[测试笔记](../docs/dev-materials-for-report/testing-notes.md)。
+完整合同目录还核对销售来源与规则版本的复合外键；单文件的标准库命令只运行公开声明检查。单元测试包含推荐快照交换期间保留新刷新请求的用例；API 测试包含 BIGINT 字符串编号和统一错误响应。实际执行结果记录在[测试笔记](../docs/dev-materials-for-report/testing-notes.md)。
 
 ## MySQL 集成测试
 
