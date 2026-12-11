@@ -26,14 +26,16 @@ describe('侧栏导航分组', () => {
   it('只有声明了页面的入口算已实现，其余在侧栏只变暗', () => {
     const admin = navigationFor('admin', featureRoutes).flatMap(group => group.entries)
     expect(admin.filter(entry => entry.implemented).map(entry => entry.path).sort())
-      .toEqual(['/admin/accounts', '/admin/coaches', '/admin/courses', '/admin/equipment', '/admin/members', '/admin/products', '/equipment', '/front/members', '/front/orders', '/front/sales'])
-    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；「我的体测」随体测功能上线；课程安排、通知页与我的订单挂上页面后也已实现。
+      .toEqual(['/admin/accounts', '/admin/coaches', '/admin/courses', '/admin/equipment', '/admin/members', '/admin/products', '/equipment', '/front/bookings', '/front/members', '/front/orders', '/front/sales', '/front/waitlist'])
+    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；「我的体测」随体测功能上线；课程安排、通知页与我的订单挂上页面后也已实现；我的预约与我的候补随各自页面挂上。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
-    expect(member.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/equipment', '/measurements', '/notifications', '/orders', '/profile', '/sessions'])
-    expect(member.find(entry => entry.path === '/bookings')).toMatchObject({ implemented: false })
-    // 教练侧的体测过渡入口、课表与器械浏览入口已实现；业务页本身 navigation: false 不进侧栏。
+    expect(member.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/bookings', '/equipment', '/measurements', '/notifications', '/orders', '/profile', '/sessions', '/waitlist'])
+    // 教练侧的体测过渡入口、课表、课次候补人数与器械浏览入口已实现；业务页本身 navigation: false 不进侧栏。
     const coach = navigationFor('coach', featureRoutes).flatMap(group => group.entries)
-    expect(coach.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/coach/measurements', '/coach/sessions', '/equipment'])
+    expect(coach.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/coach/measurements', '/coach/sessions', '/coach/waitlist', '/equipment'])
+    // 前台的已实现入口按侧栏渲染顺序排列（会员分组在前，销售与预约分组在中，器械在公共分组）；订单查询随订单页挂上，候补办理随候补页挂上。
+    const front = navigationFor('receptionist', featureRoutes).flatMap(group => group.entries)
+    expect(front.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/front/members', '/front/sales', '/front/orders', '/front/bookings', '/front/waitlist', '/equipment'])
   })
 
   it('子页面也高亮所属入口，相似前缀不算', () => {

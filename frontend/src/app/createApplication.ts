@@ -20,6 +20,8 @@ import { createSalesApi, salesApiKey } from '../features/sales/api'
 import { accountApiKey, createAccountApi } from '../features/accounts/api'
 import { createNotificationApi, notificationApiKey } from '../features/notifications/api'
 import { createProductsApi, productsApiKey } from '../features/products/api'
+import { createReservationsApi, reservationApiKey } from '../features/reservations/api'
+import { createWaitlistApi, waitlistApiKey } from '../features/reservations/waitlist/api'
 
 /** 每个应用实例拥有独立身份、HTTP 请求生命周期与查询缓存。 */
 export function createApplication(options: { history?: RouterHistory; storage?: Storage; baseURL?: string } = {}) {
@@ -70,5 +72,7 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.provide(accountApiKey, createAccountApi(client))
   app.provide(notificationApiKey, createNotificationApi(client))
   app.provide(productsApiKey, createProductsApi(client))
+  app.provide(reservationApiKey, createReservationsApi(client))
+  app.provide(waitlistApiKey, createWaitlistApi(client))
   return { app, auth, router, queryClient, client, fatalMessage, pendingCommands }
 }

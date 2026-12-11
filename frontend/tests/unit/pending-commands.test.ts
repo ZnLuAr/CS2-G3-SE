@@ -4,16 +4,20 @@ import { ref } from 'vue'
 import { isMemberInput } from '../../src/features/members/validation'
 import { isFaultReportInput } from '../../src/features/equipment/validation'
 import { isGymCardSaleInput, isLessonPackageSaleInput } from '../../src/features/sales/validation'
+import { isBookingCancelInput, isBookingInput } from '../../src/features/reservations/validation'
 import {
   createPendingCommandsStore, parsePendingKey, pendingKey, usePendingCommands, type OperationSpecs, type PendingCommand,
 } from '../../src/shared/pendingCommands'
 
-// 记录读写用 jsdom 的 sessionStorage；每个用例开始前清空。销售两项只用到形状校验，说明字段留空。
+// 记录读写用 jsdom 的 sessionStorage；每个用例开始前清空。销售、预约与候补各项只用到形状校验，说明字段留空。
 const SPECS: OperationSpecs = {
   create_member: { validate: isMemberInput, label: '建档结果待核实', describe: () => '', path: '/front/members/new' },
   report_fault: { validate: isFaultReportInput, label: '报修结果待核实', describe: () => '', path: '/equipment/:equipmentId/fault-report' },
   sell_gym_card: { validate: isGymCardSaleInput, label: '售卡结果待核实', describe: () => '', path: '/front/sales' },
   sell_lesson_package: { validate: isLessonPackageSaleInput, label: '售课包结果待核实', describe: () => '', path: '/front/sales' },
+  book: { validate: isBookingInput, label: '预约结果待核实', describe: () => '', path: '/bookings' },
+  cancel_booking: { validate: isBookingCancelInput, label: '取消预约结果待核实', describe: () => '', path: '/bookings' },
+  join_waitlist: { validate: isBookingInput, label: '候补结果待核实', describe: () => '', path: '/waitlist' },
 }
 const ID_A = '550e8400-e29b-41d4-a716-446655440000'
 const ID_B = '0b1e8a5e-6f1d-4d2b-9c3a-7e5f1a2b3c4d'

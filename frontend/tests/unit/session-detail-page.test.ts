@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
-import { ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import SessionDetailPage from '../../src/features/courses/sessions/pages/SessionDetailPage.vue'
 import { appContextKey } from '../../src/app/context'
 import { courseSessionApiKey, type CourseSessionApi, type CourseSessionView } from '../../src/features/courses/sessions/api'
+import { reservationApiKey, type ReservationsApi } from '../../src/features/reservations/api'
+import { waitlistApiKey, type WaitlistApi } from '../../src/features/reservations/waitlist/api'
+import type { PendingCommandsStore } from '../../src/shared/pendingCommands'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 
@@ -46,12 +49,17 @@ async function mountDetail(
   router.push(`/sessions/${sessionId}`)
   await router.isReady()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const pendingCommands = { save: vi.fn(), remove: vi.fn(), listFor: () => [] } as unknown as PendingCommandsStore
   const wrapper = mount(SessionDetailPage, {
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
         [courseSessionApiKey as symbol]: { listSessions: vi.fn(), getSession } as unknown as CourseSessionApi,
-        [appContextKey as symbol]: { auth: { actor: ref(MEMBER) }, fatalMessage: ref<string | null>(null) },
+        [reservationApiKey as symbol]: { book: vi.fn() } as unknown as ReservationsApi,
+        [waitlistApiKey as symbol]: { joinWaitlist: vi.fn(), getWaitlistByRequest: vi.fn() } as unknown as WaitlistApi,
+        [appContextKey as symbol]: {
+          auth: reactive({ actor: MEMBER }), fatalMessage: ref<string | null>(null), pendingCommands,
+        },
       },
     },
   })
@@ -171,9 +179,10 @@ describe('课次详情页（模拟响应）', () => {
     expect(wrapper.find('.kv').exists()).toBe(false)
   })
 
-  it('没有主按钮，课程与教练名称不是链接', async () => {
-    const { wrapper } = await mountDetail('9001')
+  it('已下课的课次没有预约主按钮，课程与教练名称不是链接', async () => {
+    const { wrapper } = await mountDetail('9001', vi.fn().mockResolvedValue(session({ status: 'completed', occupiedCount: 1, availableCount: 0 })))
     expect(wrapper.find('.btn-primary').exists()).toBe(false)
+    expect(wrapper.find('.booking-panel').exists()).toBe(false)
     expect(wrapper.find('.kv a').exists()).toBe(false)
     expect(wrapper.find('.session-identity__name a').exists()).toBe(false)
     expect(wrapper.find('a.btn').exists()).toBe(false)
