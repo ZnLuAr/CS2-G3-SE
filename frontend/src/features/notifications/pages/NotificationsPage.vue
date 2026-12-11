@@ -1,6 +1,7 @@
 <template>
   <div class="page">
-    <!-- 全部已读的结果反馈（成功 / 明确拒绝 / 结果未知），保留至下一次切换页签、翻页或改每页条数 -->
+    <!-- 全部已读的结果反馈（成功 / 明确拒绝 / 结果未知），保留至下一次切换页签、翻页或改每页条数；
+         从顶栏或侧栏的通知入口回到不带参数的通知页、直接改地址栏参数时不清：页面组件被复用，提示内容仍然属实 -->
     <NoticeBar v-if="topNotice" :variant="topNotice.variant">
       <!-- 成功提示用整句一个节点：默认插槽若拆成多个节点会被 .notice__body 的 grid 切成多行 -->
       <p v-if="topNotice.count !== undefined" class="notice__line">已将 {{ topNotice.count }} 条通知标记为已读。</p>
@@ -149,15 +150,20 @@ function writeQuery(next: Partial<{ tab: 'all' | 'unread'; page: number; pageSiz
   void router.replace({ query: toNotificationLocationQuery({ ...list.value, ...next }) })
 }
 
+/** 切换页签、翻页、改每页条数是用户发起的新操作，先把上一轮操作的顶部提示（下方声明的 topNotice）清掉；
+ * 页码越界时自动回到第 1 页不是用户发起的操作，提示保留，上一轮操作的结果要留到用户看见。 */
 function switchTab(tab: 'all' | 'unread'): void {
+  topNotice.value = null
   writeQuery({ tab, page: 1 })
 }
 
 function changePage(page: number): void {
+  topNotice.value = null
   writeQuery({ page })
 }
 
 function changePageSize(pageSize: number): void {
+  topNotice.value = null
   writeQuery({ pageSize, page: 1 })
 }
 
@@ -199,7 +205,4 @@ const { mutate: readAll, isPending: readAllPending } = useMutation({
     topNotice.value = { variant: 'err', message: loadFailureMessage(mutationError) }
   },
 })
-
-/** 切换页签、翻页或改每页条数后清掉上一轮操作的提示。 */
-watch(list, () => { topNotice.value = null })
 </script>
