@@ -25,7 +25,7 @@ HEADER = [
 ]
 
 # 状态、优先级和交付类别的取值白名单。状态取值与 docs/README.md 功能清单一节
-# 的约定一致：待开发、开发中、待验收、已完成，遇到阻碍时标阻塞。
+# 的约定一致：待确认、待开发、开发中、待验收、已完成，遇到阻碍时标阻塞。
 # 功能清单新增这三列的取值时，必须同步修改下面三个常量，否则本测试会把新取值当作问题报出来。
 STATUSES = ("待开发", "待验收", "开发中", "待确认", "已完成", "阻塞")
 PRIORITIES = ("P0", "P1", "P2")
@@ -369,7 +369,12 @@ class FeatureListContractTests(unittest.TestCase):
                 self.assertEqual(find_problems(build_list_bytes([HEADER, *rows])), [])
 
     def test_module_suffix_check_skips_incomparable_rows(self) -> None:
-        """编号形态非法或列数不对的行不参与顺序比较，也不产生级联问题。"""
+        """编号形态非法或列数不对的行不参与顺序比较，也不产生级联问题。
+
+        后两组同时守护比较基准的维护：新模块首行编号形态非法时不沿用上一模块
+        的基准（否则会把上一模块的编号拿来比较、误报倒序）；同模块内跳过非法行
+        时不清空基准（否则非法行之后的真实倒序会漏报）。
+        """
         comparable = []
         for identifier in ("SYS-01", "SYS-02"):
             record = valid_record(identifier)
@@ -379,15 +384,31 @@ class FeatureListContractTests(unittest.TestCase):
         bad_shape[1] = "基础"
         short_row = valid_record("DEMO-01")[:11]
         short_row[1] = "基础"
+
+        def in_module(identifier: str, module: str) -> list[str]:
+            record = valid_record(identifier)
+            record[1] = module
+            return record
+
         cases = [
-            ("编号形态非法", [HEADER, comparable[0], bad_shape, comparable[1]], "形态不符合约定"),
-            ("列数不对", [HEADER, comparable[0], short_row, comparable[1]], "应为 12 列"),
+            ("编号形态非法", [HEADER, comparable[0], bad_shape, comparable[1]], 1,
+             ["形态不符合约定"]),
+            ("列数不对", [HEADER, comparable[0], short_row, comparable[1]], 1,
+             ["应为 12 列"]),
+            ("新模块首行编号形态非法", [HEADER, in_module("MEM-05", "会员"),
+             in_module("DEMO-A", "预约"), in_module("BOOK-01", "预约")], 1,
+             ["形态不符合约定"]),
+            ("同模块内非法行之后的倒序仍报出", [HEADER, in_module("SYS-03", "基础"),
+             in_module("DEMO-A", "基础"), in_module("SYS-02", "基础")], 2,
+             ["形态不符合约定",
+              "编号后缀 2 小于同模块前一条可比较记录（ID SYS-03）的编号 3"]),
         ]
-        for name, rows, expected in cases:
+        for name, rows, expected_count, fragments in cases:
             with self.subTest(case=name):
                 problems = find_problems(build_list_bytes(rows))
-                self.assertEqual(len(problems), 1)
-                self.assertIn(expected, problems[0])
+                self.assertEqual(len(problems), expected_count)
+                for fragment in fragments:
+                    self.assertEqual(sum(fragment in problem for problem in problems), 1)
 
 
 if __name__ == "__main__":
