@@ -152,7 +152,7 @@ const { data, isPending, isError, error, refetch } = useQuery({
     api.listCourseTags(queryKey[2] as EntityId, { page: queryKey[3] as number, pageSize: queryKey[4] as number }, signal),
 })
 
-/** 后端对「模板不存在」和「越权维护」统一返回 404：分区不显示，整个面板转「没有找到这个模板」。 */
+/** 后端对「模板不存在」返回 404：分区不显示，整个面板转「没有找到这个模板」。 */
 watch(isError, () => {
   if (isError.value && error.value instanceof ApiError && error.value.status === 404) emit('not-found')
 })
@@ -380,11 +380,13 @@ async function verifyTarget(): Promise<void> {
   sectionError.value = null
   verifyNote.value = 'querying'
   try {
+    // 核实是一次性的主动查询，离线时不挂起等联网，直接落到「暂时无法查询」。
     const all = await queryClient.fetchQuery({
       queryKey: ['course-tags-all', owner, props.courseId],
       queryFn: ({ signal }) => api.listAllCourseTags(props.courseId, signal),
       staleTime: 0,
       retry: false,
+      networkMode: 'always',
     })
     if (all.length >= 2000) {
       verifyNote.value = 'too-many'

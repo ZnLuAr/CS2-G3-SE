@@ -46,8 +46,12 @@ function setRowRef(courseId: string, element: unknown): void {
   else rowRefs.delete(courseId)
 }
 
-function focusRow(courseId: string): void {
-  rowRefs.get(courseId)?.focus()
+/** 聚焦指定的行；行不在当前列表（例如归档后不再匹配筛选）时返回假，由调用方决定焦点回落到哪。 */
+function focusRow(courseId: string): boolean {
+  const row = rowRefs.get(courseId)
+  if (!row) return false
+  row.focus()
+  return true
 }
 
 defineExpose({ focusRow })

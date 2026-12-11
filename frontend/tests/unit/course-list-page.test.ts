@@ -45,12 +45,14 @@ interface Harness {
   listCourses: ReturnType<typeof vi.fn>
   getCourse: ReturnType<typeof vi.fn>
   createCourse: ReturnType<typeof vi.fn>
+  setCourseActive: ReturnType<typeof vi.fn>
 }
 
-async function mountPage(url = '/admin/courses', options: { listCourses?: ReturnType<typeof vi.fn>; getCourse?: ReturnType<typeof vi.fn>; createCourse?: ReturnType<typeof vi.fn> } = {}): Promise<Harness> {
+async function mountPage(url = '/admin/courses', options: { listCourses?: ReturnType<typeof vi.fn>; getCourse?: ReturnType<typeof vi.fn>; createCourse?: ReturnType<typeof vi.fn>; setCourseActive?: ReturnType<typeof vi.fn> } = {}): Promise<Harness> {
   const listCourses = options.listCourses ?? vi.fn().mockResolvedValue(reply([COURSE_A, COURSE_B]))
   const getCourse = options.getCourse ?? vi.fn().mockResolvedValue(COURSE_A)
   const createCourse = options.createCourse ?? vi.fn().mockResolvedValue(COURSE_A)
+  const setCourseActive = options.setCourseActive ?? vi.fn().mockResolvedValue(COURSE_A)
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -75,6 +77,7 @@ async function mountPage(url = '/admin/courses', options: { listCourses?: Return
           listCourses,
           getCourse,
           createCourse,
+          setCourseActive,
           listCourseTags: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
           addCourseTag: vi.fn(),
           removeCourseTag: vi.fn(),
@@ -85,7 +88,7 @@ async function mountPage(url = '/admin/courses', options: { listCourses?: Return
     },
   })
   await flushPromises()
-  return { wrapper, router, queryClient, auth, listCourses, getCourse, createCourse }
+  return { wrapper, router, queryClient, auth, listCourses, getCourse, createCourse, setCourseActive }
 }
 
 async function go(harness: Harness, url: string): Promise<void> {
@@ -264,6 +267,32 @@ describe('课程列表页（模拟响应）', () => {
     await flushPromises()
     expect(wrapper.findComponent(CourseDetailPanel).exists()).toBe(false)
     expect(document.activeElement).toBe(wrapper.findAll('tbody tr')[0]!.element)
+  })
+
+  it('归档后原行不在当前列表时收起面板：焦点回落到「新建模板」', async () => {
+    // 筛选「仅启用」下归档模板：列表刷新后这一行不再匹配筛选，收起时焦点无处可回，回落到筛选条的「新建模板」。
+    let active = true
+    const listCourses = vi.fn().mockImplementation(() => Promise.resolve(reply(active ? [COURSE_A] : [], active ? 1 : 0)))
+    const setCourseActive = vi.fn().mockImplementation(() => {
+      active = false
+      return Promise.resolve({ ...COURSE_A, isActive: false })
+    })
+    const { wrapper } = await mountPage('/admin/courses?isActive=true', { listCourses, setCourseActive })
+    await wrapper.findAll('tbody tr')[0]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#course-detail-title').text()).toBe('体态纠正私教课')
+
+    // 确认归档：列表缓存失效重取，筛选「仅启用」下这一行消失（表格换成空状态）。
+    await wrapper.findAll('button').find(button => button.text() === '归档模板')!.trigger('click')
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认归档')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档')
+    expect(wrapper.find('tbody').exists()).toBe(false)
+
+    await wrapper.findAll('button').find(button => button.text() === '收起')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(CourseDetailPanel).exists()).toBe(false)
+    expect((document.activeElement as HTMLElement | null)?.textContent).toBe('新建模板')
   })
 
   it('新建面板收起后焦点交还筛选条的「新建模板」', async () => {

@@ -259,7 +259,7 @@ describe('课程标签分区（模拟响应）', () => {
     expect(listCourseTags).toHaveBeenCalledTimes(2)
   })
 
-  it('移除：403 与 422 显示后端说明并保留列表；移除后当前页为空时自动回到最后一页', async () => {
+  it('移除：403 显示后端说明并保留列表；移除后当前页为空时自动回到最后一页', async () => {
     const removeCourseTag = vi.fn()
       .mockRejectedValueOnce(failure(403, '只有管理员可以维护课程标签。', { errorType: 'PermissionDeniedError' }))
       .mockResolvedValueOnce({ courseId: '7', tag: 'tag-0', removed: true })
@@ -400,6 +400,28 @@ describe('课程标签分区（模拟响应）', () => {
     await clickButton(wrapper, '确认移除')
     expect(wrapper.get('.notice--warn').text()).toContain('这个模板的标签太多，无法自动核对')
     expect(wrapper.emitted('pending-change')?.map(call => call[0])).toEqual([true])
+  })
+
+  it('离线时的核实查询不挂起等联网：直接落到「暂时无法查询」', async () => {
+    // 断网状态下结果未知：核实查询照常发出并失败，提示条落到「暂时无法查询」而不是停在「正在查询…」。
+    const removeCourseTag = vi.fn().mockRejectedValue(failure(null, '网络错误', { errorType: 'NetworkError' }))
+    const listAllCourseTags = vi.fn().mockRejectedValue(new TypeError('offline'))
+    const { wrapper, listAllCourseTags: verifyAll } = await mountSection({ removeCourseTag, listAllCourseTags })
+
+    // 挂载后的列表查询已经订阅了联网状态：派发 offline 事件模拟断网。
+    window.dispatchEvent(new Event('offline'))
+    try {
+      await clickButton(wrapper, '移除')
+      await clickButton(wrapper, '确认移除')
+      // networkMode: 'always' 让查询照常发出（离线不挂起），失败后停在「暂时无法查询」。
+      expect(verifyAll).toHaveBeenCalledTimes(1)
+      expect(wrapper.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再点「重新确认」。')
+      const recheck = wrapper.findAll('button').find(button => button.text() === '重新确认')!
+      expect(recheck.attributes('aria-disabled')).toBeUndefined()
+      expect(recheck.attributes('aria-busy')).toBeUndefined()
+    } finally {
+      window.dispatchEvent(new Event('online'))
+    }
   })
 
   it('主按钮让渡：holdsPrimary 为真时分区提示条里的主按钮跟着结论走；否则分区没有主按钮', async () => {

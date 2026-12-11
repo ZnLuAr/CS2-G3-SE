@@ -377,7 +377,7 @@ describe('课程模板详情面板（模拟响应）', () => {
     expect(restore.wrapper.findAll('.btn-secondary').map(button => button.text())).toEqual(['重新确认', '重新提交'])
     const blocked = restore.wrapper.findAll('button').find(button => button.text() === '重新提交')!
     expect(blocked.attributes('aria-disabled')).toBe('true')
-    expect(blocked.attributes('title')).toBe('没有查到这个课程的档案，重新提交没有意义，请先返回列表核对。')
+    expect(blocked.attributes('title')).toBe('没有查到这个课程模板，重新提交没有意义，请先返回列表核对。')
     expect(blocked.attributes('disabled')).toBeUndefined()
   })
 

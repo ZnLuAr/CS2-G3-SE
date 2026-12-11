@@ -239,14 +239,16 @@ async function openRow(id: string): Promise<void> {
   detailPanelEl.value?.focusPanel()
 }
 
-/** 详情面板自己发起的收起：焦点回到打开前的那一行。 */
+/** 详情面板自己发起的收起：焦点回到打开前的那一行；行不在当前列表（例如归档后不再匹配筛选）时回落到「新建模板」。 */
 function onDetailClosed(): void {
   const opened = courseId.value
   panel.value = 'none'
   courseId.value = null
   detailNotice.value = null
   if (opened) {
-    void nextTick(() => tableEl.value?.focusRow(opened))
+    void nextTick(() => {
+      if (!tableEl.value?.focusRow(opened)) filtersEl.value?.focusCreate()
+    })
   }
 }
 

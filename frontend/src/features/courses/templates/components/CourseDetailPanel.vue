@@ -66,7 +66,7 @@
           <!-- 按结论切换主次，只换类名、按钮元素不重建（重建会让键盘焦点掉回页面）：没有结论与查询失败时主查「重新确认」；不一致说明上次写入没有生效，「重新提交」升为主；查不到说明这次写入没有落地，不提供「重新提交」（按钮保留、置禁用外观并说明原因），主按钮换成收起面板回列表核对。 -->
           <!-- 在途的按钮不用 disabled：真禁用会把键盘用户的焦点交回 body，查询或提交结束也不回来，点击由 refreshVerify、resubmit、close 开头的守卫拦住；「重新提交」查不到时同样置禁用外观并附 title 说明原因。 -->
           <button type="button" class="btn" :class="verifyNote === 'mismatch' || verifyNote === 'not-found' ? 'btn-secondary' : 'btn-primary'" :aria-disabled="busy ? 'true' : undefined" :aria-busy="busy ? 'true' : undefined" @click="refreshVerify">{{ verifying ? '正在查询…' : '重新确认' }}</button>
-          <button type="button" class="btn" :class="verifyNote === 'mismatch' ? 'btn-primary' : 'btn-secondary'" :aria-disabled="(busy || verifyNote === 'not-found') ? 'true' : undefined" :aria-busy="busy ? 'true' : undefined" :title="verifyNote === 'not-found' ? '没有查到这个课程的档案，重新提交没有意义，请先返回列表核对。' : undefined" @click="resubmit">重新提交</button>
+          <button type="button" class="btn" :class="verifyNote === 'mismatch' ? 'btn-primary' : 'btn-secondary'" :aria-disabled="(busy || verifyNote === 'not-found') ? 'true' : undefined" :aria-busy="busy ? 'true' : undefined" :title="verifyNote === 'not-found' ? '没有查到这个课程模板，重新提交没有意义，请先返回列表核对。' : undefined" @click="resubmit">重新提交</button>
           <button v-if="verifyNote === 'not-found'" type="button" class="btn btn-primary" :aria-disabled="busy ? 'true' : undefined" :aria-busy="busy ? 'true' : undefined" @click="close">返回列表核对</button>
           <button type="button" class="btn btn-quiet" :aria-disabled="busy ? 'true' : undefined" :aria-busy="busy ? 'true' : undefined" @click="close">收起</button>
         </template>
@@ -164,7 +164,7 @@ const notice = ref<{ title: string; message: string } | null>(props.initialNotic
 const panelError = ref<string | null>(null)
 /** 标签分区是否处于结果待核实：待核实时分区持有页面的主按钮，「恢复模板」降为次按钮。 */
 const tagPending = ref(false)
-/** 标签接口返回 404（模板不存在或越权）：整个面板转「没有找到这个模板」。 */
+/** 标签接口返回 404（模板不存在）：整个面板转「没有找到这个模板」。 */
 const tagNotFound = ref(false)
 
 // useQuery 返回一组 ref，解构后在模板里直接使用；查询键带上当前账号，取消信号交给接口适配。
