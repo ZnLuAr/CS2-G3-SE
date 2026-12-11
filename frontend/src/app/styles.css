@@ -715,3 +715,52 @@ svg { display: block; }
 .topbar-notify:hover { background: var(--bg-surface); }
 .topbar-notify__count { height: 20px; padding: 0 6px; }
 @media (max-width: 719px) { .topbar-notify { display: none; } }
+/* ---------- 产品管理：类别分段、筛选行、列表列、详情双栏与建档修改页 ---------- */
+/* 类别分段沿用 .seg 按钮组；建档页的两级分段之间留一行间距 */
+.product-type-seg { display: flex; flex-direction: column; gap: var(--s-2); align-items: stretch; }
+.product-type-seg .seg { justify-content: flex-start; }
+/* ≥720 时分段组贴合内容宽度，不再右侧留一整段空描边；≤719 仍等分拉伸维持触控目标 */
+@media (min-width: 720px) { .product-type-seg .seg { width: fit-content; } }
+/* 产品筛选行：分段、搜索框与按钮组沿 .filters 排布，搜索框限宽 */
+.product-filters .search { flex: 0 1 320px; }
+/* 产品列表的列宽：名称可折行，条款列给足空间 */
+.data.product-table th, .data.product-table td { padding: 0 var(--s-2); }
+.product-table .c-name { min-width: 180px; }
+.product-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+.product-table .c-kind { width: 96px; }
+.product-table .c-price { width: 104px; }
+.product-table .c-terms { width: 220px; }
+.product-table .c-sale { width: 96px; }
+/* 产品详情页：左标识区（名称、种类、编号）与右字段表按黄金比例分栏 */
+.detail-grid.product-detail-grid { grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); column-gap: var(--s-6); }
+.product-identity { display: grid; gap: var(--s-2); align-content: start; min-width: 0; }
+.product-identity__name { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+.product-identity__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; font-size: 16px; }
+.product-identity__id { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 产品详情的左纸面放标识区与键值表两个块，覆盖共享规则的两列拆分，改回单列堆叠 */
+.sheet.detail--stack { grid-template-columns: minmax(0, 1fr); }
+/* 详情页右侧动作面板：标题、说明与两组开关纵向排列，整块作为单列布局（覆盖 .sheet.detail 的两列默认） */
+.sheet.detail.product-actions-panel { grid-template-columns: minmax(0, 1fr); align-content: start; }
+.product-actions { display: grid; gap: var(--s-3); }
+.product-action { display: grid; gap: var(--s-1); }
+.product-action .btn { justify-self: start; }
+.product-action__label { margin: 0; font-weight: 600; }
+/* 产品详情两栏在 1024～1199 值列不足 70px，先折成单栏；0.618 : 1 从 1200 起 */
+@media (max-width: 1199px) { .detail-grid.product-detail-grid { grid-template-columns: minmax(0, 1fr); } }
+
+@media (max-width: 719px) {
+  .product-filters .search { flex: 1 1 auto; width: 100%; }
+  .product-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  .product-filters .product-type-seg .seg { flex: 1 1 auto; width: 100%; }
+  /* 窄屏表格行：第一行名称 + 销售状态；种类、价格、条款通栏作灰色小字，前面带列名 */
+  .product-table td.c-name, .product-table td.c-sale { grid-row: 1; }
+  .product-table td.c-kind, .product-table td.c-price, .product-table td.c-terms { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .product-table td.c-kind::before, .product-table td.c-price::before, .product-table td.c-terms::before { content: attr(data-label) " "; color: var(--text-3); }
+  .product-table .c-name, .product-table .c-kind, .product-table .c-price, .product-table .c-terms, .product-table .c-sale { width: auto; }
+  /* 卡片单元格收回内边距、放开名称列的最小宽：徽标不再被盖住（与会员列表的卡片同一排布） */
+  .data.product-table th, .data.product-table td { padding: 0; }
+  .product-table .c-name { min-width: 0; }
+  .product-table td.c-sale .badge { flex-shrink: 0; }
+}
+/* 动作面板里的状态行：徽标与标签之间留一行空隙 */
+.product-action__state { display: flex; margin: 0; }

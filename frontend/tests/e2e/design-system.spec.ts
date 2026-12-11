@@ -2225,3 +2225,129 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
     expect(await contrast(page, foreground, background), `详情页深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
   }
 })
+
+// ── 产品管理（健身卡产品与私教课包产品）：页面渲染在真实样式上的核对。数据仍是拦截返回的固定形状。──
+const PRODUCT_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const PRODUCT_STAMP = '2026-12-01T02:00:00Z'
+const PRODUCT_DURATION = {
+  kind: 'duration', id: '12', name: '30 天期限卡', price: '399.00', validDays: 30,
+  startPolicy: 'immediate', isSaleEnabled: true, isGiftEnabled: true, createdAt: PRODUCT_STAMP, updatedAt: PRODUCT_STAMP,
+}
+const PRODUCT_GYM_LIST_URL = /\/api\/gym-card-products(\?|$)/
+const PRODUCT_GYM_DETAIL_URL = /\/api\/gym-card-products\/\d+$/
+
+test('产品列表页：一个 h1 与一个主按钮，筛选控件与分页按钮 44px、分段项 42px，表头与正文对比度浅深两主题达标', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, PRODUCT_ADMIN)
+  // 25 条两页，让分页条出现；第一条停售，让两种销售状态徽标都在表格里。
+  const items = Array.from({ length: 20 }, (_, index) => ({ ...PRODUCT_DURATION, id: String(20 + index), name: `期限卡 ${index}`, isSaleEnabled: index !== 0 }))
+  await page.route(PRODUCT_GYM_LIST_URL, route => route.fulfill({ json: { items, total: 25, page: 1, pageSize: 20 } }))
+  await page.goto('/admin/products')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  // 销售状态下拉立即生效，让筛选条出现「清除筛选」（低调按钮对页面底色的对比度单独核对）。
+  await page.getByLabel('销售状态').selectOption('true')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  const controls = [
+    ...await heights(page, '.product-filters .input'),
+    ...await heights(page, '.product-filters .select'),
+    // 低调按钮（清除筛选）按设计是 32px，与全局用例一样不在 44px 之列；它对页面底色的对比度在下面单独核对。
+    ...await heights(page, '.product-filters .btn:not(.btn-quiet)'),
+    ...await heights(page, '.pager button'),
+    ...await heights(page, '.pager .select'),
+  ]
+  for (const [index, height] of controls.entries()) {
+    expect(height, `控件 ${index} 高度 ${height}`).toBeGreaterThanOrEqual(44)
+  }
+  // 一级类别分段与全局分段同一口径：分段项 42px（含 1px 外框），不与 44px 控件混同。
+  for (const value of await heights(page, '.product-type-seg .seg button')) expect(value).toBeGreaterThanOrEqual(42)
+
+  // 1024 宽表格不超出工作面：表格面板内没有横向溢出，最后一列不被裁。
+  await page.setViewportSize({ width: 1024, height: 900 })
+  const [sheetScroll, sheetClient] = await page.locator('.table-block .sheet').evaluate(element =>
+    [element.scrollWidth, element.clientWidth] as [number, number])
+  expect(sheetScroll, '1024 宽表格面板无横向溢出').toBe(sheetClient)
+
+  const listPairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['thead th', '.sheet'],
+    ['tbody td', '.sheet'],
+    ['tbody .badge-ok', '.sheet'],
+    ['tbody .badge-off', '.sheet'],
+    ['.product-filters .btn-quiet', 'body'],
+  ]
+  for (const [foreground, background] of listPairs) {
+    expect(await contrast(page, foreground, background), `产品列表浅色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  for (const [foreground, background] of listPairs) {
+    expect(await contrast(page, foreground, background), `产品列表深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('产品详情页：停售与停用赠送是红字次按钮，价格用数字窄体，状态徽标与标签对比度浅深两主题达标', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, PRODUCT_ADMIN)
+  await page.route(PRODUCT_GYM_DETAIL_URL, route => route.fulfill({ json: PRODUCT_DURATION }))
+  await page.goto('/admin/products/gym-card/12')
+  await expect(page.locator('.product-identity__name')).toHaveText('30 天期限卡')
+
+  // 销售中且可赠送：两个动作按钮都是红字次按钮（.btn-danger 层级同 .btn-secondary，实色红只在确认对话框）。
+  const actionClasses = await page.locator('.product-action button').evaluateAll(elements => elements.map(element => element.className))
+  expect(actionClasses).toHaveLength(2)
+  for (const className of actionClasses) expect(className).toContain('btn-danger')
+
+  // 价格与编号用随包分发的窄体数字字体。
+  const priceFont = await page.locator('dl.kv dd.num').first().evaluate(element => getComputedStyle(element).fontFamily)
+  expect(priceFont).toContain('Barlow Condensed')
+
+  // 正常态「修改条款」是本页唯一的主按钮；左纸面是单列（标识区与键值表上下堆叠，不被共享两列规则拆开）。
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  const leftColumnCount = await page.locator('.sheet.detail--stack').evaluate(element =>
+    getComputedStyle(element).gridTemplateColumns.split(' ').filter(value => value !== '').length)
+  expect(leftColumnCount, '详情页左纸面单列').toBe(1)
+
+  const detailPairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['.product-identity__name', '.sheet'],
+    ['.product-identity__meta .badge-muted', '.sheet'],
+    ['.product-identity__id', '.sheet'],
+    ['dl.kv dt', '.sheet'],
+    ['dl.kv dd', '.sheet'],
+    ['dl.kv .badge-ok', '.sheet'],
+    ['.product-action__label', '.sheet'],
+    ['.product-action .badge-ok', '.sheet'],
+    ['.footnote', 'body'],
+  ]
+  for (const [foreground, background] of detailPairs) {
+    expect(await contrast(page, foreground, background), `产品详情浅色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  for (const [foreground, background] of detailPairs) {
+    expect(await contrast(page, foreground, background), `产品详情深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('产品建档页：主按钮唯一，必填标记与行内错误可读，两级分段项 42px', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, PRODUCT_ADMIN)
+  // 建档页自己不发列表请求；POST 走空表单提交时不会发生，仍拦住避免意外出网。
+  await page.route(PRODUCT_GYM_LIST_URL, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }))
+  await page.goto('/admin/products/new')
+  await expect(page.getByRole('heading', { level: 1, name: '新建产品' })).toBeVisible()
+
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  const segments = await heights(page, '.product-type-seg .seg button')
+  for (const [index, height] of segments.entries()) {
+    expect(height, `分段按钮 ${index} 高度 ${height}`).toBeGreaterThanOrEqual(42)
+  }
+
+  // 空表单提交出行内错误：错误行与必填标记对表单纸面可读。字段外壳有错误时帮助让位给错误，
+  // 所以这里量的是价格字段的错误行（帮助文本的对比度由会员页同款外壳的用例核对）。
+  await page.getByRole('button', { name: '创建产品' }).click()
+  await expect(page.locator('#product-name-error')).toBeVisible()
+  expect(await contrast(page, '#product-name-error', '.sheet')).toBeGreaterThanOrEqual(4.5)
+  expect(await contrast(page, '.form__legend', '.sheet')).toBeGreaterThanOrEqual(4.5)
+  expect(await contrast(page, '#product-price-error', '.sheet')).toBeGreaterThanOrEqual(4.5)
+})
