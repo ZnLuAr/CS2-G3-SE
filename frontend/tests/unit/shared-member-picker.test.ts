@@ -111,6 +111,8 @@ describe('会员选择器（MemberPicker）', () => {
     expect(wrapper.get('form .form__legend').text()).toBe('带 * 的为必填项')
     expect((wrapper.get('#picker-member-id').element as HTMLInputElement).placeholder).toBe('')
     expect((wrapper.get('#picker-keyword').element as HTMLInputElement).placeholder).toBe('按姓名搜索')
+    expect(wrapper.get('#picker-keyword').attributes('aria-describedby')).toBe('picker-keyword-hint')
+    expect(wrapper.get('#picker-keyword-hint').text()).toBe('可留空')
   })
 
   it('有结果时候选表显示号牌编号、姓名与状态徽标，四个单元格各带列类，点「选择」发出 select', async () => {
@@ -118,8 +120,9 @@ describe('会员选择器（MemberPicker）', () => {
     const { wrapper, button } = mountPicker(searchMembers)
     await button('搜索会员').trigger('click')
     await flushPromises()
-    // 候选表收在下方的独立纸面里，与表单工作面分开。
-    expect(wrapper.find('.member-picker > .sheet table.data.member-picker__results').exists()).toBe(true)
+    // 候选表收在下方的独立纸面里，与表单工作面分开；外层 table-block 与内层 sheet 提供列超宽时的横向滚动。
+    expect(wrapper.find('.member-picker > .table-block').exists()).toBe(true)
+    expect(wrapper.find('.member-picker > .table-block > .sheet > table.data.member-picker__results').exists()).toBe(true)
     const rows = wrapper.findAll('tbody tr')
     expect(rows).toHaveLength(2)
     expect(rows[0]!.get('td.c-id .plate.num').text()).toBe('7')

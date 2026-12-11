@@ -1,22 +1,34 @@
-"""课程模板与课次服务：模板增改查启停与课次只读查询。
+"""课程模板与课次服务：模板增改查启停、排课、取消课次、按请求编号核实与课次只读查询。
 
 权限在服务层校验；写操作不提交：数据变更由调用方 Logic 在本次事务中提交或回滚。
-排课、结束课次与取消课次由后续单元实现。
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
-from src.db.course_repo import CourseRepository, SessionRepository
-from src.errors import InvalidInputError, NotFoundError, PermissionDenied
+from src.db.booking_repo import BookingRepository
+from src.db.course_repo import CoachRepository, CourseRepository, RoomRepository, SessionRepository
+from src.db.operation_repo import OperationRepository
+from src.errors import (
+    ConflictError,
+    InvalidInputError,
+    InvalidState,
+    NotFoundError,
+    PermissionDenied,
+    ScheduleConflict,
+    StorageError,
+)
 from src.models.contracts import (
     Actor,
     CourseInput,
     CourseKind,
     CourseView,
+    DateWindow,
     NamedQuery,
     Page,
     PageRequest,
@@ -26,10 +38,13 @@ from src.models.contracts import (
     SessionView,
 )
 from src.services.auth_service import AuthService
+from src.services.member_service import normalize_request_id
 from src.services.validation import require_positive_id, require_timestamp
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
+
+    from src.models.operation import OperationRecord
 
 _SESSION_STATUSES: tuple[SessionStatus, ...] = ("scheduled", "completed", "cancelled")
 
@@ -134,8 +149,77 @@ class CourseService:
 
     # ===== 课次 =====
     def create_session(self, session: Session, actor: Actor, data: SessionInput, request_id: str) -> SessionView:
-        """管理员排课；由后续单元实现。"""
-        raise NotImplementedError("CourseService.create_session 尚未实现")
+        """管理员排课：校验输入、锁定模板教练与场地并复核冲突后创建课次（幂等）。
+
+        相同 request_id、相同操作者与相同内容重试时返回原课次的当前 View，不重复排课。
+        锁序按合同 12.4.2 列出的顺序取得：courses → coaches → rooms → course_sessions；
+        全部业务行锁取得后生成一次 UTC 当前时刻，再重查启用状态、开始时刻、模板时长
+        （以锁内读到的为准）与撞期（has_conflict 锁定当前读），并在锁定读中复核
+        operation_records 是否有等锁期间提交的并发胜者。
+        数据变更：一条 course_sessions（名称与类型快照、容量 1、状态 scheduled）和
+        一条 operation_records（result_id 为课次编号），由调用方 Logic 在同一事务提交。
+        异常：PermissionDenied 非管理员；InvalidInputError 输入不合法；
+        NotFoundError 模板、教练或场地不存在；InvalidState 停用或开始时刻已到；
+        ScheduleConflict 教练或场地撞期；ConflictError 编号已被其他内容使用；
+        StorageError 重放时原课次缺失。
+        """
+        current = self._auth.verify_actor(session, actor)
+        if current.role != "admin":
+            raise PermissionDenied("当前角色不能排课")
+        starts_at, ends_at = _validate_session_window(data)
+        payload_hash = _payload_hash(data, starts_at=starts_at, ends_at=ends_at)
+        canonical_request_id = normalize_request_id(request_id)
+
+        operations = OperationRepository(session)
+        sessions = SessionRepository(session)
+        # 首次读取操作记录只能是普通查询（合同 12.4.2）；等锁后再以锁定读复核。
+        existing = operations.get_by_request(canonical_request_id)
+        if existing is not None:
+            return self._replay_create_session(existing, current, payload_hash, sessions)
+
+        course = CourseRepository(session).lock(data.course_id)
+        if course is None:
+            raise NotFoundError("课程模板不存在")
+        coach = CoachRepository(session).lock(data.coach_id)
+        if coach is None:
+            raise NotFoundError("教练不存在")
+        room = RoomRepository(session).lock(data.room_id)
+        if room is None:
+            raise NotFoundError("场地不存在")
+        # 全部业务行锁取得后生成一次当前时刻，之后的判定都用这一个值。
+        now = datetime.now(timezone.utc)
+        if not course.is_active:
+            raise InvalidState("课程模板已停用，不能排课")
+        if not coach.is_active:
+            raise InvalidState("教练已停用，不能排课")
+        if not room.is_active:
+            raise InvalidState("场地已停用，不能排课")
+        if now >= starts_at:
+            raise InvalidState("开始时刻已到，不能再排该课次")
+        if course.kind != "private":
+            raise InvalidInputError("课程类型不支持排课")
+        # 模板可能被并发修改：以锁内读到的时长为准做秒级相等复核。
+        if ends_at - starts_at != timedelta(minutes=course.duration_minutes):
+            raise InvalidInputError("起止时间差必须等于模板时长")
+        # 取得全部业务行锁后以锁定当前读复核操作记录（合同 12.4.2）；
+        # 命中说明等锁期间有并发胜者提交，回放其结果且不再取得其他业务锁。
+        late = operations.get_by_request_for_update(canonical_request_id)
+        if late is not None:
+            return self._replay_create_session(late, current, payload_hash, sessions)
+        if sessions.has_conflict(
+            coach_id=data.coach_id, room_id=data.room_id,
+            window=DateWindow(start=starts_at, end=ends_at),
+        ):
+            raise ScheduleConflict("教练或场地在该时段已有课次")
+        view = sessions.create(data, course_name=course.name, kind=course.kind)
+        operations.create(
+            request_id=canonical_request_id,
+            actor_id=current.account_id,
+            operation="create_session",
+            payload_hash=payload_hash,
+            result_id=view.id,
+        )
+        return view
 
     def get_session(self, session: Session, actor: Actor, session_id: int) -> SessionView:
         """输入课次编号，返回 SessionView。不修改数据。
@@ -187,16 +271,225 @@ class CourseService:
         )
 
     def get_session_by_request(self, session: Session, actor: Actor, request_id: str) -> SessionView:
-        """输入创建或取消课次的原请求编号；由后续单元实现。"""
-        raise NotImplementedError("CourseService.get_session_by_request 尚未实现")
+        """按幂等请求编号核实课次，返回该课次的当前 SessionView。不修改数据。
+
+        权限：原操作者本人或管理员；其他角色与没有记录统一抛 NotFoundError，
+        不泄露他人请求结果的存在性。返回的是当前状态的 View：课次可能已被
+        结束或取消，看到的不是排课时的快照。接受创建与取消课次两类操作记录
+        （合同 12.7.1，取消记录由取消课次功能产生）。
+        异常：InvalidInputError 编号格式不合法；NotFoundError 没有该编号的结果、
+        或结果对当前身份不可见、或原课次已不存在；ConflictError 该编号对应其他操作。
+        """
+        current = self._auth.verify_actor(session, actor)
+        canonical_request_id = normalize_request_id(request_id)
+
+        record = OperationRepository(session).get_by_request(canonical_request_id)
+        if record is None:
+            raise NotFoundError("该请求编号没有对应的课次结果")
+        if record.actor_id != current.account_id and current.role != "admin":
+            raise NotFoundError("该请求编号没有对应的课次结果")
+        if record.operation not in ("create_session", "cancel_session"):
+            raise ConflictError("该请求编号对应其他操作")
+
+        view = SessionRepository(session).get(record.result_id)
+        if view is None:
+            raise NotFoundError("原请求的课次不存在")
+        return view
 
     def complete_session(self, session: Session, actor: Actor, session_id: int) -> SessionView:
-        """本课教练或管理员结束课次；由后续单元实现。"""
-        raise NotImplementedError("CourseService.complete_session 尚未实现")
+        """本课教练或管理员结束课次：锁定课次复核状态后仅把 status 改为 completed。
+
+        重复结束靠状态复核幂等：再次调用返回课次的当前 View，不写数据，因此
+        本方法不带请求编号（合同 13.2.4）；幂等分支里课次的状态与更新时间取
+        锁定行、占用数取开放预约的锁定当前读，关联资料沿用事务快照，不沿用
+        等锁前建立的一致性读快照。只改课次状态，不动预约与候补；仍有开放
+        预约（reserved 或 checked_in）时拒绝结束，消课或缺席结算由预约入口
+        完成后才能结束。锁定课次后生成一次当前时刻再判定。
+        权限：本课教练（actor.coach_id 与课次 coach_id 一致）或管理员；
+        其他角色与不存在的课次统一抛 NotFoundError，不泄露他人课次存在性。
+        异常：InvalidInputError 编号不合法；NotFoundError 不存在或越权；
+        InvalidState 已取消、未下课或仍有开放预约；StorageError 幂等读取失败。
+        """
+        current = self._auth.verify_actor(session, actor)
+        target_id = require_positive_id(session_id, "课次编号")
+        sessions = SessionRepository(session)
+        target = sessions.lock(target_id)
+        if target is None:
+            raise NotFoundError("课次不存在")
+        if current.role != "admin" and current.coach_id != target.coach_id:
+            raise NotFoundError("课次不存在")
+        # 锁内确认课次存在后再生成当前时刻，之后的判定都用这一个值。
+        now = datetime.now(timezone.utc)
+        if target.status == "completed":
+            # 关联资料沿用事务快照；状态与更新时间取锁定行、占用数取锁定当前读，
+            # 不沿用等锁前建立的一致性读快照（合同 13.2.4 要求返回当前 View）。
+            base = sessions.get(target_id)
+            if base is None:
+                raise StorageError("读取课次失败")
+            occupied = BookingRepository(session).count_open_for_session(target_id)
+            return replace(
+                base,
+                status=target.status,
+                updated_at=target.updated_at,
+                occupied_count=occupied,
+                available_count=0,  # 只有 scheduled 课次计余位，与仓储的视图换算同口径
+            )
+        if target.status == "cancelled":
+            raise InvalidState("课次已取消，不能结束")
+        if now < target.ends_at:
+            raise InvalidState("课次尚未下课，不能结束")
+        if BookingRepository(session).has_open_for_session(target_id):
+            raise InvalidState("仍有已预约或已签到的学员，结算后才能结束课次")
+        completed = sessions.set_status(target_id, "completed")
+        # 开放预约检查已在锁内通过，已完成课次的占用数以它为准，不沿用快照回读。
+        return replace(completed, occupied_count=0)
 
     def cancel_session(self, session: Session, actor: Actor, session_id: int, request_id: str) -> SessionView:
-        """管理员取消课次；由后续单元实现。"""
-        raise NotImplementedError("CourseService.cancel_session 尚未实现")
+        """管理员取消课次；本方法维护课程状态和操作记录。
+
+        ReservationLogic 统筹同事务内的预约占用释放、候补关闭与通知：
+        本方法在候选集合稳定、全部行锁已取得的编排最后一步被调用，课次行
+        已由 Logic 锁定，这里重入锁复核最新状态后写 cancelled 与操作记录。
+        开课边界与当前时刻的复核在 Logic；候选漂移的重开循环也在 Logic。
+        非管理员抛 PermissionDenied；课次已完成或已取消抛 InvalidState。
+        """
+        current = self._auth.verify_actor(session, actor)
+        if current.role != "admin":
+            raise PermissionDenied("只有管理员可以取消课次")
+        require_positive_id(session_id, "课次编号")
+        canonical_request_id = normalize_request_id(request_id)
+        payload_hash = _cancel_session_payload_hash(session_id)
+        target = SessionRepository(session).lock(session_id)
+        if target is None:
+            raise NotFoundError("课次不存在")
+        # 课次锁内以锁定读复核操作记录：空课次的并发同编号取消不走候选漂移
+        # 重开，胜者提交后本事务重取候选仍为空、状态检查会误判「课次已取消」；
+        # 命中说明等锁期间有并发胜者提交，按回放规则返回当前 View，不再改状态。
+        record = OperationRepository(session).get_by_request_for_update(canonical_request_id)
+        if record is not None:
+            return self._replay_cancel_session(session, record, current, session_id, payload_hash)
+        if target.status == "completed":
+            raise InvalidState("课次已完成，不能取消")
+        if target.status == "cancelled":
+            raise InvalidState("课次已取消")
+        view = SessionRepository(session).set_status(session_id, "cancelled")
+        OperationRepository(session).create(
+            request_id=canonical_request_id, actor_id=current.account_id,
+            operation="cancel_session", payload_hash=payload_hash, result_id=session_id,
+        )
+        return view
+
+    def _replay_cancel_session(
+        self,
+        session: Session,
+        record: OperationRecord,
+        current: Actor,
+        session_id: int,
+        payload_hash: str,
+    ) -> SessionView:
+        """核对已存在的请求记录并返回课次的当前 View；内容不同时抛冲突。
+
+        操作名、操作者与内容摘要任一不一致说明该编号被其他请求占用；
+        原课次已被删除属于存储不一致，抛 StorageError。
+        """
+        if not _is_same_cancel_session_request(record, current.account_id, payload_hash):
+            raise ConflictError("该请求编号已用于其他内容，请使用新的请求编号")
+        view = SessionRepository(session).get(session_id)
+        if view is None:
+            raise StorageError("原请求的课次不存在，无法重放结果")
+        return view
+
+    def _replay_create_session(
+        self,
+        record: OperationRecord,
+        current: Actor,
+        payload_hash: str,
+        sessions: SessionRepository,
+    ) -> SessionView:
+        """核对已存在的请求记录并返回原课次的当前 View；内容不同时抛冲突。
+
+        操作名、操作者与内容摘要任一不一致说明该编号被其他请求占用；
+        原课次已被删除属于存储不一致，抛 StorageError。
+        """
+        if (
+            record.operation != "create_session"
+            or record.actor_id != current.account_id
+            or record.payload_hash != payload_hash
+        ):
+            raise ConflictError("该请求编号已用于其他内容，请使用新的请求编号")
+
+        view = sessions.get(record.result_id)
+        if view is None:
+            raise StorageError("原请求的课次不存在，无法重放结果")
+        return view
+
+
+def _validate_session_window(data: SessionInput) -> tuple[datetime, datetime]:
+    """校验排课输入并返回换算到 UTC 的起止时刻。
+
+    三个编号须为正整数，起止时刻须带时区且开始早于结束；时间差不超过 150 分钟，
+    且为整分钟（与模板时长的秒级相等在锁定模板后以锁内读到的时长复核）。
+    不限定营业时段：任何时段的合法窗口都接受。校验失败抛 InvalidInputError。
+    """
+    if not isinstance(data, SessionInput):
+        raise InvalidInputError("排课资料格式不正确")
+    require_positive_id(data.course_id, "课程模板编号")
+    require_positive_id(data.coach_id, "教练编号")
+    require_positive_id(data.room_id, "场地编号")
+    starts_at = require_timestamp(data.starts_at)
+    ends_at = require_timestamp(data.ends_at)
+    if starts_at >= ends_at:
+        raise InvalidInputError("结束时刻必须晚于开始时刻")
+    gap = ends_at - starts_at
+    if gap.total_seconds() > 150 * 60:
+        raise InvalidInputError("课时时长不能超过 150 分钟")
+    if gap.total_seconds() % 60 != 0:
+        raise InvalidInputError("起止时间差必须是整分钟且等于模板时长")
+    return starts_at, ends_at
+
+
+def _cancel_session_payload_hash(session_id: int) -> str:
+    """按合同 12.7.1 计算取消课次请求内容摘要：规范载荷只含 session_id。
+
+    不含 request_id；使用 separators=(",", ":")、ensure_ascii=False，再对
+    UTF-8 字节取 SHA-256 小写十六进制。
+    """
+    encoded = json.dumps({"session_id": session_id}, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _is_same_cancel_session_request(
+    record: OperationRecord, actor_id: int, payload_hash: str,
+) -> bool:
+    """判断请求记录是否就是这一次取消课次请求（合同 12.7.2 的四项匹配）。
+
+    请求编号由查询条件给定，这里核对其余三项：操作名、操作者与内容摘要。
+    服务内锁定读命中后的回放与用例层回放前的核对共用这一判断。
+    """
+    return (
+        record.operation == "cancel_session"
+        and record.actor_id == actor_id
+        and record.payload_hash == payload_hash
+    )
+
+
+def _payload_hash(data: SessionInput, *, starts_at: datetime, ends_at: datetime) -> str:
+    """按合同 12.7.1 计算排课请求内容摘要。
+
+    规范载荷按合同表内字段顺序写出（create_session 为 course_id、coach_id、
+    room_id、starts_at、ends_at），不含 request_id；起止时刻是换算到 UTC 后的
+    isoformat 字符串；使用 separators=(",", ":")、ensure_ascii=False，再对
+    UTF-8 字节取 SHA-256 小写十六进制。
+    """
+    payload = {
+        "course_id": data.course_id,
+        "coach_id": data.coach_id,
+        "room_id": data.room_id,
+        "starts_at": starts_at.isoformat(),
+        "ends_at": ends_at.isoformat(),
+    }
+    encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _normalize_course_input(data: CourseInput) -> CourseInput:

@@ -53,6 +53,10 @@ class CapacityExceeded(GymError):
     """课次没有可用名额。"""
 
 
+class SessionNotFull(InvalidState):
+    """课次尚有余位，不需要候补；调用方应改为直接预约。"""
+
+
 class InputCancelled(Exception):
     """用户主动取消输入；后续统一处理时不记为业务错误。"""
 
