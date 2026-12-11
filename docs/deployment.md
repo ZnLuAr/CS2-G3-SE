@@ -148,7 +148,7 @@ docker compose down                   # 停止并删除容器；数据卷保留
 docker compose down -v                # 停止并删除容器与数据卷；下次启动按全新数据库初始化
 ```
 
-升级版本时重新拉取代码后执行 `docker compose build && docker compose up -d`；数据卷保留原有数据，引导脚本会核对结构版本，版本不符时拒绝启动（见下文）。改动 `WEB_BASE` 后需要重新 `docker compose build web` 才生效。
+升级版本时重新拉取代码后执行 `docker compose build && docker compose up -d`；数据卷保留原有数据，引导脚本对非空库执行结构检查，结构版本不符或操作记录表的操作约束缺少登记的操作名时拒绝启动（处置见下文「常见失败」）。按教练建档功能加入之前的脚本初始化的数据库缺少 `create_coach` 的操作约束，升级后会落在后一种情况。改动 `WEB_BASE` 后需要重新 `docker compose build web` 才生效。
 
 ## 经前置网关的路径前缀发布（生产环境）
 
@@ -193,6 +193,8 @@ docker compose build web
 # 5. 启动并查看状态
 docker compose up -d
 docker compose ps
+#    在已有数据卷上升级时，api 可能因启动检查拒绝启动，
+#    处置见「日常运维」的升级说明与「常见失败」。
 
 # 6. 经网关验证（<网关地址> 替换为网关站点地址）
 curl -s -o /dev/null -w '%{http_code}\n' http://<网关地址>/gym/            # 预期 200，含 <div id="app">
@@ -214,14 +216,14 @@ docker compose restart
 - 已验证（历史提交 `f82cbf7b`）：`GitHub Actions` 的「部署演练」工作流在一次性 runner 上完成了早期编排的占位配置、`docker compose build`、`up -d`、登录页与未登录 401、`/profile` 回退、演示账号登录、`restart` 后数据保留、`down -v` 后重新初始化；运行结果记录在[测试笔记](./dev-materials-for-report/testing-notes.md)。该运行早于本次服务配置调整与 `WEB_BASE` 引入，不作为当前编排的验证结果。
 - 已在目标服务器验证（VM，运行代码与编排 `f1406bc3`）：静态配置校验、api/web 顺序构建、固定容器名重建与 `up -d` 成功；`gym-db` healthy，`gym-api` 与 `gym-web` 运行，web 只发布回环 30022，`gym_db-data` 与 `gym_backend-logs` 保留。经前置网关的 `/gym/` 链路通过 308、首页、22 个带前缀静态资源、history 回退、匿名 401、演示会员登录与 `/auth/me` 身份检查；`docker compose restart` 后再次通过相同检查。
 - 已在公网入口验证（VPS）：使用与 VM 相同的验收项目，固定名重建后和容器重启后均通过；公网地址与真实凭据不写入文档。
-- 尚未验证：当前编排在 PR 部署演练工作流中按 `WEB_BASE=/`、显式 `SITE_PORT=8080` 的结果，以最终 PR 运行为准；生产复测保留既有数据卷，没有覆盖全新数据卷的冷初始化耗时；生产数据的备份与恢复不在本单元范围。
+- 尚未验证：当前编排在 PR 部署演练工作流中按 `WEB_BASE=/`、显式 `SITE_PORT=8080` 的结果，以最终 PR 运行为准；生产复测保留既有数据卷，没有覆盖全新数据卷的冷初始化耗时；按本页说明在现有生产数据卷上升级（会被启动检查拒绝，处置见常见失败）与换全新数据库后的升级都尚未执行；生产数据的备份与恢复不在本单元范围。
 
 ## 常见失败
 
 - **子路径下页面能打开但资源 404**：`WEB_BASE` 未按部署形态设置（如经 `/gym/` 发布却仍是默认 `/`），或网关没有剥前缀。构建参数在镜像里，改 `.env` 的 `WEB_BASE` 后要重新 `docker compose build web`。子路径构建的镜像不经网关直连发布端口时资源 404 是预期行为，验证经网关地址。
 - **站点端口被占用**：`up` 报 `port is already allocated` 或浏览器无法访问。用 `SITE_PORT` 换一个空闲端口（写入 `.env` 后重新 `up -d`），或停掉占用端口的服务。
 - **前端构建报 Node 堆耗尽**（`JavaScript heap out of memory`）：构建期可用内存不足 1.28 GB。腾出内存（停掉不相关容器）后重试，或在内存充裕的机器上构建。
-- **数据库已非空或结构版本不符**：api 日志出现 `操作失败：数据库不为空，请使用全新数据库`（`config.json` 指向了已有其他表的库）或 `操作失败：数据库结构版本为 <N>，要求版本为 4；请使用符合目标结构版本的数据库`（库是按旧版结构初始化的）。引导脚本不会自动改表：前者换一个空数据库名（改 `.env` 的 `DB_NAME` 与 `config.json` 后删除对应卷重新 `up`），后者需要按裸机流程迁移数据后重建，确认不要旧数据时可 `docker compose down -v` 后重新启动。
+- **数据库已非空、结构版本不符或操作约束过期**：api 日志出现 `操作失败：数据库不为空，请使用全新数据库`（`config.json` 指向了已有其他表的库）、`操作失败：数据库结构版本为 <N>，要求版本为 4；请使用符合目标结构版本的数据库`（库是按旧版结构初始化的）或 `操作失败：数据库结构过期，操作记录表的操作约束不含 <操作名>；请使用全新数据库重新运行：python -m src.cmd.db init`（库是按教练建档功能加入之前的脚本初始化的，约束里没有 `create_coach`；缺多个操作名时按登记顺序逗号并列）。引导脚本不会自动改表。第一种换一个空数据库名（改 `.env` 的 `DB_NAME` 与 `config.json` 后删除对应卷重新 `up`）。第二种和第三种都没有迁移脚本：确认不要旧数据时可 `docker compose down -v` 后重新启动，数据库按全新库初始化（演示数据默认关闭，需要时在 `.env` 设 `SEED_DEMO_DATA=1` 并设置 `DEMO_PASSWORD`）；要保留旧数据时，数据的导出与导入不在本说明范围。
 - **密钥未设置或过短**：`.env` 缺 `GYM_JWT_SECRET` 时 `docker compose up` 直接报变量缺失；设了过短的值时 api 日志出现签名密钥相关报错。生成一个至少 32 字节的随机值填入，例如 `openssl rand -base64 32`。
 - **镜像构建失败**：`docker compose build` 报错多与网络（拉取基础镜像或 pip、npm 下载依赖）有关，重试或配置镜像源；`npm run build` 的 TypeScript 报错说明前端源码本身有问题，按 CI 的前端作业排查。
 - **`config.json` 不存在**：启动前必须先创建该文件，Docker 对不存在的挂载源会自动创建同名目录，api 随即报 `找不到配置文件：/app/config.json` 之类的错误；删除误建的目录、按第 2 步创建文件后重新启动。

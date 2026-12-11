@@ -27,15 +27,15 @@
 ### [2026-12-11] 部署单元独立审核的历史验证状态修正
 - **审核范围**：`399730fe..ecd8e2ad` 的 18 个文件。审核在提交快照中重跑 `tests/unit/test_deploy_bootstrap.py`，21 项通过；去掉 `close_engine` 后 6 项失败，翻转空库分支与演示数据开关后 2 项失败，说明资源关闭和分支开关断言有效。两次临时变异均按字节还原。
 - **发现与修正**：`docs/deployment.md` 把 `f82cbf7b` 的历史演练归到了当时尚不存在的 `WEB_BASE=/` 配置，现把历史通过结果与当前编排的待复验项目分开写；`frontend/Caddyfile` 顶部注释改为只在需要按具体地址匹配站点时设置 `SITE_ADDRESS`，经前置网关转发通常不需要设置。本次没有修改可执行代码与配置值。
-- **修正后验证**：在工作树重跑同一引导测试文件，21 项通过；`git diff --check` 干净。前端全量测试与两种构建没有因这两处文字修正重跑；本条目审核时这些外部验证尚未执行，VM 与网关实测见 2026-12-12 条目，PR 部署演练仍以最终头运行为准。
+- **修正后验证**：在工作树重跑同一引导测试文件，21 项通过；`git diff --check` 干净。前端全量测试与两种构建没有因这两处文字修正重跑；本条目审核时真实 compose 演练、VM 部署与网关链路尚未执行，VM 与网关实测见 2026-12-12 条目，PR 部署演练仍以最终头运行为准。
 
 ### [2026-12-11] 部署单元：统一路径前缀、回环端口与容器引导测试的本地验证（deploy/compose）
-- **环境**：Windows 11 的 Git Bash，独立工作树（分支 `deploy/compose`，已并入开发分支头 `399730fe`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 Docker，不跑 Playwright、不启动 5173、不连接 MySQL；前端全量测试、两次构建与 Python 全量单元串行执行。
+- **环境**：Windows 11 的 Git Bash，独立工作树（分支 `deploy/compose`，已并入开发分支头 `399730fe`），用主检出的虚拟环境解释器在工作树根目录运行；Windows 宿主不直接运行 Docker（Docker、MySQL 与 Compose 在同机 VM 上执行），这一轮不跑 Playwright、不启动 5173、不连接 MySQL；前端全量测试、两次构建与 Python 全量单元串行执行。
 - **定向引导测试**：`python -B -X utf8 -m pytest tests/unit/test_deploy_bootstrap.py -q -p no:cacheprovider` 21 项通过（新增文件，只测现有 `deploy/bootstrap.py`，全程替身：等待数据库的成功、重试两次第三次成功且 sleep 间隔 2 秒、达到尝试上限退出码 1；空库判断的表与视图统计口径；子命令零退出正常返回、非零退出码透传为 `SystemExit`；演示密码缺失、过短、非法字符、超长均退出且错误输出不回显输入，6 位与 32 位边界返回；演示数据已存在跳过且不读密码，不存在时以同一密码构造四字段输入并输出实际计数；主流程空库 init、非空 check、演示数据开关、init/check/ensure 任一步失败时 `close_engine` 仍调用一次）。
 - **全量单元**：`python -B -X utf8 -m src.cmd.test unit` 2622 项通过、315 项未选、201 条警告（并入基线的 2601 项加新增 21 项引导用例）。
 - **前端全量**：`npm test`（`frontend/` 内）42 个测试文件 705 项通过，含新增 2 项：`BASE_URL=/gym/` 时空 API 地址回退到 `/gym/api`（`vi.stubEnv('BASE_URL', ...)` 对 `import.meta.env.BASE_URL` 生效，用例后 `vi.unstubAllEnvs()`）；不传 history 时默认路由 base 跟随构建 `BASE_URL`（解析 `/login` 得 `/gym/login`，不做真实导航）。
 - **两种构建**：默认 `npm run build` 通过，`dist/index.html` 的资源引用全部为 `/assets/...` 且不含 `/gym/`；`VITE_BASE=/gym/ npm run build` 通过，脚本与样式引用全部带 `/gym/` 前缀、不存在 `src="/assets/` 或 `href="/assets/`（两种均用 Python 脚本断言核对）。
-- **静态核对（无 Docker）**：`compose.yml` 含 `api:`、`web:` 服务、`VITE_BASE: ${WEB_BASE:-/}` 构建参数与回环端口 `"${SITE_BIND:-127.0.0.1}:${SITE_PORT:-30022}:8080"`，不含 external `GATEWAY_NETWORK` 与旧服务名/旧上游（`backend-logs` 卷名按设计保留）；`frontend/Caddyfile` 上游为 `api:8000`；`.env.example` 的 `WEB_BASE=/`、`SITE_BIND=127.0.0.1`、`SITE_PORT=30022` 与 compose 默认一致。`docker compose config` 的真实校验在 PR 部署演练工作流与目标服务器上执行。
+- **静态核对（不启动容器）**：`compose.yml` 含 `api:`、`web:` 服务、`VITE_BASE: ${WEB_BASE:-/}` 构建参数与回环端口 `"${SITE_BIND:-127.0.0.1}:${SITE_PORT:-30022}:8080"`，不含 external `GATEWAY_NETWORK` 与旧服务名/旧上游（`backend-logs` 卷名按设计保留）；`frontend/Caddyfile` 上游为 `api:8000`；`.env.example` 的 `WEB_BASE=/`、`SITE_BIND=127.0.0.1`、`SITE_PORT=30022` 与 compose 默认一致。`docker compose config` 的真实校验在 PR 部署演练工作流与目标服务器上执行。
 - **未执行项**：本条目提交时未执行 Docker 构建与启动、真实 compose 演练、VM 部署与经网关 `/gym/` 的端到端验证；后续生产复测见 2026-12-12 条目。专用测试环境（真实 MySQL）未在本条目中运行，本轮不改 `deploy/bootstrap.py`、`src/` 与 `sql/`，依赖 MySQL 的测试所用模块闭包未变。
 
 ### [2026-12-11] 收款回读修正两次并入：合并核对、本地验证与带入清单勘误
@@ -907,7 +907,7 @@
 - **环境**：GitHub Actions 一次性 ubuntu runner（自带 Docker 与 Compose v2），`.github/workflows/deploy-rehearsal.yml`；用只含占位值的 `.env`（演练里显式把 `SEED_DEMO_DATA` 改为 1，模板默认关闭）与容器版 `config.json` 模拟干净机器部署。对提交 `f82cbf7`（其后的提交只改本笔记）以 `workflow_dispatch` 手动触发（当时 PR #50 与 dev 在三份开发记录上有合并冲突，GitHub 在 PR 有合并冲突时不运行 `pull_request` 事件的工作流，所以推送分支不会自动触发演练；手动触发不影响验证内容）；运行 47759953881，全部通过，总耗时约 77 秒。
 - **各项结论**：`docker compose config` 校验、`docker compose build`、`docker compose up -d` 通过；启动后轮询 `POST /api/auth/login` 第 3 次探测成功（站点就绪，`up -d` 已按健康检查等到 MySQL 就绪）；`GET /login` 返回 200 且含应用挂载点（Caddy 托管页面）；未登录 `GET /api/members` 返回 401；直接刷新 `GET /profile` 返回 200 且为 `index.html` 回退；演示账号 `demo_member` 登录返回 `accessToken`；`docker compose restart` 后第 3 次探测仍可登录（数据卷保留）；`docker compose down -v` 后重新 `up -d`，第 3 次探测登录成功（引导脚本重新建表与生成演示数据）。
 - **发现与修复（三次失败，均在演练工作流上定位）**：第一次（运行 47751357714，44 秒失败）backend 容器 `exec: "/app/deploy/entrypoint.sh": permission denied`——Windows 检出不保留 git 可执行位，脚本以 0644 进入镜像，Dockerfile 增加 `chmod +x`。第二次（47751658781，取 compose 日志产物定位）backend 循环重启、每轮输出 `数据库错误：无法读取数据库初始化脚本`——Dockerfile 的 `COPY main.py sql/ ./` 对目录只复制内容，初始化脚本被铺到 `/app` 根而 `db init` 在 `/app/sql/` 下找不到，改为 `COPY main.py ./` 与 `COPY sql/ ./sql/` 两行。第三次（47756486935，51 秒失败）frontend 容器 `unable to find user caddy`——`caddy:2-alpine` 官方镜像默认以 root 运行、没有创建 caddy 用户，容器启动时 Docker 在镜像 `/etc/passwd` 里解析 `USER caddy` 失败，改为按数值 `USER 1000:1000` 运行（不依赖镜像用户表；`/srv` 产物与 Caddyfile 只读即可，数据目录已在 `/tmp`）。
-- **覆盖范围**：演练只验证独立运行方式（compose 直接发布站点端口、纯 HTTP）；接入既有 Caddy 网关（外部网络、网关侧站点片段、TLS 证书签发）与真实服务器部署未在目标环境执行。
+- **覆盖范围**：演练只验证独立运行方式（compose 直接发布站点端口、纯 HTTP）；接入既有 Caddy 网关（外部网络、网关侧站点片段、TLS 证书签发）与真实服务器部署未在目标环境执行。后续经网关发布与真实服务器部署的实测见 2026-12-12 的「固定名称部署的 VM、VPS 与重启数据保留复测（deploy/compose）」条目；TLS 证书签发未覆盖。
 
 ### [2026-12-07] 课程标签 Web 路由验证（TAG-01～03）
 
@@ -2252,3 +2252,13 @@
 - **后端**（合并头实跑）：`pytest tests/contracts` 18 项通过；`pytest tests/api` 495 项通过（1 条 Starlette/httpx 弃用警告，与既往相同）。
 - **前端沿用**：`frontend` 与 `src/web` 两个目录的树与 `c77c42e7` 相同，全量 Vitest、生产构建与浏览器用例按树相同沿用 `d95469aa` 的结果（855 项 / 54 个文件、构建通过、226 项 / 0 失败）。
 - **MySQL 沿用核对**：真实 MySQL 全套不在本分支重跑，按白名单目录外无差异、后端导入闭包相同沿用开发分支被测提交 `04c6b1a4` 的结果。两条命令复核：排除前端、文档、Web 适配层与替身测试目录后的差异比对对 `04c6b1a4` 与 `4a950433` 均退出 0；导入闭包比对退出 0（两侧各 158 个模块逐模块相同）。
+
+### [2026-12-12] 容器部署说明的闭合复核与修正
+
+- **环境**：Windows 宿主，独立工作树，只改文档；核对对象是并入开发分支头 `ba85852c` 之后的合并提交 `8673b1fc`。本轮不启动容器、不连接 MySQL。
+- **复核结论**：独立评审对照代码与三份开发记录核对生产复测的文档增量，阻塞 0 项、应修 1 项、建议 3 项。应修的一项是部署说明的升级步骤与常见失败没有跟上结构检查的登记修正（`a8f6106a`）：结构检查除了必需表和结构版本，还核对操作记录表的操作约束是否列出全部登记操作名（`report_fault` 与 `create_coach`）。
+- **事实依据**：`src/db/connection.py` 的 `outdated_operation_check_message` 在缺少登记操作名时输出「数据库结构过期，操作记录表的操作约束不含 <操作名>」，缺多个时按登记顺序逗号并列，并指向全新数据库重新初始化；引导脚本对非空库执行 `db check`，子命令失败后 Web API 不启动。现有生产数据卷是首次部署（检出 `f51ae137`）时初始化的，当时的建表脚本不含 `create_coach`，按原文档升级会被拒绝启动。这一条来自读代码与该修正自带的集成场景，本轮没有在真实 MySQL 上执行升级；对应场景的结果以专用测试环境的全套运行为准。
+- **修正**：`docs/deployment.md` 的升级说明同时覆盖结构版本与操作约束两类拒绝，并写明旧脚本建成的数据库会落在后一类；常见失败一条改为「数据库已非空、结构版本不符或操作约束过期」，补第三种提示文案与处置，并把第二类的处置与它统一（都没有迁移脚本；确认不要旧数据时 `docker compose down -v` 后重新启动，数据库按全新库初始化，演示数据需在 `.env` 开启；要保留旧数据时导出导入不在本说明范围）；「在目标服务器上部署」的第 5 步补一句在已有数据卷上升级可能被启动检查拒绝的提示。`docs/README.md` 启动 Web API 的排错一句补上操作约束过期。`frontend/README.md` 生产部署段的过时前提改为「可用的数据库和已生成的演示账号」。
+- **记录口径**：部署分支自己的 2026-12-11 条目里，「这些外部验证」写明所指为真实 compose 演练、VM 部署与网关链路；「本机没有 Docker」改为「Windows 宿主不直接运行 Docker（Docker、MySQL 与 Compose 在同机 VM 上执行）」，小标题改为「静态核对（不启动容器）」；2026-12-07 的部署演练条目补指向 2026-12-12 的「固定名称部署的 VM、VPS 与重启数据保留复测（deploy/compose）」条目，并注明 TLS 证书签发未覆盖。开发分支带入条目里的同类表述与内部用语不在这次修正范围内。
+- **关闭确认**：修正后由另一名评审复核，应修 1 确认关闭（提示文案与代码生成结果逐码点相同；`f51ae137` 的建表脚本确实不含 `create_coach`，生产数据卷升级准确落在「操作约束过期」）。复核指出记录里两处陈述不实：登记修正 `a8f6106a` 不是随开发分支头 `ba85852c` 带入的，而是经本分支的合并提交 `0d44dbbd` 进入；「没有重跑测试」与实际跑过合同测试不符。两处已改正，建议项（沿用写成条件句、升级提示、第二类与第三类处置统一、指向写明条目标题）一并处理。
+- **验证**：只改文档，前端测试与 MySQL 集成用例没有重跑；改后在 Windows 宿主运行 `pytest tests/contracts -q`，27 项通过，`git diff --check` 无输出。被测提交 `0d44dbbd` 的真实 MySQL 全套在专用测试环境运行中；该全套通过后，这次只改 `docs/` 与 `frontend/` 下文档的提交按两条命令沿用其结果：后端导入闭包逐模块相同（两侧各 158 个模块）、前端 / 文档 / Web 适配层 / 替身测试目录之外无差异。

@@ -105,7 +105,7 @@ npx playwright install chromium
 - 独立运行（干净机器演示）：`WEB_BASE=/` 根路径构建，compose 把站点发布到宿主机端口（默认回环 30022），纯 HTTP，`docker compose up -d` 后浏览器打开 `/login` 用演示账号登录验收。
 - 经前置网关的路径前缀发布（生产环境）：`WEB_BASE=/gym/` 前缀构建，web 发布宿主机回环端口，网关站点块以 `handle_path /gym/*` 剥前缀转发到该端口，TLS 由网关终结；网关配置的修改与重载由环境管理员执行。
 
-验收时应能打开 `/login`，直接刷新 `/profile` 或 `/orders/17` 应进入身份复核与对应页面，`/api/auth/me` 应由后端返回 JSON。真实登录验收需要已完成的认证 Logic 和数据库配置。
+验收时应能打开 `/login`，直接刷新 `/profile` 或 `/orders/17` 应进入身份复核与对应页面，`/api/auth/me` 应由后端返回 JSON。真实登录验收需要可用的数据库和已生成的演示账号。
 
 跨域直连 API 时，在构建前设置公开的 `VITE_API_BASE_URL` 并重新构建，后端配置准确的浏览器来源。下载功能接入时按 `Content-Disposition` 读取后端文件名，跨域响应头暴露配置随后端 API 合同执行。
 
