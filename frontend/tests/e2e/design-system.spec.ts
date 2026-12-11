@@ -2303,6 +2303,95 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
   }
 })
 
+// ---------- 销售订单：列表与详情页（订单查询 /front/orders 与详情） ----------
+
+// 形状按合同的 SaleOrder 与 SaleOrderDetail；20 条正好一页。
+const SALE_SOLD_AT = '2026-12-01T02:30:00Z'
+const SALE_ORDERS = Array.from({ length: 20 }, (_, index) => ({
+  id: String(301 + index),
+  memberId: '12',
+  kind: index % 3 === 2 ? 'lesson_package' : 'gym_card',
+  totalAmount: index % 3 === 2 ? '3200.00' : '1280.00',
+  soldAt: SALE_SOLD_AT,
+  operatorId: '3',
+}))
+const SALE_LIST_URL = /\/api\/sale-orders(\?|$)/
+const SALE_DETAIL_URL = /\/api\/sale-orders\//
+const SALE_DETAIL = {
+  order: { id: '301', memberId: '12', kind: 'lesson_package', totalAmount: '4480.00', soldAt: SALE_SOLD_AT, operatorId: '3' },
+  items: [
+    { id: '351', saleOrderId: '301', kind: 'lesson_package', productId: '21', productName: '体态改善 10 节私教课包', quantity: 1, unitPrice: '3200.00', lineAmount: '3200.00' },
+    { id: '352', saleOrderId: '301', kind: 'gym_card', productId: '11', productName: '十次入场卡', quantity: 1, unitPrice: '1280.00', lineAmount: '1280.00' },
+  ],
+  payment: { id: '401', saleOrderId: '301', memberId: '12', amount: '4480.00', method: 'transfer', paidAt: SALE_SOLD_AT, operatorId: '3' },
+  gymCards: [
+    {
+      kind: 'visit', id: '501', memberId: '12', productId: '11', name: '十次入场卡',
+      totalEntries: 10, remainingEntries: 10, status: 'active',
+      origin: { originKind: 'purchase', saleOrderId: '301', saleItemId: '352' }, createdAt: SALE_SOLD_AT, updatedAt: SALE_SOLD_AT,
+    },
+    {
+      kind: 'duration', id: '502', memberId: '12', productId: '12', name: '单月健身卡',
+      validDays: 30, startPolicy: 'append', validFrom: '2026-12-06', validUntil: '2027-01-05', status: 'active',
+      origin: { originKind: 'gift', giftGrantId: '601', triggerSaleOrderId: '301', triggerSaleItemId: '351', giftRuleId: '71' },
+      createdAt: SALE_SOLD_AT, updatedAt: SALE_SOLD_AT,
+    },
+  ],
+  lessonPackages: [
+    {
+      id: '801', memberId: '12', productId: '21', saleOrderId: '301', saleItemId: '351', name: '体态改善 10 节私教课包',
+      totalLessons: 10, remainingLessons: 10, reservedLessons: 0, validFrom: '2026-12-06', validUntil: null, status: 'active',
+      createdAt: SALE_SOLD_AT, updatedAt: SALE_SOLD_AT,
+    },
+  ],
+  giftGrants: [
+    { id: '601', memberId: '12', triggerSaleOrderId: '301', triggerSaleItemId: '351', giftRuleId: '71', sequence: 1, gymCardId: '502', grantedAt: SALE_SOLD_AT },
+  ],
+}
+
+/** 订单列表页：按前台角色登录、拦截订单接口、进入页面并等记录出现。 */
+async function openOrderList(page: Page, path = '/front/orders'): Promise<void> {
+  await signIn(page, RECEPTIONIST)
+  await page.route(SALE_LIST_URL, route => route.fulfill({ json: { items: SALE_ORDERS, total: 128, page: 1, pageSize: 20 } }))
+  await page.goto(path)
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+}
+
+/** 订单详情页：按前台角色登录、拦截详情接口、进入页面并等键值面板出现。 */
+async function openOrderDetail(page: Page, path = '/front/orders/301'): Promise<void> {
+  await signIn(page, RECEPTIONIST)
+  await page.route(SALE_DETAIL_URL, route => route.fulfill({ json: SALE_DETAIL }))
+  await page.goto(path)
+  await expect(page.locator('dl.kv').first()).toBeVisible()
+}
+
+test('订单列表页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1、没有主按钮、按钮与输入不低于 44px、分段项不低于 42px、表格行 48px', async ({ page }) => {
+  await openOrderList(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    // 只读页面不设页面级主按钮：「查询」与「详情」用次按钮样式。
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+    // 筛选条里的编号输入与按钮不低于 44px；种类分段沿用共用分段条，42px 高（与会员页分段同款）。
+    for (const value of await heights(page, '.order-filters .input, .order-filters .btn')) {
+      expect(value, `${width} 宽筛选控件`).toBeGreaterThanOrEqual(44)
+    }
+    for (const value of await heights(page, '.order-filters .seg button')) {
+      expect(value, `${width} 宽分段项`).toBeGreaterThanOrEqual(42)
+    }
+    for (const value of await heights(page, 'tbody tr')) expect(value, `${width} 宽表格行`).toBeGreaterThanOrEqual(48)
+    // 窄屏卡片式布局：表头视觉隐藏但仍在无障碍树里，会员编号前带 CSS 生成的列名。
+    if (width < 720) {
+      await expect(page.locator('thead th', { hasText: '会员编号' })).toBeAttached()
+      const label = await page.locator('tbody tr td.c-member').first().evaluate(element => getComputedStyle(element, '::before').content)
+      expect(label, `${width} 宽会员编号列名`).toContain('会员编号')
+    }
+  }
+})
+
 // ── 产品管理（健身卡产品与私教课包产品）：页面渲染在真实样式上的核对。数据仍是拦截返回的固定形状。──
 const PRODUCT_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const PRODUCT_STAMP = '2026-12-01T02:00:00Z'
@@ -2588,6 +2677,28 @@ test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
     } else {
       // 单列布局（719 以下）：提示条与输入框同宽（都在卡片的内边距里），不会被动作按钮挤窄。
       expect(Math.abs(notice.width - input.width), `${width} 宽提示条与输入同宽`).toBeLessThan(1)
+    }
+  }
+})
+
+test('订单详情页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1、没有主按钮、各节表格与按钮触控达标', async ({ page }) => {
+  await openOrderDetail(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+    for (const value of await heights(page, '.btn')) expect(value, `${width} 宽按钮`).toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.order-items tbody tr, .order-cards tbody tr, .order-packages tbody tr, .order-grants tbody tr')) {
+      expect(value, `${width} 宽表格行`).toBeGreaterThanOrEqual(48)
+    }
+    // 窄屏卡片式布局：销售项目表头视觉隐藏但仍在无障碍树里，数量前带 CSS 生成的列名。
+    if (width < 720) {
+      await expect(page.locator('.order-items thead th', { hasText: '数量' })).toBeAttached()
+      const label = await page.locator('.order-items tbody td.c-qty').first().evaluate(element => getComputedStyle(element, '::before').content)
+      expect(label, `${width} 宽数量列名`).toContain('数量')
     }
   }
 })
