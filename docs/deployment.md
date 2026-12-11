@@ -209,8 +209,8 @@ docker compose restart
 
 ## 命令的验证状态
 
-- 已验证：`GitHub Actions` 的「部署演练」工作流（`.github/workflows/deploy-rehearsal.yml`）在一次性 runner 上执行与本页独立运行形态相同的步骤（`WEB_BASE=/`，显式 `SITE_PORT=8080`）——占位值 `.env` 与 `config.json`、`docker compose build`、`up -d`、登录页与未登录 401、`/profile` 回退、演示账号登录、`restart` 后数据保留、`down -v` 后重新初始化——全部通过；运行结果记录在[测试笔记](./dev-materials-for-report/testing-notes.md)。
-- 计划中（尚未验证）：在真实服务器上按上文 VM 清单部署、经前置网关的 `/gym/` 前缀形态的完整链路（含网关剥前缀）、生产数据的备份与恢复。这些项目前只保证 compose 配置与文档一致，未在目标环境执行。
+- 已验证（历史提交 `f82cbf7b`）：`GitHub Actions` 的「部署演练」工作流在一次性 runner 上完成了早期编排的占位配置、`docker compose build`、`up -d`、登录页与未登录 401、`/profile` 回退、演示账号登录、`restart` 后数据保留、`down -v` 后重新初始化；运行结果记录在[测试笔记](./dev-materials-for-report/testing-notes.md)。该运行早于本次服务配置调整与 `WEB_BASE` 引入，不作为当前编排的验证结果。
+- 计划中（尚未验证）：当前编排在 PR 部署演练工作流中按 `WEB_BASE=/`、显式 `SITE_PORT=8080` 重新执行上述步骤；在真实服务器上按上文 VM 清单部署、经前置网关的 `/gym/` 前缀形态完成完整链路（含网关剥前缀）；生产数据的备份与恢复。这些项目前只保证 compose 配置与文档一致，未在目标环境执行。
 
 ## 常见失败
 
