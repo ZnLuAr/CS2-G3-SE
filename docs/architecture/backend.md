@@ -630,7 +630,7 @@ class LogicBundle:
 ```python
 CURRENT_SCHEMA_VERSION: int = 4
 OPERATION_CHECK_CONSTRAINT: str = "ck_operation_records_operation"
-REQUIRED_OPERATION_CHECK_VALUES: tuple[str, ...] = ("report_fault",)
+REQUIRED_OPERATION_CHECK_VALUES: tuple[str, ...] = ("report_fault", "create_coach")
 
 def create_engine(settings: AppSettings) -> Engine: ...
 def create_session_factory(engine: Engine) -> Callable[[], Session]: ...
