@@ -1,4 +1,4 @@
-"""产品、销售、权益与订单相关的 CLI 交互接口；门禁登记仍为占位。"""
+"""产品、销售、权益、订单与门禁入场相关的 CLI 交互接口。"""
 
 from __future__ import annotations
 
@@ -8,10 +8,14 @@ from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from src.errors.business import NotFoundError
 from src.models.contracts import (
     Actor,
+    BookingEntrySourceInput,
     DateWindow,
+    DurationGymCardEntrySourceInput,
     DurationGymCardProductTerms,
+    EntryInput,
     GiftRuleRevisionInput,
     GymCardProductTerms,
     GymCardProductView,
@@ -26,6 +30,7 @@ from src.models.contracts import (
     NamedQuery,
     Role,
     SaleOrderQuery,
+    VisitGymCardEntrySourceInput,
     VisitGymCardProductTerms,
 )
 from src.ui.cli import formatters, prompts
@@ -84,7 +89,7 @@ class ProductHandler:
     """收集输入、确认操作、调用 Logic 用例并展示结果。
 
     get_actor 每次取得当前身份；不接收数据库会话，不实现业务规则。
-    各操作返回 None 表示交互完成；门禁登记入口仍为占位。
+    各操作返回 None 表示交互完成。
     """
 
     def __init__(
@@ -235,13 +240,15 @@ class ProductHandler:
             )
 
     def set_product_active(self) -> None:
-        """管理员变更产品销售状态；期限卡可另改赠送状态，课包只有销售状态。
+        """管理员变更产品销售状态；查到的产品是期限卡时另可改赠送状态，课包只有销售状态。
 
         销售状态与赠送状态是两次独立的事务，各自提交：销售状态变更提交
         并展示后才询问赠送状态；赠送状态变更失败或跳过不影响已提交的
         销售状态。
+        是否询问赠送状态按查到的产品种类判断，不按入口选择的种类。
         """
         actor = self._get_actor()
+        print("销售状态对三类产品都开放；赠送开关只对期限卡开放，是否询问以查到的产品种类为准。")
         kind = self._product_kind_choice()
         product_id = prompts.prompt_int("产品编号（q 取消）：", minimum=1)
         if kind in (1, 2):
@@ -263,7 +270,7 @@ class ProductHandler:
                 actor, product_id, sale_choice == 1,
             )
         print(formatters.format_product(view, timezone_name=self._timezone_name))
-        if kind != 1:
+        if kind == 3 or current.kind != "duration":
             return
         print("销售状态已单独提交；赠送状态可以跳过，或稍后在同一入口调整。")
         gift_choice = prompts.prompt_int(
@@ -521,16 +528,97 @@ class ProductHandler:
             ))
 
     def check_entry(self) -> None:
-        """先查今日入场；已有记录显示可重复入场，否则展示今日有效卡供选择。"""
-        raise NotImplementedError("ProductHandler.check_entry 尚未实现")
+        """先查今日入场；已有记录显示可重复入场，否则展示今日有效卡供选择。
+
+        会员角色固定查本人档案；无记录时改查当日入场资格，列出可作入场
+        来源的健身房卡。资格查询本身查无档案时 NotFoundError 向上抛给
+        invoke_action 统一处理。
+        """
+        actor = self._get_actor()
+        if actor.role == "member":
+            if actor.member_id is None:
+                print("当前账号未关联会员档案，无法查询入场记录。")
+                return
+            member_id = actor.member_id
+            print(f"查询本人会员（编号 {member_id}）。")
+        else:
+            member_id = prompts.prompt_int("会员编号（q 取消）：", minimum=1)
+        try:
+            view = self._access_logic.get_today_entry(actor, member_id)
+        except NotFoundError:
+            self._show_entry_source_cards(actor, member_id)
+            return
+        print(formatters.format_entry(view, timezone_name=self._timezone_name))
+        print("该会员今日已入场，可凭此记录重复入场。")
+
+    def _show_entry_source_cards(self, actor: Actor, member_id: int) -> None:
+        """今日尚无入场记录时列出可作入场来源的健身房卡摘要。
+
+        卡摘要逐个调用详情查询取得：资格视图只回编号，名称、有效期和
+        剩余次数在卡详情上。
+        """
+        membership = self._entitlement_logic.get_gym_membership(actor, member_id)
+        if not membership.is_member or not membership.eligible_card_ids:
+            print("该会员今日尚无入场记录，也没有可用的健身房卡。")
+            return
+        for card_id in membership.eligible_card_ids:
+            card = self._entitlement_logic.get_gym_card(actor, card_id)
+            if card.kind == "duration":
+                print(
+                    f"卡 {card.id}（{formatters.escape_text(card.name)}，期限卡，"
+                    f"{card.valid_from} 至 {card.valid_until}）"
+                )
+            else:
+                print(
+                    f"卡 {card.id}（{formatters.escape_text(card.name)}，次卡，"
+                    f"剩余 {card.remaining_entries} 次）"
+                )
+        print("可在『登记入场』中选择上述卡作为入场来源；若会员今天有私教预约，也可选择预约来源。")
 
     def register_entry(self) -> None:
-        """确认会员与卡后生成请求编号，调用门禁登记入场并展示当日首次入场结果。"""
-        raise NotImplementedError("ProductHandler.register_entry 尚未实现")
+        """确认会员与卡后生成请求编号，调用门禁登记入场并展示当日首次入场结果。
+
+        请求编号在确认后生成并打印，提交之前用户已经看到它：提交结果未知
+        （OutcomeUnknownError）时操作者凭它到「按请求编号核实在场记录」
+        入口核实；同日重复登记时服务返回首次记录，展示内容与首次一致。
+        """
+        actor = self._get_actor()
+        member_id = prompts.prompt_int("会员编号（q 取消）：", minimum=1)
+        source_choice = prompts.prompt_int(
+            "入场来源（1 期限卡，2 次卡，3 当日私教预约；q 取消）：", minimum=1, maximum=3,
+        )
+        if source_choice == 1:
+            source = DurationGymCardEntrySourceInput(
+                kind="duration_gym_card",
+                gym_card_id=prompts.prompt_int("期限卡编号（q 取消）：", minimum=1),
+            )
+        elif source_choice == 2:
+            source = VisitGymCardEntrySourceInput(
+                kind="visit_gym_card",
+                gym_card_id=prompts.prompt_int("次卡编号（q 取消）：", minimum=1),
+            )
+        else:
+            source = BookingEntrySourceInput(
+                kind="booking",
+                booking_id=prompts.prompt_int("预约编号（q 取消）：", minimum=1),
+            )
+        if not prompts.prompt_confirm("确认登记入场？"):
+            print("已取消。")
+            return
+        request_id = str(uuid.uuid4())
+        print(f"本次登记的请求编号：{request_id}（提交结果未知时可用它核实）")
+        view = self._access_logic.register_entry(
+            actor, EntryInput(member_id=member_id, source=source), request_id,
+        )
+        print(formatters.format_entry(view, timezone_name=self._timezone_name))
 
     def get_entry_by_request(self) -> None:
         """用保留的请求编号核实入场结果，显示记录原日期，不把核实当成新入场。"""
-        raise NotImplementedError("ProductHandler.get_entry_by_request 尚未实现")
+        actor = self._get_actor()
+        request_id = prompts.prompt_text("请求编号（q 取消）：")
+        view = self._access_logic.get_entry_by_request(actor, request_id)
+        print(formatters.format_entry(view, timezone_name=self._timezone_name))
+        print("以上为该请求编号的原始入场记录（入场日期为原登记日期），本次查询不产生新入场。")
 
     # ---------------- 赠卡规则 ----------------
 

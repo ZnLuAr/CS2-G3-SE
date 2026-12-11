@@ -58,8 +58,9 @@ def _gym_card_view(order_id=900):
             unit_price=Decimal("1999.00"), line_amount=Decimal("1999.00"),
         ),
         payment=PaymentView(
-            id=600, sale_order_id=order_id, member_id=7,
+            id=600, sale_order_id=order_id, member_id=7, member_name="张三",
             amount=Decimal("1999.00"), method="cash", paid_at=NOW, operator_id=10,
+            operator_name="前台一号",
         ),
         card=None,
     )
@@ -77,8 +78,9 @@ def _lesson_package_view(order_id=901):
             unit_price=Decimal("3000.00"), line_amount=Decimal("3000.00"),
         ),
         payment=PaymentView(
-            id=601, sale_order_id=order_id, member_id=7,
+            id=601, sale_order_id=order_id, member_id=7, member_name="张三",
             amount=Decimal("3000.00"), method="card", paid_at=NOW, operator_id=10,
+            operator_name="前台一号",
         ),
         package=None, gift_grants=(), gifted_cards=(),
     )
