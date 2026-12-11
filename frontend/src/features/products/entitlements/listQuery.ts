@@ -121,3 +121,13 @@ export function gymCardDetailPath(cardId: string): string {
 export function packageDetailPath(packageId: string): string {
   return `/entitlements/packages/${packageId}`
 }
+
+/** 健身卡列表地址：员工视角带定位的会员编号，从详情返回时仍停在同一会员的列表。 */
+export function gymCardListPath(memberId = ''): string {
+  return memberId ? `/entitlements/cards?memberId=${memberId}` : '/entitlements/cards'
+}
+
+/** 课包列表地址：同健身卡列表，员工视角带定位的会员编号。 */
+export function packageListPath(memberId = ''): string {
+  return memberId ? `/entitlements/packages?memberId=${memberId}` : '/entitlements/packages'
+}

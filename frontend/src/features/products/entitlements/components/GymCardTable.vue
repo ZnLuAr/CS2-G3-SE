@@ -7,7 +7,6 @@
         <th class="c-validity" scope="col">有效期 / 剩余次数</th>
         <th class="c-origin" scope="col">来源</th>
         <th class="c-status" scope="col">状态</th>
-        <th class="c-actions" scope="col">操作</th>
       </tr>
     </thead>
     <tbody>
@@ -19,11 +18,8 @@
         <!-- 期限卡显示日历窗口，次卡显示剩余次数；两者互斥，按判别键分派 -->
         <td v-if="row.kind === 'duration'" class="c-validity num" data-label="有效期">{{ row.validFrom }} ～ {{ row.validUntil }}</td>
         <td v-else class="c-validity num" data-label="剩余次数">{{ row.remainingEntries }}/{{ row.totalEntries }} 次</td>
-        <td class="c-origin" data-label="来源">{{ row.origin.originKind === 'purchase' ? '购买' : '赠送' }}</td>
+        <td class="c-origin" data-label="来源">{{ row.origin.kind === 'purchase' ? '购买' : '赠送' }}</td>
         <td class="c-status" data-label="状态"><EntitlementStatusBadge :status="row.status" /></td>
-        <td class="c-actions" data-label="操作">
-          <RouterLink class="btn btn-quiet" :to="gymCardDetailPath(row.id)" @click.stop>详情</RouterLink>
-        </td>
       </tr>
     </tbody>
   </table>
@@ -34,7 +30,7 @@ import type { GymCardView } from '../api'
 import { gymCardDetailPath } from '../listQuery'
 import EntitlementStatusBadge from './EntitlementStatusBadge.vue'
 
-/** 健身卡列表表格；行与名称都可进详情。作废动作只对管理员开放，在详情页确认后执行。 */
+/** 健身卡列表表格；行与名称是详情的两个入口（名称是链接）。作废动作只对管理员开放，在详情页确认后执行。 */
 defineProps<{ rows: GymCardView[]; clickable?: boolean }>()
 const router = useRouter()
 

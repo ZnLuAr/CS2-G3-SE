@@ -13,17 +13,17 @@ const STAMP = '2026-10-19T02:00:00Z'
 const DURATION_PURCHASE = {
   kind: 'duration', id: '31', memberId: '12', productId: '3', name: '季卡',
   validDays: 90, startPolicy: 'immediate', validFrom: '2026-11-01', validUntil: '2027-01-30', status: 'active',
-  origin: { originKind: 'purchase', saleOrderId: '88', saleItemId: '101' }, createdAt: STAMP, updatedAt: STAMP,
+  origin: { kind: 'purchase', saleOrderId: '88', saleItemId: '101' }, createdAt: STAMP, updatedAt: STAMP,
 } as const
 const VISIT_PURCHASE = {
   kind: 'visit', id: '32', memberId: '12', productId: '4', name: '十次卡',
   totalEntries: 10, remainingEntries: 8, status: 'active',
-  origin: { originKind: 'purchase', saleOrderId: '89', saleItemId: '102' }, createdAt: STAMP, updatedAt: STAMP,
+  origin: { kind: 'purchase', saleOrderId: '89', saleItemId: '102' }, createdAt: STAMP, updatedAt: STAMP,
 } as const
 const GIFTED = {
   kind: 'duration', id: '35', memberId: '12', productId: '5', name: '赠月卡',
   validDays: 30, startPolicy: 'append', validFrom: '2027-01-31', validUntil: '2027-03-02', status: 'active',
-  origin: { originKind: 'gift', giftGrantId: '61', triggerSaleOrderId: '77', triggerSaleItemId: '78', giftRuleId: '9' },
+  origin: { kind: 'gift', giftGrantId: '61', triggerSaleOrderId: '77', triggerSaleItemId: '78', giftRuleId: '9' },
   createdAt: STAMP, updatedAt: STAMP,
 } as const
 const CARDS: ReadonlyArray<typeof DURATION_PURCHASE | typeof VISIT_PURCHASE | typeof GIFTED> = [DURATION_PURCHASE, VISIT_PURCHASE, GIFTED]
@@ -148,6 +148,8 @@ test('mock：卡详情显示期限与来源明细，购买与赠送两形各一'
 test('mock：管理员经确认对话框作废健身卡，成功后显示已作废', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.route(CARD_DETAIL_URL, route => route.fulfill({ json: DURATION_PURCHASE }))
+  // 员工视角的详情页按持卡人编号另查会员详情：作废正文因此带姓名。
+  await page.route(MEMBER_DETAIL_URL, route => route.fulfill({ json: { ...DETAIL_MEMBER, id: '12' } }))
   const voidCalls: Array<{ url: string; method: string }> = []
   await page.route(CARD_VOID_URL, async route => {
     voidCalls.push({ url: route.request().url(), method: route.request().method() })
@@ -159,7 +161,7 @@ test('mock：管理员经确认对话框作废健身卡，成功后显示已作�
   const dialog = page.locator('dialog')
   await expect(dialog).toBeVisible()
   await expect(dialog.locator('.dialog__title')).toHaveText('作废健身卡')
-  await expect(dialog.locator('.dialog__message')).toContainText('会员 12 的「季卡」')
+  await expect(dialog.locator('.dialog__message')).toContainText('林晓棠（编号 12）的「季卡」')
   await expect(dialog.locator('.dialog__message')).toContainText('编号 31')
   await expect(dialog.locator('.dialog__message')).toContainText('2026-11-01～2027-01-30')
   await expect(dialog.locator('.dialog__message')).toContainText('不能再作为入场来源')
@@ -223,9 +225,31 @@ test('mock：会员详情显示资格摘要与权益入口，进入后按会员�
 
   await relatedLinks.first().click()
   await expect(page).toHaveURL(/\/entitlements\/cards\?memberId=1043$/)
-  await expect(page.getByRole('heading', { level: 1, name: '我的健身卡' })).toBeVisible()
+  // 员工视角的顶栏标题取路由声明的员工词，不带「我的」（exact 排除「我的健身卡」误匹配）。
+  await expect(page.getByRole('heading', { level: 1, name: '健身卡', exact: true })).toBeVisible()
   // 员工视角的上下文条写明定位的会员；接口请求带 memberId。
   await expect(page.locator('.entitlements-context')).toContainText('林晓棠（编号 1043）')
   expect(searches.at(-1)).toBe('?page=1&pageSize=20&memberId=1043')
   await expect(page.locator('tbody tr')).toHaveCount(2)
+})
+
+test('mock：员工视角的课包标题不带「我的」，卡详情返回仍定位同一会员', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  // 卡与课包的 mock 数据都挂在会员 12 名下：员工按同一会员定位，返回链接取详情数据里的会员编号。
+  await page.route(MEMBER_DETAIL_URL, route => route.fulfill({ json: { ...DETAIL_MEMBER, id: '12' } }))
+  await page.route(CARDS_LIST_URL, route => route.fulfill({ json: { items: [DURATION_PURCHASE], total: 1, page: 1, pageSize: 20 } }))
+  await page.route(CARD_DETAIL_URL, route => route.fulfill({ json: DURATION_PURCHASE }))
+  await page.route(PACKAGES_LIST_URL, route => route.fulfill({ json: { items: [PACKAGE], total: 1, page: 1, pageSize: 20 } }))
+
+  await page.goto('/entitlements/packages?memberId=12')
+  await expect(page.getByRole('heading', { level: 1, name: '课包', exact: true })).toBeVisible()
+
+  // 从列表进详情，返回入口带定位的会员编号回同一会员的列表，不用重新选人。
+  await page.goto('/entitlements/cards?memberId=12')
+  await page.locator('tbody .name').click()
+  await expect(page).toHaveURL(/\/entitlements\/cards\/31$/)
+  // 详情页的持卡人一栏同样另查会员详情：文字带姓名，链接仍指向同一会员的详情页。
+  await expect(page.locator('dl.kv').getByRole('link', { name: '林晓棠（编号 12）' })).toHaveAttribute('href', '/front/members/12')
+  await page.getByRole('link', { name: '返回健身卡' }).click()
+  await expect(page).toHaveURL(/\/entitlements\/cards\?memberId=12$/)
 })

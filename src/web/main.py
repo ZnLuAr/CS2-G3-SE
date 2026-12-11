@@ -68,10 +68,10 @@ def create_app(settings: AppSettings) -> FastAPI:
     application.include_router(sessions_router)
     application.include_router(accounts_router)
     application.include_router(course_tags_router)
-    application.include_router(products_router)
-    application.include_router(sales_router)
     application.include_router(gym_cards_router)
     application.include_router(lesson_packages_router)
+    application.include_router(products_router)
+    application.include_router(sales_router)
     application.include_router(entries_router)
     register_error_handlers(application)
     return application

@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import PackageDetailPage from '../../src/features/products/entitlements/pages/PackageDetailPage.vue'
 import { appContextKey } from '../../src/app/context'
 import { entitlementApiKey, type EntitlementApi, type LessonPackageView } from '../../src/features/products/entitlements/api'
+import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 
@@ -20,7 +21,9 @@ beforeAll(() => {
 
 const STAMP = '2026-11-01T02:00:00Z'
 const MEMBER: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+const RECEPTIONIST: Actor = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
 const ADMIN: Actor = { accountId: '1', role: 'admin', memberId: null, coachId: null }
+const SCOPED_MEMBER: MemberView = { id: '12', name: '林晓棠', phone: '13800000000', status: 'active', archivedAt: null, createdAt: STAMP, updatedAt: STAMP }
 
 const OPEN_ENDED: LessonPackageView = {
   id: '41', memberId: '12', productId: '7', saleOrderId: '91', saleItemId: '104',
@@ -36,9 +39,11 @@ function failure(status: number | null, message: string, errorType = 'NetworkErr
 
 interface Harness {
   wrapper: VueWrapper
+  router: ReturnType<typeof createRouter>
   queryClient: QueryClient
   getPackage: ReturnType<typeof vi.fn>
   voidPackage: ReturnType<typeof vi.fn>
+  getMember: ReturnType<typeof vi.fn>
 }
 
 async function mountDetail(
@@ -46,11 +51,13 @@ async function mountDetail(
   actor: Actor = MEMBER,
   getPackage: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(OPEN_ENDED),
   voidPackage: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(VOIDED),
+  getMember: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue(null),
 ): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/entitlements/packages/:packageId', component: PackageDetailPage },
+      { path: '/entitlements/packages', component: { template: '<div>课包列表</div>' } },
       { path: '/profile', component: { template: '<div>我的资料</div>' } },
       { path: '/front/members/:memberId', component: { template: '<div>会员详情 {{ $route.params.memberId }}</div>' } },
     ],
@@ -66,13 +73,14 @@ async function mountDetail(
           listGymCards: vi.fn(), getGymCard: vi.fn(), voidGymCard: vi.fn(),
           listPackages: vi.fn(), getPackage, voidPackage, getGymMembership: vi.fn(),
         } as unknown as EntitlementApi,
+        [memberApiKey as symbol]: { listMembers: vi.fn(), getMember } as unknown as MemberApi,
         // 应用上下文里 Pinia 的 store 会解包 actor；测试用 reactive 模拟同一形态。
         [appContextKey as symbol]: { auth: reactive({ actor }), fatalMessage: ref<string | null>(null) },
       },
     },
   })
   await flushPromises()
-  return { wrapper, queryClient, getPackage, voidPackage }
+  return { wrapper, router, queryClient, getPackage, voidPackage, getMember }
 }
 
 describe('课包详情页（模拟响应）', () => {
@@ -87,10 +95,13 @@ describe('课包详情页（模拟响应）', () => {
     expect(values[2]).toBe('会员 12')
     expect(values[4]).toBe('91（明细 104）')
     expect(values[5]).toBe('10 节')
-    expect(values[6]).toBe('6 可用 · 2 占用 · 2 已消耗')
+    expect(values[6]).toBe('6 可用、2 占用、2 已消耗')
     expect(values[7]).toBe('2026-11-01 起，无截止日期')
     expect(wrapper.get('.badge').text()).toBe('生效中')
     expect(wrapper.get('dl.kv a').attributes('href')).toBe('/profile')
+    // 返回入口：会员视角回自己的列表，不带会员参数。
+    expect(wrapper.get('.back').attributes('href')).toBe('/entitlements/packages')
+    expect(wrapper.get('.back').text()).toBe('返回我的课包')
     // 会员不作废：纸面里没有作废按钮（对话框常驻 DOM，里面的确认按钮不算）。
     expect(wrapper.find('.sheet .btn-danger').exists()).toBe(false)
   })
@@ -131,8 +142,50 @@ describe('课包详情页（模拟响应）', () => {
     await flushPromises()
     await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认作废')!.trigger('click')
     await flushPromises()
-    expect(wrapper.get('.notice--err').text()).toContain('课包尚有预约占用的课节，不能作废')
+    expect(wrapper.get('.notice--err').text()).toBe('作废没有完成：课包尚有预约占用的课节，不能作废。')
     expect(wrapper.get('.badge').text()).toBe('生效中')
+  })
+
+  it('员工视角返回入口带定位的会员编号回同一会员的课包列表', async () => {
+    const { wrapper, router } = await mountDetail('41', RECEPTIONIST)
+    expect(wrapper.get('.back').attributes('href')).toBe('/entitlements/packages?memberId=12')
+    expect(wrapper.get('.back').text()).toBe('返回课包')
+    await wrapper.get('.back').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/entitlements/packages?memberId=12')
+  })
+
+  it('员工视角查到会员详情：持课人一栏显示「姓名（编号）」', async () => {
+    const { wrapper, getMember } = await mountDetail('41', RECEPTIONIST, undefined, undefined,
+      vi.fn().mockResolvedValue(SCOPED_MEMBER))
+    expect(getMember).toHaveBeenCalledWith('12', expect.any(AbortSignal))
+    expect(wrapper.findAll('dl.kv dd').map(dd => dd.text())[2]).toBe('林晓棠（编号 12）')
+    expect(wrapper.get('dl.kv a').attributes('href')).toBe('/front/members/12')
+  })
+
+  it('员工视角会员详情查询被拒（403）：回落只显示编号，链接与页面其余内容不变', async () => {
+    const { wrapper } = await mountDetail('41', RECEPTIONIST, undefined, undefined,
+      vi.fn().mockRejectedValue(failure(403, '当前角色不能查询会员资料', 'PermissionDenied')))
+    expect(wrapper.findAll('dl.kv dd').map(dd => dd.text())[2]).toBe('会员 12')
+    expect(wrapper.get('dl.kv a').attributes('href')).toBe('/front/members/12')
+    expect(wrapper.get('dl.kv dd').text()).toBe('41')
+    expect(wrapper.get('.badge').text()).toBe('生效中')
+  })
+
+  it('会员视角不另查会员详情：持课人只显示编号，链接到自己的资料页', async () => {
+    const { wrapper, getMember } = await mountDetail('41', MEMBER, undefined, undefined,
+      vi.fn().mockResolvedValue(SCOPED_MEMBER))
+    expect(getMember).not.toHaveBeenCalled()
+    expect(wrapper.findAll('dl.kv dd').map(dd => dd.text())[2]).toBe('会员 12')
+    expect(wrapper.get('dl.kv a').attributes('href')).toBe('/profile')
+  })
+
+  it('管理员打开作废确认：查到会员详情时正文写「姓名（编号）」', async () => {
+    const { wrapper } = await mountDetail('41', ADMIN, undefined, undefined,
+      vi.fn().mockResolvedValue(SCOPED_MEMBER))
+    await wrapper.get('.btn-danger').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('dialog .dialog__message').text()).toContain('林晓棠（编号 12）的「私教 10 节」')
   })
 
   it('作废结果未知时重读详情核实，仍是生效中就提示待核实', async () => {
@@ -149,6 +202,29 @@ describe('课包详情页（模拟响应）', () => {
     expect(wrapper.get('.notice--warn').text()).toContain('作废结果未知')
     expect(wrapper.get('.badge').text()).toBe('生效中')
     expect(getPackage).toHaveBeenCalledTimes(2)
+  })
+
+  it('作废结果未知时提示旁提供重新核实：只重读详情、不再发作废请求，核实完成换已作废', async () => {
+    const getPackage = vi.fn()
+      .mockResolvedValueOnce(OPEN_ENDED)
+      .mockResolvedValueOnce(OPEN_ENDED)
+      .mockResolvedValueOnce(VOIDED)
+    const { wrapper, voidPackage } = await mountDetail('41', ADMIN, getPackage,
+      vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。')))
+    await wrapper.get('.btn-danger').trigger('click')
+    await flushPromises()
+    await wrapper.get('dialog').findAll('button').find(button => button.text() === '确认作废')!.trigger('click')
+    await flushPromises()
+    // 与健身卡详情页同一口径：说明仍是生效中，并讲清「重新核实」只查询、不再提交作废。
+    expect(wrapper.get('.notice--warn p').text()).toBe('作废结果未知：这个课包仍是生效中。重新核实只查询状态，不会再提交作废。')
+    expect(wrapper.get('.notice__actions button').text()).toBe('重新核实')
+    await wrapper.get('.notice__actions button').trigger('click')
+    await flushPromises()
+    // 重读拿到已作废后提示换结论；整个过程中作废请求只在最初发出一次。
+    expect(getPackage).toHaveBeenCalledTimes(3)
+    expect(voidPackage).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.notice--ok').text()).toBe('已作废。')
+    expect(wrapper.find('.notice__actions').exists()).toBe(false)
   })
 
   it('作废结果未知且重读也失败：重试加载成功发现已作废后，不再出现互相矛盾的提示', async () => {

@@ -85,6 +85,8 @@ describe('我的课包列表页（模拟响应）', () => {
   it('首次加载渲染课节余额三分类、无截止日期与详情链接', async () => {
     const { wrapper, listPackages } = await mountList()
     expect(listPackages).toHaveBeenCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
+    // 筛选面板的称谓跟视角走：会员是「我的课包」。
+    expect(wrapper.get('form.filters').attributes('aria-label')).toBe('筛选我的课包')
     const rows = wrapper.findAll('tbody tr')
     expect(rows).toHaveLength(2)
     // 三分类互斥：可用、占用、已消耗各算各的，可用用服务端的 availableLessons，已消耗是总数减剩余。
@@ -98,7 +100,15 @@ describe('我的课包列表页（模拟响应）', () => {
     expect(rows[1]!.text()).toContain('2026-11-01 ～ 2027-05-01')
     expect(rows[1]!.get('.badge').text()).toBe('已作废')
     expect(wrapper.get('tbody .name').attributes('href')).toBe('/entitlements/packages/41')
+    // 没有单独的「操作」列：名称链接与整行点击是仅有的两个详情入口。
+    expect(wrapper.findAll('thead th').map(th => th.text())).toEqual(['名称', '总课节', '余额', '有效期', '状态'])
+    expect(wrapper.findAll('td.c-actions')).toHaveLength(0)
+    expect(wrapper.findAll('tbody .btn-quiet')).toHaveLength(0)
+    // 窄屏卡片的总课节与余额格用共享的 data-label 写法带列名。
+    expect(rows[0]!.get('td.c-lessons').attributes('data-label')).toBe('总课节')
+    expect(rows[0]!.get('td.c-balance').attributes('data-label')).toBe('余额')
     expect(wrapper.text()).toContain('共 2 个课包')
+    expect(wrapper.text()).toContain('时间按浏览器时区显示。')
   })
 
   it('课包只有状态与日期条件：没有种类与来源分段', async () => {
@@ -153,6 +163,8 @@ describe('我的课包列表页（模拟响应）', () => {
     const pending = new Promise<Page<LessonPackageView>>(done => { resolve = done })
     const loading = await mountList('/entitlements/packages?memberId=12', ADMIN, vi.fn().mockReturnValue(pending))
     expect(loading.wrapper.get('[role="status"]').text()).toBe('正在加载课包…')
+    // 筛选面板的称谓跟视角走：员工替会员查，不带「我的」。
+    expect(loading.wrapper.get('form.filters').attributes('aria-label')).toBe('筛选课包')
     expect(loading.wrapper.text()).not.toContain('我的课包…')
     resolve(reply([OPEN_ENDED]))
     await flushPromises()
@@ -163,13 +175,15 @@ describe('我的课包列表页（模拟响应）', () => {
     expect(failed.wrapper.text()).not.toContain('我的课包')
   })
 
-  it('空库与筛选无结果区分', async () => {
+  it('空库与筛选无结果区分；没有表格就不显示时区脚注', async () => {
     const { wrapper } = await mountList('/entitlements/packages', MEMBER, vi.fn().mockResolvedValue(reply([], 0)))
     expect(wrapper.text()).toContain('还没有课包')
     expect(wrapper.text()).toContain('购买私教课包后在这里展示。')
+    expect(wrapper.find('.footnote').exists()).toBe(false)
 
     const filtered = await mountList('/entitlements/packages?status=void', MEMBER, vi.fn().mockResolvedValue(reply([], 0)))
     expect(filtered.wrapper.text()).toContain('没有符合筛选条件的课包')
+    expect(filtered.wrapper.find('.footnote').exists()).toBe(false)
     await filtered.wrapper.get('.state button').trigger('click')
     await flushPromises()
     expect(filtered.router.currentRoute.value.query).toEqual({})
@@ -253,5 +267,13 @@ describe('我的课包列表页（模拟响应）', () => {
     expect(memberView.listPackages).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }, expect.any(AbortSignal))
     expect(memberView.wrapper.text()).not.toContain('会员：')
     expect(memberView.router.currentRoute.value.query).toEqual({ memberId: '12' })
+  })
+
+  it('员工视角未选会员时先选会员：面板不套外层纸面，没有表格就不显示时区脚注', async () => {
+    const { wrapper } = await mountList('/entitlements/packages', ADMIN, vi.fn().mockResolvedValue(reply([])))
+    expect(wrapper.text()).toContain('先选择会员')
+    // 选人面板不套外层纸面：MemberPicker 自带的表单纸是唯一一层。
+    expect(wrapper.get('.entitlements-picker').classes()).not.toContain('sheet')
+    expect(wrapper.find('.footnote').exists()).toBe(false)
   })
 })

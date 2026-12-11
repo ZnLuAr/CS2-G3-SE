@@ -29,7 +29,6 @@ const MEMBER: Actor = { accountId: '7', role: 'member', memberId: '12', coachId:
 const ALICE: MemberView = { id: '1043', name: '林晓棠', phone: '13900000002', status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: UPDATED }
 const ARCHIVED_ALICE: MemberView = { ...ALICE, status: 'archived', archivedAt: ARCHIVED }
 // 详情页的健身资格摘要区在挂载时就会请求；给一个生效中的空资格即可。
-const MEMBERSHIP = { memberId: '1043', businessDate: '2026-12-10', isMember: true, eligibleCardIds: [] }
 
 const EVE: MemberView = { id: '14', name: 'Eve', phone: null, status: 'archived', archivedAt: ARCHIVED, createdAt: CREATED, updatedAt: UPDATED }
 const WANG: MemberView = { id: '2044', name: '王大力', phone: null, status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: UPDATED }
@@ -81,8 +80,12 @@ async function mountDetail(
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
         [memberApiKey as symbol]: { listMembers: vi.fn(), getMemberByRequest: vi.fn(), getMember, setMemberStatus } as unknown as MemberApi,
-        // 会员详情页带健身资格摘要区，挂载时按合并后的页面补上权益 API 的替身。
-        [entitlementApiKey as symbol]: { getGymMembership: vi.fn().mockResolvedValue(MEMBERSHIP) } as unknown as EntitlementApi,
+        // 详情页合并了权益单元的资格摘要：装配一个只回空摘要的替身，归档用例不核对摘要内容。
+        [entitlementApiKey as symbol]: {
+          listGymCards: vi.fn(), getGymCard: vi.fn(), voidGymCard: vi.fn(),
+          listPackages: vi.fn(), getPackage: vi.fn(), voidPackage: vi.fn(),
+          getGymMembership: vi.fn().mockResolvedValue(undefined),
+        } as unknown as EntitlementApi,
         [appContextKey as symbol]: { auth: reactive({ actor }), fatalMessage: ref<string | null>(null) },
       },
     },

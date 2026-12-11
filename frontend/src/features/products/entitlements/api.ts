@@ -10,16 +10,16 @@ export type EntitlementOriginKind = 'purchase' | 'gift'
 export type GymCardStartPolicy = 'immediate' | 'append'
 export type LessonPackageStatus = 'active' | 'void'
 
-/** 购买的健身卡：订单与订单明细编号；HTTP 层为来源联合补了判别键 `originKind`。 */
+/** 购买的健身卡：订单与订单明细编号；HTTP 层为来源联合补了判别键 `kind`。 */
 export interface PurchasedGymCardOrigin {
-  originKind: 'purchase'
+  kind: 'purchase'
   saleOrderId: EntityId
   saleItemId: EntityId
 }
 
 /** 赠送的健身卡：赠卡编号、触发订单与明细、命中的赠卡规则版本。 */
 export interface GiftedGymCardOrigin {
-  originKind: 'gift'
+  kind: 'gift'
   giftGrantId: EntityId
   triggerSaleOrderId: EntityId
   triggerSaleItemId: EntityId
@@ -137,12 +137,12 @@ function isGiftOrigin(value: unknown): value is GiftedGymCardOrigin {
   return isEntityId(giftGrantId) && isEntityId(triggerSaleOrderId) && isEntityId(triggerSaleItemId) && isEntityId(giftRuleId)
 }
 
-/** 来源联合按判别键 `originKind` 分派；次卡的来源只有购买形。 */
+/** 来源联合按判别键 `kind` 分派；次卡的来源只有购买形。 */
 function isGymCardOrigin(value: unknown, allowGift: boolean): value is GymCardOrigin {
   if (!value || typeof value !== 'object') return false
-  const { originKind } = value as Record<string, unknown>
-  if (originKind === 'purchase') return isPurchaseOrigin(value)
-  if (originKind === 'gift') return allowGift && isGiftOrigin(value)
+  const { kind } = value as Record<string, unknown>
+  if (kind === 'purchase') return isPurchaseOrigin(value)
+  if (kind === 'gift') return allowGift && isGiftOrigin(value)
   return false
 }
 

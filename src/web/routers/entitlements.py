@@ -27,10 +27,10 @@ from src.web.schemas import (
     BusinessId,
     CourseSessionDate,
     GymCardPageResponse,
-    GymCardResponse,
+    EntitlementGymCardResponse,
     LessonPackagePageResponse,
-    LessonPackageResponse,
-    _card_from_view,
+    EntitlementLessonPackageResponse,
+    gym_card_from_view,
 )
 
 gym_cards_router = APIRouter(prefix="/api/gym-cards", tags=["gym-cards"])
@@ -68,33 +68,33 @@ def list_gym_cards(
     )
     return GymCardPageResponse.from_page(result)
 
-@gym_cards_router.get("/{gym_card_id}", response_model=GymCardResponse)
+@gym_cards_router.get("/{gym_card_id}", response_model=EntitlementGymCardResponse)
 def get_gym_card(
     gym_card_id: BusinessId,
     actor: Actor = Depends(get_current_actor),
     logic: LogicBundle = Depends(get_logic_bundle),
-) -> GymCardResponse:
+) -> EntitlementGymCardResponse:
     """健身卡详情：期限卡显示有效期窗口，次卡显示剩余入场次数与来源。
 
     允许角色：member（仅本人卡）、receptionist、admin；会员查他人的卡与
     不存在的卡一样返回 404「健身房卡不存在」（Service 判定）。
     """
 
-    return _card_from_view(logic.entitlements.get_gym_card(actor, int(gym_card_id)))
+    return gym_card_from_view(logic.entitlements.get_gym_card(actor, int(gym_card_id)))
 
-@gym_cards_router.post("/{gym_card_id}/void", response_model=GymCardResponse)
+@gym_cards_router.post("/{gym_card_id}/void", response_model=EntitlementGymCardResponse)
 def void_gym_card(
     gym_card_id: BusinessId,
     actor: Actor = Depends(get_current_actor),
     logic: LogicBundle = Depends(get_logic_bundle),
-) -> GymCardResponse:
+) -> EntitlementGymCardResponse:
     """作废健身卡：无请求体；自然幂等（重复作废返回当前结果），历史记录保留。
 
     允许角色：admin（member、receptionist、coach 403「当前角色不能作废健身房卡」）。
     提交结果未知时按路径里的卡编号重读详情比对 `status` 核实。
     """
 
-    return _card_from_view(logic.entitlements.void_gym_card(actor, int(gym_card_id)))
+    return gym_card_from_view(logic.entitlements.void_gym_card(actor, int(gym_card_id)))
 
 @lesson_packages_router.get("", response_model=LessonPackagePageResponse)
 def list_lesson_packages(
@@ -124,35 +124,35 @@ def list_lesson_packages(
             paging=PageRequest(page=page, page_size=page_size),
         ),
     )
-    return LessonPackageResponse.from_page(result)
+    return EntitlementLessonPackageResponse.from_page(result)
 
-@lesson_packages_router.get("/{lesson_package_id}", response_model=LessonPackageResponse)
+@lesson_packages_router.get("/{lesson_package_id}", response_model=EntitlementLessonPackageResponse)
 def get_lesson_package(
     lesson_package_id: BusinessId,
     actor: Actor = Depends(get_current_actor),
     logic: LogicBundle = Depends(get_logic_bundle),
-) -> LessonPackageResponse:
+) -> EntitlementLessonPackageResponse:
     """课包详情：总课节、剩余与占用（可用课节由服务端算好输出）和有效期。
 
     允许角色：member（仅本人课包）、receptionist、admin；会员查他人的课包与
     不存在的课包一样返回 404「课包不存在」（Service 判定）。
     """
-    return LessonPackageResponse.from_view(
+    return EntitlementLessonPackageResponse.from_view(
         logic.entitlements.get_lesson_package(actor, int(lesson_package_id))
     )
 
-@lesson_packages_router.post("/{lesson_package_id}/void", response_model=LessonPackageResponse)
+@lesson_packages_router.post("/{lesson_package_id}/void", response_model=EntitlementLessonPackageResponse)
 def void_lesson_package(
     lesson_package_id: BusinessId,
     actor: Actor = Depends(get_current_actor),
     logic: LogicBundle = Depends(get_logic_bundle),
-) -> LessonPackageResponse:
+) -> EntitlementLessonPackageResponse:
     """作废课包：无请求体；自然幂等（重复作废返回当前结果）。
 
     允许角色：admin（其他角色 403「当前角色不能作废课包」）。课包尚有预约
     占用的课节或存在未结束的预约时，Service 抛 409 并附拒绝原因；提交结果
     未知时按路径里的课包编号重读详情比对 `status` 核实。
     """
-    return LessonPackageResponse.from_view(
+    return EntitlementLessonPackageResponse.from_view(
         logic.entitlements.void_lesson_package(actor, int(lesson_package_id))
     )

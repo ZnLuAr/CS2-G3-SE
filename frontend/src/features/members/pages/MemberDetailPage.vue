@@ -89,7 +89,7 @@
           <p v-if="membershipPending">健身资格：查询中…</p>
           <p v-else-if="membershipError" class="footnote">资格加载失败，可稍后重查。</p>
           <p v-else-if="membership">
-            健身资格：{{ membership.isMember ? `生效中（可用来源 ${membership.eligibleCardIds.length} 张）` : '无' }}
+            健身资格：<template v-if="membership.isMember"><strong>生效中</strong>（可用来源 <span class="num">{{ membership.eligibleCardIds.length }}</span> 张）</template><template v-else>无</template>
           </p>
         </section>
         <ul class="sheet related">

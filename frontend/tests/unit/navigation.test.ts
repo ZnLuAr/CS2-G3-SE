@@ -30,7 +30,7 @@ describe('侧栏导航分组', () => {
     const receptionist = navigationFor('receptionist', featureRoutes).flatMap(group => group.entries)
     expect(receptionist.filter(entry => entry.implemented).map(entry => entry.path).sort())
       .toEqual(['/equipment', '/front/entries', '/front/members', '/front/orders', '/front/sales'])
-    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；健身卡与课包列表、我的订单、通知页与课程安排都已挂上页面。
+    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；课程安排、通知页、我的订单与权益列表挂上页面后也已实现。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
     expect(member.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/entitlements/cards', '/entitlements/packages', '/equipment', '/notifications', '/orders', '/profile', '/sessions'])
     expect(member.find(entry => entry.path === '/bookings')).toMatchObject({ implemented: false })

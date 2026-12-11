@@ -92,6 +92,16 @@ def update_member(
     return MemberResponse.from_view(view)
 
 
+@router.post("/{member_id}/status", response_model=MemberResponse)
+def set_member_status(
+    member_id: BusinessId,
+    payload: MemberStatusRequest,
+    actor: Actor = Depends(get_current_actor),
+    logic: LogicBundle = Depends(get_logic_bundle),
+) -> MemberResponse:
+    """归档或恢复会员；仅管理员（Service 校验）。"""
+    return MemberResponse.from_view(logic.members.set_member_status(actor, int(member_id), payload.status))
+
 @router.get("/{member_id}/gym-membership", response_model=GymMembershipResponse)
 def get_gym_membership(
     member_id: BusinessId,
@@ -111,12 +121,3 @@ def get_gym_membership(
         None if business_date is None else business_date,
     )
     return GymMembershipResponse.from_view(view)
-@router.post("/{member_id}/status", response_model=MemberResponse)
-def set_member_status(
-    member_id: BusinessId,
-    payload: MemberStatusRequest,
-    actor: Actor = Depends(get_current_actor),
-    logic: LogicBundle = Depends(get_logic_bundle),
-) -> MemberResponse:
-    """归档或恢复会员；仅管理员（Service 校验）。"""
-    return MemberResponse.from_view(logic.members.set_member_status(actor, int(member_id), payload.status))

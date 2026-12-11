@@ -138,6 +138,42 @@ describe('外壳抽屉与桌面断点', () => {
   })
 })
 
+describe('外壳顶栏标题', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('路由声明了员工视角标题时，员工看到它而会员仍看到路由标题；未声明的路由照旧取标题', async () => {
+    // 外壳在 setup 里订阅桌面布局断点，jsdom 没有 matchMedia，给一个桌面布局的替身。
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/entitlements/cards', component: { template: '<div />' }, meta: { title: '我的健身卡', staffTitle: '健身卡', roles: ['member', 'receptionist'] } },
+        { path: '/front/members', component: { template: '<div />' }, meta: { title: '会员资料', roles: ['receptionist'] } },
+      ],
+    })
+    router.push('/entitlements/cards')
+    await router.isReady()
+
+    const staff: Actor = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
+    const staffShell = mount(App, { global: { plugins: [router, [VueQueryPlugin, { queryClient: shellQueryClient() }]], provide: { ...contextFor(staff), [notificationApiKey as symbol]: notificationApiStub() } } })
+    await flushPromises()
+    // 员工替会员查，标题不带「我的」。
+    expect(staffShell.get('#page-title').text()).toBe('健身卡')
+    await router.push('/front/members')
+    await flushPromises()
+    // 没有声明员工视角标题的路由照旧取 title。
+    expect(staffShell.get('#page-title').text()).toBe('会员资料')
+    staffShell.unmount()
+
+    const member: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+    router.push('/entitlements/cards')
+    await router.isReady()
+    const memberShell = mount(App, { global: { plugins: [router, [VueQueryPlugin, { queryClient: shellQueryClient() }]], provide: { ...contextFor(member), [notificationApiKey as symbol]: notificationApiStub() } } })
+    await flushPromises()
+    expect(memberShell.get('#page-title').text()).toBe('我的健身卡')
+  })
+})
+
 describe('外壳的待核实横幅', () => {
   afterEach(() => vi.unstubAllGlobals())
 
