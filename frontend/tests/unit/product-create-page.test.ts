@@ -556,4 +556,21 @@ describe('产品建档页（模拟响应）', () => {
     expect(queryClient.getQueryData(['products', '4', 'gym-card', 'detail', '34'])).toEqual(created)
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['products', '4'] })
   })
+
+  it('创建结果未知后停在待核实面板：产品列表的缓存随即过期，选「放弃」回到列表会重新读取', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。'))
+    const { page, router, queryClient } = await mountCreate({ createGymCardProduct })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    // 产品可能已经建立：一进面板就让本账号的产品查询过期，不等用户离开。
+    expect(page.get('.notice--warn').text()).toContain('创建结果待核实')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['products', '4'] })
+
+    const leaving = router.push('/admin/products')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+  })
 })

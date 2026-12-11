@@ -322,6 +322,9 @@ function enterPanel(): void {
   panel.value = true
   note.value = 'unchecked'
   match.value = null
+  // 结果未知时产品可能已经建立：让本账号的产品列表缓存过期，之后离开页面回到列表时会重新读取，
+  // 离开确认的正文让用户「到产品列表核对」时看得到这条产品。
+  void queryClient.invalidateQueries({ queryKey: ['products', owner] })
 }
 
 /** 「返回修改」：退出面板，表单恢复可编辑，内容保留。 */
