@@ -5,6 +5,7 @@ import { isMemberInput } from '../features/members/validation'
 import { FAULT_REPORT_PATH, faultReportPath, truncateCodePoints } from '../features/equipment/listQuery'
 import { isFaultReportInput } from '../features/equipment/validation'
 import { isEntityId } from '../shared/api/types'
+import { isGymCardSaleInput, isLessonPackageSaleInput } from '../features/sales/validation'
 
 /**
  * 可核实操作在前端的登记：读回记录时校验输入形状，横幅据此说明是哪笔业务并给出处理页。
@@ -29,6 +30,18 @@ export const pendingSpecs: OperationSpecs = {
     path: FAULT_REPORT_PATH,
     href: input => (isFaultReportInput(input) ? faultReportPath(input.equipmentId) : '/equipment'),
   },
+  sell_gym_card: {
+    validate: isGymCardSaleInput,
+    label: '售卡结果待核实',
+    describe: input => (isGymCardSaleInput(input) ? `会员 ${input.memberId} 的健身房卡` : ''),
+    path: '/front/sales',
+  },
+  sell_lesson_package: {
+    validate: isLessonPackageSaleInput,
+    label: '售课包结果待核实',
+    describe: input => (isLessonPackageSaleInput(input) ? `会员 ${input.memberId} 的私教课包` : ''),
+    path: '/front/sales',
+  },
 }
 
 /**
@@ -36,6 +49,7 @@ export const pendingSpecs: OperationSpecs = {
  * 别的记录（其他器械的报修、别的业务的建档）照常显示。逐条过滤而不是整条隐藏横幅：
  * 器械 7 的报修页只接管器械 7 的记录，不该把器械 6 的处理入口也藏掉。
  * 建档页接管本账号的 create_member 记录；报修页接管挂在路由参数那件器械上的 report_fault 记录。
+ * 销售办理页接管本账号的销售待核实记录。
  * 按路由记录比较，不比较地址栏字符串：记录的 path 是注册时的模式（不带尾斜杠），地址写成 /front/members/new/ 时同样能对上。
  */
 export function isHandledOnRoute(route: Pick<RouteLocationNormalizedLoaded, 'matched' | 'params'>, record: PendingCommand): boolean {
@@ -47,5 +61,6 @@ export function isHandledOnRoute(route: Pick<RouteLocationNormalizedLoaded, 'mat
     const param = route.params.equipmentId
     return typeof param === 'string' && isEntityId(param) && record.input.equipmentId === param
   }
+  if (leaf.path === '/front/sales') return record.operation === 'sell_gym_card' || record.operation === 'sell_lesson_package'
   return false
 }
