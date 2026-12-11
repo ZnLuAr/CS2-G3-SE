@@ -1,11 +1,12 @@
-"""课程目录（教练、课程模板、场地）与课次只读查询的 CLI 交互。
+"""课程目录（教练、课程模板、场地）、课次只读查询、排课、按请求编号核实与结束课次的命令行交互。
 
-排课、按请求编号核实与结束课次属于排课单元，仍为占位；
-取消输入（q/Q）不调用业务用例，异常交给 CLI 操作边界统一处理。
+教练建档与排课带请求编号并在提交前打印，核实入口按编号查询已提交的结果；
+取消课次的入口在预约处理器；取消输入（q/Q）不调用业务用例，异常交给 CLI 操作边界统一处理。
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -14,7 +15,8 @@ from zoneinfo import ZoneInfo
 from src.errors import InvalidInputError
 from src.logic.course_logic import CourseLogic
 from src.models.contracts import (
-    Actor, CoachInput, CourseInput, CourseKind, DateWindow, NamedQuery, RoomInput, SessionQuery,
+    Actor, CoachInput, CourseInput, CourseKind, DateWindow, NamedQuery, PageRequest, RoomInput,
+    SessionInput, SessionQuery,
 )
 from src.ui.cli import formatters, prompts
 
@@ -67,16 +69,33 @@ class CourseHandler:
 
     # ===== 教练 =====
     def create_coach(self) -> None:
-        """采集姓名与电话，确认后创建教练档案并展示结果。
+        """采集姓名与电话，确认后带请求编号创建教练档案并展示结果。
 
+        请求编号由界面用标准 UUID 在确认之后、提交之前生成并打印，与销售、
+        预约取消和门禁入场的顺序一致：用户否认确认时不留作废的编号；提交
+        结果未知时按该编号在课程菜单的「按请求编号核实教练」入口查询。
         输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
+        异常交给 CLI 操作边界处理；取消输入与拒绝确认不写业务数据。"""
         actor = self._get_actor()
         name = prompts.prompt_text("教练姓名（q 取消）：")
         phone = prompts.prompt_optional_text("教练电话（可留空，q 取消）：")
         if not prompts.prompt_confirm("确认创建教练档案？"):
             return
-        view = self._logic.create_coach(actor, CoachInput(name=name, phone=phone))
+        request_id = str(uuid.uuid4())
+        print(f"本次教练建档请求编号：{request_id}")
+        print("如提交后未显示结果，请用该编号在课程菜单中核实。")
+        view = self._logic.create_coach(actor, CoachInput(name=name, phone=phone), request_id)
+        print(formatters.format_coach(view, timezone_name=self._timezone_name))
+
+    def get_coach_by_request(self) -> None:
+        """按请求编号核实教练建档并展示其当前结果；只读，不重新建档。
+
+        教练在建档后可能已被修改或停用，展示的是当前状态的 View。
+        输入由 prompts 采集；成功结果交给 formatters 展示。
+        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
+        actor = self._get_actor()
+        request_id = prompts.prompt_text("教练建档请求编号（q 取消）：")
+        view = self._logic.get_coach_by_request(actor, request_id)
         print(formatters.format_coach(view, timezone_name=self._timezone_name))
 
     def update_coach(self) -> None:
@@ -333,32 +352,82 @@ class CourseHandler:
         view = self._logic.set_room_active(actor, room_id, is_active)
         print(formatters.format_room(view, timezone_name=self._timezone_name))
 
-    # ===== 排课（后续单元交付，占位） =====
-    def create_session(self) -> None:
-        """组织 CourseService.create_session 的交互步骤。
+    # ===== 排课与收尾 =====
+    def _print_enabled_directory(self, actor: Actor) -> None:
+        """打印启用模板、教练与场地的第一页 20 条，供排课时挑选编号。
 
+        固定 is_active=True：已停用或已归档的条目不能据此新排课；
+        要看更多条目或全部清单时走课程目录的列表菜单翻页。
+        """
+        paging = PageRequest(page=1, page_size=20)
+        print("可选课程模板：")
+        print(formatters.format_courses(
+            self._logic.list_courses(actor, NamedQuery(is_active=True, paging=paging)),
+            timezone_name=self._timezone_name,
+        ))
+        print("可选教练：")
+        print(formatters.format_coaches(
+            self._logic.list_coaches(actor, NamedQuery(is_active=True, paging=paging)),
+            timezone_name=self._timezone_name,
+        ))
+        print("可选场地：")
+        print(formatters.format_rooms(
+            self._logic.list_rooms(actor, NamedQuery(is_active=True, paging=paging)),
+            timezone_name=self._timezone_name,
+        ))
+
+    def create_session(self) -> None:
+        """管理员排课：列启用清单、采集编号与时刻后带请求编号提交并展示结果。
+
+        请求编号在提交前打印并附核实提示：提交结果未知时按编号核实，
+        重复提交同一内容会返回原课次的当前结果。
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.create_session 尚未实现")
+        actor = self._get_actor()
+        self._print_enabled_directory(actor)
+        course_id = prompts.prompt_int("课程模板编号（q 取消）：", minimum=1)
+        coach_id = prompts.prompt_int("教练编号（q 取消）：", minimum=1)
+        room_id = prompts.prompt_int("场地编号（q 取消）：", minimum=1)
+        starts_at = prompts.prompt_datetime("开始时刻（YYYY-MM-DD HH:MM，q 取消）：",
+                                            timezone_name=self._timezone_name)
+        ends_at = prompts.prompt_datetime("结束时刻（YYYY-MM-DD HH:MM，q 取消）：",
+                                          timezone_name=self._timezone_name)
+        request_id = str(uuid.uuid4())
+        print(f"本次排课请求编号：{request_id}")
+        print("如提交后未显示结果，请用该编号在课程菜单中核实。")
+        view = self._logic.create_session(
+            actor,
+            SessionInput(course_id=course_id, coach_id=coach_id, room_id=room_id,
+                         starts_at=starts_at, ends_at=ends_at),
+            request_id,
+        )
+        print(formatters.format_session(view, timezone_name=self._timezone_name))
 
     def get_session_by_request(self) -> None:
-        """采集原请求编号，调用服务只读核实课次并展示结果；异常交操作边界。
+        """按请求编号核实课次并展示其当前结果；只读，不重新排课。
 
-        不重新排课；当前调用抛 NotImplementedError。"""
-        raise NotImplementedError("CourseHandler.get_session_by_request 尚未实现")
-
-    def complete_session(self) -> None:
-        """采集课次编号并确认后调用收尾服务，展示 SessionView；异常交操作边界。
-
-        当前调用抛 NotImplementedError。"""
-        raise NotImplementedError("CourseHandler.complete_session 尚未实现")
-
-    def cancel_session(self) -> None:
-        """组织 CourseService.cancel_session 的交互步骤。
-
+        课次在排课后可能已被结束或取消，展示的是当前状态的 View。
         输入由 prompts 采集；成功结果交给 formatters 展示。
         异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
-        raise NotImplementedError("CourseHandler.cancel_session 尚未实现")
+        actor = self._get_actor()
+        request_id = prompts.prompt_text("排课请求编号（q 取消）：")
+        view = self._logic.get_session_by_request(actor, request_id)
+        print(formatters.format_session(view, timezone_name=self._timezone_name))
+
+    def complete_session(self) -> None:
+        """结束课次：先展示课次当前状态，确认后提交并展示结束后的结果。
+
+        结束后余位不再计算，展示的可用名额为 0。
+        输入由 prompts 采集；成功结果交给 formatters 展示。
+        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
+        actor = self._get_actor()
+        session_id = prompts.prompt_int("课次编号（q 取消）：", minimum=1)
+        current = self._logic.get_session(actor, session_id)
+        print(formatters.format_session(current, timezone_name=self._timezone_name))
+        if not prompts.prompt_confirm("确认结束该课次？"):
+            return
+        result = self._logic.complete_session(actor, session_id)
+        print(formatters.format_session(result, timezone_name=self._timezone_name))
 
 
 def replace_query(query: NamedQuery, *, paging) -> NamedQuery:

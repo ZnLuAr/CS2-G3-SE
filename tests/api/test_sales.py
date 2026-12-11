@@ -14,7 +14,7 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient
 
 from src.config import AppSettings, DatabaseConfig, WebConfig
-from src.errors.business import ConflictError, InvalidState, NotFoundError, PermissionDenied
+from src.errors.business import ConflictError, InvalidInputError, InvalidState, NotFoundError, PermissionDenied
 from src.errors.storage import OutcomeUnknownError, StorageError
 from src.models.contracts import (
     Actor,
@@ -37,7 +37,7 @@ from src.models.contracts import (
     SaleOrderView,
     VisitGymCardView,
 )
-from src.services.member_service import normalize_request_id
+from src.services.sales_service import normalize_request_id
 from src.web.main import create_app
 from src.web.security import TokenManager
 
@@ -74,6 +74,7 @@ def gym_card_result(naive: bool = False) -> GymCardSaleResultView:
         payment=PaymentView(
             id=6101, sale_order_id=9001, member_id=BIG_ID,
             amount=PRICE, method="cash", paid_at=when, operator_id=4,
+            member_name="大编号会员", operator_name="前台甲",
         ),
         card=DurationGymCardView(
             kind="duration", id=5201, member_id=BIG_ID, product_id=31,
@@ -102,6 +103,7 @@ def lesson_package_result(naive: bool = False) -> LessonPackageSaleResultView:
         payment=PaymentView(
             id=6102, sale_order_id=9002, member_id=12,
             amount=PRICE, method="transfer", paid_at=when, operator_id=4,
+            member_name="会员乙", operator_name="前台甲",
         ),
         package=LessonPackageView(
             id=4201, member_id=12, product_id=41, sale_order_id=9002,
@@ -159,6 +161,7 @@ def detail_view(naive: bool = False) -> SaleOrderDetailView:
         payment=PaymentView(
             id=6103, sale_order_id=BIG_ID, member_id=12,
             amount=PRICE, method="card", paid_at=when, operator_id=4,
+            member_name="会员乙", operator_name="前台甲",
         ),
         gym_cards=(
             DurationGymCardView(
@@ -513,6 +516,7 @@ def test_invalid_lesson_package_body_lists_fields_without_calling_logic(client, 
     (InvalidState("产品已停售"), 409),
     (ConflictError("该请求编号已用于其他内容，请使用新的请求编号"), 409),
     (StorageError("保存销售订单失败"), 503),
+    (InvalidInputError("请求编号必须是有效的 UUID"), 422),
 ])
 def test_sell_gym_card_business_errors_keep_the_shared_contract(client, error, status):
     logic().error = error
@@ -521,6 +525,7 @@ def test_sell_gym_card_business_errors_keep_the_shared_contract(client, error, s
     body = response.json()
     assert body["action"] == ("exit" if status == 503 else "continue")
     assert body["errorType"] == type(error).__name__
+    assert "fields" not in body
     if status < 500:
         assert body["message"] == error.message
     assert body["requestId"] is None and body["recordId"] is None
@@ -532,6 +537,7 @@ def test_sell_gym_card_reports_unknown_outcome_with_identifiers(client):
     assert response.status_code == 503
     body = response.json()
     assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
+    assert body["message"] == "请求结果尚未确认，请查询原请求"
     assert body["requestId"] == REQUEST_ID and body["recordId"] == "9001"
 
 
@@ -551,6 +557,7 @@ def test_sell_lesson_package_maps_body_and_serializes_result_with_gifts(client):
     (PermissionDenied("当前角色无权办理销售"), 403),
     (InvalidState("启用的赠卡规则引用了不允许赠送的健身房卡产品"), 409),
     (StorageError("赠卡规则引用的健身房卡产品不存在"), 503),
+    (InvalidInputError("请求编号必须是有效的 UUID"), 422),
 ])
 def test_sell_lesson_package_errors_keep_the_shared_contract(client, error, status):
     logic().error = error
@@ -561,6 +568,7 @@ def test_sell_lesson_package_errors_keep_the_shared_contract(client, error, stat
     body = response.json()
     assert body["action"] == ("exit" if status == 503 else "continue")
     assert body["errorType"] == type(error).__name__
+    assert "fields" not in body
     assert body["requestId"] is None and body["recordId"] is None
 
 
@@ -588,14 +596,14 @@ def test_lesson_package_verification_returns_result(client):
     "/api/sales/lesson-packages/by-request",
 ])
 def test_verification_not_found_covers_missing_and_foreign_request_ids(client, path):
-    """没有这个编号与别人的编号同一消息，不泄露请求的存在性。"""
+    """服务按查无结果处理时，路由对不同角色与不同编号返回同一个 404 错误体；别人的编号不做区分由服务层保证。"""
     logic().error = NotFoundError("该请求编号没有对应的销售结果")
     missing = client.get(f"{path}/{REQUEST_ID}", headers=auth(RECEPTIONIST))
     assert missing.status_code == 404
     assert missing.json()["message"] == "该请求编号没有对应的销售结果"
     foreign = client.get(f"{path}/{OTHER_REQUEST_ID}", headers=auth(ADMIN))
     assert foreign.status_code == 404
-    assert foreign.json()["action"] == "continue" and foreign.json()["errorType"] == "NotFoundError"
+    assert foreign.json() == missing.json()
 
 
 @pytest.mark.parametrize("path", [
@@ -612,9 +620,9 @@ def test_verification_conflicting_operation_maps_to_conflict(client, path):
 
 
 @pytest.mark.parametrize(("malformed", "message"), [
-    ("not-a-uuid", "请求编号格式不合法"),
-    ("550E8400-E29B-41D4-A716-446655440000", "请求编号必须是标准小写 UUID"),
-    ("%7B245d76fe-87de-4b15-b167-d625353c90b2%7D", "请求编号必须是标准小写 UUID"),
+    ("not-a-uuid", "请求编号必须是有效的 UUID"),
+    ("550E8400-E29B-41D4-A716-446655440000", "请求编号必须使用小写的标准 UUID 格式"),
+    ("%7B245d76fe-87de-4b15-b167-d625353c90b2%7D", "请求编号必须使用小写的标准 UUID 格式"),
 ])
 def test_verification_malformed_request_id_is_reported_as_422(client, malformed, message):
     """编号格式在查询前校验（Logic 进会话前跑 normalize_request_id）：非 UUID、大写、花括号都不合法。"""
@@ -704,13 +712,26 @@ def test_list_rejects_window_start_not_before_end(client, query):
     assert logic().calls == []
 
 
+def test_list_accepts_window_end_on_max_calendar_date(client):
+    """结束日期是最大日历日期 9999-12-31：按门店营业时区换成当天零点后不溢出，仍返回 200。"""
+    response = client.get("/api/sale-orders?start=9999-12-30&end=9999-12-31", headers=auth(RECEPTIONIST))
+    assert response.status_code == 200
+    assert response.json()["page"] == 1
+    name, _actor, query = logic().calls[-1]
+    assert name == "list"
+    assert query.window == DateWindow(
+        start=datetime(9999, 12, 30, tzinfo=STORE_TZ),
+        end=datetime(9999, 12, 31, tzinfo=STORE_TZ),
+    )
+
+
 def test_list_scope_errors_keep_the_shared_contract(client):
     logic().error = PermissionDenied("当前角色无权查询销售订单")
     denied = client.get("/api/sale-orders", headers=auth(COACH))
     assert denied.status_code == 403
     assert denied.json()["message"] == "当前角色无权查询销售订单"
 
-    # 无会员档案的账号：令牌签发侧校验 member 必须带档案编号，HTTP 层无法
+    # 无会员档案的账号：令牌解析侧校验 member 必须带档案编号，HTTP 层无法
     # 构造这种登录态，这里由替身直接抛服务层异常核对 403 映射。
     logic().error = PermissionDenied("当前登录身份缺少会员档案")
     profile_missing = client.get("/api/sale-orders", headers=auth(MEMBER))
