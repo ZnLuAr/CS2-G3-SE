@@ -20,7 +20,7 @@
 ### [2026-12-12] 功能清单格式契约补状态白名单两值与模块内编号顺序检查
 - **变更内容**：`tests/contracts/test_feature_list.py` 的状态白名单 `STATUSES` 补「已完成」「阻塞」，与 `docs/README.md` 功能清单一节的约定对齐；`find_problems` 在模块连续块的既有检查上增加编号顺序检查——同一连续块内，ID 末尾数字小于前一条可比较记录时按行号、ID 与两个编号报错，同号不同前缀先后排列合法，模块切换时重置比较基准，编号形态非法或列数不对的行跳过比较避免级联误报。`docs/feature-list.csv` 把 UI-02 整行从 SYS-06 之后移到 SYS-02 之后（行内容逐格不变，只换位置），使基础模块的编号序列不再倒序；`tests/README.md` 的 contracts 行同步登记新职责。新增用例 5 条：每个白名单状态单独出现都合法、白名单恰为文档约定的六个状态、块内倒序报错、同号与跨模块重置合法、不可比较行跳过。
 - **原因**：`docs/README.md` 允许标「已完成」与「阻塞」，原白名单会把合法清单报成问题；模块内按编号顺序排列是文档既定约定，此前因 UI-02 的位置不满足而未纳入检查，先整理清单再补检查。
-- **测试**：定向 `pytest tests/contracts/test_feature_list.py` 15 项、`pytest tests/contracts` 32 项、`unittest discover -s tests/contracts` 23 项、完整入口 `python -B -X utf8 -m src.cmd.test unit` 2763 项通过、323 项按入口 deselect；变异核对与逐格机械核对见测试笔记同日条目。
+- **测试**：定向 `pytest tests/contracts/test_feature_list.py` 15 项、`pytest tests/contracts` 33 项、`unittest discover -s tests/contracts` 24 项、完整入口 `python -B -X utf8 -m src.cmd.test unit` 2764 项通过、323 项按入口 deselect；变异核对与逐格机械核对见测试笔记同日条目。
 - **遗留问题**：无。
 
 ### [2026-12-11] 教练建档补非死锁 OperationalError 与第二次死锁的守护用例
