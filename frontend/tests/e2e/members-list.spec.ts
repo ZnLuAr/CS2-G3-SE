@@ -44,7 +44,7 @@ test('mock：前台首页进入会员列表，按合同响应渲染表格、脱�
   await expect(page).toHaveURL(/\/front\/members\/13$/)
 })
 
-test('mock：管理员外壳与占位页', async ({ page }) => {
+test('mock：管理员外壳与账号页入口', async ({ page }) => {
   await signIn(page, ADMIN)
   await page.route(LIST_URL, route => route.fulfill({ json: { items: MEMBERS, total: 3, page: 1, pageSize: 20 } }))
   await page.goto('/')
@@ -55,19 +55,25 @@ test('mock：管理员外壳与占位页', async ({ page }) => {
   await expect(nav.getByRole('link', { name: '会员管理', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(nav.getByRole('link', { name: '会员资料', exact: true })).not.toHaveAttribute('aria-current', 'page')
 
+  // 账号列表是另一个接口（/api/accounts），这条用例单独给一份空应答，断言空库空态的标题。
+  await page.route(/\/api\/accounts(\?|$)/, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }))
   await nav.getByRole('link', { name: '账号管理', exact: true }).click()
   await expect(page).toHaveURL(/\/admin\/accounts$/)
   await expect(page.getByRole('heading', { level: 1, name: '账号管理' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '相关功能未实现' })).toBeVisible()
-  await expect(page.getByText('管理账号和会员、教练档案关联。')).toBeVisible()
+  await expect(nav.getByRole('link', { name: '账号管理', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByText('还没有账号')).toBeVisible()
 })
 
-test('mock：教练首页指向课表占位页', async ({ page }) => {
+test('mock：教练首页进入我的课表', async ({ page }) => {
   await signIn(page, { accountId: '3', role: 'coach', memberId: null, coachId: '5' })
+  // 课表页现在会请求 /api/sessions，拦下并返回合同形状的空页，让页面走已排课的空态。
+  await page.route(/\/api\/sessions(\?|$)/, route => route.fulfill({
+    json: { items: [], total: 0, page: 1, pageSize: 20 },
+  }))
   await page.goto('/')
   await expect(page).toHaveURL(/\/coach\/sessions$/)
   await expect(page.getByRole('heading', { level: 1, name: '我的课表' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '相关功能未实现' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: '现在没有已排课的课次' })).toBeVisible()
   await expect(page.getByRole('banner').getByText('教练', { exact: true })).toBeVisible()
 })
 

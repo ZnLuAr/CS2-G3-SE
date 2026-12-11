@@ -100,6 +100,34 @@ class GetByRequestTest(unittest.TestCase):
         self.assertEqual(record.created_at, NAIVE_UTC.replace(tzinfo=timezone.utc))
 
 
+class GetByRequestForUpdateTest(unittest.TestCase):
+    SELECT_FOR_UPDATE_SQL = (
+        "SELECT id, request_id, actor_id, operation, payload_hash, result_id, created_at "
+        "FROM operation_records WHERE request_id = :request_id FOR UPDATE"
+    )
+
+    def test_statement_differs_from_plain_read_only_by_for_update(self):
+        """锁定复核的语句与普通读相同，仅末尾多 FOR UPDATE；参数按名绑定。"""
+        session = _FakeSession()
+        self.assertIsNone(OperationRepository(session).get_by_request_for_update(REQUEST_ID))
+        sql, params = session.calls[0]
+        self.assertEqual(sql, self.SELECT_FOR_UPDATE_SQL)
+        self.assertTrue(sql.endswith("FOR UPDATE"))
+        self.assertEqual(params, {"request_id": REQUEST_ID})
+
+    def test_maps_row_when_found(self):
+        record = OperationRepository(
+            _FakeSession({REQUEST_ID: _row()}),
+        ).get_by_request_for_update(REQUEST_ID)
+
+        self.assertEqual(record.request_id, REQUEST_ID)
+        self.assertEqual(record.actor_id, 10)
+        self.assertEqual(record.operation, "create_member")
+        self.assertEqual(record.payload_hash, "a" * 64)
+        self.assertEqual(record.result_id, 7)
+        self.assertEqual(record.created_at, NAIVE_UTC.replace(tzinfo=timezone.utc))
+
+
 class CreateTest(unittest.TestCase):
     def test_inserts_all_columns_and_returns_back_read_row(self):
         """返回值取自回读的行：记录编号只有库里有，INSERT 参数里没有。"""
