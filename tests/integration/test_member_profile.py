@@ -196,3 +196,207 @@ def test_create_member_writes_utc_timestamps(initialized_mysql_database):
     assert row["name"] == "Fresh member"
     assert row["created_at"] == created_at
     assert row["updated_at"] == created_at == view.updated_at.replace(tzinfo=None)
+
+
+# ---- MEM-06 归档与恢复（真实 MySQL 上走完整三层）----
+
+def _seed_archive_relations(engine):
+    """为会员 10 造 1 条预约、1 张期限卡、1 个课包、2 笔收款的最小关联数据。"""
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO courses (id,name,duration_minutes) VALUES (1,'Archive course',60)"))
+        connection.execute(text("INSERT INTO rooms (id,name) VALUES (1,'Room A')"))
+        connection.execute(text(
+            "INSERT INTO course_sessions (id,course_id,coach_id,room_id,course_name,kind,capacity,starts_at,ends_at) "
+            "VALUES (1,1,30,1,'Archive course','private',1,'2026-01-10 02:00:00','2026-01-10 03:00:00')"
+        ))
+        connection.execute(text(
+            "INSERT INTO gym_card_products (id,kind,name,price) VALUES (1,'duration','Month card',199.00)"
+        ))
+        connection.execute(text(
+            "INSERT INTO lesson_package_products (id,name,price,lesson_credits) VALUES (1,'Ten pack',999.00,10)"
+        ))
+        connection.execute(text(
+            "INSERT INTO sale_orders (id,member_id,kind,total_amount,sold_at,operator_id) VALUES "
+            "(1,10,'gym_card',199.00,:past,1),(2,10,'lesson_package',999.00,:past,1)"
+        ), {"past": PAST})
+        connection.execute(text(
+            "INSERT INTO sale_items (id,sale_order_id,member_id,kind,product_name,quantity,unit_price,line_amount) VALUES "
+            "(1,1,10,'gym_card','Month card',1,199.00,199.00),"
+            "(2,2,10,'lesson_package','Ten pack',1,999.00,999.00)"
+        ))
+        connection.execute(text(
+            "INSERT INTO gym_card_sale_items (sale_item_id,member_id,kind,gym_card_product_id) VALUES (1,10,'gym_card',1)"
+        ))
+        connection.execute(text(
+            "INSERT INTO lesson_package_sale_items (sale_item_id,member_id,kind,lesson_package_product_id) "
+            "VALUES (2,10,'lesson_package',1)"
+        ))
+        connection.execute(text(
+            "INSERT INTO payments (id,sale_order_id,member_id,amount,method,paid_at,operator_id) VALUES "
+            "(1,1,10,199.00,'cash',:past,1),(2,2,10,999.00,'card',:past,1)"
+        ), {"past": PAST})
+        connection.execute(text(
+            "INSERT INTO gym_cards (id,member_id,product_id,kind,purchase_sale_item_id,name,status) VALUES "
+            "(1,10,1,'duration',1,'Month card','active')"
+        ))
+        connection.execute(text(
+            "INSERT INTO duration_gym_cards (gym_card_id,member_id,kind,valid_days,start_policy,valid_from,valid_until) "
+            "VALUES (1,10,'duration',30,'immediate','2026-01-01','2026-01-31')"
+        ))
+        connection.execute(text(
+            "INSERT INTO lesson_packages (id,member_id,product_id,purchase_sale_item_id,name,total_lessons,"
+            "remaining_lessons,reserved_lessons,valid_from) VALUES "
+            "(1,10,1,2,'Ten pack',10,8,1,'2026-01-01')"
+        ))
+        connection.execute(text(
+            "INSERT INTO bookings (id,member_id,session_id,lesson_package_id,status,booked_at) VALUES "
+            "(1,10,1,1,'reserved',:past)"
+        ), {"past": PAST})
+
+
+def _related_rows(engine):
+    """归档前后逐行核对的关联数据，按表分组返回主键与关键列。"""
+    with Session(engine) as session:
+        booking = session.execute(text(
+            "SELECT id,member_id,session_id,lesson_package_id,status,booked_at FROM bookings WHERE id = 1"
+        )).mappings().one()
+        card = session.execute(text(
+            "SELECT id,member_id,product_id,kind,purchase_sale_item_id,name,status FROM gym_cards WHERE id = 1"
+        )).mappings().one()
+        duration = session.execute(text(
+            "SELECT gym_card_id,valid_days,start_policy,valid_from,valid_until FROM duration_gym_cards "
+            "WHERE gym_card_id = 1"
+        )).mappings().one()
+        package = session.execute(text(
+            "SELECT id,member_id,product_id,purchase_sale_item_id,name,total_lessons,remaining_lessons,"
+            "reserved_lessons,valid_from,valid_until,status FROM lesson_packages WHERE id = 1"
+        )).mappings().one()
+        payments = session.execute(text(
+            "SELECT id,sale_order_id,member_id,amount,method,paid_at,operator_id FROM payments ORDER BY id"
+        )).mappings().all()
+    return [dict(row) for row in (booking, card, duration, package, *payments)]
+
+
+def test_archive_and_restore_write_status_and_archive_time(initialized_mysql_database):
+    engine = initialized_mysql_database
+    _seed(engine)
+    logic = _logic(engine)
+    before = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    archived = logic.set_member_status(ADMIN, 10, "archived")
+
+    after = datetime.now(timezone.utc).replace(tzinfo=None)
+    assert archived.status == "archived" and archived.archived_at is not None
+    assert archived.archived_at.tzinfo == timezone.utc
+    assert before <= archived.archived_at.replace(tzinfo=None) <= after
+    with Session(engine) as session:
+        row = session.execute(text(
+            "SELECT status,archived_at,updated_at FROM members WHERE id = 10"
+        )).mappings().one()
+    # ck_members_archive_state：archived 时 archived_at 非空，且与视图一致（无时区 UTC）。
+    assert row["status"] == "archived"
+    assert row["archived_at"] is not None
+    assert row["archived_at"] == archived.archived_at.replace(tzinfo=None)
+    assert row["updated_at"] >= before
+
+    restored = logic.set_member_status(ADMIN, 10, "active")
+
+    assert restored.status == "active" and restored.archived_at is None
+    with Session(engine) as session:
+        row = session.execute(text(
+            "SELECT status,archived_at,updated_at FROM members WHERE id = 10"
+        )).mappings().one()
+    # 恢复后满足 CHECK：active 且 archived_at 清空。
+    assert row["status"] == "active" and row["archived_at"] is None
+
+
+def test_archive_requires_admin_and_rejects_missing(initialized_mysql_database):
+    engine = initialized_mysql_database
+    _seed(engine)
+    logic = _logic(engine)
+
+    # 非管理员全部被拒（含与档案关联的会员本人）；档案未被改动。
+    with pytest.raises(PermissionDenied):
+        logic.set_member_status(RECEPTIONIST, 10, "archived")
+    with pytest.raises(PermissionDenied):
+        logic.set_member_status(COACH, 10, "archived")
+    with pytest.raises(PermissionDenied):
+        logic.set_member_status(MEMBER, 10, "archived")
+    with pytest.raises(NotFoundError):
+        logic.set_member_status(ADMIN, 999, "archived")
+    with pytest.raises(InvalidInputError):
+        logic.set_member_status(ADMIN, 10, "frozen")
+    with pytest.raises(InvalidInputError):
+        logic.set_member_status(ADMIN, 0, "archived")
+    with Session(engine) as session:
+        row = session.execute(text("SELECT status,archived_at FROM members WHERE id = 10")).mappings().one()
+    assert row["status"] == "active" and row["archived_at"] is None
+
+
+def test_archive_keeps_related_records(initialized_mysql_database):
+    engine = initialized_mysql_database
+    _seed(engine)
+    _seed_archive_relations(engine)
+    logic = _logic(engine)
+    before = _related_rows(engine)
+
+    logic.set_member_status(ADMIN, 10, "archived")
+
+    # 归档只改 members 行：预约、卡、课包、收款逐行原样保留。
+    assert _related_rows(engine) == before
+
+    logic.set_member_status(ADMIN, 10, "active")
+
+    assert _related_rows(engine) == before
+
+
+def test_concurrent_archive_and_update_profile(initialized_mysql_database):
+    """行锁串行化：归档与改资料并发提交，两者效果叠加，无死锁无丢失更新。"""
+    import threading
+
+    engine = initialized_mysql_database
+    _seed(engine)
+    logic = _logic(engine)
+    errors = []
+
+    def archive():
+        try:
+            logic.set_member_status(ADMIN, 10, "archived")
+        except Exception:
+            errors.append("archive failed")
+
+    def rename():
+        try:
+            logic.update_member(RECEPTIONIST, 10, MemberInput(name="Archived Alice", phone=None))
+        except Exception:
+            errors.append("rename failed")
+
+    threads = [threading.Thread(target=archive), threading.Thread(target=rename)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    with Session(engine) as session:
+        row = session.execute(text(
+            "SELECT name,status,archived_at FROM members WHERE id = 10"
+        )).mappings().one()
+    assert row["name"] == "Archived Alice"
+    assert row["status"] == "archived" and row["archived_at"] is not None
+
+
+def test_repeat_archive_is_idempotent(initialized_mysql_database):
+    engine = initialized_mysql_database
+    _seed(engine)
+    logic = _logic(engine)
+
+    first = logic.set_member_status(ADMIN, 10, "archived")
+    second = logic.set_member_status(ADMIN, 10, "archived")
+
+    # 重复归档返回当前视图，归档时刻不刷新；库内同样保持第一次的值。
+    assert second.status == "archived"
+    assert second.archived_at == first.archived_at
+    with Session(engine) as session:
+        row = session.execute(text("SELECT archived_at FROM members WHERE id = 10")).mappings().one()
+    assert row["archived_at"] == first.archived_at.replace(tzinfo=None)

@@ -5,7 +5,7 @@
       <p class="dialog__message">{{ message }}</p>
       <div class="dialog__actions">
         <button type="button" class="btn btn-primary" @click="close()">{{ cancelLabel }}</button>
-        <button type="button" class="btn" :class="danger ? 'btn-danger' : 'btn-secondary'" @click="confirm()">{{ confirmLabel }}</button>
+        <button type="button" class="btn" :class="danger ? 'btn-danger btn-danger--solid' : 'btn-secondary'" @click="confirm()">{{ confirmLabel }}</button>
       </div>
     </div>
   </dialog>
@@ -16,7 +16,7 @@ import { onMounted, ref, useId, watch } from 'vue'
 /**
  * 确认对话框，用原生 <dialog> 的模态模式（焦点留在对话框内，Esc 关闭）。
  * open 为 true 时打开；关闭（Esc、点遮罩、按钮）后发出 update:open(false)，确认按钮另外发出 confirm。
- * 取消是主按钮，确认按钮在 danger 时为实色红，避免误点破坏性操作。
+ * 取消是主按钮，确认按钮在 danger 时为实色红（页面上只用红字次按钮，实色红留给这里的二次确认），避免误点破坏性操作。
  */
 const props = withDefaults(defineProps<{
   open: boolean
