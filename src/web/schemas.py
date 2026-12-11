@@ -22,6 +22,9 @@ from src.models.contracts import (
     MaintenanceView,
     MemberStatus,
     MemberView,
+    NotificationKind,
+    NotificationReadResultView,
+    NotificationView,
     Page,
     Role,
     RoomView,
@@ -89,6 +92,12 @@ class MemberUpdateRequest(ApiModel):
 
     name: str
     phone: str | None
+
+
+class MemberStatusRequest(ApiModel):
+    """归档或恢复会员请求；status 只接受 active 与 archived。"""
+
+    status: MemberStatus
 
 
 class MemberResponse(ApiModel):
@@ -173,6 +182,58 @@ class CourseTagRemovalResponse(ApiModel):
     @classmethod
     def from_view(cls, view: CourseTagRemovalView) -> CourseTagRemovalResponse:
         return cls(course_id=str(view.course_id), tag=view.tag, removed=view.removed)
+class NotificationResponse(ApiModel):
+    """`NotificationView` 的公共字段；关联课次编号与已读时刻可为 null。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    session_id: BusinessId | None
+    kind: NotificationKind
+    title: str
+    body: str
+    created_at: datetime
+    read_at: datetime | None
+
+    @classmethod
+    def from_view(cls, view: NotificationView) -> NotificationResponse:
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            session_id=None if view.session_id is None else str(view.session_id),
+            kind=view.kind,
+            title=view.title,
+            body=view.body,
+            created_at=to_utc(view.created_at),
+            read_at=None if view.read_at is None else to_utc(view.read_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[NotificationView]) -> NotificationPageResponse:
+        return NotificationPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+NotificationPageResponse = PageResponse[NotificationResponse]
+
+
+class NotificationReadResultResponse(ApiModel):
+    """`NotificationReadResultView`：全部已读的实际更新数与本次操作的已读时刻。"""
+
+    member_id: BusinessId
+    updated_count: int
+    read_at: datetime
+
+    @classmethod
+    def from_view(cls, view: NotificationReadResultView) -> NotificationReadResultResponse:
+        return cls(
+            member_id=str(view.member_id),
+            updated_count=view.updated_count,
+            read_at=to_utc(view.read_at),
+        )
 
 
 class LoginRequest(ApiModel):

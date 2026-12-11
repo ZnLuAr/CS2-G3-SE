@@ -384,6 +384,126 @@ function errorPayload(message: string, action: string, errorType: string, fields
   return { message, action, errorType, requestId: null, recordId: null, ...(fields ? { fields } : {}) }
 }
 
+// 管理员详情页的样例：有效与已归档两个状态（形状按合同 MemberView）。
+const ADMIN_ACTOR = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const ARCHIVED_MEMBER = { ...DETAIL_MEMBER, status: 'archived', archivedAt: '2026-12-07T02:00:00Z' }
+// 归档 / 恢复命令接口；DETAIL_URL 也能匹配它，所以本文件里命令拦截都在详情拦截之后注册（后注册的先匹配）。
+const STATUS_URL = /\/api\/members\/\d+\/status$/
+
+test('详情页管理员态 1440 / 1024 / 390 宽：无横向滚动、可见主按钮恰一个、归档与恢复按钮 ≥ 44px 互不重叠不出键值面板、对比度达标、reduced-motion 关闭过渡', async ({ page }) => {
+  await signIn(page, ADMIN_ACTOR)
+  // 详情接口单个拦截按调用序应答：第 1 次是初始加载（有效档案），之后整页重载再发的请求拿到已归档档案。
+  let detailLoads = 0
+  await page.route(DETAIL_URL, route => {
+    detailLoads += 1
+    return route.fulfill({ json: detailLoads === 1 ? DETAIL_MEMBER : ARCHIVED_MEMBER })
+  })
+  await page.goto('/front/members/1043')
+  await expect(page.locator('dl.kv')).toBeVisible()
+
+  /** 当前状态下的布局核对：三种宽度、可见主按钮计数、动作按钮尺寸与位置。 */
+  const checkLayout = async () => {
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      const [scrollWidth, clientWidth] = await page.evaluate(() =>
+        [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+      expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+      await expect(page.locator('h1')).toHaveCount(1)
+      // 确认对话框常驻 DOM，未打开时取消按钮只是被浏览器默认样式隐藏：主按钮按可见数核对恰一个。
+      await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+      for (const value of await heights(page, '.sheet.detail .btn')) expect(value, `${width} 宽`).toBeGreaterThanOrEqual(44)
+      // 动作按钮互不重叠，且整个落在键值面板的框内。
+      const sheet = (await page.locator('.sheet.detail').boundingBox())!
+      const boxes = await page.locator('.sheet.detail .btn').evaluateAll(elements =>
+        elements.map(element => (element as HTMLElement).getBoundingClientRect().toJSON()))
+      expect(boxes.length).toBeGreaterThanOrEqual(2)
+      for (let i = 0; i < boxes.length; i += 1) {
+        for (let j = i + 1; j < boxes.length; j += 1) {
+          const separate = boxes[i]!.bottom <= boxes[j]!.top || boxes[j]!.bottom <= boxes[i]!.top
+            || boxes[i]!.right <= boxes[j]!.left || boxes[j]!.right <= boxes[i]!.left
+          expect(separate, `${width} 宽：按钮 ${i} 与按钮 ${j} 重叠`).toBe(true)
+        }
+        expect(boxes[i]!.x, `${width} 宽`).toBeGreaterThanOrEqual(sheet.x)
+        expect(boxes[i]!.y).toBeGreaterThanOrEqual(sheet.y)
+        expect(boxes[i]!.x + boxes[i]!.width).toBeLessThanOrEqual(sheet.x + sheet.width)
+        expect(boxes[i]!.y + boxes[i]!.height).toBeLessThanOrEqual(sheet.y + sheet.height)
+      }
+    }
+  }
+
+  /** 文字与其背景的对比度核对（沿用本文件顶部的 WCAG 公式 helper），浅色与深色各一遍。 */
+  const checkContrast = async (pairs: ReadonlyArray<[foreground: string, background: string]>, theme: string) => {
+    for (const [foreground, background] of pairs) {
+      expect(await contrast(page, foreground, background), `${theme}：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+
+  // 有效会员：动作容器里「归档档案」是危险色按钮。
+  await expect(page.locator('.member-detail-actions .btn-danger')).toHaveText('归档档案')
+  await checkLayout()
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia；
+  // 对比度量测全程在减弱动效下进行：.btn 的颜色与描边有 .12s 过渡，切换主题后立刻量会量到
+  // 过渡中途的色值，样式表在减弱动效下关闭全部过渡，量到的才是稳定值。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  // 危险按钮的文字画在按钮自带的红底上（styles.css 的 .btn-danger 自带 background），前后景取按钮自身；
+  // 没有自带底色的文字（徽标、说明文字）才对所在面板量。
+  await checkContrast([['.member-detail-actions .btn-danger', '.member-detail-actions .btn-danger']], '浅色')
+  await setTheme('dark')
+  await checkContrast([['.member-detail-actions .btn-danger', '.member-detail-actions .btn-danger']], '深色')
+  await setTheme('light')
+
+  // 已归档会员：整页重载后详情请求才再发，这次拿到已归档档案；动作容器里「恢复档案」是次按钮，徽标是「已归档」，布局核对同样成立。
+  await page.reload()
+  await expect(page.locator('.member-detail-actions .btn-secondary')).toHaveText('恢复档案')
+  await expect(page.locator('.member-card .badge')).toHaveText('已归档')
+  await checkLayout()
+  // 恢复按钮（次按钮）同样自带底色（styles.css 的 .btn-secondary），对按钮自身量；
+  // 「已归档」徽标没有底色，文字直接画在键值面板上，对 .sheet.detail 量。页面上会员卡（黑底）与
+  // 键值面板各有一枚徽标，裸 .badge-muted 会命中卡上那枚（深底上的浅色字，对面板背景对比无意义），
+  // 所以前景限定到面板内。
+  const archivedPairs: ReadonlyArray<[string, string]> = [
+    ['.member-detail-actions .btn-secondary', '.member-detail-actions .btn-secondary'], ['.sheet.detail .badge-muted', '.sheet.detail'],
+  ]
+  await checkContrast(archivedPairs, '浅色')
+  await setTheme('dark')
+  await checkContrast(archivedPairs, '深色')
+  await setTheme('light')
+  // 减弱动效关闭过渡的检查放在全部对比度量测之后，避免中途把媒体设置切回 no-preference 让量测踩进过渡中途。
+  expect(await page.locator('.member-detail-actions .btn').first().evaluate(element =>
+    getComputedStyle(element).transitionDuration)).toBe('0s')
+})
+
+test('详情页待核实态 390 宽：提示条不竖排、标题至多两行、两个动作按钮可见且 ≥ 44px、无横向滚动', async ({ page }) => {
+  await signIn(page, ADMIN_ACTOR)
+  await page.setViewportSize({ width: 390, height: 844 })
+  // 详情一直返回有效档案（自动核实查到的也是原状态），命令一直结果未知：页面停在待核实态。
+  await page.route(DETAIL_URL, route => route.fulfill({ json: DETAIL_MEMBER }))
+  await page.route(STATUS_URL, route =>
+    route.fulfill({ status: 503, json: { message: '提交结果未知，请核实', action: 'verify', errorType: 'OutcomeUnknownError', requestId: null, recordId: '1043' } }))
+  await page.goto('/front/members/1043')
+  await expect(page.locator('dl.kv')).toBeVisible()
+  await page.getByRole('button', { name: '归档档案', exact: true }).click()
+  await page.locator('dialog').getByRole('button', { name: '归档档案', exact: true }).click()
+  const warn = page.locator('.notice--warn')
+  await expect(warn).toContainText('暂时无法确认这次归档是否成功')
+  // 文字列保底 18em 后按钮组折到第二行：提示条仍是紧凑的一块，不占满首屏。
+  expect((await warn.boundingBox())!.height).toBeLessThanOrEqual(200)
+  // 标题一行 21px，两行以内说明没有折成竖排。
+  expect((await warn.locator('.notice__title').boundingBox())!.height).toBeLessThanOrEqual(48)
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(scrollWidth).toBe(clientWidth)
+  for (const name of ['刷新核对', '重新归档']) {
+    const button = warn.getByRole('button', { name, exact: true })
+    await expect(button).toBeVisible()
+    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  }
+})
+
 test('建档页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主按钮、控件 ≥ 44px、字段按「标签 → 帮助 → 输入」上下排布；错误行与提示条对比度达标', async ({ page }) => {
   await signIn(page, RECEPTIONIST)
   // 第一次提交被 422 拒绝（姓名字段错误），之后的提交结果未知且核实 404（待核实面板）。
@@ -452,6 +572,10 @@ test('建档页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主�
     await page.setViewportSize({ width, height: 900 })
     await checkLayout(width)
   }
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia；
+  // 与详情页管理员态同一做法：减弱动效下样式表关闭全部过渡，本用例后面两组对比度量测（错误行与
+  // 待核实提示条）都在稳定色值下进行。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   const errorPairs: ReadonlyArray<[string, string]> = [...basePairs, ['.field__hint', '.sheet.form'], ['.field__error', '.sheet.form']]
   await checkContrast(errorPairs, '浅色')
   await setTheme('dark')
@@ -1008,6 +1132,93 @@ test('窄屏抽屉打开后放大到桌面布局：抽屉收起，主区恢复�
   await expect.poll(() => page.evaluate(() => (document.querySelector('.app__main') as HTMLElement).inert)).toBe(false)
   await page.locator('input[aria-label="姓名"]').focus()
   await expect(page.locator('input[aria-label="姓名"]')).toBeFocused()
+})
+
+// 通知页：卡片式条目列表（会员域之外的第二个列表形态），形状按合同 NotificationView。
+const NOTIFICATIONS = Array.from({ length: 20 }, (_, index) => ({
+  id: String(50 + index), memberId: '7', sessionId: index % 2 === 0 ? '31' : null,
+  kind: index % 2 === 0 ? 'waitlist_promoted' : 'waitlist_closed',
+  title: `候补通知${index}`, body: `这是第 ${index} 条候补结果通知。`,
+  createdAt: CREATED, readAt: index % 3 === 0 ? CREATED : null,
+}))
+const NOTIFY_PAGE = { items: NOTIFICATIONS, total: 20, page: 1, pageSize: 20 }
+const NOTIFY_URL = /\/api\/notifications(\?|$)/
+
+async function openNotifications(page: Page): Promise<void> {
+  const member = { accountId: '2', role: 'member', memberId: '7', coachId: null }
+  await signIn(page, member)
+  await page.route(NOTIFY_URL, async route => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('pageSize') === '1') return route.fulfill({ json: { items: [], total: 3, page: 1, pageSize: 1 } })
+    return route.fulfill({ json: NOTIFY_PAGE })
+  })
+  await page.goto('/notifications')
+  await expect(page.locator('.notice-item')).toHaveCount(20)
+}
+
+test('通知页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1 与主按钮、条目与触控尺寸达标、窄屏顶栏入口隐藏而侧栏可达', async ({ page }) => {
+  await openNotifications(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 「一页一个主按钮」按可见布局核对：确认对话框未打开时它的取消主按钮被 UA 样式隐藏，不计入。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    await expect(page.locator('.filters .btn-primary')).toHaveText('全部标为已读')
+    // 列表是卡片式条目：行高 ≥ 48px、无表头；按钮与分段满足触控目标。
+    for (const value of await heights(page, '.notice-item')) expect(value).toBeGreaterThanOrEqual(48)
+    for (const value of await heights(page, '.filters .btn')) expect(value).toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    // 「标为已读」是 32px 的紧凑次要按钮：窄屏由媒体查询补到 44px 触控下限，桌面保持紧凑高度。
+    for (const value of await heights(page, '.notice-item .btn-quiet')) {
+      expect(value, `${width} 宽 .btn-quiet 高度`).toBeGreaterThanOrEqual(width < 720 ? 44 : 32)
+    }
+    // 已读行渲染视觉隐藏的占位圆点，标题与未读行共用同一 8px 圆点列：所有标题左缘一致。
+    const titleLefts = await edges(page, '.notice-item__title', 'left')
+    expect(new Set(titleLefts).size, `${width} 宽标题左缘对齐`).toBe(1)
+    // 顶栏通知入口在 ≥720px 显示、窄屏隐藏。
+    if (width >= 720) await expect(page.locator('.topbar-notify')).toBeVisible()
+    else {
+      await expect(page.locator('.topbar-notify')).toBeHidden()
+      // 侧栏抽屉里「我的通知」仍可达。
+      await page.locator('#menu-button').click()
+      await expect(page.locator('#app-sidebar').getByRole('link', { name: '我的通知', exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+    }
+  }
+})
+
+test('通知页对比度：标题、正文、元信息与顶栏入口在浅色与深色下都达到 4.5:1，数字牌用 Barlow Condensed', async ({ page }) => {
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
+  // .btn 的颜色有 .12 秒过渡，切主题后立刻量会量到过渡中途的值（实测约 60ms 时对比度只有 3.97，稳定后是 8.86），对比度核对项量的是稳定后的色值。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await openNotifications(page)
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+  const pairs: ReadonlyArray<[string, string]> = [
+    ['.notice-item__title', '.sheet'],
+    ['.notice-item__body', '.sheet'],
+    ['.notice-item__meta', '.sheet'],
+    // 「标为已读」是透明底的次要按钮：核对文字对所在面（.sheet）的对比度，深色下不露浏览器默认灰底。
+    ['.notice-item .btn-quiet', '.sheet'],
+    ['.topbar-notify', '.topbar'],
+    // 号牌自配色对（炭黑底白字，深色下反转），前后景取同一元素。
+    ['.topbar .plate', '.topbar .plate'],
+  ]
+  const check = async (theme: string) => {
+    for (const [foreground, background] of pairs) {
+      expect(await contrast(page, foreground, background), `${theme}：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+  await check('浅色')
+  await setTheme('dark')
+  await check('深色')
+  await setTheme('light')
+  await expect(page.locator('.topbar-notify .plate')).toHaveCSS('font-family', /Barlow Condensed/)
 })
 
 test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加载，数字用它渲染', async ({ page }) => {

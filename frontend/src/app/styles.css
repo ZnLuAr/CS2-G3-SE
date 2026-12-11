@@ -123,7 +123,8 @@ svg { display: block; }
 .page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); align-content: start; min-width: 0; }
 
 /* ---------- 按钮：一页一个主按钮 ---------- */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1); min-height: var(--ctl-h); padding: 0 var(--s-3); border: 1px solid transparent; border-radius: var(--r-m); font-size: 14px; font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s; }
+/* 基类透明底：变体各自带底色（primary/secondary/danger/disabled），不设的话次要变体露出浏览器默认灰底，深色主题下对比度不足 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1); min-height: var(--ctl-h); padding: 0 var(--s-3); background: transparent; border: 1px solid transparent; border-radius: var(--r-m); font-size: 14px; font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s; }
 .btn-primary { background: var(--signal); color: var(--on-signal); border-color: var(--on-signal); }
 .btn-primary:hover { background: var(--signal-hover); }
 .btn-primary:active { background: var(--signal-active); }
@@ -213,10 +214,12 @@ svg { display: block; }
 .notice--warn { background: var(--warn-bg); border-left-color: var(--warn-bar); color: var(--warn); }
 .notice--err { background: var(--err-bg); border-left-color: var(--err-bar); color: var(--err); }
 .notice--info { background: var(--info-bg); border-left-color: var(--info-bar); color: var(--info); }
-.notice__text { display: flex; flex: 1 1 0; align-items: flex-start; gap: var(--s-3); min-width: 0; }
+/* 文字列保底 18em：动作按钮组放不下时整组折到下一行，不把文字挤成竖排 */
+.notice__text { display: flex; flex: 1 1 0; align-items: flex-start; gap: var(--s-3); min-width: min(100%, 18em); }
 /* 图标对齐第一行文字（14px × 1.5 的行高里 16px 的图标下沉约 3px） */
 .notice__icon { margin-top: 3px; }
 .notice__body { display: grid; gap: var(--s-1); min-width: 0; overflow-wrap: anywhere; }
+.notice__body .notice__line { margin: 0; }
 .notice__title { font-weight: 700; }
 .notice__actions { display: flex; flex: none; gap: var(--s-2); }
 
@@ -280,7 +283,7 @@ svg { display: block; }
 .member-card__name { font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
 .member-card__since { margin-top: var(--s-1); font-size: 13px; color: var(--text-rail-heading); }
 .member-card__barcode { position: absolute; right: var(--s-3); bottom: var(--s-3); width: 80px; height: 20px; opacity: .85; background: repeating-linear-gradient(90deg, var(--text-rail-strong) 0 2px, transparent 2px 4px, var(--text-rail-strong) 4px 7px, transparent 7px 9px, var(--text-rail-strong) 9px 10px, transparent 10px 14px); }
-/* 键值面板：左键值两列，右上放「修改资料」主按钮 */
+/* 键值面板：左键值两列，右上是动作容器（修改资料、归档 / 恢复） */
 .sheet.detail { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); padding: var(--s-4); align-items: start; }
 .kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-2) var(--s-3); margin: 0; font-size: 16px; align-items: baseline; }
 .kv dt { font-size: 14px; color: var(--text-2); }
@@ -466,8 +469,8 @@ svg { display: block; }
   .data td.c-phone, .data td.c-created { grid-column: 1 / -1; grid-row: auto; }
   .data .c-id, .data .c-phone, .data .c-status, .data .c-created { width: auto; }
   .data td.c-phone, .data td.c-created { font-size: 13px; color: var(--text-2); }
-  /* 触屏宽度下返回链接补足到 44px 触控目标 */
-  .back { min-height: var(--ctl-h); }
+  /* 触屏宽度下返回链接与次要按钮补足到 44px 触控目标（.btn-quiet 桌面端保持 32px 紧凑高度） */
+  .back, .btn-quiet { min-height: var(--ctl-h); }
   /* 写入表单、结果面板与对话框：内边距收到 24；提示条右侧留白收到 16，「去处理」按钮放不下时折到下一行 */
   .form, .result-block, .dialog__body { padding: var(--s-3); }
   .form__legend { margin-bottom: calc(var(--s-1) * -1); }
@@ -636,6 +639,24 @@ svg { display: block; }
   .session-table .c-time, .session-table .c-coach, .session-table .c-room, .session-table .c-seats, .data.session-table .c-status { width: auto; }
   .session-table td.c-status .badge { flex-shrink: 0; }
 }
+/* ---------- 通知列表：卡片式条目（标题 / 正文 / 时间 / 徽标 / 未读标记 / 关联入口） ---------- */
+.notice-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.notice-item { display: grid; gap: var(--s-1); min-height: 48px; padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); }
+.notice-item:last-child { border-bottom: 0; }
+/* 头部固定 8px 圆点列 + 标题列：已读行的占位圆点也占这一列，标题左缘不随有无圆点漂移 */
+.notice-item__head { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: center; gap: var(--s-2); }
+.notice-item__headtext { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; min-width: 0; }
+/* 未读圆点是图形符号，用正文色保证对面板 ≥ 3:1（青柠信号色对白面只有 1.3:1），与 .section-title::before 同口径 */
+.notice-item__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text); }
+/* 已读行的占位圆点只占位不显示：visibility 保留盒子参与布局，读屏与 Tab 顺序不受影响 */
+.notice-item__dot--placeholder { visibility: hidden; }
+.notice-item__title { font-size: 16px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.notice-item--read .notice-item__title { font-weight: 500; color: var(--text-2); }
+.notice-item__body { margin: 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.notice-item__meta { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; font-size: 13px; color: var(--text-3); }
+.notice-item__meta .btn-quiet { margin-left: auto; }
+.notice-item__link { color: var(--text-2); }
+.notice-item__link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 
 /* ===== 账号管理 ===== */
 /* 账号表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
@@ -684,3 +705,13 @@ svg { display: block; }
   /* 卡片式下编号、姓名、状态在第一行，「选择」独占第二行并靠右 */
   .data td.member-picker__action { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
 }
+/* ---------- 会员详情页动作容器与归档 / 恢复待核实提示条：按钮文案在 4 字（归档档案）与 5 字（正在归档…）之间切换 ---------- */
+.member-detail-actions { display: grid; gap: var(--s-2); justify-items: start; }
+/* 按钮给足最宽状态（5 字文案）的最小宽度，空闲 / 提交中 / 核实中三态切换不改动作列与提示条按钮组的宽度 */
+.member-detail-actions .btn { min-width: 120px; }
+.member-status-pending .notice__actions .btn { min-width: 120px; }
+/* ---------- 顶栏通知入口：会员的未读提示（数字牌复用号牌样式）；窄屏放不下，由侧栏入口承担 ---------- */
+.topbar-notify { display: inline-flex; align-items: center; gap: var(--s-1); min-height: var(--ctl-h); padding: 0 var(--s-2); font-size: 14px; font-weight: 500; color: var(--text); text-decoration: none; border-radius: var(--r-m); }
+.topbar-notify:hover { background: var(--bg-surface); }
+.topbar-notify__count { height: 20px; padding: 0 6px; }
+@media (max-width: 719px) { .topbar-notify { display: none; } }
