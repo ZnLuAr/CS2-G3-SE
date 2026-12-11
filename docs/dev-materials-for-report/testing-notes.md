@@ -785,11 +785,6 @@
   4. 展开详情宽度断言 `cardWidth − 32` 漏掉卡片 1px 边框，改为按计算样式（边框 + 内边距）推导内容宽再相等。
   5. 量测脚本的临时 vite 启动等待 stdout 的 `Local:` 字样，事件分块会漏掉导致永久挂起（挂 8 分钟无输出）；改为 spawn 即返回、fetch 轮询就绪，并加 150 秒看门狗。
 
-### [2026-12-08] 课表分支并入共享页面网格分支与 dev 后的全量用例核对
-- **环境**：Windows 11，Node 25.2.1，同一工作树（分支 `feat/web-schedule`，合并提交 `f1cdc7b`：共享页面网格 `fe02122` 与 dev `16e94c4` 先后并入）。
-- **命令与结果**：`frontend/` 下 `npm test`、`npm run build` 与 `npm run test:e2e`（Edge 通道、`--workers=1`）。全量浏览器测试 84 项通过 / 0 失败，约 1.7 分钟（按文件：`design-system.spec.ts` 39、`schedule.spec.ts` 9、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7）；Vitest 全量 346 项通过（24 个文件）、生产构建通过、替身路由测试 `pytest tests/api` 91 项通过。
-- **核对**：合并冲突在 `design-system.spec.ts`（文末相邻追加，两边用例都在）、前端架构分册第 8 节与前端测试说明，按两边都保留解决；本条目只记合并后的全量数字，合并前各轮的数字以各自条目为准。
-
 ### [2026-12-08] 创建教练请求编号幂等的验证（单元、集成子集、变异核对与并入后的全套）
 - **环境**：Windows 11 独立工作树（分支 `feat/coach-request-id`，基于合并提交 `9f5e9ac`）；解释器用主检出的虚拟环境；MySQL 集成用例在专用测试环境（真实 MySQL）上运行。
 - **单元**（在 `c716a62e` 上逐个文件运行）：`pytest tests/unit/test_coach_service.py` 34 项、`tests/unit/test_course_logic.py` 25 项、`tests/unit/test_course_catalog_cli.py` 30 项、`tests/unit/test_course_session_cli.py` 11 项、`tests/unit/test_menu_operations.py` 17 项，五个文件合计 117 项通过（此后 `9369bc0e` 给 `test_course_catalog_cli.py` 增到 31 项，五个文件合计 118 项）；契约 `tests/contracts/test_backend_contracts.py` 9 项、`tests/api` 52 项通过；全量 `src.cmd.test unit` 1312 项通过、170 项按入口 deselect（同在 `c716a62e` 上）。
