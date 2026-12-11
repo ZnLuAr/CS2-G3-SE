@@ -107,6 +107,21 @@ def test_equipment_statistics_rejects_invalid_status_and_incomplete_repair():
         summarize_equipment([equipment(1)], [incomplete])
 
 
+def test_equipment_statistics_rejects_duplicate_maintenance_ids():
+    with pytest.raises(InvalidInputError, match="重复的维修编号"):
+        summarize_equipment([equipment(1)], [maintenance(11, 1), maintenance(11, 1)])
+
+
+def test_equipment_statistics_rounds_non_divisible_percentage():
+    stats = summarize_equipment([
+        equipment(1, status="retired"),
+        equipment(2, status="retired"),
+        equipment(3),
+    ])
+
+    assert stats.retired_rate_pct == Decimal("66.67")
+
+
 def test_measurement_statistics_uses_chronological_first_and_last():
     stats = summarize_measurements([
         measurement(33, day=29, weight="75.00", body_fat=None),
