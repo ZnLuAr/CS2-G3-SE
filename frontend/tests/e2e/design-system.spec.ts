@@ -2311,6 +2311,9 @@ test('订单列表页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1�
       await expect(page.locator('thead th', { hasText: '会员编号' })).toBeAttached()
       const label = await page.locator('tbody tr td.c-member').first().evaluate(element => getComputedStyle(element, '::before').content)
       expect(label, `${width} 宽会员编号列名`).toContain('会员编号')
+    }
+  }
+})
 
 // ── 产品管理（健身卡产品与私教课包产品）：页面渲染在真实样式上的核对。数据仍是拦截返回的固定形状。──
 const PRODUCT_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
@@ -2621,6 +2624,8 @@ test('订单详情页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1�
       expect(label, `${width} 宽数量列名`).toContain('数量')
     }
   }
+})
+
 
 test('教练详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、动作按钮 ≥ 44px', async ({ page }) => {
   await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[1] }))
