@@ -75,7 +75,9 @@ def _order(session, order_id, *, operator_id=2, amount=Decimal("100.10")):
 def _paid(session, order_id, *, operator_id=2, amount=Decimal("100.10"),
           at=START, method="cash"):
     _order(session, order_id, operator_id=operator_id, amount=amount)
-    return PaymentRepository(session).create(order_id, 10, amount, method, at, operator_id)
+    return PaymentRepository(session).create(
+        order_id, 10, amount, method, at, operator_id, member_name="Query member",
+    )
 
 
 def _logic(engine):
@@ -217,7 +219,7 @@ def test_get_by_order_and_sale_order_detail_carry_names(initialized_mysql_databa
         ))
     with Session(engine) as session, transaction(session):
         payment = PaymentRepository(session).create(
-            400, 10, Decimal("699.00"), "cash", START, 2,
+            400, 10, Decimal("699.00"), "cash", START, 2, member_name="Query member",
         )
         recorded = PaymentRepository(session).get_by_order(400)
     assert recorded == payment

@@ -29,6 +29,16 @@ _SELECT = (
     "LEFT JOIN coaches c ON c.id = cal.coach_id"
 )
 
+# 按账号读取操作者显示名称的三个候选列；create 回读单表时单独使用这一组关联。
+_OPERATOR_NAME_SELECT = (
+    "SELECT a.username AS operator_username, pm.name AS operator_member_name, "
+    "c.name AS operator_coach_name FROM accounts a "
+    "LEFT JOIN member_account_links mal ON mal.account_id = a.id "
+    "LEFT JOIN members pm ON pm.id = mal.member_id "
+    "LEFT JOIN coach_account_links cal ON cal.account_id = a.id "
+    "LEFT JOIN coaches c ON c.id = cal.coach_id"
+)
+
 
 def _utc_input(value: datetime) -> datetime:
     return value.astimezone(timezone.utc).replace(tzinfo=None)
@@ -84,7 +94,8 @@ class PaymentRepository:
     """收款数据访问；只使用传入会话，不提交、不输出提示。
 
     读取方法直接返回 PaymentView，会员姓名与操作者显示名称由同一条联表查询取得；
-    查询未命中返回 None，由服务转换异常。
+    create 只回读 payments 单表，会员姓名由调用方传入。查询未命中返回 None，
+    由服务转换异常。
     """
 
     def __init__(self, session: Session) -> None:
@@ -109,8 +120,17 @@ class PaymentRepository:
         method: PaymentMethod,
         paid_at: datetime,
         operator_id: int,
+        *,
+        member_name: str,
     ) -> PaymentView:
-        """保存模拟实收并取得编号，与销售共用事务。"""
+        """保存模拟实收并取得编号，与销售共用事务；会员姓名由调用方传入。
+
+        插入后只回读 payments 单表，不联表会员：销售事务的读快照建立早于
+        锁定会员行，联表的普通读看不到快照之后才提交的会员行，会把刚插入
+        的收款漏掉；这一行是本事务自己写入的，单表普通读就能看到。操作者
+        显示名称按账号单独读取，只用于展示、不加锁；账号行读不到按保存后
+        读取失败处理。
+        """
         statement = text(
             "INSERT INTO payments "
             "(sale_order_id, member_id, amount, method, paid_at, operator_id) "
@@ -128,10 +148,20 @@ class PaymentRepository:
                 result.close()
         except SQLAlchemyError as exc:
             raise StorageError("保存收款记录失败") from exc
-        payment = self.get(payment_id)
-        if payment is None:
+        payment_rows = self._rows(
+            "SELECT p.id, p.sale_order_id, p.member_id, p.amount, p.method, "
+            "p.paid_at, p.operator_id FROM payments p WHERE p.id = :payment_id",
+            {"payment_id": payment_id},
+        )
+        operator_rows = self._rows(
+            f"{_OPERATOR_NAME_SELECT} WHERE a.id = :operator_id",
+            {"operator_id": operator_id},
+        )
+        if not payment_rows or not operator_rows:
             raise StorageError("保存后未能读取收款记录")
-        return payment
+        return _view({
+            **payment_rows[0], **operator_rows[0], "member_name": member_name,
+        })
 
     def get_by_order(self, sale_order_id: int) -> PaymentView | None:
         """按销售订单读取唯一收款。"""
