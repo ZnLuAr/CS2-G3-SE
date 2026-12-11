@@ -26,11 +26,10 @@ describe('侧栏导航分组', () => {
   it('只有声明了页面的入口算已实现，其余在侧栏只变暗', () => {
     const admin = navigationFor('admin', featureRoutes).flatMap(group => group.entries)
     expect(admin.filter(entry => entry.implemented).map(entry => entry.path).sort())
-      .toEqual(['/admin/courses', '/admin/equipment', '/admin/members', '/equipment', '/front/members'])
-    expect(admin.find(entry => entry.path === '/admin/accounts')).toMatchObject({ implemented: false })
-    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；「我的体测」随体测功能上线，器械浏览与课程安排随后挂上页面。
+      .toEqual(['/admin/accounts', '/admin/courses', '/admin/equipment', '/admin/members', '/admin/products', '/equipment', '/front/members'])
+    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；「我的体测」随体测功能上线；通知页挂上页面后也已实现。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
-    expect(member.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/equipment', '/measurements', '/profile', '/sessions'])
+    expect(member.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/equipment', '/measurements', '/notifications', '/profile', '/sessions'])
     expect(member.find(entry => entry.path === '/orders')).toMatchObject({ implemented: false })
     // 教练侧的体测过渡入口、课表与器械浏览入口已实现；业务页本身 navigation: false 不进侧栏。
     const coach = navigationFor('coach', featureRoutes).flatMap(group => group.entries)

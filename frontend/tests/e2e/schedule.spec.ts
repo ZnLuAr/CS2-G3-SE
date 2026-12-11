@@ -124,6 +124,38 @@ test('mock：筛选无结果提供清除筛选，空课表与它区分', async (
   await expect(page.getByRole('button', { name: '清除筛选' })).toHaveCount(0)
 })
 
+test('mock：只按教练筛选的空结果里清除筛选，未提交的日期草稿一并清掉', async ({ page }) => {
+  await signIn(page, MEMBER)
+  const searches: string[] = []
+  await page.route(LIST_URL, async route => {
+    const url = new URL(route.request().url())
+    searches.push(url.search)
+    const coachId = url.searchParams.get('coachId')
+    await route.fulfill({ json: coachId ? pageOf([], 0) : pageOf([session()], 1) })
+  })
+  await page.goto('/sessions')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+
+  // 点教练名只看这位教练：筛选无结果，出现空状态；地址栏的日期本来是空。
+  await page.getByRole('button', { name: '只看 李教练 的课次' }).click()
+  await expect(page.getByRole('heading', { level: 2, name: '这位教练暂时没有可约的课次' })).toBeVisible()
+
+  // 输入未提交的日期草稿后点空状态里的「清除筛选」：输入框一并清空，教练条件也清掉。
+  await page.getByLabel('开始日期').fill('2099-01-05')
+  await page.getByLabel('结束日期').fill('2099-01-06')
+  await page.locator('.state').getByRole('button', { name: '清除筛选' }).click()
+  await expect(page.getByLabel('开始日期')).toHaveValue('')
+  await expect(page.getByLabel('结束日期')).toHaveValue('')
+  await expect(page).toHaveURL(/\/sessions$/)
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+
+  // 再点「查询」：旧草稿不会被重新套上——地址栏仍是 /sessions（套上会出现 start=2099-01-05），
+  // 且没有发出过带 start 的请求。清除后回到与首次加载相同的查询键，列表直接用缓存，本来就不再发请求。
+  await page.getByRole('button', { name: '查询' }).click()
+  await expect(page).toHaveURL(/\/sessions$/)
+  expect(searches.some(search => search.includes('start='))).toBe(false)
+})
+
 test('mock：课表加载失败显示替换式错误并可重试，已有结果后的失败保留表格', async ({ page }) => {
   await signIn(page, MEMBER)
   // 同一 URL 只注册一次拦截，按请求次序与页码分支：首载（第 1 次）与点「下一页」（第 3 次）

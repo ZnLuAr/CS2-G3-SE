@@ -1,4 +1,4 @@
-"""器械与维修路由：列表、建档、详情、修改、报修、维修记录、完成维修与报废。
+"""器械与维修路由：列表、建档、详情、修改、报修、按请求编号核实报修结果、维修记录、完成维修与报废。
 
 按合同 17.4 的 `/equipment` 路由族把 HTTP 请求映射为 `EquipmentLogic` 合同；
 权限、输入校验和事务由 Service 与 Logic 完成。维修记录列表与完成维修的路径
@@ -119,9 +119,25 @@ def report_fault(
     actor: Actor = Depends(get_current_actor),
     logic: LogicBundle = Depends(get_logic_bundle),
 ) -> MaintenanceResponse:
-    """登记器械报修：所有已登录角色（EquipmentService.report_fault）。"""
-    view = logic.equipment.report_fault(actor, int(equipment_id), payload.description)
+    """登记器械报修：所有已登录角色（EquipmentService.report_fault）。
+
+    同一请求编号重试时 Logic 回放原维修记录（合同 12.7.1）。
+    """
+    view = logic.equipment.report_fault(
+        actor, int(equipment_id), payload.description, payload.request_id,
+    )
     return MaintenanceResponse.from_view(view)
+
+
+# 路径段数与详情、维修记录列表路由都不同，不会被 /{equipment_id} 一族截获。
+@router.get("/faults/by-request/{request_id}", response_model=MaintenanceResponse)
+def get_fault_report_by_request(
+    request_id: str,
+    actor: Actor = Depends(get_current_actor),
+    logic: LogicBundle = Depends(get_logic_bundle),
+) -> MaintenanceResponse:
+    """按请求编号核实报修结果：所有已登录角色，能否查看由服务层判断（EquipmentService.get_fault_report_by_request）。"""
+    return MaintenanceResponse.from_view(logic.equipment.get_fault_report_by_request(actor, request_id))
 
 
 @router.get("/{equipment_id}/maintenance", response_model=MaintenancePageResponse)

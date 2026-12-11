@@ -13,6 +13,7 @@
     <!-- 教练课表的范围说明：页面头部没有现成的说明位，放在记分牌与筛选条之间，不占筛选条宽度 -->
     <p v-if="mode === 'coach'" class="session-scope">只显示本人授课的课次。</p>
     <SessionFilters
+      ref="filters"
       :start="list.start"
       :end="list.end"
       :status="list.status"
@@ -52,7 +53,7 @@
         :message="emptyMessage"
       >
         <template #actions>
-          <button v-if="filtered" type="button" class="btn btn-secondary" @click="clearFilters">清除筛选</button>
+          <button v-if="filtered" type="button" class="btn btn-secondary" @click="clearAllFilters">清除筛选</button>
         </template>
       </EmptyState>
       <template v-else>
@@ -78,7 +79,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { keepPreviousData, useQuery } from '@tanstack/vue-query'
 import { useAppContext } from '../../../../app/context'
@@ -105,6 +106,9 @@ import { SESSION_STATUS_LABELS } from '../sessionFormat'
  * 筛选与分页以地址栏为准；刷新和分享链接都能还原同一页。
  */
 const props = defineProps<{ mode: 'member' | 'coach' }>()
+
+// 筛选条的模板引用：空状态里的「清除筛选」要调用子组件公开的 clear() 重置日期草稿。
+const filters = ref<InstanceType<typeof SessionFilters> | null>(null)
 
 const api = useCourseSessionApi()
 const route = useRoute()
@@ -205,6 +209,15 @@ function applyFilters(draft: SessionFilterDraft): void {
 function clearFilters(): void {
   // 清空日期与教练条件；教练页的状态选择不变。
   writeQuery({ start: '', end: '', coachId: '', page: 1 })
+}
+
+/**
+ * 空状态里的「清除筛选」：与筛选条自己的清除按钮走同一条路——先清输入框里的日期草稿再清地址栏条件。
+ * 已应用的日期本来就是空、只按教练筛选时地址栏没有变化，watch 不会触发，输入框里的未提交草稿要靠显式重置清掉。
+ */
+function clearAllFilters(): void {
+  if (filters.value) filters.value.clear()
+  else clearFilters()
 }
 
 function removeCoach(): void {

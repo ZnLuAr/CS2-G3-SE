@@ -123,7 +123,8 @@ svg { display: block; }
 .page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); align-content: start; min-width: 0; }
 
 /* ---------- 按钮：一页一个主按钮 ---------- */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1); min-height: var(--ctl-h); padding: 0 var(--s-3); border: 1px solid transparent; border-radius: var(--r-m); font-size: 14px; font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s; }
+/* 基类透明底：变体各自带底色（primary/secondary/danger/disabled），不设的话次要变体露出浏览器默认灰底，深色主题下对比度不足 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1); min-height: var(--ctl-h); padding: 0 var(--s-3); background: transparent; border: 1px solid transparent; border-radius: var(--r-m); font-size: 14px; font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s; }
 .btn-primary { background: var(--signal); color: var(--on-signal); border-color: var(--on-signal); }
 .btn-primary:hover { background: var(--signal-hover); }
 .btn-primary:active { background: var(--signal-active); }
@@ -213,10 +214,12 @@ svg { display: block; }
 .notice--warn { background: var(--warn-bg); border-left-color: var(--warn-bar); color: var(--warn); }
 .notice--err { background: var(--err-bg); border-left-color: var(--err-bar); color: var(--err); }
 .notice--info { background: var(--info-bg); border-left-color: var(--info-bar); color: var(--info); }
-.notice__text { display: flex; flex: 1 1 0; align-items: flex-start; gap: var(--s-3); min-width: 0; }
+/* 文字列保底 18em：动作按钮组放不下时整组折到下一行，不把文字挤成竖排 */
+.notice__text { display: flex; flex: 1 1 0; align-items: flex-start; gap: var(--s-3); min-width: min(100%, 18em); }
 /* 图标对齐第一行文字（14px × 1.5 的行高里 16px 的图标下沉约 3px） */
 .notice__icon { margin-top: 3px; }
 .notice__body { display: grid; gap: var(--s-1); min-width: 0; overflow-wrap: anywhere; }
+.notice__body .notice__line { margin: 0; }
 .notice__title { font-weight: 700; }
 .notice__actions { display: flex; flex: none; gap: var(--s-2); }
 
@@ -280,7 +283,7 @@ svg { display: block; }
 .member-card__name { font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
 .member-card__since { margin-top: var(--s-1); font-size: 13px; color: var(--text-rail-heading); }
 .member-card__barcode { position: absolute; right: var(--s-3); bottom: var(--s-3); width: 80px; height: 20px; opacity: .85; background: repeating-linear-gradient(90deg, var(--text-rail-strong) 0 2px, transparent 2px 4px, var(--text-rail-strong) 4px 7px, transparent 7px 9px, var(--text-rail-strong) 9px 10px, transparent 10px 14px); }
-/* 键值面板：左键值两列，右上放「修改资料」主按钮 */
+/* 键值面板：左键值两列，右上是动作容器（修改资料、归档 / 恢复） */
 .sheet.detail { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); padding: var(--s-4); align-items: start; }
 .kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-2) var(--s-3); margin: 0; font-size: 16px; align-items: baseline; }
 .kv dt { font-size: 14px; color: var(--text-2); }
@@ -466,8 +469,8 @@ svg { display: block; }
   .data td.c-phone, .data td.c-created { grid-column: 1 / -1; grid-row: auto; }
   .data .c-id, .data .c-phone, .data .c-status, .data .c-created { width: auto; }
   .data td.c-phone, .data td.c-created { font-size: 13px; color: var(--text-2); }
-  /* 触屏宽度下返回链接补足到 44px 触控目标 */
-  .back { min-height: var(--ctl-h); }
+  /* 触屏宽度下返回链接与次要按钮补足到 44px 触控目标（.btn-quiet 桌面端保持 32px 紧凑高度） */
+  .back, .btn-quiet { min-height: var(--ctl-h); }
   /* 写入表单、结果面板与对话框：内边距收到 24；提示条右侧留白收到 16，「去处理」按钮放不下时折到下一行 */
   .form, .result-block, .dialog__body { padding: var(--s-3); }
   .form__legend { margin-bottom: calc(var(--s-1) * -1); }
@@ -683,13 +686,14 @@ svg { display: block; }
 .session-filters .field { flex: 0 1 320px; }
 /* 教练课表的可见范围说明：独立成段，放在记分牌与筛选条之间 */
 .session-scope { margin: 0; font-size: 13px; color: var(--text-2); }
-/* 教练筛选生效后的可移除标签 */
-.session-coach-tag { display: inline-flex; align-items: center; gap: var(--s-1); align-self: end; height: 32px; margin-bottom: calc((var(--ctl-h) - 32px) / 2); padding: 0 var(--s-1) 0 var(--s-2); font-size: 14px; color: var(--text-2); background: var(--bg-surface); border: 1px solid var(--line-control); border-radius: var(--r-m); }
-.session-coach-tag__remove { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; font-size: 16px; line-height: 1; color: var(--text-2); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; }
+/* 教练筛选生效后的可移除标签：与筛选条里的 44px 控件同高并底对齐，触控目标不小于 44px */
+.session-coach-tag { display: inline-flex; align-items: center; gap: var(--s-1); align-self: end; min-height: var(--ctl-h); padding: 0 var(--s-1) 0 var(--s-2); font-size: 14px; color: var(--text-2); background: var(--bg-surface); border: 1px solid var(--line-control); border-radius: var(--r-m); }
+.session-coach-tag__remove { display: inline-flex; align-items: center; justify-content: center; width: var(--ctl-h); height: var(--ctl-h); font-size: 16px; line-height: 1; color: var(--text-2); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; }
 .session-coach-tag__remove:hover { color: var(--text); background: var(--bg); }
 .session-coach-tag__remove:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-/* 会员课表教练列里的文字按钮：有可见焦点环，点击不触发行点击 */
-.session-coach-button { padding: 2px 4px; margin: 0 -4px; font: inherit; font-weight: 500; color: var(--text); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; }
+/* 会员课表教练列里的文字按钮：文字高只有一行，用 min-height 补足 44px 触控目标（行高 48px 放得下）；
+   负外边距抵掉水平内边距，按钮的可见文字位置与改造前一致；有可见焦点环，点击不触发行点击 */
+.session-coach-button { display: inline-flex; align-items: center; padding: 2px 4px; margin: 0 -4px; min-height: var(--ctl-h); font: inherit; font-weight: 500; color: var(--text); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; }
 .session-coach-button:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .session-coach-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* 课次表格：横向内边距收到 8px，各列在 1024 宽下仍给课程名留出空间 */
@@ -719,9 +723,9 @@ svg { display: block; }
   .session-filters { align-items: stretch; }
   .session-filters .field { flex: 1 1 auto; width: 100%; }
   .session-filters .seg { flex: 1 1 auto; width: 100%; }
-  /* 教练标签通栏且不低于 44px；移除按钮 44×44 贴到标签右端，叉号仍是 16px 图形 */
-  .session-filters .session-coach-tag { flex: 1 1 auto; width: 100%; min-height: var(--ctl-h); height: auto; align-self: stretch; margin-bottom: 0; }
-  .session-coach-tag__remove { width: var(--ctl-h); height: var(--ctl-h); margin-left: auto; }
+  /* 教练标签通栏占满一行；移除按钮贴到标签右端，叉号仍是 16px 图形（高度与触控尺寸沿用基础规则） */
+  .session-filters .session-coach-tag { flex: 1 1 auto; width: 100%; align-self: stretch; }
+  .session-coach-tag__remove { margin-left: auto; }
   /* 动作区的按钮等分一行且不低于 44px：「清除筛选」在窄屏不再是 32px 高 */
   .session-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
   /* 卡片第一行：时间 + 课程 + 状态；教练、场地、余位（名额）通栏作第二行起的灰色小字，前面带列名 */
@@ -731,3 +735,128 @@ svg { display: block; }
   .session-table .c-time, .session-table .c-coach, .session-table .c-room, .session-table .c-seats, .data.session-table .c-status { width: auto; }
   .session-table td.c-status .badge { flex-shrink: 0; }
 }
+/* ---------- 通知列表：卡片式条目（标题 / 正文 / 时间 / 徽标 / 未读标记 / 关联入口） ---------- */
+.notice-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.notice-item { display: grid; gap: var(--s-1); min-height: 48px; padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); }
+.notice-item:last-child { border-bottom: 0; }
+/* 头部固定 8px 圆点列 + 标题列：已读行的占位圆点也占这一列，标题左缘不随有无圆点漂移 */
+.notice-item__head { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: center; gap: var(--s-2); }
+.notice-item__headtext { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; min-width: 0; }
+/* 未读圆点是图形符号，用正文色保证对面板 ≥ 3:1（青柠信号色对白面只有 1.3:1），与 .section-title::before 同口径 */
+.notice-item__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text); }
+/* 已读行的占位圆点只占位不显示：visibility 保留盒子参与布局，读屏与 Tab 顺序不受影响 */
+.notice-item__dot--placeholder { visibility: hidden; }
+.notice-item__title { font-size: 16px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.notice-item--read .notice-item__title { font-weight: 500; color: var(--text-2); }
+.notice-item__body { margin: 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.notice-item__meta { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; font-size: 13px; color: var(--text-3); }
+.notice-item__meta .btn-quiet { margin-left: auto; }
+.notice-item__link { color: var(--text-2); }
+.notice-item__link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ===== 账号管理 ===== */
+/* 账号表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
+.data tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
+/* 账号详情面板：键值与动作纵向排布；复用 .sheet、.kv、.form__actions，只补面板自身的网格与间距 */
+/* 点行打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
+.account-panel, .account-create { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+.account-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* 关联面板：目标账号 / 旧关联 / 待选档案三段，段标题层级一致；搜索结果行与表格行同高 */
+.account-link { display: grid; gap: var(--s-3); padding-top: var(--s-2); border-top: 1px solid var(--line); }
+.account-link__title { margin: 0; font-size: 16px; font-weight: 600; }
+.account-link__section { margin: 0; }
+.account-link__picker { display: grid; gap: var(--s-2); }
+.account-link__picker .search { display: flex; gap: var(--s-2); }
+.account-link__results { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--r-s); overflow: hidden; }
+.account-link__results li { display: flex; align-items: center; gap: var(--s-2); min-height: 48px; padding: 0 var(--s-2); border-bottom: 1px solid var(--line); }
+.account-link__results li:last-child { border-bottom: 0; }
+/* 搜索结果行是一个整体「编号 · 姓名 · 状态」：编号不伸缩，姓名与状态放进可收缩的容器，宽屏姓名紧跟编号、窄屏长姓名只在这里折行，状态不折行 */
+.account-link__results .account-link__result-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.account-link__result-status { white-space: nowrap; }
+/* 编号直输：输入限宽、按钮按内容宽，不再横跨整个面板；窄屏同一行放不下时按钮折到下一行 */
+.account-link__manual { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.account-link__manual .input { flex: 1 1 160px; max-width: 320px; }
+.account-link__manual .btn { flex: 0 0 auto; }
+@media (max-width: 719px) {
+  /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
+  .account-panel, .account-create { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+  /* 详情面板的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
+  .account-panel__actions .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 折卡片后放开账号表格用户名格的禁折行：长用户名在这里折行，不盖住也不裁掉同行的状态徽标（限定账号表格，不动会员页） */
+  .account-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+  /* 账号表格在窄屏折卡片时，角色与关联档案整行铺开，跟既有 c-phone / c-created 的处理一致 */
+  .data td.c-role, .data td.c-link { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); }
+  .account-link__picker .search { flex-wrap: wrap; }
+}
+
+/* ---------- 共用会员选择器 ---------- */
+/* 选会员：表单工作面在上，搜索状态与候选表在下，两者间距 24 */
+.member-picker { display: grid; gap: var(--s-3); }
+.member-picker__btns { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.member-picker__btns .btn { min-height: var(--ctl-h); }
+.member-picker__search-state { margin: 0; font-size: 14px; color: var(--text-2); }
+.member-picker__results td.member-picker__action { text-align: right; }
+@media (max-width: 719px) {
+  .member-picker__btns .btn { flex: 1 1 auto; }
+  /* 卡片式下编号、姓名、状态在第一行，「选择」独占第二行并靠右 */
+  .data td.member-picker__action { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
+}
+/* ---------- 会员详情页动作容器与归档 / 恢复待核实提示条：按钮文案在 4 字（归档档案）与 5 字（正在归档…）之间切换 ---------- */
+.member-detail-actions { display: grid; gap: var(--s-2); justify-items: start; }
+/* 按钮给足最宽状态（5 字文案）的最小宽度，空闲 / 提交中 / 核实中三态切换不改动作列与提示条按钮组的宽度 */
+.member-detail-actions .btn { min-width: 120px; }
+.member-status-pending .notice__actions .btn { min-width: 120px; }
+/* ---------- 顶栏通知入口：会员的未读提示（数字牌复用号牌样式）；窄屏放不下，由侧栏入口承担 ---------- */
+.topbar-notify { display: inline-flex; align-items: center; gap: var(--s-1); min-height: var(--ctl-h); padding: 0 var(--s-2); font-size: 14px; font-weight: 500; color: var(--text); text-decoration: none; border-radius: var(--r-m); }
+.topbar-notify:hover { background: var(--bg-surface); }
+.topbar-notify__count { height: 20px; padding: 0 6px; }
+@media (max-width: 719px) { .topbar-notify { display: none; } }
+/* ---------- 产品管理：类别分段、筛选行、列表列、详情双栏与建档修改页 ---------- */
+/* 类别分段沿用 .seg 按钮组；建档页的两级分段之间留一行间距 */
+.product-type-seg { display: flex; flex-direction: column; gap: var(--s-2); align-items: stretch; }
+.product-type-seg .seg { justify-content: flex-start; }
+/* ≥720 时分段组贴合内容宽度，不再右侧留一整段空描边；≤719 仍等分拉伸维持触控目标 */
+@media (min-width: 720px) { .product-type-seg .seg { width: fit-content; } }
+/* 产品筛选行：分段、搜索框与按钮组沿 .filters 排布，搜索框限宽 */
+.product-filters .search { flex: 0 1 320px; }
+/* 产品列表的列宽：名称可折行，条款列给足空间 */
+.data.product-table th, .data.product-table td { padding: 0 var(--s-2); }
+.product-table .c-name { min-width: 180px; }
+.product-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+.product-table .c-kind { width: 96px; }
+.product-table .c-price { width: 104px; }
+.product-table .c-terms { width: 220px; }
+.product-table .c-sale { width: 96px; }
+/* 产品详情页：左标识区（名称、种类、编号）与右字段表按黄金比例分栏 */
+.detail-grid.product-detail-grid { grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); column-gap: var(--s-6); }
+.product-identity { display: grid; gap: var(--s-2); align-content: start; min-width: 0; }
+.product-identity__name { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+.product-identity__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; font-size: 16px; }
+.product-identity__id { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 产品详情的左纸面放标识区与键值表两个块，覆盖共享规则的两列拆分，改回单列堆叠 */
+.sheet.detail--stack { grid-template-columns: minmax(0, 1fr); }
+/* 详情页右侧动作面板：标题、说明与两组开关纵向排列，整块作为单列布局（覆盖 .sheet.detail 的两列默认） */
+.sheet.detail.product-actions-panel { grid-template-columns: minmax(0, 1fr); align-content: start; }
+.product-actions { display: grid; gap: var(--s-3); }
+.product-action { display: grid; gap: var(--s-1); }
+.product-action .btn { justify-self: start; }
+.product-action__label { margin: 0; font-weight: 600; }
+/* 产品详情两栏在 1024～1199 值列不足 70px，先折成单栏；0.618 : 1 从 1200 起 */
+@media (max-width: 1199px) { .detail-grid.product-detail-grid { grid-template-columns: minmax(0, 1fr); } }
+
+@media (max-width: 719px) {
+  .product-filters .search { flex: 1 1 auto; width: 100%; }
+  .product-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  .product-filters .product-type-seg .seg { flex: 1 1 auto; width: 100%; }
+  /* 窄屏表格行：第一行名称 + 销售状态；种类、价格、条款通栏作灰色小字，前面带列名 */
+  .product-table td.c-name, .product-table td.c-sale { grid-row: 1; }
+  .product-table td.c-kind, .product-table td.c-price, .product-table td.c-terms { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .product-table td.c-kind::before, .product-table td.c-price::before, .product-table td.c-terms::before { content: attr(data-label) " "; color: var(--text-3); }
+  .product-table .c-name, .product-table .c-kind, .product-table .c-price, .product-table .c-terms, .product-table .c-sale { width: auto; }
+  /* 卡片单元格收回内边距、放开名称列的最小宽：徽标不再被盖住（与会员列表的卡片同一排布） */
+  .data.product-table th, .data.product-table td { padding: 0; }
+  .product-table .c-name { min-width: 0; }
+  .product-table td.c-sale .badge { flex-shrink: 0; }
+}
+/* 动作面板里的状态行：徽标与标签之间留一行空隙 */
+.product-action__state { display: flex; margin: 0; }
