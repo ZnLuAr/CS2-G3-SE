@@ -7,6 +7,12 @@
 ---
 
 ## 测试思路与策略
+### [2026-12-12] 销售订单与销售办理检查点的全量验证
+- **环境**：Windows 11 独立工作树（分支 `feat/web-sale-orders`）。被测提交 `8a23ee81`：销售订单与销售办理经合并头 `9b973bb9`、`b9f5183f` 合入同一条链（链上另有修正 `116fc7b4` 与 `a1b4e54e`），其后并入开发分支 `4a950433`、`ba85852c`（合并头 `3e0d664e`、`b1d9c445`）；开发分支头核对时仍为 `ba85852c`，`frontend` 与 `src/web` 两个目录的树与并入时相同，本机没有 MySQL。
+- **命令与结果**（各项检查串行运行）：工作树根目录 `python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 18 项通过；`python -B -X utf8 -m pytest tests/api -q -rs -p no:cacheprovider` 495 项通过（1 条 httpx 弃用警告）。`frontend/` 下 `npx vitest run` 59 个文件 913 项通过、`npm run build` 通过。全量浏览器测试 238 项通过 / 0 失败（Edge 通道、`--workers=1`，约 4.8 分钟；按文件：`design-system.spec.ts` 73、`equipment.spec.ts` 43、`coaches.spec.ts` 21、`accounts.spec.ts` 16、`products.spec.ts` 14、`schedule.spec.ts` 10、`notifications.spec.ts` 9、`member-edit.spec.ts` 9、`member-create.spec.ts` 9、`shell.spec.ts` 7、`members-list.spec.ts` 6、`member-detail.spec.ts` 6、`member-archive.spec.ts` 6、`sales.spec.ts` 5、`sale-orders.spec.ts` 4）。
+- **数据库测试的沿用**：真实 MySQL 全套不在本分支重跑，按两条核对沿用开发分支被测提交 `04c6b1a4` 的结果：排除前端、文档、Web 适配层与替身测试目录后的差异比对退出 0；后端导入闭包比对退出 0（两侧各 158 个模块逐模块相同）。
+- **本条回填**：只改文档，被测提交之后没有改代码与用例，上述数字沿用。
+
 ### [2026-12-11] 收款回读修正两次并入：合并核对、本地验证与带入清单勘误
 - **环境**：本地是 Windows 11，独立工作树（分支 `fix/payment-create-readback`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，专用测试环境上的全套未在这两个头上运行。
 - **第一次并入的核对与本地验证**（合并提交 `91a0c990`，父 `85ee2add` 与开发分支头 `824e1bd4`，合并基 `ca7f4965`）：冲突是三份开发记录，以并入一侧的整份记录为底放回本分支条目；合并核对脚本重放两个父提交的合并，不符 0 条。本地四项：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 332 项通过；`python -B -X utf8 -m pytest tests/integration --collect-only -q -p no:cacheprovider` 收集 317 条；`python -B -X utf8 -m src.cmd.test unit` 2603 项通过、317 项按入口 deselect。合并结果相对 `824e1bd4` 只有本单元 14 文件 +200/-21，功能清单只有 CARD-02、CARD-08、PKG-04 三格开发备注变化。该头上对旧被测 `4fb3846e` 做沿用核对：白名单目录外 19 个文件有差异，测试闭包 156 对 157 个模块（1 个只在当前头、14 个内容不同）——旧的全套与子集结果不能冒充当前头的结果。
