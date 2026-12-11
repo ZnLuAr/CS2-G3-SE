@@ -191,7 +191,6 @@
 - **影响**：`src/db/course_repo.py` 的 `has_scheduled_for_coach` / `has_scheduled_for_room`；`coach_service` / `room_service` 的启停方法；backend.md 13.2.1 的锁序描述；MySQL 用例 `test_concurrent_deactivate_vs_schedule` 验证锁定读可见性。
 
 
-
 ### [2026-12-07] 测试连接池的会话级设置由 fixture 在归还时统一恢复
 - **背景**：并发用例需要把锁等待超时调短，才能在合理时间内观察 1205（锁等待超时）；会话级设置随连接留在连接池里，之后取到这条连接的用例会继承它。
 - **选项**：各用例在 `finally` 里恢复原值；用例结束时让连接失效（`invalidate`）使其不回池；由创建测试引擎的 fixture 在连接归还时统一恢复。
