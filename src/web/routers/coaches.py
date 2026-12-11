@@ -13,6 +13,7 @@ from src.web.deps import get_current_actor, get_logic_bundle
 from src.web.schemas import (
     BusinessId,
     CoachActiveRequest,
+    CoachCreateRequest,
     CoachInputRequest,
     CoachPageResponse,
     CoachResponse,
@@ -37,13 +38,13 @@ def list_coaches(
 
 @router.post("", response_model=CoachResponse)
 def create_coach(
-    payload: CoachInputRequest,
+    payload: CoachCreateRequest,
     actor: Actor = Depends(get_current_actor),
     logic: LogicBundle = Depends(get_logic_bundle),
 ) -> CoachResponse:
-    """建档：仅管理员，由 Service 判定；姓名与电话原样交给 Service 去空白并校验。"""
+    """建档：仅管理员，由 Service 判定；请求编号原样交给 Logic，姓名与电话由 Service 去空白并校验。"""
     data = CoachInput(name=payload.name, phone=payload.phone)
-    return CoachResponse.from_view(logic.courses.create_coach(actor, data))
+    return CoachResponse.from_view(logic.courses.create_coach(actor, data, payload.request_id))
 
 
 @router.post("/{coach_id}/active", response_model=CoachResponse)
@@ -68,6 +69,16 @@ def update_coach(
     """编辑：仅管理员，由 Service 判定；完整提交姓名与电话。"""
     data = CoachInput(name=payload.name, phone=payload.phone)
     return CoachResponse.from_view(logic.courses.update_coach(actor, int(coach_id), data))
+
+
+@router.get("/by-request/{request_id}", response_model=CoachResponse)
+def get_coach_by_request(
+    request_id: str,
+    actor: Actor = Depends(get_current_actor),
+    logic: LogicBundle = Depends(get_logic_bundle),
+) -> CoachResponse:
+    """建档结果未知后按请求编号核实；查不到由 Logic 抛 NotFoundError 得到 404。声明在 /{coach_id} 之前，避免请求编号被当作教练编号捕获。"""
+    return CoachResponse.from_view(logic.courses.get_coach_by_request(actor, request_id))
 
 
 @router.get("/{coach_id}", response_model=CoachResponse)

@@ -370,10 +370,18 @@ class ApiErrorResponse(ApiModel):
 
 
 class CoachInputRequest(ApiModel):
-    """教练建档与编辑共用的请求体：完整提交姓名与电话，电话可空。"""
+    """教练编辑的请求体：完整提交姓名与电话，电话可空。"""
 
     name: str
     phone: str | None
+
+
+class CoachCreateRequest(ApiModel):
+    """教练建档的请求体：在编辑字段之外带 `requestId`，与会员建档同一结构（合同 17.5）。"""
+
+    name: str
+    phone: str | None
+    request_id: str
 
 
 class CoachActiveRequest(ApiModel):
