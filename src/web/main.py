@@ -13,6 +13,7 @@ from src.config import AppSettings, load_config
 from src.web.errors import register_error_handlers
 from src.web.routers.accounts import router as accounts_router
 from src.web.routers.auth import router as auth_router
+from src.web.routers.coaches import router as coaches_router
 from src.web.routers.course_tags import router as course_tags_router
 from src.web.routers.courses import router as courses_router
 from src.web.routers.equipment import router as equipment_router
@@ -62,6 +63,7 @@ def create_app(settings: AppSettings) -> FastAPI:
     application.include_router(auth_router)
     application.include_router(members_router)
     application.include_router(courses_router)
+    application.include_router(coaches_router)
     application.include_router(course_tags_router)
     application.include_router(equipment_router)
     application.include_router(measurements_router)
