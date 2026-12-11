@@ -1159,6 +1159,7 @@ def verify_against_dummy(password: str) -> None: ...
 | `InsufficientLessonCredits` | 私教课包可用课节不足 |
 | `ScheduleConflict` | 会员、教练或场地时间冲突 |
 | `CapacityExceeded` | 课次名额不足 |
+| `SessionNotFull` | 课次尚有余位，不能加入候补；`InvalidState` 的子类，调用方据此改为直接预约 |
 | `ResourceError` | 文件、终端能力或外部工具不可用 |
 | `StorageError` | 数据库访问或资源释放失败 |
 | `OutcomeUnknownError` | 提交确认丢失，需要按编号核实 |
@@ -3972,7 +3973,7 @@ CREATE TABLE operation_records (
 
 只读查询抛出的 `OutcomeUnknownError` 不带编号，不需要核实，直接重试即可。
 
-不带请求编号的写入口提交结果未知时没有 `request_id`：用例层带 `record_id` 的（调用时传入，或提交结果未知时回填），按记录编号调用该记录的详情查询核实（Web 端是详情路由；评价只有用例层的 `ReviewLogic.get_review`）；没有详情查询的入口（通知已读、完成维修）用同一编号再调用本方法，重复提交遵循自然幂等。没有编号可回填的入口（标记全部已读、课程标签的添加与移除）按 17.5 处理，先刷新目标记录，再由该操作的状态和输入决定是否重做。
+不带请求编号的写入口提交结果未知时没有 `request_id`：用例层带 `record_id` 的（调用时传入，或提交结果未知时回填），按记录编号调用该记录的详情查询核实（Web 端是详情路由；评价只有用例层的 `ReviewLogic.get_review`）；没有详情查询的入口用同一编号再调用本方法，重复提交遵循自然幂等（通知已读）；完成维修先判器械是否已报废、再判维修记录是否已完成，完成维修已提交但响应丢失之后器械被报废的，同一编号重试会按器械已报废抛 `InvalidState`，这时改由该器械的维修历史（`list_maintenance`）核实。没有编号可回填的入口（标记全部已读、课程标签的添加与移除）按 17.5 处理，先刷新目标记录，再由该操作的状态和输入决定是否重做。
 
 ### 12.8 安全和权限
 
@@ -4280,7 +4281,7 @@ class CourseService:
 
 候选为空时仍锁课次并完成取消。领域服务按同一 UTC 时刻更新各自记录，通知最后写入；Logic 统一提交。提交阶段结果未知时，调用方使用原 `request_id` 调用 `CourseLogic.get_session_by_request` 核实。
 
-实现状态：编排已按本节步骤实现。步骤 5 的「重查课次状态」落地为：取得课次锁后先以锁定读复核操作记录，命中同一请求且操作名、操作者与内容摘要一致时返回当前 View——空课次的并发同编号取消不走候选漂移重开，这是「同一请求重试返回当前 View」在该场景的落地（见设计决策）。课次取消的预查与并发回放两处同样核对操作名、操作者与内容摘要，任一不同抛 `ConflictError`、不回放。本单元边界：候选含 `waiting` 候补时按 `InvalidState` 拒绝取消，候补关闭与 `waitlist_closed` 通知的接入点已留，随候补单元交付。Logic 的漂移重开最多三次、1213 死锁独立重开一次、1062 回放与 `OutcomeUnknownError` 携带 `record_id` 均已实现。MySQL 集成用例见 `tests/integration/test_course_cancellation.py`，运行结果记入测试笔记。
+实现状态：编排已按本节步骤实现。步骤 5 的「重查课次状态」落地为：取得课次锁后先以锁定读复核操作记录，命中同一请求且操作名、操作者与内容摘要一致时返回当前 View——空课次的并发同编号取消不走候选漂移重开，这是「同一请求重试返回当前 View」在该场景的落地（见设计决策）。课次取消的预查与并发回放两处同样核对操作名、操作者与内容摘要，任一不同抛 `ConflictError`、不回放。候选含 `waiting` 候补时在同一事务里关闭并写 `waitlist_closed` 通知，已随候补功能交付。Logic 的漂移重开最多三次、1213 死锁独立重开一次、1062 回放与 `OutcomeUnknownError` 携带 `record_id` 均已实现。MySQL 集成用例见 `tests/integration/test_course_cancellation.py`，运行结果记入测试笔记。
 
 ### 13.3 预约与取消预约
 
@@ -5077,7 +5078,7 @@ CREATE TABLE schema_versions (
 | 推荐服务（`recommendation_service`） | 管理课程标签、生成课程推荐 | `recommendation_repo`、课程与预约 Repository |
 | 后台任务（`src/tasks/worker.py`） | 刷新推荐快照、核对候补状态 | 调用 `RecommendationLogic.refresh_snapshot` 和 `ReservationLogic.reconcile_waitlists` |
 
-目标实现中，`App` 装配通知、候补、推荐领域服务及对应 Logic，再把系统 Logic 入口交给 Worker。每次后台用例由 Logic 创建并关闭独立 Session；用户入口先复核身份，系统入口通过应用内部装配获得调用权。推荐业务数据使用普通一致性读，候补和通知写入由 Logic 统一管理事务。
+实现中，`App` 装配通知、候补、推荐领域服务及对应 Logic，再把系统 Logic 入口交给 Worker。每次后台用例由 Logic 创建并关闭独立 Session；用户入口先复核身份，系统入口通过应用内部装配获得调用权。推荐业务数据使用普通一致性读，候补和通知写入由 Logic 统一管理事务。
 
 跨领域内部方法由已装配的 Logic 调用，和用户用例分别声明。它们使用 Logic 传入的同一 Session、锁定资源与 UTC 操作时刻；用户路由连接第 4.5 节的入口。
 
@@ -5248,15 +5249,15 @@ class WaitlistService:
 
 `queue_position` 只对 `waiting` 记录有值，按同课次 `(joined_at, id)` 从 1 开始计算。详情越权抛 `NotFoundError`。会员只能加入、退出和查询本人记录；前台和管理员可代办并查看完整队列；教练只能查询本人课次的 `WaitlistSummaryView`，不读取会员身份和课包信息。
 
-`get_waitlist_by_request` 仅允许原操作者按 `join_waitlist` 请求核实，返回对应记录当前的 `WaitlistView`；操作类型不符抛 `ConflictError`，记录不存在或不可见抛 `NotFoundError`。查询只读取候补及其操作记录。
+`get_waitlist_by_request` 仅允许原操作者按 `join_waitlist` 请求核实，返回对应记录当前的 `WaitlistView`；操作类型不符抛 `ConflictError`，记录不存在或不可见抛 `NotFoundError`。原操作者也按详情的当前可见范围判断：账号被管理员换绑到别的会员档案后，不能再按原请求编号看到原会员档案的候补。查询只读取候补及其操作记录。
 
 系统候补处理使用独立方法，不接收用户 `Actor`。`list_reconciliation_session_ids` 按固定 `as_of` 返回需要处理的课次编号；`list_waiting_for_session` 按 `(joined_at, id)` 返回候选。Logic 按全局顺序取得会员、课次、课包和预约锁后调用 `lock_waitlist_entry` 复核候补状态。递补成功时调用 `promote_waitlist`，失效或课次关闭时调用 `close_waitlist`；两种状态写入都在 Logic 当前事务中完成，非 `waiting` 状态抛 `ConflictError`，记录不存在抛 `NotFoundError`。
 
 #### 16.3.2 入队与退出
 
-加入候补要求课次为尚未开始的 `scheduled` 状态且预约容量已满。会员或代办员必须明确选择会员和用于递补的私教课包。服务校验会员和课包归属、会员状态、课包 `active` 状态、课次日期资格、至少一节可用课、没有同课次有效预约，以及没有与其他已确认预约重叠的时段。已确认预约状态统一为 `reserved`、`checked_in`；重叠区间按 `[starts_at, ends_at)` 判断。任一校验失败时不写候补记录。
+加入候补要求课次为尚未开始的 `scheduled` 状态且预约容量已满。课次尚有余位时抛 `SessionNotFull`——`InvalidState` 的子类，提示文案不变；Web 层按 409 返回，`errorType` 为 `SessionNotFull`，调用方按它识别这一情形并改为直接预约。会员或代办员必须明确选择会员和用于递补的私教课包。服务校验会员和课包归属、会员状态、课包 `active` 状态、课次日期资格、至少一节可用课、没有同课次有效预约，以及没有与其他已确认预约重叠的时段。已确认预约状态统一为 `reserved`、`checked_in`；重叠区间按 `[starts_at, ends_at)` 判断。任一校验失败时不写候补记录。
 
-候补期间不增加 `reserved_lessons`。`join_waitlist` 使用标准 UUID `request_id` 幂等，`operation_records.operation` 为 `join_waitlist`、`result_id` 指向候补记录。相同请求编号重试返回该记录当前的 View。不同请求编号再次提交时，Logic 在取得会员与课次锁后协调 `WaitlistService`；已有同会员、同课次 `waiting` 记录时抛 `ConflictError`，不创建第二条活动候补。有效预约（`reserved/checked_in`）与 `waiting` 候补互斥；候补转正后保留 `promoted` 历史并关联正式预约。`cancelled` 候补允许同一会员再次加入同一课次，每次入队是一条新记录；`closed` 候补不允许，Logic 在取得课次锁后查到同会员、同课次的 `closed` 记录时抛 `InvalidState`。历史预约不允许重复预约。
+候补期间不增加 `reserved_lessons`。`join_waitlist` 使用标准 UUID `request_id` 幂等，`operation_records.operation` 为 `join_waitlist`、`result_id` 指向候补记录。相同请求编号重试返回该记录当前的 View。回放前同样按详情的当前可见范围判断，原操作者已看不到这条候补时抛 `NotFoundError`。不同请求编号再次提交时，Logic 在取得会员与课次锁后协调 `WaitlistService`；已有同会员、同课次 `waiting` 记录时抛 `ConflictError`，不创建第二条活动候补。有效预约（`reserved/checked_in`）与 `waiting` 候补互斥；候补转正后保留 `promoted` 历史并关联正式预约。`cancelled` 候补允许同一会员再次加入同一课次，每次入队是一条新记录；`closed` 候补不允许，Logic 在取得课次锁后查到同会员、同课次的 `closed` 记录时抛 `InvalidState`。历史预约不允许重复预约。
 
 `leave_waitlist` 只将 `waiting` 改为 `cancelled` 并设置 `closed_at`，重复退出返回当前 View。已经 `promoted` 的记录抛 `InvalidState`，会员按普通取消预约流程释放课节。`cancelled` 和 `closed` 记录保持终态。
 
@@ -5480,7 +5481,7 @@ CREATE TABLE course_tags (
 
 通知不设置清理任务。候补记录是可重建的持久状态；进程在取消预约提交后退出时，下一轮核对会从数据库找到空位和 `waiting` 记录并继续递补。关闭已开课候补时，候补状态和通知在同一事务提交。两个 Worker 同时处理同一课次时，由课次锁、容量复核和候补状态转移保证至多创建一条预约。
 
-Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独立 Session，并负责异常时回滚和关闭。跨线程传递的是不可变配置与完整快照引用。单个任务失败时只记录任务名称和异常类型，随后等待下一周期重试；推荐快照只在完整构建成功后替换，候补处理依赖数据库中的候补状态。实现状态：推荐刷新入口 `RecommendationLogic.refresh_snapshot` 已实现，候补核对入口 `ReservationLogic.reconcile_waitlists` 仍为占位方法。
+Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独立 Session，并负责异常时回滚和关闭。跨线程传递的是不可变配置与完整快照引用。单个任务失败时只记录任务名称和异常类型，随后等待下一周期重试；推荐快照只在完整构建成功后替换，候补处理依赖数据库中的候补状态。实现状态：推荐刷新入口 `RecommendationLogic.refresh_snapshot` 与候补核对入口 `ReservationLogic.reconcile_waitlists` 均已实现；候补核对每轮最多开始处理 100 个课次、用时预算 5 秒，单个课次失败只记日志并继续。
 
 `App.close` 先设置停止事件，Worker 在任务之间检查该事件，停止开始新的周期任务，并等待当前回调完成，最多等待 30 秒。Worker 停止后才释放 Logic、服务、会话工厂和数据库引擎；超时抛 `ResourceError` 并保留这些资源引用，允许再次执行关停。
 
@@ -5488,7 +5489,7 @@ Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独
 
 ### 16.6 新领域仓储合同
 
-以下 Repository 接收调用方 Session，构造函数保存引用。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定；SQL 失败由仓储原样传播，调用方 Logic 映射为 `StorageError`，事务也由 Logic 提交和回滚。`NotificationRepository` 与 `RecommendationRepository` 的方法已实现并通过 MySQL 用例；`WaitlistRepository` 仅有取消课次互斥与候选读取使用的两个只读方法（`find_waiting_for_member_session`、`list_waiting_for_session`）已实现，其余方法仍为占位，实现状态以功能清单为准。
+以下 Repository 接收调用方 Session，构造函数保存引用。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定；SQL 失败由仓储原样传播，调用方 Logic 映射为 `StorageError`，事务也由 Logic 提交和回滚。`NotificationRepository` 与 `RecommendationRepository` 的方法已实现并通过 MySQL 用例；`WaitlistRepository` 的方法已实现，SQL 行为由内存 SQLite 单元与 MySQL 集成用例覆盖。
 
 ```python
 # src/db/notification_repo.py
@@ -5522,6 +5523,7 @@ class WaitlistRepository:
         self, waitlist_id: int, *, status: WaitlistStatus,
         booking_id: int | None, closed_at: datetime,
     ) -> WaitlistView: ...
+    def has_closed_for_member_session(self, member_id: int, session_id: int) -> bool: ...
 
 # src/db/recommendation_repo.py
 class RecommendationRepository:
@@ -5579,7 +5581,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；课程标签路由族（`/api/courses/{course_id}/tags`）已按本节路由表接入对应 Logic；日志查询通过 CLI 交付；会员资料路由族 `/api/members` 已按 17.4 路由表接入 Logic（列表、建档、详情、编辑与归档恢复，替身路由测试覆盖），各业务域的 Web 路由接入进度见 17.4 的路由接入状态。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。会员通知路由族已接入 `NotificationLogic` 并只用替身测试验证，真实联调待执行；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；课程标签路由族（`/api/courses/{course_id}/tags`）已按本节路由表接入对应 Logic；日志查询通过 CLI 交付；会员资料路由族 `/api/members` 已按 17.4 路由表接入 Logic（列表、建档、详情、编辑与归档恢复，替身路由测试覆盖），各业务域的 Web 路由接入进度见 17.4 的路由接入状态。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5601,7 +5603,7 @@ Python 字段与 SQL 沿用 `snake_case`，HTTP 请求、查询参数和响应�
 
 列表路由使用 `page`、`pageSize` 及相应 Query 的筛选字段；日期窗口使用 `start`、`end`，映射为 DateWindow，`start`、`end` 为 `YYYY-MM-DD`，按门店营业时区换成当天零点，窗口前含后不含。业务详情、查询和命令成功统一返回 `200`。下载在完整读取和关闭查询会话后发送内容。分页范围、文本长度、判别种类、金额和时间校验以第 4 章及对应业务章节为准。
 
-HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。注解里用到带约束类型别名（如 `BusinessId`）的非可空查询参数用 `Annotated[类型, Query(...)]` 形式声明，不写成 `参数 = Query(...)` 的默认值形式（这种写法会丢掉别名上的全部约束）；约束直接写在 `Query(...)` 上的普通类型参数（如 `page: int = Query(1, ge=1)`）不受此限；可空查询参数保持 `类型 | None = Query(...)` 的联合注解形式。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
+HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。注解里用到带约束类型别名（如 `BusinessId`）的非可空查询参数用 `Annotated[类型, Query(...)]` 形式声明，不写成 `参数 = Query(...)` 的默认值形式（这种写法会丢掉别名上的全部约束；注解写成元数据里没有 `Query` 的 `Annotated[类型, ...]` 再另给 `Query(...)` 默认值时也一样）；约束直接写在 `Query(...)` 上的普通类型参数（如 `page: int = Query(1, ge=1)`）不受此限；可空查询参数保持 `类型 | None = Query(...)` 的联合注解形式。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
 
 ### 17.4 业务路由组织
 
@@ -5628,7 +5630,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 收款 `PAY-01`、`PAY-02` | `GET /payments` 和 `/{id}` | PaymentView、Page；收款写入由销售用例完成 |
 | 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`/export` | 固定报表 View 或 CsvExport |
 | 候补 `WAI-01`～`WAI-03` | `/waitlist` 加入、列表、详情；`POST /waitlist/{id}/leave`；`GET /sessions/{id}/waitlist-summary` | WaitlistView、Page；本课教练的人数查询返回 WaitlistSummaryView |
-| 通知 `NOTIFY-01`～`NOTIFY-03` | `GET /notifications`；`POST /notifications/{id}/read`、`/read-all` | NotificationView、NotificationReadResultView、Page |
+| 通知 `NOTIFY-01`～`NOTIFY-03`（已接入） | `GET /api/notifications`（`unreadOnly`、`page`、`pageSize`）返回 Page[NotificationView]；`POST /api/notifications/{notification_id}/read` 返回 NotificationView；`POST /api/notifications/read-all` 返回 NotificationReadResultView；允许角色仅 member，由通知服务判定 | NotificationView、NotificationReadResultView、Page |
 | 标签与推荐 `TAG-01`～`TAG-03`、`REC-01` | `GET/POST /courses/{id}/tags` 查询及添加；`POST /courses/{id}/tags/remove`，请求体含 `tag`；`GET /recommendations?memberId=...` | CourseTagView、CourseTagRemovalView、推荐 Page |
 | 日志 `LOG-04` | `POST /log-snapshots`；`GET /log-snapshots/{snapshotId}/entries` | 快照标识与 Page[LogEntry] |
 
@@ -5716,7 +5718,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 数据库不可用或资源初始化失败 | 503 | exit |
 | 意外异常 | 500 | exit |
 
-错误结构总是包含 `message`、`action`、`errorType`、`requestId` 和 `recordId`，可选编号使用 `null`；有值的 `recordId` 按业务编号字符串输出。请求字段校验失败时额外提供 `fields: string[]` 安全字段路径，提示使用统一消息。日志、错误与 OpenAPI 示例隐藏密码、访问令牌、连接串和完整敏感数据。浏览器收到 `exit` 时停止当前操作并显示服务不可用反馈；CLI 按错误处理合同结束交互流程。提交结果未知的 503 响应固定输出上面示例中的消息，异常自带的消息只写入服务端日志；其余状态码不低于 500 的响应统一输出「服务暂时不可用，请联系维护人员检查。」。
+错误结构总是包含 `message`、`action`、`errorType`、`requestId` 和 `recordId`，可选编号使用 `null`；有值的 `recordId` 按业务编号字符串输出。`errorType` 是异常类名，同一状态码下需要区分情形的调用方按它判断，例如加入候补时课次尚有余位返回 409、`errorType` 为 `SessionNotFull`。请求字段校验失败时额外提供 `fields: string[]` 安全字段路径，提示使用统一消息。日志、错误与 OpenAPI 示例隐藏密码、访问令牌、连接串和完整敏感数据。浏览器收到 `exit` 时停止当前操作并显示服务不可用反馈；CLI 按错误处理合同结束交互流程。提交结果未知的 503 响应固定输出上面示例中的消息，异常自带的消息只写入服务端日志；其余状态码不低于 500 的响应统一输出「服务暂时不可用，请联系维护人员检查。」。
 
 ### 17.6 日志快照与通知轮询
 

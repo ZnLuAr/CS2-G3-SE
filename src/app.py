@@ -124,7 +124,7 @@ class App:
         measurements = MeasurementService(auth)
         reports = ReportService(auth, timezone_name=zone)
         notifications = NotificationService(auth, timezone_name=zone)
-        waitlists = WaitlistService(auth)
+        waitlists = WaitlistService(auth, timezone_name=zone)
         recommendation_snapshots = RecommendationSnapshotStore()
         recommendations = RecommendationService(auth, recommendation_snapshots)
         logic = LogicBundle(
