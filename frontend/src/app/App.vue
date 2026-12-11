@@ -18,9 +18,9 @@
         :menu-open="menuOpen"
         @toggle-menu="toggleMenu"
       />
-      <!-- 待核实横幅挂在内容区顶部，各业务页都能看到；操作自己的处理页有待核实面板，不再重复显示 -->
+      <!-- 待核实横幅挂在内容区顶部，各业务页都能看到；当前页面自己会接管的记录不重复显示，其余照常 -->
       <main id="main-content" class="content" tabindex="-1" :aria-labelledby="route.meta.title ? 'page-title' : undefined">
-        <PendingCommandsBanner v-if="!isPendingHandler(route)" />
+        <PendingCommandsBanner :is-handled="record => isHandledOnRoute(route, record)" />
         <RouterView />
       </main>
     </div>
@@ -35,7 +35,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppContext } from './context'
-import { isPendingHandler } from './pendingOperations'
+import { isHandledOnRoute } from './pendingOperations'
 import AppSidebar from '../shared/components/AppSidebar.vue'
 import PendingCommandsBanner from '../shared/components/PendingCommandsBanner.vue'
 import TopBar from './TopBar.vue'

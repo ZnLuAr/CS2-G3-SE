@@ -6,16 +6,25 @@ import re
 from datetime import date, datetime, timezone
 from typing import Annotated, Generic, Literal, TypeVar
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
 
 from src.errors.base import ErrorAction
 from src.models.contracts import (
+    AccountView,
     Actor,
     CoachView,
     CourseKind,
+    CourseTagRemovalView,
+    CourseTagView,
     CourseView,
+    EquipmentStatus,
+    EquipmentView,
+    MaintenanceView,
     MemberStatus,
     MemberView,
+    NotificationKind,
+    NotificationReadResultView,
+    NotificationView,
     Page,
     Role,
     RoomView,
@@ -85,6 +94,12 @@ class MemberUpdateRequest(ApiModel):
     phone: str | None
 
 
+class MemberStatusRequest(ApiModel):
+    """归档或恢复会员请求；status 只接受 active 与 archived。"""
+
+    status: MemberStatus
+
+
 class MemberResponse(ApiModel):
     """`MemberView` 的公共字段。"""
 
@@ -119,6 +134,106 @@ class MemberResponse(ApiModel):
 
 
 MemberPageResponse = PageResponse[MemberResponse]
+
+
+class CourseTagAddRequest(ApiModel):
+    """添加标签请求；课程编号来自路径参数，标签格式与重复由 Service 校验。"""
+
+    tag: str
+
+
+class CourseTagRemoveRequest(ApiModel):
+    """移除标签请求；课程编号来自路径参数，重复移除由 Service 返回 removed=False。"""
+
+    tag: str
+
+
+class CourseTagResponse(ApiModel):
+    """`CourseTagView` 的公共字段。"""
+
+    course_id: BusinessId
+    tag: str
+    created_at: datetime
+
+    @classmethod
+    def from_view(cls, view: CourseTagView) -> CourseTagResponse:
+        return cls(course_id=str(view.course_id), tag=view.tag, created_at=to_utc(view.created_at))
+
+    @classmethod
+    def from_page(cls, page: Page[CourseTagView]) -> CourseTagPageResponse:
+        return CourseTagPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+CourseTagPageResponse = PageResponse[CourseTagResponse]
+
+
+class CourseTagRemovalResponse(ApiModel):
+    """`CourseTagRemovalView` 的公共字段。"""
+
+    course_id: BusinessId
+    tag: str
+    removed: bool
+
+    @classmethod
+    def from_view(cls, view: CourseTagRemovalView) -> CourseTagRemovalResponse:
+        return cls(course_id=str(view.course_id), tag=view.tag, removed=view.removed)
+class NotificationResponse(ApiModel):
+    """`NotificationView` 的公共字段；关联课次编号与已读时刻可为 null。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    session_id: BusinessId | None
+    kind: NotificationKind
+    title: str
+    body: str
+    created_at: datetime
+    read_at: datetime | None
+
+    @classmethod
+    def from_view(cls, view: NotificationView) -> NotificationResponse:
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            session_id=None if view.session_id is None else str(view.session_id),
+            kind=view.kind,
+            title=view.title,
+            body=view.body,
+            created_at=to_utc(view.created_at),
+            read_at=None if view.read_at is None else to_utc(view.read_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[NotificationView]) -> NotificationPageResponse:
+        return NotificationPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+NotificationPageResponse = PageResponse[NotificationResponse]
+
+
+class NotificationReadResultResponse(ApiModel):
+    """`NotificationReadResultView`：全部已读的实际更新数与本次操作的已读时刻。"""
+
+    member_id: BusinessId
+    updated_count: int
+    read_at: datetime
+
+    @classmethod
+    def from_view(cls, view: NotificationReadResultView) -> NotificationReadResultResponse:
+        return cls(
+            member_id=str(view.member_id),
+            updated_count=view.updated_count,
+            read_at=to_utc(view.read_at),
+        )
 
 
 class LoginRequest(ApiModel):
@@ -168,6 +283,76 @@ class LogoutResponse(ApiModel):
     logged_out: Literal[True] = True
 
 
+class AccountResponse(ApiModel):
+    """`AccountView` 的公共字段；编号为字符串，未关联的档案编号为 null。"""
+
+    id: BusinessId
+    username: str
+    role: Role
+    is_active: bool
+    member_id: BusinessId | None
+    coach_id: BusinessId | None
+
+    @classmethod
+    def from_view(cls, view: AccountView) -> AccountResponse:
+        return cls(
+            id=str(view.id),
+            username=view.username,
+            role=view.role,
+            is_active=view.is_active,
+            member_id=None if view.member_id is None else str(view.member_id),
+            coach_id=None if view.coach_id is None else str(view.coach_id),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[AccountView]) -> AccountPageResponse:
+        return AccountPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+AccountPageResponse = PageResponse[AccountResponse]
+
+
+class AccountCreateRequest(ApiModel):
+    """创建账号请求；用户名与密码规则与登录一致（合同 9.3）。"""
+
+    username: str
+    password: SecretStr = Field(min_length=6, max_length=32, repr=False)
+    role: Role
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if re.fullmatch(r"[a-z0-9_]{3,50}", normalized) is None:
+            raise ValueError("用户名格式不正确")
+        return normalized
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_format(cls, value: SecretStr) -> SecretStr:
+        if re.fullmatch(r"[A-Za-z0-9_-]{6,32}", value.get_secret_value()) is None:
+            raise ValueError("密码格式不正确")
+        return value
+
+
+class AccountActiveRequest(ApiModel):
+    """停用或恢复账号请求；`is_active` 只接受布尔值，字符串与数字按 422 报在该字段上。"""
+
+    is_active: StrictBool
+
+
+class AccountLinkRequest(ApiModel):
+    """档案关联请求；`memberId` 与 `coachId` 必须恰好提供一个，由路由函数判断。"""
+
+    member_id: BusinessId | None = None
+    coach_id: BusinessId | None = None
+
+
 class ApiErrorResponse(ApiModel):
     """全部 HTTP 失败共用的安全字段和恢复动作。"""
 
@@ -176,6 +361,100 @@ class ApiErrorResponse(ApiModel):
     error_type: str
     request_id: str | None = None
     record_id: BusinessId | None = None
+
+
+class EquipmentCreateRequest(ApiModel):
+    """器械建档请求；去空白后的 1～N 字规则由 Service 判断，这里只拦长度。"""
+
+    asset_code: str = Field(min_length=1, max_length=50)
+    name: str = Field(min_length=1, max_length=100)
+    location: str = Field(min_length=1, max_length=100)
+
+
+class EquipmentUpdateRequest(ApiModel):
+    """器械资料修改请求；完整提交名称与位置，资产编号不可改。"""
+
+    name: str = Field(min_length=1, max_length=100)
+    location: str = Field(min_length=1, max_length=100)
+
+
+class EquipmentFaultRequest(ApiModel):
+    """器械报修请求；`requestId` 转为 Python `request_id`（合同 17.5）。"""
+
+    description: str = Field(min_length=1, max_length=1000)
+    request_id: str
+
+
+class EquipmentResponse(ApiModel):
+    """`EquipmentView` 的公共字段。"""
+
+    id: BusinessId
+    asset_code: str
+    name: str
+    location: str
+    status: EquipmentStatus
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: EquipmentView) -> EquipmentResponse:
+        return cls(
+            id=str(view.id),
+            asset_code=view.asset_code,
+            name=view.name,
+            location=view.location,
+            status=view.status,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[EquipmentView]) -> EquipmentPageResponse:
+        return EquipmentPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+EquipmentPageResponse = PageResponse[EquipmentResponse]
+
+
+class MaintenanceResponse(ApiModel):
+    """`MaintenanceView` 的公共字段。"""
+
+    id: BusinessId
+    equipment_id: BusinessId
+    description: str
+    reported_at: datetime
+    resolved_at: datetime | None
+    operator_id: BusinessId
+    resolved_by: BusinessId | None
+
+    @classmethod
+    def from_view(cls, view: MaintenanceView) -> MaintenanceResponse:
+        return cls(
+            id=str(view.id),
+            equipment_id=str(view.equipment_id),
+            description=view.description,
+            reported_at=to_utc(view.reported_at),
+            resolved_at=None if view.resolved_at is None else to_utc(view.resolved_at),
+            operator_id=str(view.operator_id),
+            resolved_by=None if view.resolved_by is None else str(view.resolved_by),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[MaintenanceView]) -> MaintenancePageResponse:
+        return MaintenancePageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+MaintenancePageResponse = PageResponse[MaintenanceResponse]
 
 
 def _parse_course_session_date(value: str) -> date:

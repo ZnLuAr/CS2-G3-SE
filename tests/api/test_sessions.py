@@ -13,6 +13,7 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient
 
 from src.config import AppSettings, DatabaseConfig, WebConfig
+from src.errors.base import GymError
 from src.errors.business import NotFoundError, PermissionDenied
 from src.errors.storage import StorageError
 from src.models.contracts import (
@@ -272,6 +273,7 @@ def test_session_routes_require_login(client, path):
     ("GET", "/api/sessions", lambda: PermissionDenied("当前角色不能查询课表"), 403, "continue"),
     ("GET", "/api/sessions/9001", lambda: NotFoundError("课次不存在"), 404, "continue"),
     ("GET", "/api/sessions", lambda: StorageError("查询课表失败"), 503, "exit"),
+    ("GET", "/api/sessions", lambda: GymError("未分类的业务异常"), 500, "exit"),
 ])
 def test_business_errors_keep_the_shared_contract(client, method, path, error, status, action):
     logic().error = error()
@@ -282,6 +284,8 @@ def test_business_errors_keep_the_shared_contract(client, method, path, error, s
     assert body["errorType"] == type(logic().error).__name__
     if status < 500:
         assert body["message"] == logic().error.message
+    else:
+        assert body["message"] == "服务暂时不可用，请联系维护人员检查。"
     assert body["requestId"] is None and body["recordId"] is None
 
 
