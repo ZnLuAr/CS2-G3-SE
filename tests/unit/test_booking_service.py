@@ -3,6 +3,8 @@
 行为用内存 SQLite 验证：预约资格、余额、撞期、候补互斥、幂等回放与取消边界
 （入场占用、开课时刻、状态）；FOR UPDATE 的真实锁行为由 MySQL 集成用例覆盖。
 当前时刻通过替换 booking_service.datetime 固定为 NOW，用例可按需拨动。
+候补递补的预约入口 reserve_for_waitlist 与普通预约共用锁内判断，不做候补互斥
+与请求编号幂等，开课边界取调用方传入的时刻。
 """
 
 from __future__ import annotations
@@ -47,6 +49,8 @@ RID_OTHER = "0a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d"
 MEMBER = Actor(account_id=11, role="member", member_id=1, coach_id=None)
 MEMBER2 = Actor(account_id=12, role="member", member_id=2, coach_id=None)
 NO_PROFILE = Actor(account_id=11, role="member", member_id=None, coach_id=None)
+# 管理员给账号 11 更换关联档案后的身份：账号不变、仍是原操作者，关联的会员档案换成了 2。
+MEMBER_RELINKED = Actor(account_id=11, role="member", member_id=2, coach_id=None)
 COACH1 = Actor(account_id=13, role="coach", member_id=None, coach_id=1)
 COACH2 = Actor(account_id=14, role="coach", member_id=None, coach_id=2)
 DESK = Actor(account_id=15, role="receptionist", member_id=None, coach_id=None)
@@ -169,7 +173,7 @@ def booking_env(monkeypatch):
         clock=clock,
         service=BookingService(auth, timezone_name="Asia/Shanghai"),
         course=CourseService(auth),
-        waitlist=WaitlistService(auth),
+        waitlist=WaitlistService(auth, timezone_name="Asia/Shanghai"),
     )
     yield env
     engine.dispose()
@@ -543,6 +547,24 @@ class TestCancelBooking:
         assert (row["remaining_lessons"], row["reserved_lessons"]) == (5, 1)
         assert _count(booking_env, "operation_records") == 1
 
+    def test_cancel_replay_hides_result_from_relinked_owner(self, booking_env):
+        _add_package(booking_env, 16, reserved=1)
+        _add_booking(booking_env, 1, member_id=1, session_id=1, package_id=16,
+                     status="cancelled", closed_at="2026-11-06 12:00:00")
+        _add_operation(
+            booking_env, RID, actor_id=11, operation="cancel_booking",
+            payload_hash=_booking_payload_hash({"booking_id": 1}), result_id=1,
+        )
+        with pytest.raises(NotFoundError, match="预约不存在"):
+            with Session(booking_env.engine) as session, session.begin():
+                booking_env.service.cancel(session, MEMBER_RELINKED, 1, RID)
+        assert _count(booking_env, "operation_records") == 1
+        row = _row(
+            booking_env,
+            "SELECT remaining_lessons, reserved_lessons FROM lesson_packages WHERE id = 16",
+        )
+        assert (row["remaining_lessons"], row["reserved_lessons"]) == (5, 1)
+
     def test_cancel_request_id_used_by_other_content(self, booking_env):
         _add_package(booking_env, 16, reserved=1)
         _add_booking(booking_env, 1, member_id=1, session_id=1, package_id=16)
@@ -553,6 +575,20 @@ class TestCancelBooking:
         with pytest.raises(ConflictError, match="该请求编号已用于其他内容"):
             with Session(booking_env.engine) as session:
                 booking_env.service.cancel(session, MEMBER, 1, RID)
+
+    def test_cancel_release_one_condition_miss_detected(self, booking_env, monkeypatch):
+        _add_package(booking_env, 16, reserved=1)
+        _add_booking(booking_env, 1, member_id=1, session_id=1, package_id=16)
+        # 条件更新未命中时仓储按合同返回课包当前记录；服务对照锁定值发现占用未减一。
+        monkeypatch.setattr(
+            LessonPackageRepository, "release_one",
+            lambda self, package_id: LessonPackageRepository._current(self, package_id),
+        )
+        with pytest.raises(InvalidState, match="课包余额或占用与预约不一致"):
+            with Session(booking_env.engine) as session, session.begin():
+                booking_env.service.cancel(session, MEMBER, 1, RID)
+        assert _row(booking_env, "SELECT status FROM bookings WHERE id = 1")["status"] == "reserved"
+        assert _count(booking_env, "operation_records") == 0
 
     def test_cancel_after_session_starts_denied(self, booking_env):
         _add_package(booking_env, 16, reserved=1)
@@ -728,11 +764,25 @@ class TestGetBookingByRequest:
             with Session(booking_env.engine) as session:
                 booking_env.service.get_booking_by_request(session, MEMBER, RID_OTHER)
 
+    def test_verify_hides_other_operation_from_non_owner(self, booking_env):
+        _add_operation(booking_env, RID_OTHER, actor_id=16, operation="sell", result_id=7)
+        for actor in (MEMBER, MEMBER2, DESK):
+            with pytest.raises(NotFoundError, match="没有对应的预约结果"):
+                with Session(booking_env.engine) as session:
+                    booking_env.service.get_booking_by_request(session, actor, RID_OTHER)
+
     def test_verify_returns_current_view_to_owner(self, booking_env):
         self._seed(booking_env)
         with Session(booking_env.engine) as session:
             view = booking_env.service.get_booking_by_request(session, MEMBER, RID)
         assert view.id == 1
+
+    def test_verify_hides_result_from_relinked_owner(self, booking_env):
+        # 账号被管理员换绑到别的会员档案后，原操作者也按当前可见范围判断。
+        self._seed(booking_env)
+        with pytest.raises(NotFoundError, match="没有对应的预约结果"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.get_booking_by_request(session, MEMBER_RELINKED, RID)
 
     def test_verify_hides_result_from_out_of_scope_identity(self, booking_env):
         self._seed(booking_env)
@@ -913,6 +963,110 @@ class TestCancelForSession:
             "SELECT remaining_lessons, reserved_lessons FROM lesson_packages WHERE id = 16",
         )
         assert (row["remaining_lessons"], row["reserved_lessons"]) == (5, 1)
+
+
+# ===== 候补递补的预约入口（用例层持锁后调用，不接收 Actor） =====
+
+
+class TestReserveForWaitlist:
+    def test_reserve_creates_booking_and_reserves_lesson(self, booking_env):
+        _add_package(booking_env, 16)
+        with Session(booking_env.engine) as session, session.begin():
+            view = booking_env.service.reserve_for_waitlist(session, _book_data(), NOW)
+        assert view.status == "reserved"
+        assert view.booked_at == NOW
+        row = _row(
+            booking_env,
+            "SELECT remaining_lessons, reserved_lessons FROM lesson_packages WHERE id = 16",
+        )
+        assert (row["remaining_lessons"], row["reserved_lessons"]) == (5, 1)
+        assert _count(booking_env, "bookings") == 1
+        # 请求编号幂等只属于用户发起的预约：递补不写操作记录。
+        assert _count(booking_env, "operation_records") == 0
+
+    def test_reserve_skips_waitlist_exclusion_enforced_by_book(self, booking_env):
+        # 候补互斥只在用户发起的预约入口检查；递补时会员自己的 waiting 记录
+        # 正是这次预约的来源，不能反过来挡住它。
+        _add_package(booking_env, 16)
+        _add_waitlist(booking_env, member_id=1, session_id=1)
+        with pytest.raises(ConflictError, match="请先退出候补"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.book(session, MEMBER, _book_data(), RID)
+        with Session(booking_env.engine) as session, session.begin():
+            view = booking_env.service.reserve_for_waitlist(session, _book_data(), NOW)
+        assert view.status == "reserved"
+        assert _count(booking_env, "operation_records") == 0
+
+    def test_reserve_uses_given_instant_for_start_boundary(self, booking_env):
+        _add_package(booking_env, 16)
+        # 服务时钟停在开课前，开课边界只看调用方传入的统一时刻。
+        with pytest.raises(InvalidState, match="已到开课时间，不能预约"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.reserve_for_waitlist(
+                    session, _book_data(), datetime(2026, 11, 8, 8, tzinfo=timezone.utc),
+                )
+        assert _count(booking_env, "bookings") == 0
+
+    def test_reserve_rejects_full_session(self, booking_env):
+        _add_package(booking_env, 16)
+        _add_package(booking_env, 17, member_id=2, reserved=1)
+        _add_booking(booking_env, 1, member_id=2, session_id=1, package_id=17)
+        with pytest.raises(CapacityExceeded, match="该课次已满"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.reserve_for_waitlist(session, _book_data(), NOW)
+
+    def test_reserve_rejects_existing_booking_on_session(self, booking_env):
+        _add_package(booking_env, 16, reserved=1)
+        _add_booking(booking_env, 1, member_id=1, session_id=1, package_id=16)
+        with pytest.raises(ConflictError, match="已有预约记录"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.reserve_for_waitlist(session, _book_data(), NOW)
+
+    def test_reserve_rejects_missing_package(self, booking_env):
+        with pytest.raises(NotFoundError, match="私教课包不存在"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.reserve_for_waitlist(session, _book_data(package_id=99), NOW)
+
+    def test_reserve_rejects_missing_member_and_session(self, booking_env):
+        _add_package(booking_env, 16)
+        for data, message in (
+            (_book_data(member_id=99), "会员档案不存在"),
+            (_book_data(session_id=99), "课次不存在"),
+        ):
+            with pytest.raises(NotFoundError, match=message):
+                with Session(booking_env.engine) as session:
+                    booking_env.service.reserve_for_waitlist(session, data, NOW)
+
+    def test_reserve_rejects_naive_instant(self, booking_env):
+        with pytest.raises(InvalidInputError, match="时区"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.reserve_for_waitlist(session, _book_data(), datetime(2026, 11, 7, 8))
+
+    def test_reserve_rejects_non_booking_input(self, booking_env):
+        with pytest.raises(InvalidInputError, match="预约资料格式不合法"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.reserve_for_waitlist(session, "not-input", NOW)
+
+    @pytest.mark.parametrize("field", ["member_id", "session_id", "lesson_package_id"])
+    def test_reserve_rejects_non_positive_ids(self, booking_env, field):
+        data = _book_data()
+        object.__setattr__(data, field, 0)
+        with pytest.raises(InvalidInputError, match="必须是有效的正整数"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.reserve_for_waitlist(session, data, NOW)
+
+    def test_reserve_shares_eligibility_checks_with_book(self, booking_env):
+        # 递补与普通预约共用同一组锁内判断：归档会员与作废课包都按预约规则拒绝。
+        _add_package(booking_env, 20, member_id=3)
+        with pytest.raises(InvalidState, match="会员已归档，不能创建预约"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.reserve_for_waitlist(
+                    session, _book_data(member_id=3, package_id=20), NOW,
+                )
+        _add_package(booking_env, 13, status="void")
+        with pytest.raises(LessonPackageNotEligible, match="课包已作废，不能预约"):
+            with Session(booking_env.engine) as session:
+                booking_env.service.reserve_for_waitlist(session, _book_data(package_id=13), NOW)
 
 
 # ===== 课程服务的取消课次 =====

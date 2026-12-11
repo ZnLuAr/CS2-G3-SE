@@ -9,12 +9,13 @@ from threading import Barrier, Event, Thread, local
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.config import LogConfig
 from src.db.course_repo import SessionRepository
 from src.db.member_repo import MemberRepository
-from src.errors import InvalidState
+from src.errors import InvalidState, StorageError
 from src.logic.reservation_logic import ReservationLogic
 from src.models.contracts import Actor, BookingInput
 from src.services.auth_service import AuthService
@@ -23,13 +24,29 @@ from src.services.course_service import CourseService
 from src.services.notification_service import NotificationService
 from src.services.waitlist_service import WaitlistService
 
+# 种子档案的时间戳固定在过去。课次窗口取相对当前时刻的未来日期，避开任何「已开课」边界：
+# 导入时取一次「十四天后的 02:00」（UTC，与表里 DATETIME 的无时区 UTC 值同一口径；门店时区
+# 是当天上午 10 点），相邻课次与入场业务日期都由它推出。
 PAST = datetime(2026, 1, 1, 0, 0, 0)
+SESSION_DAY = (datetime.now(timezone.utc) + timedelta(days=14)).replace(
+    hour=2, minute=0, second=0, microsecond=0, tzinfo=None,
+)
 RECEPTIONIST = Actor(account_id=1, role="receptionist", member_id=None, coach_id=None)
 ADMIN = Actor(account_id=4, role="admin", member_id=None, coach_id=None)
 RID = "40b2c3d4-0000-4000-8000-00000000000a"
 RID_ALT = "40b2c3d4-0000-4000-8000-00000000000b"
 RID_CONCURRENT_CANCEL = "40b2c3d4-0000-4000-8000-00000000000c"
 RID_CONCURRENT_BOOK = "40b2c3d4-0000-4000-8000-00000000000d"
+
+
+def _at(day_offset: int, hour: int) -> str:
+    """课次窗口的 UTC 时刻串：SESSION_DAY 之后第 day_offset 天的 hour 点整。"""
+    return (SESSION_DAY + timedelta(days=day_offset)).replace(hour=hour).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _day(day_offset: int) -> str:
+    """SESSION_DAY 之后第 day_offset 天的日期串，供 DATE 列（入场业务日期）使用。"""
+    return (SESSION_DAY + timedelta(days=day_offset)).strftime("%Y-%m-%d")
 
 
 def _seed(engine):
@@ -65,10 +82,13 @@ def _seed(engine):
         connection.execute(text("INSERT INTO rooms (id,name) VALUES (1,'Cancel room')"))
         connection.execute(text(
             "INSERT INTO course_sessions (id,course_id,coach_id,room_id,course_name,kind,capacity,starts_at,ends_at) VALUES "
-            "(1,1,30,1,'Cancel course','private',1,'2027-01-10 02:00:00','2027-01-10 03:00:00'),"
+            "(1,1,30,1,'Cancel course','private',1,:s1_start,:s1_end),"
             "(4,1,30,1,'Cancel course','private',1,'2026-01-05 02:00:00','2026-01-05 03:00:00'),"
-            "(6,1,30,1,'Cancel course','private',1,'2027-01-12 02:00:00','2027-01-12 03:00:00')"
-        ))
+            "(6,1,30,1,'Cancel course','private',1,:s6_start,:s6_end)"
+        ), {
+            "s1_start": _at(0, 2), "s1_end": _at(0, 3),
+            "s6_start": _at(2, 2), "s6_end": _at(2, 3),
+        })
         connection.execute(text(
             "INSERT INTO lesson_package_products (id,name,price,lesson_credits) VALUES (1,'Ten pack',999.00,10)"
         ))
@@ -129,7 +149,7 @@ def _logic(engine) -> ReservationLogic:
         BookingService(auth, timezone_name=zone),
         CourseService(auth),
         NotificationService(auth, timezone_name=zone),
-        WaitlistService(auth),
+        WaitlistService(auth, timezone_name=zone),
     )
 
 
@@ -209,8 +229,8 @@ def test_cancel_session_releases_packages_and_cancels_bookings(initialized_mysql
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO gym_entries (member_id,source_kind,duration_gym_card_id,business_date,entered_at,operator_id) "
-            "VALUES (10,'duration_gym_card',1,'2027-01-10',:entered,1)"
-        ), {"entered": now})
+            "VALUES (10,'duration_gym_card',1,:business_date,:entered,1)"
+        ), {"business_date": _day(0), "entered": now})
     logic = _logic(engine)
 
     view = logic.cancel_session(ADMIN, 1, RID)
@@ -290,8 +310,8 @@ def test_cancel_session_candidates_change_reopens(initialized_mysql_database, mo
     original_member_lock = MemberRepository.lock
     original_session_lock = SessionRepository.lock
 
-    def read_then_coordinate(self, session_id, request_id):
-        result = original_read(self, session_id, request_id)
+    def read_then_coordinate(self, actor, session_id, request_id):
+        result = original_read(self, actor, session_id, request_id)
         reads.append(session_id)
         if not getattr(waited, "done", False):
             waited.done = True
@@ -377,8 +397,8 @@ def test_cancel_session_concurrent_same_request_replays(
             both_holding.wait(60)
         return target
 
-    def read_then_wait(self, session_id, request_id):
-        result = original_read(self, session_id, request_id)
+    def read_then_wait(self, actor, session_id, request_id):
+        result = original_read(self, actor, session_id, request_id)
         if getattr(marks, "name", None) == "second" and not getattr(marks, "done", False):
             marks.done = True
             both_holding.wait(60)
@@ -443,23 +463,97 @@ def test_cancel_session_failure_rolls_back_all(initialized_mysql_database):
     assert _rows(engine, "SELECT id FROM operation_records") == []
 
 
-def test_cancel_session_waitlist_waiting_rejected(initialized_mysql_database):
+def test_cancel_session_with_waitlist_closes_all(initialized_mysql_database):
+    """取消课次在同一事务里取消开放预约、释放占用、关闭全部等待中的候补并逐条写关闭通知。"""
     engine = initialized_mysql_database
     _seed(engine)
     _book_via_sql(engine, 1, 10, 1, 1)
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO waitlist_entries (member_id,session_id,lesson_package_id,status) "
-            "VALUES (11,1,2,'waiting')"
+            "VALUES (11,1,2,'waiting'),(12,1,3,'waiting')"
         ))
     logic = _logic(engine)
 
-    with pytest.raises(InvalidState):
+    view = logic.cancel_session(ADMIN, 1, RID)
+
+    assert view.id == 1 and view.status == "cancelled"
+    session_row = _one(engine, "SELECT status FROM course_sessions WHERE id = 1")
+    assert session_row["status"] == "cancelled"
+    booking = _one(engine, "SELECT status,closed_at FROM bookings WHERE id = 1")
+    assert booking["status"] == "cancelled" and booking["closed_at"] is not None
+    # 只有预约占用的课节被释放；候补不占课节，候补所用课包的占用保持不变。
+    packages = {row["id"]: row["reserved_lessons"] for row in _rows(
+        engine, "SELECT id,reserved_lessons FROM lesson_packages WHERE id IN (1,2,3)")}
+    assert packages == {1: 0, 2: 0, 3: 0}
+    entries = _rows(
+        engine,
+        "SELECT id,member_id,status,booking_id,closed_at FROM waitlist_entries ORDER BY id",
+    )
+    assert [(row["id"], row["member_id"], row["status"], row["booking_id"]) for row in entries] == [
+        (1, 11, "closed", None), (2, 12, "closed", None),
+    ]
+    notifications = _rows(
+        engine,
+        "SELECT member_id,session_id,kind,created_at FROM notifications ORDER BY id",
+    )
+    assert [(row["member_id"], row["session_id"], row["kind"]) for row in notifications] == [
+        (11, 1, "waitlist_closed"), (12, 1, "waitlist_closed"),
+    ]
+    # 预约关闭、候补关闭与两封通知共用同一次生成的当前时刻，微秒一致。
+    moments = {
+        booking["closed_at"],
+        *(row["closed_at"] for row in entries),
+        *(row["created_at"] for row in notifications),
+    }
+    assert len(moments) == 1
+    records = _rows(engine, "SELECT request_id,operation,result_id FROM operation_records")
+    assert [(row["request_id"], row["operation"], row["result_id"]) for row in records] == [
+        (RID, "cancel_session", 1),
+    ]
+
+
+def test_cancel_session_rollback(initialized_mysql_database, monkeypatch):
+    """关闭第二条候补时数据库写入失败：课次状态、预约取消、课包释放与候补关闭整体回滚。"""
+    engine = initialized_mysql_database
+    _seed(engine)
+    _book_via_sql(engine, 1, 10, 1, 1)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO waitlist_entries (member_id,session_id,lesson_package_id,status) "
+            "VALUES (11,1,2,'waiting'),(12,1,3,'waiting')"
+        ))
+    logic = _logic(engine)
+    original_close = WaitlistService.close_waitlist
+    close_calls: list[int] = []
+
+    def close_until_second(self, session, waitlist_id, closed_at):
+        # 第一条候补照常关闭；第二条在写入时失败，模拟事务中途的数据库故障。
+        close_calls.append(waitlist_id)
+        if len(close_calls) == 2:
+            raise SQLAlchemyError("UPDATE waitlist_entries SET status = 'closed' ...")
+        return original_close(self, session, waitlist_id, closed_at)
+
+    monkeypatch.setattr(WaitlistService, "close_waitlist", close_until_second)
+
+    with pytest.raises(StorageError) as exc:
         logic.cancel_session(ADMIN, 1, RID)
 
+    assert str(exc.value) == "取消课次失败"
+    assert len(close_calls) == 2
     session_row = _one(engine, "SELECT status FROM course_sessions WHERE id = 1")
-    booking = _one(engine, "SELECT status FROM bookings WHERE id = 1")
-    assert session_row["status"] == "scheduled" and booking["status"] == "reserved"
+    assert session_row["status"] == "scheduled"
+    booking = _one(engine, "SELECT status,closed_at FROM bookings WHERE id = 1")
+    assert booking["status"] == "reserved" and booking["closed_at"] is None
+    package = _one(engine, "SELECT reserved_lessons FROM lesson_packages WHERE id = 1")
+    assert package["reserved_lessons"] == 1
+    entries = _rows(
+        engine, "SELECT status,booking_id,closed_at FROM waitlist_entries ORDER BY id",
+    )
+    assert [(row["status"], row["booking_id"], row["closed_at"]) for row in entries] == [
+        ("waiting", None, None), ("waiting", None, None),
+    ]
+    assert _rows(engine, "SELECT id FROM notifications") == []
     assert _rows(engine, "SELECT id FROM operation_records") == []
 
 

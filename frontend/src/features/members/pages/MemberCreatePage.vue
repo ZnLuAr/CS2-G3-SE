@@ -88,8 +88,8 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, RouterLink } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, RouterLink, useRouter, type RouteLocationNormalized } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog.vue'
@@ -117,6 +117,7 @@ type Note = 'unchecked' | 'notFound' | 'failed'
 
 const api = useMemberApi()
 const queryClient = useQueryClient()
+const router = useRouter()
 const { auth, pendingCommands } = useAppContext()
 
 // 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页，所以账号与角色只在 setup 读一次。
@@ -324,11 +325,31 @@ const confirming = ref(false)
 let leaveResolver: ((leave: boolean) => void) | null = null
 /** 页面已卸载：之后请求才成功时不动记录（见 confirmed）。 */
 let unmounted = false
+/** 用户已在离开确认里选了「放弃」：这次导航结束（成功离开或失败收场）之前，刷新与关闭标签页不再拦。 */
+const departing = ref(false)
+/** 当前离开确认对应的那次导航的目标路由对象，用户确认「放弃」时记给 departureTarget。 */
+let pendingTarget: RouteLocationNormalized | null = null
+/**
+ * 已确认的那次离开的目标路由对象（离开守卫收到的 to）：失败复位按它认出失败属于哪一次导航——直接目标就是它，
+ * 或被守卫改向后的那次导航（改向链上每一跳的 redirectedFrom 都指向它）。
+ */
+let departureTarget: RouteLocationNormalized | null = null
 
-onBeforeRouteLeave(() => {
+onBeforeRouteLeave((to) => {
+  // 全局的登录失效跳转与服务不可用页直接放行：页面已经把这类错误交给全局处理，草稿守卫不能把跳转拦下来。
+  if (to.name === 'login' || to.name === 'unavailable') return true
   if (!dirty.value) return true
-  // 上一次还没回答的离开请求按「继续填写」处理，只保留最新的一次。
+  // 已确认的离开被全局守卫改向（如首页按角色改向）：改向后的这次导航是它的延续，用户已经确认过离开，
+  // 不再问第二遍，直接放行。目标对象保持为最初确认的那次离开的目标——改向链上每一跳的 redirectedFrom
+  // 都指向它（不是上一跳），isConfirmedDeparture 靠它认出整条链；另起的一次独立导航 redirectedFrom 不是它，
+  // 落到下面照旧复位标记并重新询问。
+  if (departing.value && to.redirectedFrom === departureTarget) {
+    return true
+  }
+  departing.value = false
+  // 上一次还没回答的离开请求按「继续填写」处理，只保留最新的一次；已确认的那次离开也随之作废（新导航开始）。
   resolveLeave(false)
+  pendingTarget = to
   confirming.value = true
   return new Promise<boolean>(resolve => { leaveResolver = resolve })
 })
@@ -337,10 +358,79 @@ function resolveLeave(leave: boolean): void {
   confirming.value = false
   const resolve = leaveResolver
   leaveResolver = null
+  // 用户确认的离开（页面还没卸载）置 departing 并记下这次导航的目标，失败复位按它认目标；
+  // onBeforeUnmount 里那次 resolveLeave(true) 不是用户确认的离开，不置标记。
+  if (leave && resolve && !unmounted) {
+    departing.value = true
+    departureTarget = pendingTarget
+  }
   resolve?.(leave)
 }
 
 // 对话框被关闭（Esc、点遮罩、「继续填写」）都视为不离开。
 watch(confirming, open => { if (!open) resolveLeave(false) })
-onBeforeUnmount(() => { unmounted = true; if (leaveResolver) resolveLeave(true) })
+
+/** 已确认的离开以失败收场而页面还在：结束 departing，之后的离开确认与刷新拦截恢复原判定。 */
+function endDeparture(): void {
+  departing.value = false
+  departureTarget = null
+}
+
+/**
+ * 这次导航是不是已确认的那次离开：直接目标就是它，或者它是被守卫改向后的那次——改向后的导航从离开守卫
+ * 重新跑一遍、可能以失败或抛错收场，而它自己的 `redirectedFrom` 指向原目标（Vue Router 4.6.4 的
+ * `pushWithRedirect` 递归时把最初目标一路传给改向链上的每一跳，不是上一跳）。改向本身不上报 afterEach，
+ * 会失败的是改向后的那次，靠 redirectedFrom 认出。
+ * 与会员资料修改页（`MemberEditPage.vue`）的 `isConfirmedDeparture` 是同一设计，改其中一处时一并看另一处。
+ */
+function isConfirmedDeparture(to: RouteLocationNormalized): boolean {
+  return to === departureTarget || to.redirectedFrom === departureTarget
+}
+
+/**
+ * 已确认的离开以失败收场而页面还在时的复位：导航被中止、被别的导航取代走 afterEach；导航抛错
+ * （守卫或路由组件加载抛出异常）不经过 afterEach，由 router.onError 复位。两处的失败复位都只认已确认的
+ * 那次导航（isConfirmedDeparture）；别的导航（包括被取代的旧导航）的失败上报不复位它——两次都已确认的
+ * 导航在途时，较早那次被取代后的失败上报不能误清最新一次。
+ * 导航成功不进这两个回调，随页面卸载清理。
+ */
+const removeAfterEach = router.afterEach((to, _from, failure) => {
+  if (!failure || !departing.value || !isConfirmedDeparture(to)) return
+  endDeparture()
+})
+
+const removeOnError = router.onError((_error, to) => {
+  if (!departing.value || !isConfirmedDeparture(to)) return
+  endDeparture()
+})
+
+/**
+ * 刷新或关闭标签页（beforeunload）要不要拦：判定与站内离开守卫同源（dirty），另加三类——
+ * 提交中（submitting）或核实中（verifying）时请求还在途，离开会丢掉拿到结果的机会；待核实
+ * （pending）时档案可能已经建立，离开前都要拦。空表单且空闲、已建档（success）不拦；用户已在
+ * 离开确认里选「放弃」（departing）后、这次导航结束前不拦。与站内守卫的差别：守卫里新导航会先
+ * 作废旧确认再重新问（被守卫改向的延续不算新导航，不问第二遍），刷新与关闭没有导航对象可认，
+ * departing 为真时一律不拦。
+ */
+function needsUnloadGuard(): boolean {
+  if (departing.value) return false
+  return dirty.value || phase.value === 'submitting' || phase.value === 'verifying' || phase.value === 'pending'
+}
+
+/** beforeunload 的监听：需要拦时取消事件并给 returnValue 赋值（Chromium 与 Firefox 的既有写法都要），确认框由浏览器自己显示，页面不加自定义文案。 */
+function handleBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!needsUnloadGuard()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(() => window.addEventListener('beforeunload', handleBeforeUnload))
+
+onBeforeUnmount(() => {
+  unmounted = true
+  removeAfterEach()
+  removeOnError()
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+  if (leaveResolver) resolveLeave(true)
+})
 </script>

@@ -1,4 +1,9 @@
-"""健身房入场数据访问接口。当前实现按预约的读取与锁定，其余方法仅声明签名。"""
+"""健身房入场数据访问；参数绑定、行锁与持久化。
+
+仓储只使用调用方传入的会话：不提交、不回滚、不输出提示、不把数据库异常翻译成业务异常。
+SQL 失败原样传播，由用例层映射 StorageError；未命中查询返回 None，由服务层转换异常。
+数据库以无时区 DATETIME(6) 存 UTC：读取时刻经 from_db_utc 补回 UTC 时区，写入时刻经 to_db_utc 转为无时区 UTC。
+"""
 
 from __future__ import annotations
 
@@ -7,7 +12,9 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import text
 
-from src.db.support import from_db_utc
+from src.db.support import from_db_utc, to_db_utc
+from src.errors.business import InvalidInputError
+from src.errors.storage import StorageError
 from src.models.contracts import EntrySourceKind
 from src.models.gym_entry import EntryAggregate, GymEntry
 
@@ -37,6 +44,11 @@ _BY_BOOKING_SELECT = """
     WHERE e.booking_id = :booking_id
 """
 
+_ENTRY_COLUMNS = (
+    "id, member_id, source_kind, duration_gym_card_id, visit_gym_card_id, "
+    "booking_id, business_date, entered_at, operator_id"
+)
+
 
 class GymEntryRepository:
     """健身房入场数据访问；只使用传入会话，不提交、不输出提示。
@@ -53,16 +65,38 @@ class GymEntryRepository:
     ) -> GymEntry | None:
         """查询会员在指定日期的入场记录。
 
-        返回：GymEntry | None；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("GymEntryRepository.get_for_day 尚未实现")
+        普通一致性读，命中 uq_entry_member_day (member_id, business_date) 唯一索引，
+        至多返回一行；未命中返回 None。
+        返回：GymEntry | None。
+        """
+        row = self._session.execute(
+            text(
+                f"SELECT {_ENTRY_COLUMNS} FROM gym_entries "
+                "WHERE member_id = :member_id AND business_date = :business_date"
+            ),
+            {"member_id": member_id, "business_date": business_date},
+        ).mappings().first()
+        return None if row is None else _entry_from_row(row)
 
     def lock_for_day(
         self, member_id: int, business_date: date
     ) -> GymEntry | None:
         """锁定会员在指定日期的入场记录；用于服务事务。
 
-        返回：GymEntry | None；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("GymEntryRepository.lock_for_day 尚未实现")
+        锁定当前读（FOR UPDATE）：当日记录已存在时锁定该行；不存在时在唯一索引
+        uq_entry_member_day 上留间隙锁，并发同日插入由此转为 1062 或死锁 1213。
+        等锁期间并发事务提交的当日入场行不在事务先前的一致性读快照里，
+        只有锁定读能看到。
+        返回：GymEntry | None。
+        """
+        row = self._session.execute(
+            text(
+                f"SELECT {_ENTRY_COLUMNS} FROM gym_entries "
+                "WHERE member_id = :member_id AND business_date = :business_date\n    FOR UPDATE"
+            ),
+            {"member_id": member_id, "business_date": business_date},
+        ).mappings().first()
+        return None if row is None else _entry_from_row(row)
 
     def create(
         self,
@@ -77,14 +111,68 @@ class GymEntryRepository:
     ) -> GymEntry:
         """创建入场记录；不自行提交。
 
-        返回：GymEntry；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("GymEntryRepository.create 尚未实现")
+        与 source_kind 匹配的恰一个来源编号非空、其余为空，先经
+        _require_single_source 防御校验，数据库的三路 XOR 约束兜底。
+        唯一键冲突（uq_entry_member_day、uq_entry_booking、uq_entry_owner，
+        MySQL 1062）原样传播，由用例层按幂等回放处理。entered_at 经 to_db_utc
+        转为无时区 UTC；插入后按自增主键回读整行。
+        返回：GymEntry。
+        """
+        _require_single_source(
+            source_kind, duration_gym_card_id, visit_gym_card_id, booking_id,
+        )
+        result = self._session.execute(
+            text(
+                "INSERT INTO gym_entries "
+                "(member_id, source_kind, duration_gym_card_id, visit_gym_card_id, "
+                "booking_id, business_date, entered_at, operator_id) "
+                "VALUES (:member_id, :source_kind, :duration_gym_card_id, :visit_gym_card_id, "
+                ":booking_id, :business_date, :entered_at, :operator_id)"
+            ),
+            {
+                "member_id": member_id,
+                "source_kind": source_kind,
+                "duration_gym_card_id": duration_gym_card_id,
+                "visit_gym_card_id": visit_gym_card_id,
+                "booking_id": booking_id,
+                "business_date": business_date,
+                "entered_at": to_db_utc(entered_at),
+                "operator_id": operator_id,
+            },
+        )
+        created = self.get(result.lastrowid)
+        if created is None:  # pragma: no cover - 同一事务内按主键回读必然命中
+            raise StorageError("无法读取已写入的入场记录")
+        return created
 
     def get(self, entry_id: int) -> GymEntry | None:
         """查询入场记录详情；未找到返回 None，由服务转成异常。
 
-        返回：GymEntry | None；当前仅占位，调用抛 NotImplementedError。"""
-        raise NotImplementedError("GymEntryRepository.get 尚未实现")
+        单条主键一致性读。用于取得业务行锁之前的预查回放：请求记录可见时，
+        其指向的入场行与请求记录在同一提交里落库，快照内必然可见。
+        返回：GymEntry | None。
+        """
+        row = self._session.execute(
+            text(f"SELECT {_ENTRY_COLUMNS} FROM gym_entries WHERE id = :entry_id"),
+            {"entry_id": entry_id},
+        ).mappings().first()
+        return None if row is None else _entry_from_row(row)
+
+    def lock(self, entry_id: int) -> GymEntry | None:
+        """按主键锁定并读取入场记录；用于取得业务行锁之后的复核与视图组装。
+
+        锁定当前读（FOR UPDATE）：锁定复核命中已提交的同请求记录时，其指向的
+        入场行可能在等锁期间才提交，不在事务先前的一致性读快照里，只有锁定读
+        能取到；回放原结果与拼装返回视图都用这份行数据。
+        返回：GymEntry | None。
+        """
+        row = self._session.execute(
+            text(
+                f"SELECT {_ENTRY_COLUMNS} FROM gym_entries WHERE id = :entry_id\n    FOR UPDATE"
+            ),
+            {"entry_id": entry_id},
+        ).mappings().first()
+        return None if row is None else _entry_from_row(row)
 
     def get_by_booking(
         self, booking_id: int
@@ -113,6 +201,34 @@ class GymEntryRepository:
         if row is None:
             return None
         return _aggregate_from_row(row)
+
+
+def _require_single_source(
+    source_kind: EntrySourceKind,
+    duration_gym_card_id: int | None,
+    visit_gym_card_id: int | None,
+    booking_id: int | None,
+) -> None:
+    """防御校验：与 source_kind 匹配的恰一个来源编号非空，其余两个为空。
+
+    数据库端由 ck_gym_entries_source_kind 与三路 XOR 约束兜底；这里提前失败，
+    避免依赖不同 MySQL 版本对约束错误的归类。
+    """
+    source_ids = {
+        "duration_gym_card": duration_gym_card_id,
+        "visit_gym_card": visit_gym_card_id,
+        "booking": booking_id,
+    }
+    non_empty = sum(value is not None for value in source_ids.values())
+    if source_kind not in source_ids or non_empty != 1 or source_ids[source_kind] is None:
+        raise InvalidInputError("入场来源与来源类型不匹配")
+
+
+def _entry_from_row(row) -> GymEntry:
+    """把 gym_entries 行转换为 GymEntry；entered_at 换算回带时区 UTC。"""
+    values = dict(row)
+    values["entered_at"] = from_db_utc(values["entered_at"])
+    return GymEntry(**values)
 
 
 def _aggregate_from_row(row) -> EntryAggregate:

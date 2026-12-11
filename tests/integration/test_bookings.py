@@ -32,16 +32,30 @@ from src.services.course_service import CourseService
 from src.services.notification_service import NotificationService
 from src.services.waitlist_service import WaitlistService
 
-# 种子档案的时间戳固定在过去；课次用远未来时刻，避开任何「已开课」边界。
+# 种子档案的时间戳固定在过去。课次窗口取相对当前时刻的未来日期，避开任何「已开课」边界：
+# 导入时取一次「十四天后的 02:00」（UTC，与表里 DATETIME 的无时区 UTC 值同一口径；门店时区
+# 是当天上午 10 点），相邻课次、课包有效期与断言里的业务日期都由它推出。
 PAST = datetime(2026, 1, 1, 0, 0, 0)
-FUTURE = datetime(2027, 1, 10, 2, 0, 0)
+SESSION_DAY = (datetime.now(timezone.utc) + timedelta(days=14)).replace(
+    hour=2, minute=0, second=0, microsecond=0, tzinfo=None,
+)
 RECEPTIONIST = Actor(account_id=1, role="receptionist", member_id=None, coach_id=None)
 MEMBER10 = Actor(account_id=2, role="member", member_id=10, coach_id=None)
 COACH = Actor(account_id=3, role="coach", member_id=None, coach_id=30)
 ADMIN = Actor(account_id=4, role="admin", member_id=None, coach_id=None)
 # 并发用例的第二操作者：verify_actor 首步锁定操作者账号行，同账号的两线程
-# 会在账号行锁上排队，走不到被测的竞争面（brief-common.md M 节规则 1）。
+# 会在账号行锁上排队，走不到被测的竞争面。
 MEMBER11 = Actor(account_id=5, role="member", member_id=11, coach_id=None)
+
+
+def _at(day_offset: int, hour: int) -> str:
+    """课次窗口的 UTC 时刻串：SESSION_DAY 之后第 day_offset 天的 hour 点整。"""
+    return (SESSION_DAY + timedelta(days=day_offset)).replace(hour=hour).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _day(day_offset: int) -> str:
+    """SESSION_DAY 之后第 day_offset 天的日期串，供 DATE 列（课包有效期、入场业务日期）使用。"""
+    return (SESSION_DAY + timedelta(days=day_offset)).strftime("%Y-%m-%d")
 
 
 def _seed(engine):
@@ -79,13 +93,18 @@ def _seed(engine):
         connection.execute(text("INSERT INTO rooms (id,name) VALUES (1,'Booking room')"))
         connection.execute(text(
             "INSERT INTO course_sessions (id,course_id,coach_id,room_id,course_name,kind,capacity,starts_at,ends_at) VALUES "
-            "(1,1,30,1,'Booking course','private',1,'2027-01-10 02:00:00','2027-01-10 03:00:00'),"
-            "(2,1,30,1,'Booking course','private',1,'2027-01-10 02:00:00','2027-01-10 03:00:00'),"
-            "(3,1,30,1,'Booking course','private',1,'2027-01-10 03:00:00','2027-01-10 04:00:00'),"
+            "(1,1,30,1,'Booking course','private',1,:s1_start,:s1_end),"
+            "(2,1,30,1,'Booking course','private',1,:s1_start,:s1_end),"
+            "(3,1,30,1,'Booking course','private',1,:s3_start,:s3_end),"
             "(4,1,30,1,'Booking course','private',1,'2026-01-05 02:00:00','2026-01-05 03:00:00'),"
-            "(5,1,31,1,'Booking course','private',1,'2027-01-11 02:00:00','2027-01-11 03:00:00'),"
-            "(6,1,30,1,'Booking course','private',1,'2027-01-12 02:00:00','2027-01-12 03:00:00')"
-        ))
+            "(5,1,31,1,'Booking course','private',1,:s5_start,:s5_end),"
+            "(6,1,30,1,'Booking course','private',1,:s6_start,:s6_end)"
+        ), {
+            "s1_start": _at(0, 2), "s1_end": _at(0, 3),
+            "s3_start": _at(0, 3), "s3_end": _at(0, 4),
+            "s5_start": _at(1, 2), "s5_end": _at(1, 3),
+            "s6_start": _at(2, 2), "s6_end": _at(2, 3),
+        })
         connection.execute(text(
             "INSERT INTO lesson_package_products (id,name,price,lesson_credits) VALUES (1,'Ten pack',999.00,10)"
         ))
@@ -110,7 +129,7 @@ def _seed(engine):
             "(1,10,'lesson_package',1),(2,11,'lesson_package',1),(3,12,'lesson_package',1),"
             "(4,13,'lesson_package',1),(5,14,'lesson_package',1)"
         ))
-        # 课包 1～5 无期限；6 未生效（2027-02-01 起）；7 窗口覆盖课次日期（至 2027-01-15）。
+        # 课包 1～5 无期限；6 未生效（课次日期之后第 22 天起生效）；7 窗口覆盖课次日期（课次日期之后第 5 天截止）。
         # 课包 6、7 走独立销售链路：purchase_sale_item_id 有唯一约束，不能复用课包 1 的销售行。
         connection.execute(text(
             "INSERT INTO lesson_package_products (id,name,price,lesson_credits) VALUES (2,'Ten pack',999.00,10)"
@@ -136,9 +155,9 @@ def _seed(engine):
             "(3,12,1,3,'Ten pack',10,10,0,'2026-01-01',NULL),"
             "(4,13,1,4,'Ten pack',10,10,0,'2026-01-01',NULL),"
             "(5,14,1,5,'Ten pack',10,10,0,'2026-01-01',NULL),"
-            "(6,10,2,6,'Ten pack',10,10,0,'2027-02-01',NULL),"
-            "(7,10,2,7,'Ten pack',10,10,0,'2026-12-01','2027-01-15')"
-        ))
+            "(6,10,2,6,'Ten pack',10,10,0,:pack6_from,NULL),"
+            "(7,10,2,7,'Ten pack',10,10,0,'2026-12-01',:pack7_until)"
+        ), {"pack6_from": _day(22), "pack7_until": _day(5)})
 
 
 def _logic(engine) -> ReservationLogic:
@@ -150,7 +169,7 @@ def _logic(engine) -> ReservationLogic:
         BookingService(auth, timezone_name=zone),
         CourseService(auth),
         NotificationService(auth, timezone_name=zone),
-        WaitlistService(auth),
+        WaitlistService(auth, timezone_name=zone),
     )
 
 
@@ -382,7 +401,7 @@ def test_book_package_date_eligibility(initialized_mysql_database):
     _seed(engine)
     logic = _logic(engine)
 
-    # 课次日期 2027-01-10（门店时区）：未生效的课包不合格。
+    # 课次日期是 SESSION_DAY 当天（门店时区上午）：未生效的课包不合格。
     with pytest.raises(LessonPackageNotEligible):
         logic.book(RECEPTIONIST, BookingInput(member_id=10, session_id=1, lesson_package_id=6), REQUEST_A)
     assert _rows(engine, "SELECT id FROM bookings") == []
@@ -475,8 +494,9 @@ def test_cancel_rejected_after_entry(initialized_mysql_database):
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO gym_entries (member_id,source_kind,booking_id,business_date,entered_at,operator_id) "
-            "VALUES (10,'booking',:booking_id,'2027-01-10',:entered,1)"
-        ), {"booking_id": view.id, "entered": datetime.now(timezone.utc).replace(tzinfo=None)})
+            "VALUES (10,'booking',:booking_id,:business_date,:entered,1)"
+        ), {"booking_id": view.id, "business_date": _day(0),
+            "entered": datetime.now(timezone.utc).replace(tzinfo=None)})
     logic = _logic(engine)
 
     with pytest.raises(InvalidState):

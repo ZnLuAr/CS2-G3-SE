@@ -223,9 +223,23 @@ test('mock：结果未知的建档在刷新后仍由横幅提示：列表页顶�
   await expect(banner.getByRole('link', { name: '去处理' })).toHaveAttribute('href', CREATE_PATH)
   expect(await pendingKeys(page)).toEqual([`gym.pending.3.create_member.${requestId}`])
 
+  // 390 宽：共享提示条的文字列保底 18em 后，「去处理」链接折到说明文字下方（横幅变高是接受的变化），
+  // 链接仍可见、可用、高度不小于触控目标，页面不出现横向滚动。通用布局用例的触控口径开着没有待处理
+  // 记录的页面（横幅不渲染），覆盖不到横幅里的链接，这里补上。
+  const originalViewport = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const handleLink = banner.getByRole('link', { name: '去处理' })
+  await expect(handleLink).toBeVisible()
+  await expect(handleLink).toBeEnabled()
+  expect((await handleLink.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  const [bannerScrollWidth, bannerClientWidth] = await page.evaluate(() =>
+    [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  expect(bannerScrollWidth).toBe(bannerClientWidth)
+
   // 去处理：建档页接管记录并自动核实，这次查到结果。整个过程中只发过一次 POST。
   verified = true
-  await banner.getByRole('link', { name: '去处理' }).click()
+  await handleLink.click()
+  await page.setViewportSize(originalViewport!)
   await expect(page).toHaveURL(new RegExp(`${CREATE_PATH}$`))
   await expect(resultBlock(page)).toContainText('顾清言的档案已建立，会员编号 1062。')
   // 两次核实：提交后的自动核实一次，从横幅回到建档页后一次；都用同一个编号。
@@ -303,6 +317,30 @@ test('mock：空姓名提交只提示必填、不发请求；表单有内容时�
   await expect(page).toHaveURL(/\/front\/members$/)
   await expect(page.locator('tbody tr')).toHaveCount(2)
   await expect(dialog).toHaveCount(0)
+})
+
+test('mock：填了姓名后刷新页面：浏览器弹出 beforeunload 确认，选「留在页面」（dismiss）后导航被中止、输入仍是填过的值；清空姓名后刷新不再拦、页面重载', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  const api = await mockMembersApi(page)
+  await openCreate(page)
+  await page.locator('#member-name').fill('顾清言')
+
+  // 触发刷新并等 beforeunload 对话框；dismiss 表示留在页面，这次导航被浏览器中止。被 beforeunload
+  // 中止的导航不会让 Playwright 的 reload 结算，不等它（页面状态由下面的 URL 与输入值断言核对）。
+  const dialogPromise = page.waitForEvent('dialog')
+  void page.reload().catch(() => {})
+  const unloadDialog = await dialogPromise
+  expect(unloadDialog.type()).toBe('beforeunload')
+  await unloadDialog.dismiss()
+  await expect(page).toHaveURL(new RegExp(`${CREATE_PATH}$`))
+  await expect(page.locator('#member-name')).toHaveValue('顾清言')
+  expect(api.posts).toEqual([])
+
+  // 表单清空后刷新：不再拦，页面直接重载并回到空表单。
+  await page.locator('#member-name').fill('')
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1, name: '会员建档' })).toBeVisible()
+  await expect(page.locator('#member-name')).toHaveValue('')
 })
 
 test('mock：管理员从会员管理点「建档」进入建档页，返回与取消都回会员管理；结果未知时记录归属管理员账号', async ({ page }) => {
