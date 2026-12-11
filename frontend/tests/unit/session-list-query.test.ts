@@ -24,6 +24,15 @@ describe('课表查询参数', () => {
     expect(parseSessionListQuery({ start: '2099-01-05', end: '2099-01-05' }, 'coach')).toMatchObject({ start: '2099-01-05', end: '2099-01-05' })
   })
 
+  it('起止都是 9999-12-31 时按无效日期处理：单日窗口发不出请求，两个都置空', () => {
+    // 结束日期 9999-12-31 无法再加一天，接口只接受 start < end，起止相同就成了发不出去的窗口。
+    expect(parseSessionListQuery({ start: '9999-12-31', end: '9999-12-31' }, 'member')).toMatchObject({ start: '', end: '' })
+    expect(parseSessionListQuery({ start: '9999-12-31', end: '9999-12-31' }, 'coach')).toMatchObject({ start: '', end: '' })
+    // 普通单日范围不受影响：发送时结束日期照常加一天。
+    const singleDay = parseSessionListQuery({ start: '2026-12-08', end: '2026-12-08' }, 'member')
+    expect(toSessionListParams(singleDay, 'member')).toMatchObject({ start: '2026-12-08', end: '2026-12-09' })
+  })
+
   it('会员忽略地址栏里的 status 与 coachId 无效值；教练未带 status 时默认已排课，all 表示全部', () => {
     expect(parseSessionListQuery({ status: 'completed', coachId: '13' }, 'member'))
       .toMatchObject({ status: 'scheduled', coachId: '13' })

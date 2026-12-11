@@ -36,6 +36,7 @@ OperationResultKind = Literal[
 ]
 OperationName = Literal[
     "create_member",
+    "create_coach",
     "sell_gym_card",
     "sell_lesson_package",
     "create_session",
@@ -44,6 +45,7 @@ OperationName = Literal[
     "cancel_booking",
     "register_entry",
     "join_waitlist",
+    "report_fault",
 ]
 ErrorAction = Literal["continue", "login", "exit", "verify"]
 
@@ -220,6 +222,10 @@ class LessonPackageProductView:
     is_sale_enabled: bool
     created_at: datetime
     updated_at: datetime
+
+
+# 赠卡规则奖励数量的业务上限：创建与替换规则时校验，销售时在锁定的规则上复核。
+MAX_GIFT_REWARD_QUANTITY = 100
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -486,10 +492,12 @@ class PaymentView:
     id: int
     sale_order_id: int
     member_id: int
+    member_name: str
     amount: Decimal
     method: PaymentMethod
     paid_at: datetime
     operator_id: int
+    operator_name: str
 
 
 @dataclass(frozen=True, kw_only=True)

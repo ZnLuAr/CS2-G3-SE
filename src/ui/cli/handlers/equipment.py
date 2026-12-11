@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 
 from src.logic.equipment_logic import EquipmentLogic
@@ -111,13 +112,32 @@ class EquipmentHandler:
             print("状态筛选只接受 available、maintenance 或 retired，请重试。")
 
     def report_fault(self) -> None:
-        """收集器械编号与故障描述，确认后登记报修。"""
+        """收集器械编号与故障描述，确认后带请求编号登记报修并展示结果。
+
+        请求编号由界面用标准 UUID 在确认之后、提交之前生成并打印：用户否认
+        确认时不留作废的编号；提交结果未知时按该编号在器械菜单的「按请求
+        编号核实报修」入口查询。
+        """
         actor = self._get_actor()
         equipment_id = prompts.prompt_int("器械编号（q 取消）：", minimum=1)
         description = prompts.prompt_text("故障描述（q 取消）：")
         if not prompts.prompt_confirm("确认提交报修？"):
             return
-        view = self._logic.report_fault(actor, equipment_id, description)
+        request_id = str(uuid.uuid4())
+        print(f"本次报修请求编号：{request_id}")
+        print("如提交后未显示结果，请用该编号在器械菜单中核实。")
+        view = self._logic.report_fault(actor, equipment_id, description, request_id)
+        print(formatters.format_maintenance(view, timezone_name=self._timezone_name))
+
+    def get_fault_report_by_request(self) -> None:
+        """按请求编号核实报修并展示其当前结果；只读，不重新报修。
+
+        维修在报修后可能已被完成，展示的是当前状态的 View。
+        输入由 prompts 采集；成功结果交给 formatters 展示。
+        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
+        actor = self._get_actor()
+        request_id = prompts.prompt_text("报修请求编号（q 取消）：")
+        view = self._logic.get_fault_report_by_request(actor, request_id)
         print(formatters.format_maintenance(view, timezone_name=self._timezone_name))
 
     def finish_maintenance(self) -> None:

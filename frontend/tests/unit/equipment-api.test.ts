@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../../src/shared/api/client'
 import { createEquipmentApi, isEquipmentView, isMaintenanceView, type EquipmentView, type MaintenanceView } from '../../src/features/equipment/api'
 import {
-  hasListFilters, parseListQuery, toListParams, toLocationQuery,
-  equipmentDetailPath, equipmentEditPath, equipmentFaultReportPath,
+  hasListFilters, parseListQuery, toListParams, toLocationQuery, truncateCodePoints,
+  equipmentDetailPath, equipmentEditPath, equipmentFaultReportPath, FAULT_REPORT_PATH, faultReportPath,
 } from '../../src/features/equipment/listQuery'
+import { equipmentRoutes } from '../../src/features/equipment/routes'
 
 const TREADMILL: EquipmentView = {
   id: '9007199254740993', assetCode: 'TM-01', name: '跑步机 01', location: '一楼有氧区',
@@ -74,15 +75,20 @@ describe('器械 API 适配', () => {
     expect(request.mock.calls.every(([call]) => !('signal' in call))).toBe(true)
   })
 
-  it('报修、完成维修与报废各自发到资源路径下；完成维修带器械与维修记录两个编号', async () => {
+  it('报修、完成维修与报废各自发到资源路径下；完成维修带器械与维修记录两个编号；按请求编号查报修用 GET', async () => {
     const request = vi.fn().mockResolvedValue(RECORD)
     const api = createEquipmentApi({ request } as unknown as ApiClient)
-    await api.reportFault('9007199254740993', '跑带打滑')
-    expect(request).toHaveBeenCalledWith({ method: 'POST', url: '/equipment/9007199254740993/faults', data: { description: '跑带打滑' } })
+    await api.reportFault('9007199254740993', '跑带打滑', '550e8400-e29b-41d4-a716-446655440000')
+    expect(request).toHaveBeenCalledWith({
+      method: 'POST', url: '/equipment/9007199254740993/faults',
+      data: { description: '跑带打滑', requestId: '550e8400-e29b-41d4-a716-446655440000' },
+    })
     await api.finishMaintenance('9007199254740993', '35')
     expect(request).toHaveBeenCalledWith({ method: 'POST', url: '/equipment/9007199254740993/maintenance/35/finish' })
     await api.retireEquipment('9007199254740993')
     expect(request).toHaveBeenCalledWith({ method: 'POST', url: '/equipment/9007199254740993/retire' })
+    await api.getFaultReportByRequest('550e8400-e29b-41d4-a716-446655440000')
+    expect(request).toHaveBeenCalledWith({ method: 'GET', url: '/equipment/faults/by-request/550e8400-e29b-41d4-a716-446655440000' })
   })
 })
 
@@ -107,9 +113,24 @@ describe('器械列表查询参数与地址栏互转', () => {
     expect(hasListFilters(defaults)).toBe(false)
   })
 
+  it('关键词按 Unicode 码点截断：增补平面字符后面的尾字保留，101 个码点截到 100', () => {
+    // 50 个 𝐀（各占两个 UTF-16 单元）加 B 是 51 个码点：按码点计未超限，B 必须保留。
+    expect(parseListQuery({ keyword: '𝐀'.repeat(50) + 'B' })).toMatchObject({ keyword: '𝐀'.repeat(50) + 'B' })
+    expect(parseListQuery({ keyword: '𝐀'.repeat(101) })).toMatchObject({ keyword: '𝐀'.repeat(100) })
+    expect(truncateCodePoints('𝐀'.repeat(50) + 'B', 100)).toBe('𝐀'.repeat(50) + 'B')
+    expect(truncateCodePoints('𝐀'.repeat(101), 100)).toBe('𝐀'.repeat(100))
+  })
+
   it('详情、修改与报修路径用器械编号拼接', () => {
     expect(equipmentDetailPath('9007199254740993')).toBe('/equipment/9007199254740993')
     expect(equipmentEditPath('5')).toBe('/admin/equipment/5/edit')
     expect(equipmentFaultReportPath('5')).toBe('/equipment/5/fault-report')
+    expect(faultReportPath('9007199254740993')).toBe('/equipment/9007199254740993/fault-report')
+  })
+
+  it('报修页的路由模式串与待核实登记用的常量逐字相同', () => {
+    const faultReport = equipmentRoutes.find(route => route.title === '器械报修')
+    expect(faultReport?.path).toBe(FAULT_REPORT_PATH)
+    expect(FAULT_REPORT_PATH).toBe('/equipment/:equipmentId/fault-report')
   })
 })

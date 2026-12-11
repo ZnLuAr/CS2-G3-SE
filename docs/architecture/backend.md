@@ -4,7 +4,7 @@
 
 开发一个业务功能时，先在本分册找到对应的 Input、View 或 Page、权限和事务边界，再沿“交互入口 → Logic → Service → DB”实现。数据库操作使用调用方传入的 Session；Logic 统一管理一次用例的会话与提交。列表返回 `Page[T]`，详情返回固定 View，失败抛项目异常。
 
-本分册定义后端合同。当前已实现体测、收款查询、经营统计与 CSV 导出的 CLI、Logic、Service 和仓储，以及这些入口使用的身份复核、会员锁定和授课关系检查；健身房卡产品与私教课包产品的仓储、服务与用例入口已实现（写事务提交成功后记操作日志，赠卡规则方法仍为占位），CLI 与 Web 入口未接入。登录、销售编排及其余领域按各文件与功能清单标记实现状态。数据库脚本、初始化和结构检查使用 v4，建表与结构检查已随 CI（持续集成）在 MySQL 8.4 上运行；业务联调待验证。浏览器业务路由与 TUI 的当前状态见总架构与功能清单。
+本分册定义后端合同。当前已实现体测、收款查询、经营统计与 CSV 导出的 CLI、Logic、Service 和仓储，以及这些入口使用的身份复核、会员锁定和授课关系检查；健身房卡产品与私教课包产品的仓储、服务、用例入口与产品管理的命令行入口已实现（写事务提交成功后记操作日志；Web 入口未接入），赠卡规则的仓储、服务、用例入口与命令行管理菜单已实现，健身房卡与私教课包的权益查询、作废、会员资格查询及订单详情与列表的命令行入口已接入。登录、销售编排及其余领域按各文件与功能清单标记实现状态。数据库脚本、初始化和结构检查使用 v4，建表与结构检查已随 CI（持续集成）在 MySQL 8.4 上运行；业务联调待验证。浏览器业务路由与 TUI 的当前状态见总架构与功能清单。
 
 ## 后端目录
 
@@ -296,11 +296,12 @@ Service 保留角色、数据归属、状态和领域校验。账号管理中需
 
 | 公开入口与返回类型 | 领域服务 | 会话用途 |
 |---|---|---|
-| `create_coach(actor: Actor, data: CoachInput) -> CoachView` | `CoachService.create_coach` | 写 |
+| `create_coach(actor: Actor, data: CoachInput, request_id: str) -> CoachView` | `CoachService.create_coach` | 写 |
 | `update_coach(actor: Actor, coach_id: int, data: CoachInput) -> CoachView` | `CoachService.update_coach` | 写 |
 | `get_coach(actor: Actor, coach_id: int) -> CoachView` | `CoachService.get_coach` | 读 |
 | `list_coaches(actor: Actor, query: NamedQuery) -> Page[CoachView]` | `CoachService.list_coaches` | 读 |
 | `set_coach_active(actor: Actor, coach_id: int, is_active: bool) -> CoachView` | `CoachService.set_coach_active` | 写 |
+| `get_coach_by_request(actor: Actor, request_id: str) -> CoachView` | `CoachService.get_coach_by_request` | 读 |
 | `create_course(actor: Actor, data: CourseInput) -> CourseView` | `CourseService.create_course` | 写 |
 | `update_course(actor: Actor, course_id: int, data: CourseInput) -> CourseView` | `CourseService.update_course` | 写 |
 | `get_course(actor: Actor, course_id: int) -> CourseView` | `CourseService.get_course` | 读 |
@@ -392,7 +393,8 @@ Service 保留角色、数据归属、状态和领域校验。账号管理中需
 | `get_equipment(actor: Actor, equipment_id: int) -> EquipmentView` | `EquipmentService.get_equipment` | 读 |
 | `list_equipment(actor: Actor, query: EquipmentQuery) -> Page[EquipmentView]` | `EquipmentService.list_equipment` | 读 |
 | `update_equipment(actor: Actor, equipment_id: int, data: EquipmentUpdateInput) -> EquipmentView` | `EquipmentService.update_equipment` | 写 |
-| `report_fault(actor: Actor, equipment_id: int, description: str) -> MaintenanceView` | `EquipmentService.report_fault` | 写 |
+| `report_fault(actor: Actor, equipment_id: int, description: str, request_id: str) -> MaintenanceView` | `EquipmentService.report_fault` | 写 |
+| `get_fault_report_by_request(actor: Actor, request_id: str) -> MaintenanceView` | `EquipmentService.get_fault_report_by_request` | 读 |
 | `finish_maintenance(actor: Actor, maintenance_id: int) -> MaintenanceView` | `EquipmentService.finish_maintenance` | 写 |
 | `retire_equipment(actor: Actor, equipment_id: int) -> EquipmentView` | `EquipmentService.retire_equipment` | 写 |
 | `list_maintenance(actor: Actor, equipment_id: int, paging: PageRequest) -> Page[MaintenanceView]` | `EquipmentService.list_maintenance` | 读 |
@@ -557,7 +559,7 @@ class App:
 
 - 输入：`with_worker` 指定是否同时启动周期任务，默认 `True`。
 - 返回：`None`。
-- 异常：重复启动抛 `InvalidState`；日志资源或密码哈希工具不可用抛 `ResourceError`；数据库连接失败抛 `StorageError`；结构不完整或版本不匹配抛 `InvalidState`。
+- 异常：重复启动抛 `InvalidState`；日志资源或密码哈希工具不可用抛 `ResourceError`；数据库连接失败抛 `StorageError`；结构不完整、版本不匹配或操作记录表的操作约束缺少登记的操作名时抛 `InvalidState`。
 - 数据变更：创建数据库引擎和会话工厂，检查数据库结构，装配领域服务、`LogicBundle`、CLI Handlers 和 `GymCLI`；`with_worker=True` 时另行启动候补核对与推荐刷新任务。Worker 任务失败只记录任务名称和异常类型，应用仍可启动。结构升级由数据库维护命令执行，普通启动只读检查结构。
 - 日志：先于装配初始化操作日志（写入 `app.log`）；装配全部完成后记录一条 `app.start` 成功事件，装配抛出任何异常时先记录 `app.start` 失败事件再原样抛出。
 
@@ -627,6 +629,8 @@ class LogicBundle:
 
 ```python
 CURRENT_SCHEMA_VERSION: int = 4
+OPERATION_CHECK_CONSTRAINT: str = "ck_operation_records_operation"
+REQUIRED_OPERATION_CHECK_VALUES: tuple[str, ...] = ("report_fault",)
 
 def create_engine(settings: AppSettings) -> Engine: ...
 def create_session_factory(engine: Engine) -> Callable[[], Session]: ...
@@ -634,8 +638,12 @@ def check_connection(engine: Engine) -> None: ...
 def check_schema(
     engine: Engine, required_version: int = CURRENT_SCHEMA_VERSION,
 ) -> None: ...
+def missing_operation_check_values(check_clauses: Sequence[str]) -> tuple[str, ...]: ...
+def outdated_operation_check_message(missing: list[str]) -> str: ...
 def close_engine(engine: Engine) -> None: ...
 ```
+
+`check_schema` 从 `information_schema.check_constraints` 按约束名读取操作记录表操作约束的定义，只认定义里单引号中的字面量（数据库报告的定义里单引号前带转义用的反斜杠，比对前先还原）。结构脚本就地修改 CHECK 取值时（例如把 `report_fault` 加入操作约束），新增的取值同步登记到 `REQUIRED_OPERATION_CHECK_VALUES`；约束缺少登记的操作名时，结构检查拒绝 `check` 与普通启动，提示换全新数据库重新初始化。
 
 `create_engine` 使用 `mysql+pymysql` URL 对象创建连接池，连接字符串不会进入普通日志。连接池配置为：
 
@@ -653,7 +661,7 @@ def close_engine(engine: Engine) -> None: ...
 - `create_engine` 输入 `AppSettings`，返回 `Engine`；创建失败抛 `StorageError`；只创建连接池对象。
 - `create_session_factory` 输入 `Engine`，返回每次调用产生独立 Session 的工厂；数据变更为无。
 - `check_connection` 执行 `SELECT 1`，成功返回 `None`，失败抛 `StorageError`；数据变更为无。
-- `check_schema` 读取必需表和最新结构版本，成功返回 `None`；缺表、缺版本或版本不符抛 `InvalidState`，查询失败抛 `StorageError`；数据变更为无。
+- `check_schema` 读取必需表、最新结构版本和操作记录表操作约束的定义，成功返回 `None`；缺表、缺版本、版本不符或约束缺少登记的操作名抛 `InvalidState`，查询失败抛 `StorageError`；数据变更为无。
 - `close_engine` 释放连接池并返回 `None`；失败抛 `StorageError`，EOF 和 KeyboardInterrupt 继续传播。
 
 ### 6.2 事务接口
@@ -669,7 +677,7 @@ def transaction(
 
 - 输入：当前业务 Session，以及提交结果未知时用于核实的请求编号或记录编号。
 - 返回：事务上下文管理器。
-- 异常：事务体或 `flush()` 失败时回滚并传播原异常；`commit()` 失败时回滚本地会话并抛 `OutcomeUnknownError`，携带核实编号。
+- 异常：事务体或 `flush()` 失败时回滚并传播原异常；`commit()` 失败时回滚本地会话并抛 `OutcomeUnknownError`，携带核实编号。只读入口（只查询、不写数据的用例入口，调用 `transaction` 时不传编号）在 `commit()` 失败时同样抛 `OutcomeUnknownError`、两个编号为空；只读入口没有写入，可直接重试。
 - 数据变更：上下文正常结束时先 `flush()` 再 `commit()`；异常路径回滚当前事务。
 
 带 `request_id` 的幂等写操作把原请求编号传入 `transaction`。对既有记录进行状态变更的操作可以传入 `record_id`。提交结果未知时，界面引导用户使用原编号查询结果。
@@ -724,10 +732,10 @@ def check_database_schema(connection: Connection) -> SchemaCheckResult: ...
 
 - 输入：数据库命令持有的专用连接。
 - 返回：当前结构版本和要求的结构版本。
-- 异常：必需表或版本记录缺失、版本不是 4 时抛 `InvalidState`；数据库读取失败抛 `StorageError`。
-- 数据变更：无；核对必需表并读取 `schema_versions`，确认结构版本为 4。
+- 异常：必需表或版本记录缺失、版本不是 4 或操作记录表的操作约束缺少登记的操作名时抛 `InvalidState`；数据库读取失败抛 `StorageError`。
+- 数据变更：无；核对必需表并读取 `schema_versions`，确认结构版本为 4，并读取操作记录表操作约束的定义，确认登记的操作名都在约束里。
 
-目标结构由 `sql/001_initial_schema.sql` 建立。表或版本核对失败时，命令提示重新初始化空数据库或使用符合目标结构的数据库。
+目标结构由 `sql/001_initial_schema.sql` 建立。表、版本或约束核对失败时，命令提示重新初始化空数据库或使用符合目标结构的数据库。
 
 ### 7.4 `seed_demo_data`
 
@@ -886,6 +894,7 @@ CONFIRMED_BOOKING_STATUSES: frozenset[BookingStatus] = frozenset(
 )
 OperationName = Literal[
     "create_member",
+    "create_coach",
     "sell_gym_card",
     "sell_lesson_package",
     "create_session",
@@ -894,6 +903,7 @@ OperationName = Literal[
     "cancel_booking",
     "register_entry",
     "join_waitlist",
+    "report_fault",
 ]
 
 @dataclass(frozen=True, kw_only=True)
@@ -1151,6 +1161,7 @@ def verify_against_dummy(password: str) -> None: ...
 | `InsufficientLessonCredits` | 私教课包可用课节不足 |
 | `ScheduleConflict` | 会员、教练或场地时间冲突 |
 | `CapacityExceeded` | 课次名额不足 |
+| `SessionNotFull` | 课次尚有余位，不能加入候补；`InvalidState` 的子类，调用方据此改为直接预约 |
 | `ResourceError` | 文件、终端能力或外部工具不可用 |
 | `StorageError` | 数据库访问或资源释放失败 |
 | `OutcomeUnknownError` | 提交确认丢失，需要按编号核实 |
@@ -1562,6 +1573,9 @@ class LessonPackageProductView:
     created_at: datetime
     updated_at: datetime
 
+# 赠卡规则奖励数量的业务上限：创建与替换规则时校验，销售时在锁定的规则上复核。
+MAX_GIFT_REWARD_QUANTITY = 100
+
 @dataclass(frozen=True, kw_only=True)
 class LessonPackageGiftRuleInput:
     trigger_product_id: int
@@ -1681,10 +1695,12 @@ class PaymentView:
     id: int
     sale_order_id: int
     member_id: int
+    member_name: str
     amount: Decimal
     method: PaymentMethod
     paid_at: datetime
     operator_id: int
+    operator_name: str
 
 @dataclass(frozen=True, kw_only=True)
 class GiftGrantView:
@@ -1895,6 +1911,7 @@ class MemberService:
 #### list_members
 
 - 权限：会员只能得到自己的档案；前台、管理员可按条件分页。
+- 输入：`keyword` 去首尾空白后不超过 100 字（与姓名长度上限一致），超出抛 `InvalidInputError`，不静默截断。
 - 返回：按 id 升序稳定分页；空结果返回空 Page。
 - 异常：PermissionDenied 教练或缺少关联档案的会员身份；InvalidInputError 筛选或分页参数不合法；数据库读取失败抛 `StorageError`。
 - 数据变更：无。
@@ -1911,7 +1928,7 @@ class MemberService:
 
 - 权限：管理员。
 - `archived` 档案保留全部历史和账号关联；允许登录后查询本人历史，拒绝新的销售和预约。卡来源的新入场登记被拒绝；归档前已经存在的 `reserved/checked_in` 预约在课次业务日期仍可作为入场来源。
-- 异常：NotFoundError、PermissionDenied、InvalidState。
+- 异常：NotFoundError、PermissionDenied、InvalidInputError、StorageError、OutcomeUnknownError。
 - 数据变更：修改 status 和 archived_at，不删除任何记录，不撤销既有卡或课包。
 - 事务：锁定档案并复核当前状态。
 - 归档不删除已有预约；已有预约仍可由会员本人、本课教练、前台或管理员按原权限签到，并可由教练或管理员结算、标记缺席或取消。
@@ -1954,15 +1971,16 @@ class GymCardProductService:
 
 - 创建、修改、销售启停和赠送启停仅管理员。
 - 名称 1 至 100 字；价格 0.01 至 99999999.99，最多两位小数；期限卡 `valid_days` 为正整数，次卡 `total_entries` 为正整数。
+- 列表 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。
 - `update` 只影响后续销售和赠送；已发卡使用发放时快照。
 - 前台只能查看 `is_sale_enabled=True` 的产品；管理员可查询全部产品及两个启用状态。
 - `is_sale_enabled=False` 只阻止直接销售。`is_gift_enabled` 只属于期限卡并控制赠送；次卡不能作为赠品。启停不作废已发卡。
 - 将 `is_gift_enabled` 改为 `False` 前，服务锁定并检查引用该产品的启用赠卡规则；存在时抛 `InvalidState`，不修改产品。
-- 异常：PermissionDenied、InvalidInputError、NotFoundError、ConflictError。
+- 异常：PermissionDenied、InvalidInputError、NotFoundError、InvalidState、ConflictError。
 
 上述六个方法都先复核身份。创建和修改返回写入后的固定 `GymCardProductView`；详情不存在抛 `NotFoundError`；列表按 `name ASC, id ASC` 返回 `Page[GymCardProductView]`；布尔参数或产品条款非法抛 `InvalidInputError`。创建、修改和销售启停各自使用一个事务并锁定目标产品。赠送停用先以普通查询解析引用规则及其触发课包产品，再在写事务中按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁和复核，避免逆序补锁。查询不修改数据。
 
-实现状态：六个方法已按本节实现，权限、条款校验与先锁后写顺序由单元测试覆盖，创建回读、同事务回滚、列表关键词字面量与行锁阻塞由 MySQL 集成用例覆盖。`set_gym_card_product_gift_enabled` 尚未实现「锁定并检查引用该产品的启用赠卡规则」，待赠卡规则（GIFT-01）交付后接入，当前停用赠送不检查引用。列表对当页全部产品读取两张子表并逐行校验，缺少匹配子表或两种条款并存时与详情路径一样抛 `StorageError`（12.5.4）；修改、销售启停与赠送启停返回的根记录与条款取自写入后的锁定读。产品的用例入口在产品用例层（`ProductLogic`）：创建、修改、销售启停与赠送启停的写事务提交成功后按 11.1 记操作日志（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`），详情与列表不记日志；提交结果未知时按 6.2 带上产品编号，修改与启停把编号传给事务，新建产品回填服务返回的编号。CLI 与 Web 入口未接入。
+实现状态：六个方法均已按本节合同实现，权限、条款校验与先锁后写顺序由单元测试覆盖，创建回读、同事务回滚、列表关键词字面量与行锁阻塞由 MySQL 集成用例覆盖。列表对当页全部产品读取两张子表并逐行校验，缺少匹配子表或两种条款并存时与详情路径一样抛 `StorageError`（12.5.4）；修改、销售启停与赠送启停返回的根记录与条款取自锁定读，其中赠送启停的根记录取产品锁定行的返回值，条款取写入后的锁定回读，不回退到取锁前的普通读。`set_gym_card_product_gift_enabled(False)` 先以普通查询确定要锁定的触发课包产品，是否拒绝由写入前的锁定复核决定：`lock_active_for_reward` 锁定复核发现仍启用的引用时抛 `InvalidState` 且不修改产品；无引用时也先以 `lock_active_for_reward` 锁定读复核，再按单表路径停用；加锁复核时引用已消失则继续停用；重复停用幂等返回当前 View。启用赠送资格（`True`）不做引用检查。锁定复核非空与有引用路径的拒绝消息相同；空结果上的锁定读会挡住并发事务启引用规则直到本事务提交，与先持根表锁的事务存在死锁面，死锁按全局决定不重试、转 `StorageError`；被回滚后并发的启用可能已经提交，直接重试会得到 `InvalidState`，管理员应重新查看该产品的规则后再决定是否重试，引用仍启用时先停用规则，再停用赠送资格。产品的用例入口在产品用例层（`ProductLogic`）：创建、修改、销售启停与赠送启停的写事务提交成功后按 11.1 记操作日志（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`），详情与列表不记日志；提交结果未知时按 6.2 带上产品编号，修改与启停把编号传给事务，新建产品回填服务返回的编号。产品的命令行入口已接入（产品列表、产品详情、新建产品、修改产品与产品启停），Web 入口未接入；与销售侧的联调随私教课包销售功能验收。
 
 #### 12.3.3 LessonPackageProductService 与赠卡规则
 
@@ -2020,18 +2038,19 @@ class LessonPackageProductService:
 
 - 产品和赠卡规则管理仅管理员。
 - lesson_credits 为正整数；valid_days 为 None 或正整数。
+- 列表 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。
 - 课包产品的 `is_sale_enabled` 只控制后续销售，不改变已售课包。
-- 赠卡规则引用的两个产品必须存在；启用规则时课包产品必须可销售，奖励产品必须为允许赠送的期限卡产品。
+- 赠卡规则引用的两个产品必须存在；启用规则时课包产品必须可销售，奖励产品必须为允许赠送的期限卡产品。替换启用中的版本同样要求课包产品可销售，否则抛 `InvalidState`；原版本已停用时替换不受此限。
 - `create_gift_rule` 为输入的触发产品创建版本 1。`replace_gift_rule` 的输入不含触发产品，始终沿原规则的 `trigger_product_id` 创建 `version=原版本+1` 并停用原版本；历史版本不可原地修改。
 - 同一 `trigger_product_id` 同时最多一个启用版本。`set_gift_rule_active(True)` 会锁定该触发产品全部规则，并拒绝与另一启用版本并存。
-- `activation_policy="immediate"` 要求 `reward_quantity=1`；`append` 要求 `reward_quantity>=1`，同一销售内按 `sequence=1..reward_quantity` 顺序接续。
+- `activation_policy="immediate"` 要求 `reward_quantity=1`；`append` 要求 `reward_quantity` 为 1 到 100 的整数（业务上限 `MAX_GIFT_REWARD_QUANTITY`），同一销售内按 `sequence=1..reward_quantity` 顺序接续。销售时在锁定的规则上复核这一上限，上限实行前存下的规则超过上限时抛 `InvalidState`，不写任何数据。
 - 停售产品不改变已售课包、已发卡和历史 GiftGrant。
 - 销售时只读取启用的赠卡规则；规则与销售并发修改时，以销售事务锁内看到的规则为准。
 - `get` 返回固定 View，`list` 返回 `Page[LessonPackageGiftRuleView]`；不存在或越权抛项目异常，不返回 `None`。
 
-课包产品的创建、修改、详情、列表和销售启停与健身房卡产品保持相同返回类型、分页和异常合同。规则详情输入正整数编号；规则列表按 `trigger_product_id ASC, version DESC, id DESC` 稳定分页。`replace_gift_rule` 返回新版本 View，`set_gift_rule_active` 返回目标版本的最新 View。规则写操作在一个事务内按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁，创建新版本、停用旧版本和写审计日志一起提交；任何校验失败均无数据变更。
+课包产品的创建、修改、详情、列表和销售启停与健身房卡产品保持相同返回类型、分页和异常合同。规则详情输入正整数编号；规则列表按 `trigger_product_id ASC, version DESC, id DESC` 稳定分页。`replace_gift_rule` 返回新版本 View，`set_gift_rule_active` 返回目标版本的最新 View。规则写操作在一个事务内按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁，创建新版本与停用旧版本一起提交；任何校验失败均无数据变更。操作日志按 11.1 在写事务提交成功后写入，不与规则变更同一事务：进程在两步之间退出时，规则变更已经提交，对应的成功日志可能缺失。
 
-实现状态：产品的五个方法（创建、修改、详情、列表与销售启停）已按本节实现，写事务提交成功后由产品用例层（`ProductLogic`）按 11.1 记操作日志，操作名与 12.3.2 相同，提交结果未知时同样带上产品编号；赠卡规则的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）仍为占位，随 GIFT-01～GIFT-03 交付。CLI 与 Web 入口未接入。
+实现状态：产品的五个方法（创建、修改、详情、列表与销售启停）已按本节实现，写事务提交成功后由产品用例层（`ProductLogic`）按 11.1 记操作日志，操作名与 12.3.2 相同，提交结果未知时同样带上产品编号。赠卡的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）已按本节合同实现，查询方法仅管理员可用；写方法由 `ProductLogic` 同名入口在一个事务内调用，`IntegrityError` 的唯一键冲突（1062）映射为 `ConflictError`，其余数据库异常映射为 `StorageError`，创建与替换规则时奖励数量按业务上限校验。`replace_gift_rule` 的新版本继承原版本的启用状态，启用状态与版本号比较取锁定当前读集合中的目标规则行，并要求原规则是最新版本（否则抛 `ConflictError`），原版本处于启用状态而触发课包已停售时抛 `InvalidState`（替换出启用的版本视同启用规则）；`set_gift_rule_active` 的幂等判断、返回视图与启用检查的奖励产品编号都取锁定当前读集合中的目标规则行，对重复停用和重复启用都幂等返回当前 View。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`；赠卡规则的命令行管理菜单已接入，产品的命令行入口已接入，Web 入口未接入；与销售侧的联调随私教课包销售功能验收。
 
 #### 12.3.4 EntitlementQueryService
 
@@ -2079,7 +2098,11 @@ class EntitlementQueryService:
 
 查询不修改数据。会员越权和记录不存在统一抛 NotFoundError。
 
+列表的日期筛选口径：`valid_on=d` 表示在日期 d 有效，期限卡按半开区间 `valid_from <= d AND d < valid_until` 匹配，次卡与没有到期日的课包没有到期限制、照常命中；`expires_before=d` 表示在日期 d 之前到期，按 `valid_until < d` 匹配，次卡与没有到期日的课包不命中。
+
 作废接口仅管理员可调用，返回作废后的固定 View。作废不可恢复；已作废时返回当前 View。`void_gym_card` 锁卡并设置 `status="void"`，保留历史订单、付款和入场。`void_lesson_package` 按会员、课包、预约顺序锁定，要求 `reserved_lessons=0` 且不存在 `reserved/checked_in` 预约，否则抛 `InvalidState`；成功后设置 `status="void"`，保留历史订单、付款和消课。两个接口均记录结构化审计日志；不存在抛 `NotFoundError`，越权抛 `PermissionDenied`，存储故障抛项目存储异常。
+
+实现状态：七个方法均已按本节实现（`src/services/entitlement_query_service.py`），`EntitlementLogic` 同名入口管理会话与事务（`src/logic/entitlement_logic.py`），作废写事务提交成功后按 11.1 记操作日志（`gym_card.void`、`lesson_package.void`），提交结果未知时按 6.2 带上记录编号；查询入口不记成功日志。命令行的「会员卡列表」「会员卡详情」「课包列表与余额」「课包详情」「会员资格查询」「作废会员卡」「作废课包」入口已接入（`src/ui/cli/handlers/product.py`，菜单键 10～16）。`business_date=None` 的门店当天由构造注入的时区换算（`src/app.py` 装配 `timezone_name`）。会员调用列表未传 `member_id` 时按本人查询，显式传他人编号与记录不存在统一抛 `NotFoundError`，不做静默改写；会员资格查询对越权与目标档案不存在同样抛 `NotFoundError`（「会员不存在」）。`void_lesson_package` 的开放预约检查用锁定当前读（`BookingRepository.has_open_for_package`），不沿用等锁前的一致性读快照；两个作废接口对已作废记录重复调用都幂等返回当前 View。单元用例在 `tests/unit/test_entitlement_query_service.py` 与 `tests/unit/test_entitlement_logic.py`，MySQL 集成用例在 `tests/integration/test_entitlements.py`（9 条已在专用测试环境通过，其中 `test_concurrent_void_single_writer` 一条用例内含同卡并发作废与作废对并发插入预约的锁定读复核两个并发场景，两个并发场景各做过一次变异核对）。
 
 #### 12.3.5 SalesService
 
@@ -2160,7 +2183,7 @@ class SalesService:
 2. 锁定会员档案。
 3. 锁定私教课包产品。
 4. 按 gift_rule.id 升序锁定该产品当前启用的赠卡规则；每个触发产品最多命中一个版本。
-5. 锁定规则引用的期限卡产品根记录和期限子表，复核 `is_gift_enabled=True`。
+5. 锁定规则引用的期限卡产品根记录和期限子表，复核 `is_gift_enabled=True`，并复核规则的奖励数量不超过上限。
 6. 规则使用 `append` 时，按 gym_card.id 升序锁定该会员相关健身房卡并读取最新最大 valid_until。
 7. 全部锁取得后生成唯一 now_utc 和门店 business_date。
 8. 创建 SaleOrder、私教课 SaleItem 和 LessonPackage。
@@ -2174,7 +2197,7 @@ class SalesService:
 
 异常除 sell_gym_card 所列类型外，还包括：
 
-- InvalidState：课包产品不可销售，或启用的赠卡规则引用了不允许赠送的健身房卡产品。
+- InvalidState：课包产品不可销售，或启用的赠卡规则引用了不允许赠送的健身房卡产品，或启用的赠卡规则奖励数量超过上限。
 - ConflictError：赠卡规则重复或 request_id 冲突。
 
 #### 按请求核实结果
@@ -2183,6 +2206,8 @@ class SalesService:
 - operation 类型不符抛 ConflictError。
 - 不存在或不可见抛 NotFoundError；查不到不证明原提交一定失败。
 - 查询不写数据，不再次收款、发卡或发课包。
+
+实现状态：`SalesService` 六个方法、`SalesLogic` 同名入口与命令行的「销售产品」「按请求编号核实销售」「订单详情」「订单列表」入口已按本节实现（`src/services/sales_service.py`、`src/logic/sales_logic.py`）。售卡与售课包在同一事务写入订单、付费项目、卡或课包、付款与操作记录；接续销售先锁定影响接续的期限卡再读最大到期日，全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，唯一约束冲突换新事务重试一次；锁定复核在未命中时于 `operation_records` 留间隙锁，空表或共享间隙上不同编号的并发销售可能互等成环、被 MySQL 以 1213 回滚其一，两个写入口对 1213 用同一编号的新事务重试一次（与报修、评价创建同款），仓储层包成 `StorageError` 的 1213 同样沿异常原因链识别并重试；提交结果未知的错误携带请求编号与订单编号；产品有效期天数使到期日超出可表示的日期范围时抛 `StorageError`，按存储故障处理（事务回滚）；赠卡不产生第二笔付款，锁内复核奖励产品只要求允许赠送，不要求可销售。查询入口不记成功日志。订单详情与列表的命令行入口已接入，Web 入口未接入。MySQL 集成用例见 `tests/integration/test_sales.py`。
 
 #### 12.3.6 BookingService 和 AttendanceService 对接
 
@@ -2273,6 +2298,8 @@ AttendanceService.mark_no_show 执行：
 
 课包日期资格按课次发生日期判断。合法预约事后消课时，即使课包在结算当天已到期，也可以完成原预约的扣课。
 
+实现状态：`BookingService.book/cancel/get_booking/get_booking_by_request/list_bookings` 与 `cancel_for_session` 已按本节实现，重复处理已取消记录时以锁定当前读回读并返回当前结果（`reserve_for_waitlist` 随候补单元交付）；`book` 按本节步骤锁序 `member -> course_session -> lesson_package` 执行，占用经 `LessonPackageRepository.reserve_one` 条件更新并复核余额；`cancel` 以 `lock_by_booking` 锁定当前读检查入场事实后经 `release_one` 释放占用。MySQL 集成用例见 `tests/integration/test_bookings.py`，运行结果记入测试笔记。
+
 #### 12.3.7 AccessService
 
 ```python
@@ -2340,12 +2367,14 @@ class AccessService:
 
 异常：
 
-- GymCardNotEligible：卡归属、状态或日期不满足。
-- BookingEntryNotEligible：预约归属、状态、日期或窗口不满足。
-- PermissionDenied、NotFoundError、InvalidState、ConflictError。
+- GymCardNotEligible：已确认归属的健身房卡状态或日期不满足。
+- BookingEntryNotEligible：已确认归属的预约状态、业务日期或窗口不满足。
+- 会员、健身房卡或预约不存在或不属于该会员时抛 `NotFoundError`（同 13.5.1，不泄露他人记录的存在）；另有 `PermissionDenied`、`InvalidState`、`ConflictError`。
 - OutcomeUnknownError 携带 request_id。
 
 健身房卡资格失败使用 `GymCardNotEligible`，预约入场资格失败使用 `BookingEntryNotEligible`。课包不适用预约时使用 `LessonPackageNotEligible`，课节不足使用 `InsufficientLessonCredits`。
+
+实现状态：`AccessService` 三个方法、`AccessLogic` 同名入口与命令行的「今日入场查询」「登记入场」「按请求编号核实在场记录」入口（菜单键 21～23）已按本节实现（`src/services/access_service.py`、`src/logic/access_logic.py`）。门店业务日期与当前时刻由构造注入的时区换算（`src/app.py` 装配 `timezone_name`），全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，两处命中都先核对操作类型、操作者与内容摘要，核对通过才读取入场行；锁定复核命中后的回放读与返回视图取 `GymEntryRepository.lock` 主键锁定读的返回值——胜者指向的入场行可能在等锁期间才提交，不在事务先前的一致性读快照里，取锁前的预查回放仍用普通读；同日唯一键与同预约唯一键的并发冲突以 1062 到达，Logic 回滚后换新事务按原请求编号核实回放；锁定复核与当日锁定读在记录不存在时于唯一索引间隙留间隙锁，空表或共享间隙上不同请求编号的并发登记可能互等成环、被 MySQL 以 1213 回滚其一，登记入口对 1213 用同一请求编号的新事务重试一次（与报修、评价创建同款）；提交结果未知的错误携带请求编号与入场编号。已知局限：同日重复登记所选来源与首次入场不同时，返回视图里首次入场所用次卡的剩余次数按普通读组装（入场行锁之后不能再取卡锁，见 12.4.2），只用于展示，事务的读快照早于那次扣减时是旧值；读快照早于那张卡售出的并发登记会因读不到卡以存储错误结束并整体回滚，不写入任何行，按请求编号核实后重新登记即可。查询入口不记成功日志。单元用例在 `tests/unit/test_access_service.py`、`tests/unit/test_access_logic.py` 与 `tests/unit/test_product_cli.py`，MySQL 集成用例在 `tests/integration/test_gym_entries.py`（15 条已在专用测试环境通过，其中并发用例 4 条与交叉并发用例 4 条各做过变异核对）。
 
 ### 12.4 事务、并发和锁顺序
 
@@ -2392,7 +2421,7 @@ class AccessService:
 - 消课按会员、课次、课包、预约加锁。
 - 预约入场按会员、课次、预约、入场记录加锁。
 - 购买课包赠卡按会员、课包产品、赠卡规则、健身房卡产品、既有健身房卡加锁。
-- 首次读取 operation_records 只能是普通查询；未命中时，除会员建档外，先取得本次操作需要的全部业务行锁，再以锁定当前读复核 operation_records。会员建档使用唯一约束处理并发：冲突事务回滚会员行，并由 Logic 在新事务核对和回放已提交结果。任何路径都不得先锁 operation_records 再继续取得业务锁；锁定复核命中后只重建结果并结束事务，不再获取其他业务锁。
+- 首次读取 operation_records 只能是普通查询；未命中时，除会员建档外，先取得本次操作需要的全部业务行锁，再以锁定当前读复核 operation_records。会员建档使用唯一约束处理并发：冲突事务回滚会员行，并由 Logic 在新事务核对和回放已提交结果。任何路径都不得先锁 operation_records 再继续取得业务锁；锁定复核命中后只回放结果，不做状态检查与写入并结束事务。回放必须读到胜者等锁期间提交的结果行，不能沿用等锁前的快照；读结果行用锁定当前读或普通读都可以。用锁定当前读时按 12.4.4 执行，这把锁排在本次操作已取得的业务锁与 operation_records 之后，锁的是该操作正常路径会写入的那张表里的行，报修在锁定复核命中后的回放读维修记录就是这样做的。用普通读时，本事务在读结果行之前的普通读都要发生在取得对应业务锁之后，事务的快照因此建立在胜者提交之后。预约、取消预约、排课、销售健身房卡、销售私教课包五个带预查的入口，对应业务锁是身份复核的账号行锁：入口在身份复核里先锁操作者的账号行并持有到事务结束，之后才读账号关联和预查操作记录；回放先核对操作者、操作名与内容摘要，三项不一致抛 `ConflictError`，不读结果行，三项一致时胜者是同一操作者的同一种操作，它对这个账号行的锁同样持有到提交。取消课次的对应业务锁是课次行锁：写事务没有预查，请求记录只在它之前的短只读事务里预查；写事务取得课次行锁之后才做第一次普通读（重取预约与候补集合），之后才锁定复核；三项一致时胜者取消的是同一课次，它对这个课次行的锁同样持有到提交，回放回读用普通读。
 - 通知读写先完成身份与会员范围校验，再锁 `notifications`；批量更新按通知主键升序。写事务插入通知时也排在候补、预约和操作记录等业务写入之后。
 - 课程标签维护先锁课程模板，再写 `course_tags`；推荐快照构建只读业务数据，不持有行锁。
 
@@ -2413,6 +2442,10 @@ class AccessService:
 #### 预约入场与取消预约并发
 
 两者采用同一会员、课次、预约锁顺序。锁内复查预约状态及授权是否存在，确保只有一个结果生效。
+
+#### 取消课次与预约入场并发
+
+两者同样采用会员、课次、预约的锁顺序，结果按提交先后确定。入场先提交时课次取消照常进行：该预约随课次取消、课包占用释放，入场记录保留（13.2.5）。入场记录不阻塞原本有效的取消，随课次取消的只有未结束的预约并释放其课包占用；取消课次自身仍受开课时刻的限制，到了开课时刻照常抛 `InvalidState`，与有没有入场记录无关。取消课次先提交时预约已随课次取消，之后取得行锁的入场在预约来源校验处抛 `BookingEntryNotEligible`，没有入场记录。
 
 #### 健身房卡入场与同日预约入场并发
 
@@ -2768,7 +2801,9 @@ class GymCardRepository(Protocol):
     ) -> GymCard: ...
 ```
 
-详情和分页列表返回完整的 `GymCardAggregate`，包含卡根记录及对应的期限卡或次卡详情；服务可据此构造固定的 `GymCardView`，并通过批量查询避免逐卡读取子表。`latest_term_end_locked` 只扫描未作废期限卡，包括尚未生效的期限卡，以锁定当前读返回最大 `valid_until`。`decrement_visit_entry` 要求已持有次卡行锁，并以 `remaining_entries > 0` 为条件原子减一；未命中时映射为 `GymCardNotEligible`。
+详情和分页列表返回完整的 `GymCardAggregate`，包含卡根记录及对应的期限卡或次卡详情；服务可据此构造固定的 `GymCardView`，并通过批量查询避免逐卡读取子表。`latest_term_end_locked` 只计入未作废期限卡，包括尚未生效的期限卡，以锁定当前读返回最大 `valid_until`。`decrement_visit_entry` 要求已持有次卡行锁，并以 `remaining_entries > 0` 为条件原子减一；未命中时映射为 `GymCardNotEligible`。
+
+实现状态：本节 14 个方法已实现。三个创建方法在同一事务内先写根表再写子表，`kind` 与来源互斥的另一列在 SQL 中写字面量（购买卡 `gift_grant_id` 为 `NULL`，赠送卡 `purchase_sale_item_id` 为 `NULL`），写入后按详情的装配路径回读；`get` 与 `list` 用固定的六表 `LEFT JOIN`（根表、两个类型子表、购买销售项目、赠送记录及其触发销售项目）一次装载 `card`、`duration`、`visit` 与 `origin`，子表或来源列缺失抛 `StorageError`。锁定读只在名字带 `lock` 的方法与 `latest_term_end_locked`：`lock` 锁根表单行，`lock_duration`、`lock_visit` 锁子表行（调用方先锁根表），`lock_member_duration_cards_affecting_start` 锁会员全部未作废期限卡并按卡编号升序加锁，`latest_term_end_locked` 以 `ORDER BY valid_until DESC LIMIT 1 FOR UPDATE` 返回失效日最大的行；`LIMIT 1` 只限制返回行数，扫描到的其他期限卡行在语句执行期间也会被加锁；调用方先持有会员行锁，并发接续在会员行上串行，不依赖这里只锁一行。`decrement_visit_entry` 以 `remaining_entries > 0` 为条件更新后锁定回读，未命中抛 `GymCardNotEligible`。`list` 的筛选只引用持久列，派生状态由服务计算；计数与分页同条件，排序 `id ASC`。`list_eligible_ids` 用两段 `UNION` 返回去重升序的卡编号，不扣次、不分页。`set_status` 不带当前状态条件，更新后锁定回读，行不存在抛 `StorageError`。单元用例在 `tests/unit/db/test_gym_card_repo.py`，MySQL 用例在 `tests/integration/test_gym_card_repo.py`。
 
 #### 12.5.6 LessonPackageProductRepository
 
@@ -2849,6 +2884,8 @@ class LessonPackageGiftRuleRepository(Protocol):
 
 规则锁定结果按 `id` 升序返回。服务层先锁触发课包产品，再锁规则，最后锁奖励期限卡产品的根记录和子表；替换规则通过新增版本和停用旧版本完成。
 
+实现状态：本节九个方法已按合同实现（`src/db/lesson_package_gift_rule_repo.py`）。SQL 全部参数绑定，时间列与生成列 `active_trigger_product_id` 由数据库维护；布尔列在仓储层归一为 `bool`。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`。
+
 #### 12.5.8 LessonPackageRepository
 
 ```python
@@ -2886,7 +2923,7 @@ class LessonPackageRepository(Protocol):
 
 余额方法只发出带条件的更新或在已锁行上更新，不提交。服务层负责先检查状态、归属、日期和异常映射。
 
-实现状态：`lock`、`release_one`、`consume_reserved_one` 已按本节合同实现，供 13.4.4、13.4.5 的消课与缺席处理使用。`lock` 以 `FOR UPDATE` 读取整行；两个余额方法在条件不满足时不改动任何行并返回当前记录，由 `AttendanceService` 对照锁定时的余额映射为 `InvalidState`。`create`、`get`、`list`、`reserve_one`、`set_status` 仍为占位，随 PKG-04 交付。
+实现状态：本节全部方法已实现。`lock`、`release_one`、`consume_reserved_one` 供 13.4.4、13.4.5 的消课与缺席处理使用：`lock` 以 `FOR UPDATE` 读取整行；两个余额方法在条件不满足时不改动任何行并返回当前记录，由 `AttendanceService` 对照锁定时的余额映射为 `InvalidState`。`create` 只写 10 个业务列（`available_lessons` 生成列与两个时间列不写）并锁定回读；`get` 为普通读，直接返回生成列的值；`list` 的计数与分页同条件，排序 `id ASC`，`valid_on` 对无期限课包恒命中、`expires_before` 对无期限课包不命中，`available_lessons_at_most` 以生成列作谓词；`reserve_one` 以 `reserved_lessons + 1 <= remaining_lessons` 为条件更新，条件不满足时不改动任何行并返回当前记录，由服务对照锁定时的余额复核（并发预约最后一节时后获得锁的事务据此拒绝）；`set_status` 不带当前状态条件，更新后锁定回读。单元用例在 `tests/unit/db/test_lesson_package_repo.py`，MySQL 用例在 `tests/integration/test_lesson_package_repo.py`。
 
 #### 12.5.9 SaleOrderRepository 与 SaleItemRepository
 
@@ -2936,9 +2973,13 @@ class SaleItemRepository(Protocol):
     ) -> SaleItem: ...
 
     def list_for_order(self, order_id: int) -> list[SaleItem]: ...
+
+    def list_by_ids(self, sale_item_ids: Sequence[int]) -> list[SaleItem]: ...
 ```
 
-`get_detail` 使用固定 JOIN 和有界批量查询装载，不在循环中逐项查询。
+`get_detail` 使用固定 JOIN 和有界批量查询装载，不在循环中逐项查询。`list_by_ids` 按编号集合一次批量读取销售项目主行（`IN` 展开），按 id 升序返回，空输入返回空列表；供权益查询按课包的销售项目编号反查订单编号。
+
+实现状态：两个仓储已按本节实现（`src/db/sale_order_repo.py`、`src/db/sale_item_repo.py`）。`get_detail` 按固定顺序装载：项目按订单编号一次读取，付款经 `PaymentRepository.get_by_order` 单行读取，赠送记录按项目编号集合一次读取，赠卡与课包再按各自编号集合一次读取；每个集合各一条查询，不在循环中逐项查询。付款记录缺失抛 `StorageError`。
 
 #### 12.5.10 PaymentRepository
 
@@ -2954,19 +2995,21 @@ class PaymentRepository(Protocol):
         method: PaymentMethod,
         paid_at: datetime,
         operator_id: int,
-    ) -> Payment: ...
+        *,
+        member_name: str,
+    ) -> PaymentView: ...
 
-    def get(self, payment_id: int) -> Payment | None: ...
+    def get(self, payment_id: int) -> PaymentView | None: ...
 
-    def get_by_order(self, sale_order_id: int) -> Payment | None: ...
+    def get_by_order(self, sale_order_id: int) -> PaymentView | None: ...
 
     def list(
         self, query: PaymentQuery
-    ) -> tuple[list[Payment], int]: ...
+    ) -> tuple[list[PaymentView], int]: ...
 
     def list_batch(
         self, query: PaymentQuery, *, after_id: int = 0, limit: int = 500,
-    ) -> list[Payment]: ...
+    ) -> list[PaymentView]: ...
 
     def aggregate(
         self,
@@ -2978,6 +3021,8 @@ class PaymentRepository(Protocol):
 `Payment` 只引用 `SaleOrder`。Repository 不接受 `gym_card_id` 或 `lesson_package_id`。
 
 `list_batch` 供导出内部使用，保留时间、会员和收款方式筛选，以 `id > after_id`、主键升序和 `limit` 读取。调用方传入的 UI 页码与页大小由分页列表使用，导出批次由服务单独控制。
+
+仓储的五个方法都返回 `PaymentView`。四个读取方法 `get`、`get_by_order`、`list` 与 `list_batch` 共用同一条联表查询，`member_name` 与 `operator_name` 在读取时联表取得，按主键连接，不逐行查询；`list` 按 `paid_at` 降序、同一时刻按 `id` 降序，总数与当页使用同一组筛选条件，总数只查 `payments`。联表不放大行数：`member_account_links` 与 `coach_account_links` 都以 `account_id` 为主键，每个账号至多一条关联。`create` 插入后只回读 `payments` 单表：`member_name` 取调用方传入的值（销售事务已用锁定读取得会员行），`operator_name` 按 `operator_id` 用同一组关联读取，只用于展示、不加锁。销售事务的读快照建立早于锁定会员行，联表的普通读看不到快照之后才提交的会员行，会把刚插入的收款漏掉，所以回读不联表会员。
 
 #### 12.5.11 GiftGrantRepository
 
@@ -3004,6 +3049,8 @@ class GiftGrantRepository(Protocol):
         self, grant_id: int
     ) -> GiftGrantAggregate | None: ...
 ```
+
+实现状态：本节方法已按合同实现（`src/db/gift_grant_repo.py`）。`create` 写入规则版本、激活策略与奖励产品快照：`granted_at` 取调用方传入的赠送时刻（带时区，写入前换算成 UTC），`created_at` 不在插入列里、由数据库默认值生成；`list_for_sale_item` 按 sequence 与主键升序返回；`get_with_card` 复用健身卡聚合装载，赠送记录缺少对应赠卡抛 `StorageError`。方法实现与 MySQL 集成用例见 `tests/integration/test_sales.py`。
 
 #### 12.5.12 GymEntryRepository
 
@@ -3033,6 +3080,8 @@ class GymEntryRepository(Protocol):
 
     def get(self, entry_id: int) -> GymEntry | None: ...
 
+    def lock(self, entry_id: int) -> GymEntry | None: ...
+
     def get_by_booking(
         self, booking_id: int
     ) -> EntryAggregate | None: ...
@@ -3044,7 +3093,7 @@ class GymEntryRepository(Protocol):
 
 `create` 只接受与 `source_kind` 匹配的一个来源编号；Repository 使用参数绑定写入单表，数据库三路 XOR `CHECK` 和复合外键再次验证来源判别与会员归属。
 
-聚合返回类型固定包含相应记录及其关联字段。`GymCardAggregate` 包含 `card: GymCard`、`duration: DurationGymCard | None` 和 `visit: VisitGymCard | None`；卡种对应的详情有值，另一详情为 `None`。销售订单创建与查询、赠送结果以及健身房卡详情和分页列表均返回完整的 `GymCardAggregate`，因此可组装固定的 `GymCardView`。`SaleOrderAggregate` 包含 `order: SaleOrder`、`items: tuple[SaleItem, ...]`、`payment: Payment`、`gym_cards: tuple[GymCardAggregate, ...]`、`lesson_packages: tuple[LessonPackage, ...]` 和 `gift_grants: tuple[GiftGrant, ...]`；`GiftGrantAggregate` 包含 `grant: GiftGrant` 与 `gym_card: GymCardAggregate`。`EntryAggregate` 包含 `entry: GymEntry`、`duration_gym_card: DurationGymCard | None`、`visit_gym_card: VisitGymCard | None` 和 `booking: Booking | None`，其中 `source_kind` 对应的关联字段有值，其余字段为 `None`。
+聚合返回类型固定包含相应记录及其关联字段。`GymCardAggregate` 包含 `card: GymCard`、`duration: DurationGymCard | None`、`visit: VisitGymCard | None` 和 `origin: GymCardOriginView`；卡种对应的详情有值，另一详情为 `None`；每张卡恰有一个来源（购买或赠送，由根表的来源互斥检查保证），因此 `origin` 取 `PurchasedGymCardOriginView` 或 `GiftedGymCardOriginView`，为必填字段。销售订单创建与查询、赠送结果以及健身房卡详情和分页列表均返回完整的 `GymCardAggregate`，因此可组装固定的 `GymCardView`。`SaleOrderAggregate` 包含 `order: SaleOrder`、`items: tuple[SaleItem, ...]`、`payment: PaymentView`、`gym_cards: tuple[GymCardAggregate, ...]`、`lesson_packages: tuple[LessonPackage, ...]` 和 `gift_grants: tuple[GiftGrant, ...]`；`GiftGrantAggregate` 包含 `grant: GiftGrant` 与 `gym_card: GymCardAggregate`。`EntryAggregate` 包含 `entry: GymEntry`、`duration_gym_card: DurationGymCard | None`、`visit_gym_card: VisitGymCard | None` 和 `booking: Booking | None`，其中 `source_kind` 对应的关联字段有值，其余字段为 `None`。
 
 ```python
 # src/models/gym_card.py
@@ -3053,7 +3102,10 @@ class GymCardAggregate:
     card: GymCard
     duration: DurationGymCard | None
     visit: VisitGymCard | None
+    origin: GymCardOriginView
 ```
+
+实现状态：本节方法已按合同实现（`src/db/gym_entry_repo.py`）。`lock` 按主键锁定当前读（`FOR UPDATE`），供锁定复核命中后的回放与视图组装使用——胜者指向的入场行可能在等锁期间才提交，不在事务先前的一致性读快照里；取锁前的预查回放仍用普通读 `get`。`get_by_booking` 与 `lock_by_booking` 按预约编号分别以普通读与锁定当前读装载聚合，供取消预约与登记入场对同一预约互斥。单元用例在 `tests/unit/db/test_gym_entry_repo.py`，MySQL 集成用例在 `tests/integration/test_gym_entries.py`（15 条已在专用测试环境通过，其中并发用例 4 条与交叉并发用例 4 条各做过变异核对）。
 
 #### 12.5.13 OperationRepository
 
@@ -3063,6 +3115,8 @@ class OperationRepository(Protocol):
     def __init__(self, session: Session) -> None: ...
 
     def get_by_request(self, request_id: str) -> OperationRecord | None: ...
+
+    def get_by_request_for_update(self, request_id: str) -> OperationRecord | None: ...
 
     def create(
         self,
@@ -3075,7 +3129,64 @@ class OperationRepository(Protocol):
     ) -> OperationRecord: ...
 ```
 
-`get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
+`get_by_request` 按 `request_id` 普通一致性读取 `operation_records`，未命中返回 `None`，由服务决定新建还是回放。`get_by_request_for_update` 取得全部业务行锁后以锁定当前读复核同一张表，不沿用等锁前的一致性读快照；命中说明等锁期间有并发胜者提交，服务只回放其结果，不做状态检查与写入；回放必须读到胜者提交的结果行，不能沿用等锁前的快照，读法与各入口的做法见 12.4.2。`create` 写入操作者、操作名、内容摘要和结果编号，必须与业务记录在同一事务提交，`created_at` 由应用按 UTC 生成；插入后按请求编号回读数据库实际保存的行。`request_id` 上的唯一约束 `uq_operation_request` 拒绝后到的事务，抛出的 `IntegrityError`（MySQL 1062）由 Logic 回滚整个事务并按 12.7.3 处理。返回的 `OperationRecord` 对应 `operation_records` 的存储字段：`id、request_id、actor_id、operation、payload_hash、result_id、created_at`。
+
+#### 12.5.14 BookingRepository
+
+```python
+# src/db/booking_repo.py
+class BookingRepository(Protocol):
+    def __init__(self, session: Session) -> None: ...
+
+    def get(self, booking_id: int) -> BookingView | None: ...
+
+    def find_lock_targets(self, booking_id: int) -> tuple[int, int] | None: ...
+
+    def list(
+        self,
+        query: BookingQuery,
+        *,
+        scope_member_id: int | None,
+        scope_coach_id: int | None,
+    ) -> Page[BookingView]: ...
+
+    def find_for_member_session(self, member_id: int, session_id: int) -> Booking | None: ...
+
+    def has_open_for_member(self, member_id: int) -> bool: ...
+
+    def list_open_for_session(self, session_id: int) -> tuple[Booking, ...]: ...
+
+    def has_open_for_session(self, session_id: int) -> bool: ...
+
+    def create(self, data: BookingInput, booked_at: datetime) -> BookingView: ...
+
+    def set_state(
+        self,
+        booking_id: int,
+        *,
+        status: BookingStatus,
+        checked_in_at: datetime | None,
+        closed_at: datetime | None,
+    ) -> BookingView: ...
+
+    def count_occupied(self, session_id: int) -> int: ...
+
+    def count_open_for_session(self, session_id: int) -> int: ...
+
+    def has_member_conflict(self, member_id: int, window: DateWindow) -> bool: ...
+
+    def has_current_coaching_booking(
+        self, member_id: int, coach_id: int, *, at: datetime,
+    ) -> bool: ...
+
+    def lock(self, booking_id: int) -> Booking | None: ...
+
+    def lock_view(self, booking_id: int) -> BookingView | None: ...
+
+    def has_open_for_package(self, lesson_package_id: int, member_id: int) -> bool: ...
+```
+
+`get`、`find_lock_targets` 与 `list` 使用普通一致性读；`list` 的总数与当前页使用同一组过滤条件、按关联课次 `starts_at` 降序与预约主键降序稳定分页。`find_for_member_session`、`has_open_for_member`、`has_open_for_session`、`count_occupied`、`has_member_conflict` 与 `has_open_for_package` 是锁定当前读（`FOR UPDATE`），调用方必须已经按第 12.4.2 节的锁序取得对应资源锁，不得沿用取锁前的一致性读快照；`count_open_for_session` 保持共享锁定读供签到与更正统计。「未取消预约」的口径统一为状态属于 `reserved`、`checked_in`。`create` 以状态 `reserved` 写入单表并回读详情，`booked_at` 由应用按 UTC 生成；`uq_booking_member_session` 与复合外键 `(lesson_package_id, member_id)` 由数据库兜底并发与归属。`set_state` 与 `lock` 只作用于已锁定的行。`lock_view` 以锁定当前读回读预约自身字段并组装详情视图（会员姓名与课次视图沿用事务快照的普通读），供随课次取消的幂等分支取当前状态。
 
 ### 12.6 SQL 表、字段、约束和索引
 
@@ -3795,6 +3906,7 @@ CREATE TABLE operation_records (
         CHECK (
             operation IN (
                 'create_member',
+                'create_coach',
                 'sell_gym_card',
                 'sell_lesson_package',
                 'create_session',
@@ -3802,7 +3914,8 @@ CREATE TABLE operation_records (
                 'book',
                 'cancel_booking',
                 'register_entry',
-                'join_waitlist'
+                'join_waitlist',
+                'report_fault'
             )
         ),
     CONSTRAINT ck_operation_records_payload_hash
@@ -3826,6 +3939,7 @@ CREATE TABLE operation_records (
 | 操作名 | 规范载荷字段顺序 | 结果核实 Logic 入口 | 返回类型 |
 |---|---|---|---|
 | `create_member` | `name, phone` | `MemberLogic.get_member_by_request` | `MemberView` |
+| `create_coach` | `name, phone` | `CourseLogic.get_coach_by_request` | `CoachView` |
 | `sell_gym_card` | `member_id, gym_card_product_id, method` | `SalesLogic.get_gym_card_sale_by_request` | `GymCardSaleResultView` |
 | `sell_lesson_package` | `member_id, lesson_package_product_id, method` | `SalesLogic.get_lesson_package_sale_by_request` | `LessonPackageSaleResultView` |
 | `create_session` | `course_id, coach_id, room_id, starts_at, ends_at` | `CourseLogic.get_session_by_request` | `SessionView` |
@@ -3834,6 +3948,7 @@ CREATE TABLE operation_records (
 | `cancel_booking` | `booking_id` | `ReservationLogic.get_booking_by_request` | `BookingView` |
 | `register_entry` | `member_id, source`；来源对象为 `kind, gym_card_id` 或 `kind, booking_id` | `AccessLogic.get_entry_by_request` | `EntryView` |
 | `join_waitlist` | `member_id, session_id, lesson_package_id` | `ReservationLogic.get_waitlist_by_request` | `WaitlistView` |
+| `report_fault` | `equipment_id, description` | `EquipmentLogic.get_fault_report_by_request` | `MaintenanceView` |
 
 `get_session_by_request` 接受创建和取消课次两类操作，`get_booking_by_request` 接受创建和取消预约两类操作；其他核实入口只接受表内对应操作。核实先复核当前身份、原操作者和结果可见范围，操作类型不匹配抛 `ConflictError`，结果不存在或不可见抛 `NotFoundError`。已提交结果按当前记录重建固定返回类型。签到、已读和标签等接口按其目标记录查询结果，重复提交遵循各自的自然幂等或冲突规则。
 
@@ -3859,6 +3974,10 @@ CREATE TABLE operation_records (
 #### 12.7.4 OutcomeUnknownError
 
 事务只在 commit 阶段异常时抛 OutcomeUnknownError，并携带 request_id。界面按照上表调用相应核实接口；核实接口查不到记录时提示结果仍未知，不自动重复写操作。
+
+只读查询抛出的 `OutcomeUnknownError` 不带编号，不需要核实，直接重试即可。
+
+不带请求编号的写入口提交结果未知时没有 `request_id`：用例层带 `record_id` 的（调用时传入，或提交结果未知时回填），按记录编号调用该记录的详情查询核实（Web 端是详情路由；评价只有用例层的 `ReviewLogic.get_review`）；没有详情查询的入口用同一编号再调用本方法，重复提交遵循自然幂等（通知已读）；完成维修先判器械是否已报废、再判维修记录是否已完成，完成维修已提交但响应丢失之后器械被报废的，同一编号重试会按器械已报废抛 `InvalidState`，这时改由该器械的维修历史（`list_maintenance`）核实。没有编号可回填的入口（标记全部已读、课程标签的添加与移除）按 17.5 处理，先刷新目标记录，再由该操作的状态和输入决定是否重做。
 
 ### 12.8 安全和权限
 
@@ -4037,11 +4156,14 @@ class BookingQuery:
 ```python
 # src/services/coach_service.py
 class CoachService:
-    def create_coach(self, session: Session, actor: Actor, data: CoachInput) -> CoachView: ...
+    def create_coach(
+        self, session: Session, actor: Actor, data: CoachInput, request_id: str,
+    ) -> CoachView: ...
     def update_coach(
         self, session: Session, actor: Actor, coach_id: int, data: CoachInput,
     ) -> CoachView: ...
     def get_coach(self, session: Session, actor: Actor, coach_id: int) -> CoachView: ...
+    def get_coach_by_request(self, session: Session, actor: Actor, request_id: str) -> CoachView: ...
     def list_coaches(
         self, session: Session, actor: Actor, query: NamedQuery,
     ) -> Page[CoachView]: ...
@@ -4080,9 +4202,9 @@ class RoomService:
 
 创建、修改和启停仅管理员执行；管理员查询全部资源，其他允许浏览课次的角色只能查询启用资源。创建和修改返回写入后的固定 View，列表返回 `Page[View]`；不存在或对象级越权抛异常，不返回 `None`。同目标状态重复启停以锁定行构造 View 返回，不再另行回读。停用教练或场地时，先锁定目标资源，再以锁定当前读检查其 `scheduled` 课次；存在尚未结束的课次时抛 `InvalidState`。停用后的资源保留历史课次和快照。
 
-教练名称为 1～100 字，电话为 `None` 或 1～32 字；课程名称为 1～100 字、说明为 `None` 或 1～1000 字、类型固定为 `private`、时长为 1～150 分钟；场地名称为 1～100 字、位置为 `None` 或 1～200 字。写方法由对应 Logic 开启事务，修改和启停锁定目标行并记录脱敏审计。异常覆盖 `PermissionDenied`、`InvalidInputError` 和 `NotFoundError`。
+教练名称为 1～100 字，电话为 `None` 或 1～32 字；课程名称为 1～100 字、说明为 `None` 或 1～1000 字、类型固定为 `private`、时长为 1～150 分钟；场地名称为 1～100 字、位置为 `None` 或 1～200 字。三个列表的 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。`create_coach` 的 `request_id` 为规范 UUID，格式在进入事务前校验（见 4.2）。写方法由对应 Logic 开启事务，修改和启停锁定目标行并记录脱敏审计。异常覆盖 `PermissionDenied`、`InvalidInputError`、`NotFoundError`、`InvalidState`、`StorageError` 和 `OutcomeUnknownError`；其中 `InvalidState` 在 Web 层对应 409（见 17.5）。`create_coach` 带请求编号幂等：相同操作者、操作名和输入重试返回原 `CoachView`，同号不同内容或不同操作者抛 `ConflictError`，提交结果不明抛 `OutcomeUnknownError`（提交结果未知时用原 `request_id` 调用 `get_coach_by_request` 核实，核实接口允许原操作者和管理员，不存在或不可见抛 `NotFoundError`，操作类型不符抛 `ConflictError`），外加 `ConflictError` 与 `StorageError`。创建教练的预查、锁定复核、插入教练行和操作记录在同一事务内完成，教练档案没有可锁定的业务行，重复提交由 `uq_operation_request` 唯一约束兜底。
 
-实现状态：三个服务与 `CoachRepository`、`CourseRepository`、`RoomRepository` 及 `SessionRepository` 的停用前课次检查已按本节实现；写入口带死锁重试一次与提交未知上报（创建的未知结果携带新记录编号，修改与启停把目标编号传入事务），CLI 课程菜单对管理员提供全部维护入口、对其他角色提供查询入口。MySQL 集成用例见 `tests/integration/test_course_catalog.py`，运行结果记入测试笔记。
+实现状态：三个服务与 `CoachRepository`、`CourseRepository`、`RoomRepository` 及 `SessionRepository` 的停用前课次检查已按本节实现；写入口带死锁重试一次与提交未知上报（创建的未知结果携带新记录编号，修改与启停把目标编号传入事务），CLI 课程菜单对管理员提供全部维护入口、对其他角色提供查询入口。`create_coach` 与 `get_coach_by_request` 已按本节实现，核实 `create_coach` 一类操作记录并回放结果。MySQL 集成用例见 `tests/integration/test_course_catalog.py` 与 `tests/integration/test_coach_request.py`，运行结果记入测试笔记。
 
 #### 13.2.2 `CourseService.create_session`
 
@@ -4098,6 +4220,8 @@ def create_session(
 - **异常**：输入格式错误抛 `InvalidInputError`；资源不存在抛 `NotFoundError`；停用或开始时间已到抛 `InvalidState`；教练或场地撞期抛 `ScheduleConflict`；请求编号冲突抛 `ConflictError`；提交结果不明抛 `OutcomeUnknownError`。
 - **数据变更**：创建一条 `course_sessions`，保存课程名称、类型、时长和固定容量快照；创建一条 `operation_records`，`result_id=course_sessions.id`。
 - **事务**：验证身份后锁教练、课程模板、场地；同类资源按 ID 升序。全部锁取得后生成一次 UTC 当前时刻，重查启用状态、课程时长和冲突，再创建课次。
+
+实现状态：已按本节实现。起止时间差为整分钟的校验在输入预校验完成（超过 150 分钟、非整分钟差抛 `InvalidInputError`），与模板时长的秒级相等复核以锁内读到的时长为准；请求编号在数据库会话开启前规范化，提交结果未知时带 `request_id` 与 `record_id` 重抛。
 
 #### 13.2.3 课次查询
 
@@ -4115,7 +4239,7 @@ def get_session_by_request(
 - `SessionView.occupied_count` 统计 `reserved` 与 `checked_in`；`available_count` 仅对 `scheduled` 课次计算，否则为 0。
 - 列表按 `starts_at ASC, id ASC` 稳定分页。
 
-实现状态：`get_session` 与 `list_sessions` 已按本节实现；会员与教练的范围过滤在服务层应用，仓储列表接收 `scope_coach_id` 与 `bookable_after` 范围参数；教练传入的 `coach_id` 查询条件被覆盖为本人编号，结果恒为本人课表。`get_session_by_request` 仍为占位，随排课单元交付。
+实现状态：`get_session` 与 `list_sessions` 已按本节实现；会员与教练的范围过滤在服务层应用，仓储列表接收 `scope_coach_id` 与 `bookable_after` 范围参数；教练传入的 `coach_id` 查询条件被覆盖为本人编号，结果恒为本人课表。`get_session_by_request` 已实现，核实 `create_session` 与 `cancel_session` 两类操作记录并回放结果。
 
 #### 13.2.4 `CourseService.complete_session`
 
@@ -4127,14 +4251,24 @@ def complete_session(self, session: Session, actor: Actor, session_id: int) -> S
 - **返回**：完成后的 `SessionView`；课次已经完成时返回当前 View。
 - **异常**：课次不存在或教练越权抛 `NotFoundError`；尚未到 `ends_at`、课次已取消或仍有 `reserved/checked_in` 预约抛 `InvalidState`。
 - **数据变更**：仅把 `course_sessions.status` 改为 `completed`。
-- **事务**：锁课次，锁后生成当前时刻，再以锁定当前读检查开放预约。仓储不提交事务。
+- **事务**：锁课次，锁后生成当前时刻，再以锁定当前读检查开放预约。仓储不提交事务。课次已完成时，返回视图的状态与更新时间取锁定行、占用数取开放预约的锁定当前读（`BookingRepository.count_open_for_session`），关联资料沿用事务快照；正常完成时占用数取锁内开放预约检查的结论，不沿用快照回读。
+
+实现状态：已按本节实现；开放预约检查使用 `BookingRepository.has_open_for_session`（统计 `reserved` 与 `checked_in`），结束课次不带请求编号，靠状态复核幂等。
 
 #### 13.2.5 `ReservationLogic.cancel_session` 与 `CourseService.cancel_session`
 
 ```python
-def cancel_session(
-    self, session: Session, actor: Actor, session_id: int, request_id: str,
-) -> SessionView: ...
+# src/logic/reservation_logic.py
+class ReservationLogic:
+    def cancel_session(
+        self, actor: Actor, session_id: int, request_id: str,
+    ) -> SessionView: ...
+
+# src/services/course_service.py
+class CourseService:
+    def cancel_session(
+        self, session: Session, actor: Actor, session_id: int, request_id: str,
+    ) -> SessionView: ...
 ```
 
 - **权限**：管理员。
@@ -4153,6 +4287,8 @@ def cancel_session(
 6. 批量更新课包和预约，把仍为 `waiting` 的候补改为 `closed`，再更新课次并写操作记录；最后为每条关闭记录插入 `waitlist_closed` 通知并提交。
 
 候选为空时仍锁课次并完成取消。领域服务按同一 UTC 时刻更新各自记录，通知最后写入；Logic 统一提交。提交阶段结果未知时，调用方使用原 `request_id` 调用 `CourseLogic.get_session_by_request` 核实。
+
+实现状态：编排已按本节步骤实现。步骤 5 的「重查课次状态」落地为：取得课次锁后先以锁定读复核操作记录，命中同一请求且操作名、操作者与内容摘要一致时返回当前 View——空课次的并发同编号取消不走候选漂移重开，这是「同一请求重试返回当前 View」在该场景的落地（见设计决策）。课次取消的预查与并发回放两处同样核对操作名、操作者与内容摘要，任一不同抛 `ConflictError`、不回放。候选含 `waiting` 候补时在同一事务里关闭并写 `waitlist_closed` 通知，已随候补功能交付。Logic 的漂移重开最多三次、1213 死锁独立重开一次、1062 回放与 `OutcomeUnknownError` 携带 `record_id` 均已实现。MySQL 集成用例见 `tests/integration/test_course_cancellation.py`，运行结果记入测试笔记。
 
 ### 13.3 预约与取消预约
 
@@ -4183,6 +4319,8 @@ def book(
 
 课包有效期只按课次开始日期判断，因此未来生效的课包可以提前预约其有效期内课次；健身房卡状态和有效期不参与预约资格判断。
 
+实现状态：`book` 已按本节事务步骤实现；教练角色抛 `PermissionDenied`（教练不能代会员预约）；步骤 6 的重复检查以锁定读覆盖任何状态的历史预约，步骤 7 的容量计数与撞期扫描都用锁定当前读。幂等预查、锁内复核、1062 回放与 1213 死锁重试一次由 `ReservationLogic` 承接。CLI 入口在预约菜单（会员用本人档案，员工可代约）；MySQL 集成用例见 `tests/integration/test_bookings.py`，运行结果记入测试笔记。
+
 #### 13.3.2 预约查询
 
 ```python
@@ -4200,6 +4338,8 @@ def list_bookings(
 - `BookingQuery.lesson_package_id` 对会员仍受本人范围限制，不能用编号扩大范围。
 - 列表按关联课次 `starts_at DESC, booking.id DESC` 稳定分页；空结果返回 `Page(items=[], total=0, ...)`。
 
+实现状态：三个查询入口已按本节实现。详情与按请求编号核实的越权统一抛 `NotFoundError`；按请求编号核实接受 `book` 与 `cancel_booking` 两类操作记录（12.7.1）；列表的范围过滤在 SQL 计数与分页前应用，总数与当前页同一快照。CLI 的预约列表对会员与教练不询问会员编号（服务强制收口到本人），对前台与管理员提供可选筛选。
+
 #### 13.3.3 `BookingService.cancel`
 
 ```python
@@ -4215,6 +4355,8 @@ def cancel(
 - **事务**：先读取定位键，再按 `member -> course_session -> lesson_package -> booking` 加锁；同类按 ID 升序。锁后复核所有权、状态、课包关联和当前时刻，并以锁定当前读检查是否有 `gym_entries.booking_id=booking_id`。递补由 `ReservationLogic` 开启独立事务，按第 12.4.2 节全局锁序执行。
 
 会员已经凭该预约登记入场后，不能再自行或由前台代为取消，以免先取得入场资格再释放课节占用。管理员执行的课次取消不受此限制，因为它处理的是场馆侧取消，且保留入场审计记录。
+
+实现状态：`cancel` 已按本节实现；权限按本节列表收紧为会员本人、前台与管理员（教练角色一律抛 `NotFoundError`，不泄露记录存在性）；入场事实检查只用 `lock_by_booking` 的锁定当前读，命中抛 `InvalidState`，释放占用经 `release_one` 条件更新并复核余额。递补（数据变更条款末句的独立事务）随候补单元交付，其余数据变更完整。CLI 入口先展示预约再确认取消，提交前打印请求编号与核实提示；MySQL 集成用例见 `tests/integration/test_bookings.py`，运行结果记入测试笔记。
 
 ### 13.4 签到、消课与缺席
 
@@ -4339,7 +4481,7 @@ def register_entry(
 - **异常**：来源类型非法抛 `InvalidInputError`；会员或资格记录不存在、所有权不匹配抛 `NotFoundError`；卡资格失败抛 `GymCardNotEligible`；预约资格失败抛 `BookingEntryNotEligible`；请求编号与输入冲突抛 `ConflictError`。
 - **数据变更**：首次期限卡或预约入场只创建 `gym_entries`；首次次卡入场同时原子扣减一次余额。同日重复返回首次记录，不再次扣次。每个成功处理的新请求都创建一条指向该入场记录的操作记录。
 
-本节复用第 12.3.7 节的完整事务、资格和锁序合同：先锁会员，再锁期限卡根表与子表、次卡根表与子表，或课次与预约；随后锁当日 `gym_entries` 记录或唯一键范围；取得全部业务锁后最后复核 `operation_records`。期限卡按日期校验，次卡按余额校验并仅在当日首次成功入场时扣一次，预约按课次业务日期和状态校验。归档会员拒绝卡来源，只允许归档前已经存在且仍为 `reserved/checked_in` 的预约来源。
+本节复用第 12.3.7 节的完整事务、资格和锁序合同：先锁会员，再锁期限卡根表与子表、次卡根表与子表，或课次与预约；随后锁当日 `gym_entries` 记录或唯一键范围；取得全部业务锁后最后复核 `operation_records`。期限卡按日期校验，次卡按余额校验并仅在当日首次成功入场时扣一次，预约按课次业务日期和状态校验。归档会员拒绝卡来源，只允许归档前已经存在且仍为 `reserved/checked_in` 的预约来源。锁定复核与当日 `gym_entries` 锁定读在记录不存在时于唯一索引间隙留间隙锁，空表或共享间隙上不同请求编号的并发登记可能互等成环、被 MySQL 以 1213 回滚其一；登记入口对 1213 用同一请求编号的新事务重试一次（与报修、评价创建同款）。
 
 #### 13.5.2 查询入场
 
@@ -4592,6 +4734,8 @@ class CsvExport:
 
 期限卡按业务日期进入 valid、future 或 expired；次卡只按余额进入 usable 或 exhausted，不进入 future/expired。`members_with_gym_access` 是有效期限卡会员与可用次卡会员的去重并集。`remaining_visit_entries` 汇总未作废次卡余额。`RevenueView.breakdowns` 固定按 `gym_card`、`lesson_package` 顺序返回两项；无数据的分类返回计数 0 和 `Decimal("0.00")`，两类计数与金额之和分别等于总计数和总金额。
 
+`PaymentView.member_name` 是收款会员的档案姓名，`operator_name` 是操作者显示名称：操作者账号关联了会员档案时取档案姓名，否则关联了教练时取教练姓名，否则取账号的用户名。两个姓名都在读取时联表取得（`create` 写入后返回的视图除外，见 12.5.10），不是收款当时的快照；账号行与会员、教练档案都不删除，所以始终有值。`list_payments` 按付款时间降序返回，同一时刻的收款按编号降序。
+
 #### 13.8.2 服务方法
 
 ```python
@@ -4626,7 +4770,7 @@ class ReportService:
     ) -> CsvExport: ...
 ```
 
-- 收款通过 `Payment.sale_order_id` 关联销售订单；`PaymentView` 返回 `sale_order_id` 和 `member_id`。
+- 收款通过 `Payment.sale_order_id` 关联销售订单；`PaymentView` 返回 `sale_order_id` 和 `member_id`，`member_name` 与 `operator_name` 由仓储读取时联表取得（`create` 写入后返回的视图除外，见 12.5.10），取值规则见 13.8.1。
 - 收入统计按 `paid_at` 和 `[start, end)` 汇总每笔实际付款，并按 `Payment -> SaleOrder.kind` 分类；订单内同时产生课包与赠卡也只计一笔课包付款，赠卡不产生额外收入。
 - `ReportLogic.membership_stats` 管理同一个 REPEATABLE READ 读取事务；`ReportService` 在身份复核后生成一次 UTC 统计时刻 `as_of`，据此计算门店 `business_date`，分别聚合两个权益表。`export_memberships` 复用当前权益统计流程，返回本次读取快照的 CSV。
 - 课次统计按预约当前状态分组；仅课次结束且没有开放预约时，按 `completed / (completed + no_show)` 计算到课率，分母为 0 时返回 `None`。
@@ -4762,7 +4906,10 @@ class EquipmentService:
         self, session: Session, actor: Actor, equipment_id: int, data: EquipmentUpdateInput,
     ) -> EquipmentView: ...
     def report_fault(
-        self, session: Session, actor: Actor, equipment_id: int, description: str,
+        self, session: Session, actor: Actor, equipment_id: int, description: str, request_id: str,
+    ) -> MaintenanceView: ...
+    def get_fault_report_by_request(
+        self, session: Session, actor: Actor, request_id: str,
     ) -> MaintenanceView: ...
     def finish_maintenance(
         self, session: Session, actor: Actor, maintenance_id: int,
@@ -4775,17 +4922,21 @@ class EquipmentService:
     ) -> Page[MaintenanceView]: ...
 ```
 
-创建、修改、完成维修、报废和查看维修明细仅管理员执行。所有已登录角色可查询器械并提交报修。`asset_code` 为 1～50 字且区分大小写；名称和位置为 1～100 字；故障描述为 1～1000 字。
+创建、修改、完成维修、报废和查看维修明细仅管理员执行。所有已登录角色可查询器械并提交报修。`asset_code` 为 1～50 字且区分大小写；名称和位置为 1～100 字；故障描述为 1～1000 字。列表 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。
 
-报修锁定器械，要求状态为 `available` 且不存在未完成维修，然后在同一事务创建维修记录并改为 `maintenance`。未完成维修检查用锁定当前读：器械行锁之前的普通读（身份复核读关联）已建立事务快照，持锁后的普通一致性读看不到锁前提交的未解决记录，因此不能改用普通读。该锁定读在未命中时于 `maintenance_records` 留间隙锁，空表或共享间隙上不同器械的并发报修可能互等成环、被 MySQL 以 1213 回滚其一；报修用例对 1213 用新会话重试一次（与评价创建同款）。完成维修先解析器械编号，再按器械、维修记录顺序锁定，同一事务填写完成字段并改为 `available`。报废要求没有未完成维修，将状态永久改为 `retired`。详情不存在抛 `NotFoundError`，重复资产编号或重复未完成维修抛 `ConflictError`，状态不允许时抛 `InvalidState`。
+报修锁定器械，要求状态为 `available` 且不存在未完成维修，然后在同一事务创建维修记录并改为 `maintenance`。未完成维修检查用锁定当前读：器械行锁之前的普通读（身份复核读关联）已建立事务快照，持锁后的普通一致性读看不到锁前提交的未解决记录，因此不能改用普通读。该锁定读在未命中时于 `maintenance_records` 留间隙锁，取得器械行锁后对 `operation_records` 的锁定复核同样在唯一索引上留间隙锁；空表或共享间隙上不同器械的并发报修可能互等成环、被 MySQL 以 1213 回滚其一；报修用例对 1213 用新会话重试一次（与评价创建同款）。完成维修先解析器械编号，再按器械、维修记录顺序锁定，同一事务填写完成字段并改为 `available`。报废要求没有未完成维修，将状态永久改为 `retired`。详情不存在抛 `NotFoundError`，重复资产编号或重复未完成维修抛 `ConflictError`，状态不允许时抛 `InvalidState`。
 
-实现状态：`EquipmentService` 8 个方法、`EquipmentRepository` 与 `MaintenanceRepository`（含报修与报废共用的未完成维修检查 `has_open`）、`EquipmentLogic` 同名入口与 CLI 器械菜单已按本节合同实现。报修锁定器械行并以锁定当前读复核无未完成维修，1213 死锁按上一段重试；完成维修的锁内复核顺序为报废优先、记录已完成幂等返回次之、状态与记录一致性最后，因此正常重复完成返回当前记录不重复写入，报废器械上的完成请求仍抛 `InvalidState`。器械与维修表未列入 12.4.2 的全局锁序，本域内部定序为器械行锁在前、维修记录锁在后。器械资料更新后的回读用同事务按主键的锁定读，回读结果就是行锁内的当前资料。MySQL 集成用例 18 条（`tests/integration/test_equipment.py`，含解决字段成对 CHECK 的负向用例与不同器械并发报修的双提交用例）已在 labs 通过；与 Web 路由的联调待验证。
+报修带请求编号（12.7.1 的 `report_fault`）。身份复核与输入校验后先以普通读预查操作记录，命中即回放原维修记录的当前视图；未命中再锁器械行，取得锁后以锁定当前读复核，命中即回放（操作者、操作名或内容摘要不一致抛 `ConflictError`），不按已被胜者改变的器械状态重新判定，回放读维修记录用锁定当前读；未命中才做状态检查并写入维修记录、操作记录；同编号并发插入由唯一约束拒绝，用例层换新事务重试一次；1213 仍用新会话重试一次。核实入口 `get_fault_report_by_request` 只允许原操作者或管理员查询，返回维修记录的当前视图，没有记录或对当前身份不可见抛 `NotFoundError`，编号对应其他操作抛 `ConflictError`。
+
+实现状态：`EquipmentService` 9 个方法、`EquipmentRepository` 与 `MaintenanceRepository`（含报修与报废共用的未完成维修检查 `has_open`）、`EquipmentLogic` 同名入口与 CLI 器械菜单已按本节合同实现。报修的请求编号幂等与按请求编号核实已实现，命令行报修在确认之后、提交之前生成并打印请求编号，器械菜单提供「按请求编号核实报修」。报修锁定器械行并以锁定当前读复核无未完成维修，1213 死锁按上一段重试；完成维修的锁内复核顺序为报废优先、记录已完成幂等返回次之、状态与记录一致性最后，因此正常重复完成返回当前记录不重复写入，报废器械上的完成请求仍抛 `InvalidState`。器械与维修表未列入 12.4.2 的全局锁序，本域内部定序为器械行锁在前、维修记录锁在后。器械资料更新后的回读用同事务按主键的锁定读，回读结果就是行锁内的当前资料。MySQL 集成用例 18 条（`tests/integration/test_equipment.py`，含解决字段成对 CHECK 的负向用例与不同器械并发报修的双提交用例）已在 labs 通过；报修请求编号的 MySQL 集成用例（`tests/integration/test_equipment_request.py`，9 条，含同编号并发报修的用例）已在 labs 通过；与 Web 路由的联调待验证。
 
 ## 15. 结构版本与验证合同
 
 ### 15.1 结构版本
 
 目标结构为 v4：`sql/001_initial_schema.sql` 按外键依赖建立 35 张表，包含 `notifications`、`waitlist_entries`、`course_tags` 和 `consumption_records`。`CURRENT_SCHEMA_VERSION`、`check_schema`、数据库维护命令和结构契约测试统一要求版本 4。空库初始化执行初始脚本、建表后写入结构版本 4。功能实现状态以功能清单为准。
+
+结构脚本就地修改，不升级结构版本，也不提供迁移脚本。就地修改 CHECK 取值时（例如把 `report_fault` 加入操作记录表的操作约束），同步把新增的取值登记到 `src/db/connection.py` 的 `REQUIRED_OPERATION_CHECK_VALUES`：结构检查据此识别用旧脚本建成的库，在 `check` 与普通启动时拒绝并提示换全新数据库重新初始化。
 
 `schema_versions` 保存当前结构版本：
 
@@ -4868,9 +5019,10 @@ CREATE TABLE schema_versions (
 | 最后一次次卡余额并发入场 | 只扣减一次，余额不为负，并发请求返回同一当日记录 |
 | 期限卡未生效、到期、作废或次卡余额耗尽 | `GymCardNotEligible` |
 | 当天有效预约入场 | 记录 `booking` 来源 |
-| archived 会员使用卡来源 | `GymCardNotEligible` |
+| archived 会员使用卡来源 | `InvalidState` |
 | archived 会员使用归档前既有开放预约 | 允许预约来源入场 |
 | 预约日期不符、已取消或缺席 | `BookingEntryNotEligible` |
+| 取消预约或取消课次先提交，入场随后取得行锁 | `BookingEntryNotEligible`，没有入场记录 |
 | 同会员同日并发两次登记 | 只有一条记录，返回同一首次结果 |
 | 来源类型非法或来源属于他人 | `InvalidInputError` 或 `NotFoundError` |
 
@@ -4933,12 +5085,12 @@ CREATE TABLE schema_versions (
 | 推荐服务（`recommendation_service`） | 管理课程标签、生成课程推荐 | `recommendation_repo`、课程与预约 Repository |
 | 后台任务（`src/tasks/worker.py`） | 刷新推荐快照、核对候补状态 | 调用 `RecommendationLogic.refresh_snapshot` 和 `ReservationLogic.reconcile_waitlists` |
 
-目标实现中，`App` 装配通知、候补、推荐领域服务及对应 Logic，再把系统 Logic 入口交给 Worker。每次后台用例由 Logic 创建并关闭独立 Session；用户入口先复核身份，系统入口通过应用内部装配获得调用权。推荐业务数据使用普通一致性读，候补和通知写入由 Logic 统一管理事务。
+实现中，`App` 装配通知、候补、推荐领域服务及对应 Logic，再把系统 Logic 入口交给 Worker。每次后台用例由 Logic 创建并关闭独立 Session；用户入口先复核身份，系统入口通过应用内部装配获得调用权。推荐业务数据使用普通一致性读，候补和通知写入由 Logic 统一管理事务。
 
 跨领域内部方法由已装配的 Logic 调用，和用户用例分别声明。它们使用 Logic 传入的同一 Session、锁定资源与 UTC 操作时刻；用户路由连接第 4.5 节的入口。
 
 - `BookingService.reserve_for_waitlist(session, data, booked_at)` 接收会员、课次和课包，返回 `BookingView`。Logic 已按全局顺序取得全部资源锁并复核队首；服务复用普通预约的会员状态、课次、课包、历史预约、容量和时段资格规则，创建预约并增加课节占用。系统递补的重复处理由候补状态与 `booking_id` 关联核实。
-- `BookingService.cancel_for_session(session, booking_id, closed_at)` 返回 `BookingView`。Logic 已取得稳定候选集及全部锁；服务将开放预约改为 `cancelled` 并释放课包占用，重复处理已取消记录返回当前结果，已完成或缺席记录抛 `InvalidState`。
+- `BookingService.cancel_for_session(session, booking_id, closed_at)` 返回 `BookingView`。Logic 已取得稳定候选集及全部锁；服务将开放预约改为 `cancelled` 并释放课包占用，重复处理已取消记录时以锁定当前读回读并返回当前结果，已完成或缺席记录抛 `InvalidState`。
 - `WaitlistService.has_waiting_for_member_session` 使用锁定当前读复核互斥条件；调用前已持有会员、课次、课包及预约锁，返回固定布尔值。
 - `NotificationService.create_waitlist_notification` 接收会员、课次、固定通知种类和操作时刻，返回 `NotificationView`。服务生成固定的安全标题与正文，调用通知仓储写入；它和触发通知的候补状态变更共用事务。错误会员或课次抛 `NotFoundError`，种类或时间非法抛 `InvalidInputError`。
 
@@ -5104,15 +5256,15 @@ class WaitlistService:
 
 `queue_position` 只对 `waiting` 记录有值，按同课次 `(joined_at, id)` 从 1 开始计算。详情越权抛 `NotFoundError`。会员只能加入、退出和查询本人记录；前台和管理员可代办并查看完整队列；教练只能查询本人课次的 `WaitlistSummaryView`，不读取会员身份和课包信息。
 
-`get_waitlist_by_request` 仅允许原操作者按 `join_waitlist` 请求核实，返回对应记录当前的 `WaitlistView`；操作类型不符抛 `ConflictError`，记录不存在或不可见抛 `NotFoundError`。查询只读取候补及其操作记录。
+`get_waitlist_by_request` 仅允许原操作者按 `join_waitlist` 请求核实，返回对应记录当前的 `WaitlistView`；操作类型不符抛 `ConflictError`，记录不存在或不可见抛 `NotFoundError`。原操作者也按详情的当前可见范围判断：账号被管理员换绑到别的会员档案后，不能再按原请求编号看到原会员档案的候补。查询只读取候补及其操作记录。
 
 系统候补处理使用独立方法，不接收用户 `Actor`。`list_reconciliation_session_ids` 按固定 `as_of` 返回需要处理的课次编号；`list_waiting_for_session` 按 `(joined_at, id)` 返回候选。Logic 按全局顺序取得会员、课次、课包和预约锁后调用 `lock_waitlist_entry` 复核候补状态。递补成功时调用 `promote_waitlist`，失效或课次关闭时调用 `close_waitlist`；两种状态写入都在 Logic 当前事务中完成，非 `waiting` 状态抛 `ConflictError`，记录不存在抛 `NotFoundError`。
 
 #### 16.3.2 入队与退出
 
-加入候补要求课次为尚未开始的 `scheduled` 状态且预约容量已满。会员或代办员必须明确选择会员和用于递补的私教课包。服务校验会员和课包归属、会员状态、课包 `active` 状态、课次日期资格、至少一节可用课、没有同课次有效预约，以及没有与其他已确认预约重叠的时段。已确认预约状态统一为 `reserved`、`checked_in`；重叠区间按 `[starts_at, ends_at)` 判断。任一校验失败时不写候补记录。
+加入候补要求课次为尚未开始的 `scheduled` 状态且预约容量已满。课次尚有余位时抛 `SessionNotFull`——`InvalidState` 的子类，提示文案不变；Web 层按 409 返回，`errorType` 为 `SessionNotFull`，调用方按它识别这一情形并改为直接预约。会员或代办员必须明确选择会员和用于递补的私教课包。服务校验会员和课包归属、会员状态、课包 `active` 状态、课次日期资格、至少一节可用课、没有同课次有效预约，以及没有与其他已确认预约重叠的时段。已确认预约状态统一为 `reserved`、`checked_in`；重叠区间按 `[starts_at, ends_at)` 判断。任一校验失败时不写候补记录。
 
-候补期间不增加 `reserved_lessons`。`join_waitlist` 使用标准 UUID `request_id` 幂等，`operation_records.operation` 为 `join_waitlist`、`result_id` 指向候补记录。相同请求编号重试返回该记录当前的 View。不同请求编号再次提交时，Logic 在取得会员与课次锁后协调 `WaitlistService`；已有同会员、同课次 `waiting` 记录时抛 `ConflictError`，不创建第二条活动候补。有效预约（`reserved/checked_in`）与 `waiting` 候补互斥；候补转正后保留 `promoted` 历史并关联正式预约。`cancelled` 和 `closed` 候补是否允许再次入队按本节末尾的待确认项收敛；历史预约不允许重复预约。
+候补期间不增加 `reserved_lessons`。`join_waitlist` 使用标准 UUID `request_id` 幂等，`operation_records.operation` 为 `join_waitlist`、`result_id` 指向候补记录。相同请求编号重试返回该记录当前的 View。回放前同样按详情的当前可见范围判断，原操作者已看不到这条候补时抛 `NotFoundError`。不同请求编号再次提交时，Logic 在取得会员与课次锁后协调 `WaitlistService`；已有同会员、同课次 `waiting` 记录时抛 `ConflictError`，不创建第二条活动候补。有效预约（`reserved/checked_in`）与 `waiting` 候补互斥；候补转正后保留 `promoted` 历史并关联正式预约。`cancelled` 候补允许同一会员再次加入同一课次，每次入队是一条新记录；`closed` 候补不允许，Logic 在取得课次锁后查到同会员、同课次的 `closed` 记录时抛 `InvalidState`。历史预约不允许重复预约。
 
 `leave_waitlist` 只将 `waiting` 改为 `cancelled` 并设置 `closed_at`，重复退出返回当前 View。已经 `promoted` 的记录抛 `InvalidState`，会员按普通取消预约流程释放课节。`cancelled` 和 `closed` 记录保持终态。
 
@@ -5132,9 +5284,9 @@ promoted / cancelled / closed 为终态
 
 递补成功时，在同一事务中创建 `reserved` 预约、增加课包 `reserved_lessons`、将候补改为 `promoted` 并回填 `booking_id`，最后创建 `waitlist_promoted` 通知。任一步失败时整个递补事务回滚。系统生成的预约不写 `operation_records`；事务重试依靠课次锁、容量复核和 `waiting → promoted` 状态变化保持幂等。
 
-队首会员不再满足资格或与其他已确认预约撞期时，候补服务将该记录改为 `closed`，Logic 调用通知服务写入 `waitlist_closed` 通知并提交。尝试下一位时由 Logic 新开事务并从会员锁开始。处理持续到递补一人、队列为空或课次不再可约；已完成的每笔事务分别保留结果。Worker 在任务之间检查停止信号，正在执行的回调完成当前批次后退出。普通预约与等待队列竞争空位的优先规则列为待确认事项。
+队首会员不再满足资格或与其他已确认预约撞期时，候补服务将该记录改为 `closed`，Logic 调用通知服务写入 `waitlist_closed` 通知并提交。尝试下一位时由 Logic 新开事务并从会员锁开始。处理持续到递补一人、队列为空、课次不再可约或复核没有空位；已完成的每笔事务分别保留结果。Worker 在任务之间检查停止信号，正在执行的回调完成当前批次后退出。普通预约优先于候补：课次存在 `waiting` 队列时，普通预约照常受理并占用空位，空位不为候补预留。
 
-取消和递补采用两个事务，两次提交之间存在空位窗口。空位核对任务补做进程中断时遗漏的递补；窗口内的名额分配遵循待确认的公平规则。`cancel` 仍返回 `BookingView`；前台查询候补列表确认递补结果，会员通过站内通知获知递补。
+取消和递补采用两个事务，两次提交之间存在空位窗口；窗口内空位可能先被普通预约占用，递补事务在课次锁内复核容量，没有空位时不做任何写入，候补保持 `waiting`。空位核对任务补做进程中断时遗漏的递补。`cancel` 仍返回 `BookingView`；前台查询候补列表确认递补结果，会员通过站内通知获知递补。
 
 #### 16.3.4 `waitlist_entries` 表
 
@@ -5173,16 +5325,14 @@ CREATE TABLE waitlist_entries (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
 
-复合外键保证课包和递补预约都属于同一会员；`UNIQUE(booking_id)` 保证一条预约最多由一条候补记录生成。历史候补记录和重新入队规则见本节末尾的待确认项。
+复合外键保证课包和递补预约都属于同一会员；`UNIQUE(booking_id)` 保证一条预约最多由一条候补记录生成。候补记录保留为历史，重新入队规则见 16.3.2。
 
-#### 16.3.5 待确认的业务规则
+#### 16.3.5 候补历史与空位分配规则
 
-| 规则 | 需要确定的结果 |
+| 规则 | 约定 |
 |---|---|
-| 候补历史与重新入队 | `cancelled/closed` 候补是否允许同一会员再次加入同一课次；同步确定历史唯一约束 |
-| 空位分配 | 存在 `waiting` 队列时，普通预约和递补的优先顺序，以及取消提交至递补提交期间的处理 |
-
-候补历史重入和空位分配规则在功能清单中保留待确认状态。
+| 候补历史与重新入队 | `promoted`、`cancelled`、`closed` 都是终态，记录保留为历史，不删除、不复用。`cancelled` 的会员可以再次加入同一课次，每次入队是一条新记录；`closed` 的会员不能再加入同一课次。唯一约束只有 `UNIQUE(booking_id)`，同一会员同一课次至多一条 `waiting` 由 Logic 在课次锁内校验。 |
+| 空位分配 | 课次有 `waiting` 队列时普通预约优先：普通预约照常占用空位，空位不为候补预留。取消提交到递补提交之间空位被普通预约占走时，递补不做写入，候补保持 `waiting`，等下一次空位。 |
 
 ### 16.4 课程推荐
 
@@ -5338,7 +5488,7 @@ CREATE TABLE course_tags (
 
 通知不设置清理任务。候补记录是可重建的持久状态；进程在取消预约提交后退出时，下一轮核对会从数据库找到空位和 `waiting` 记录并继续递补。关闭已开课候补时，候补状态和通知在同一事务提交。两个 Worker 同时处理同一课次时，由课次锁、容量复核和候补状态转移保证至多创建一条预约。
 
-Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独立 Session，并负责异常时回滚和关闭。跨线程传递的是不可变配置与完整快照引用。单个任务失败时只记录任务名称和异常类型，随后等待下一周期重试；推荐快照只在完整构建成功后替换，候补处理依赖数据库中的候补状态。实现状态：推荐刷新入口 `RecommendationLogic.refresh_snapshot` 已实现，候补核对入口 `ReservationLogic.reconcile_waitlists` 仍为占位方法。
+Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独立 Session，并负责异常时回滚和关闭。跨线程传递的是不可变配置与完整快照引用。单个任务失败时只记录任务名称和异常类型，随后等待下一周期重试；推荐快照只在完整构建成功后替换，候补处理依赖数据库中的候补状态。实现状态：推荐刷新入口 `RecommendationLogic.refresh_snapshot` 与候补核对入口 `ReservationLogic.reconcile_waitlists` 均已实现；候补核对每轮最多开始处理 100 个课次、用时预算 5 秒，单个课次失败只记日志并继续。
 
 `App.close` 先设置停止事件，Worker 在任务之间检查该事件，停止开始新的周期任务，并等待当前回调完成，最多等待 30 秒。Worker 停止后才释放 Logic、服务、会话工厂和数据库引擎；超时抛 `ResourceError` 并保留这些资源引用，允许再次执行关停。
 
@@ -5346,7 +5496,7 @@ Worker 每次调度只调用系统 Logic 入口；Logic 为本次任务创建独
 
 ### 16.6 新领域仓储合同
 
-以下 Repository 接收调用方 Session，构造函数保存引用。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定；SQL 失败由仓储原样传播，调用方 Logic 映射为 `StorageError`，事务也由 Logic 提交和回滚。`NotificationRepository` 与 `RecommendationRepository` 的方法已实现并通过 MySQL 用例；`WaitlistRepository` 的方法当前仍为占位，实现状态以功能清单为准。
+以下 Repository 接收调用方 Session，构造函数保存引用。列表返回 `Page`，内部批处理返回不可变元组，未找到的内部单条读取返回 `None`，由 Service 转换为业务异常。SQL 使用参数绑定；SQL 失败由仓储原样传播，调用方 Logic 映射为 `StorageError`，事务也由 Logic 提交和回滚。`NotificationRepository` 与 `RecommendationRepository` 的方法已实现并通过 MySQL 用例；`WaitlistRepository` 的方法已实现，SQL 行为由内存 SQLite 单元与 MySQL 集成用例覆盖。
 
 ```python
 # src/db/notification_repo.py
@@ -5380,6 +5530,7 @@ class WaitlistRepository:
         self, waitlist_id: int, *, status: WaitlistStatus,
         booking_id: int | None, closed_at: datetime,
     ) -> WaitlistView: ...
+    def has_closed_for_member_session(self, member_id: int, session_id: int) -> bool: ...
 
 # src/db/recommendation_repo.py
 class RecommendationRepository:
@@ -5417,7 +5568,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 部署配置增加 Web 监听地址、允许的跨域来源、令牌签发者、受众、有效时长和签名密钥环境变量名。密钥从环境变量读取；配置文件只保存环境变量名。默认 CLI 使用 `requirements/core.txt`；Web API 的 FastAPI、Pydantic 2、Uvicorn 和 PyJWT 依赖由 `requirements/web.txt` 提供，并与核心依赖一起通过 `requirements/all.txt` 安装。测试工具由 `requirements/dev.txt` 安装。
 
-本地运行 API 时，先在仓库根目录安装 `requirements/all.txt`，或依次安装 `requirements/core.txt` 和 `requirements/web.txt`，准备包含 v4 结构的 MySQL 配置，并设置至少 32 字节的随机签名密钥，再执行 `python -m src.web.main`。启动成功后，Uvicorn 按 `web.host` 和 `web.port` 监听，API 文档位于 `/docs`。依赖缺失时安装 `requirements/all.txt`；签名密钥缺失或过短时设置 `web.jwt_secret_env_var` 指定的环境变量；数据库连接或结构检查失败时，先检查 `config.json` 和 v4 初始化结果。登录和当前身份路由调用 `AuthLogic`，退出路由校验令牌并返回客户端会话结束确认。`AuthLogic.login`、`AuthLogic.get_current_actor`、账号维护和日志查询已实现；Web 路径的结构化错误日志与日志查询路由仍由 Web/API 负责人接入。
+本地运行 API 时，先在仓库根目录安装 `requirements/all.txt`，或依次安装 `requirements/core.txt` 和 `requirements/web.txt`，准备包含 v4 结构的 MySQL 配置，并设置至少 32 字节的随机签名密钥，再执行 `python -m src.web.main`。启动成功后，Uvicorn 按 `web.host` 和 `web.port` 监听，API 文档位于 `/docs`。依赖缺失时安装 `requirements/all.txt`；签名密钥缺失或过短时设置 `web.jwt_secret_env_var` 指定的环境变量；数据库连接或结构检查失败时，先检查 `config.json` 和 v4 初始化结果。登录和当前身份路由调用 `AuthLogic`，退出路由校验令牌并返回客户端会话结束确认。`AuthLogic.login`、`AuthLogic.get_current_actor`、账号维护和日志查询已实现；账号路由族 `/api/accounts` 已接入；Web 路径的结构化错误日志与日志查询路由仍由 Web/API 负责人接入。
 
 浏览器生产资源由静态服务器托管在站点根路径，`/api/` 请求反向代理到 API 并保留路径前缀；页面地址由静态服务器回退到 `index.html`。跨域直连时，`web.allowed_origins` 填写浏览器的准确来源，跨域配置允许 `Authorization` 和 `Content-Type` 请求头。静态服务、代理前提及待部署验证的 Nginx 示例见[前端参与说明](../../frontend/README.md#生产部署)。
 
@@ -5438,6 +5589,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
 当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）、课程标签路由族（`/api/courses/{course_id}/tags`）与课程模板路由族 `/api/courses`（列表、创建、详情、编辑与状态动作，接入 `CourseLogic`，替身测试见 `tests/api/test_courses.py`）、场地路由族 `/api/rooms`（列表、创建、详情、编辑与状态动作，接入 `CourseLogic`，替身测试见 `tests/api/test_rooms.py`）已按本节路由表接入对应 Logic。账号维护和日志查询通过 CLI 交付，其余业务路由按本节路由表逐项接入 Logic；各业务域的 Web 路由接入进度见 17.4 的路由接入状态。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、销售办理与订单查询路由（`POST /api/sales/gym-cards`、`POST /api/sales/lesson-packages`、`GET /api/sales/gym-cards/by-request/{requestId}`、`GET /api/sales/lesson-packages/by-request/{requestId}`、`GET /api/sale-orders`、`GET /api/sale-orders/{id}`）、账号路由族 `/api/accounts`、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。会员通知路由族已接入 `NotificationLogic` 并只用替身测试验证，真实联调待执行；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；课程标签路由族（`/api/courses/{course_id}/tags`）已按本节路由表接入对应 Logic；教练路由族 `/api/coaches` 已接入 `CourseLogic`（列表、建档带请求编号、详情、编辑与启停，替身路由测试覆盖）；课程标签路由族（`/api/courses/{course_id}/tags`）与课程模板路由族 `/api/courses`（列表、创建、详情、编辑与状态动作，接入 `CourseLogic`，替身测试见 `tests/api/test_courses.py`）、场地路由族 `/api/rooms`（列表、创建、详情、编辑与状态动作，接入 `CourseLogic`，替身测试见 `tests/api/test_rooms.py`）日志查询通过 CLI 交付；会员资料路由族 `/api/members` 已按 17.4 路由表接入 Logic（列表、建档、详情、编辑与归档恢复，替身路由测试覆盖），各业务域的 Web 路由接入进度见 17.4 的路由接入状态。产品路由族（健身房卡产品与私教课包产品的列表、创建、详情、编辑与启停）已接入 `ProductLogic`，产品编辑与启停不记录请求编号，提交结果未知时由调用方按产品编号重读核实。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5459,7 +5611,7 @@ Python 字段与 SQL 沿用 `snake_case`，HTTP 请求、查询参数和响应�
 
 列表路由使用 `page`、`pageSize` 及相应 Query 的筛选字段；日期窗口使用 `start`、`end`，映射为 DateWindow，`start`、`end` 为 `YYYY-MM-DD`，按门店营业时区换成当天零点，窗口前含后不含。业务详情、查询和命令成功统一返回 `200`。下载在完整读取和关闭查询会话后发送内容。分页范围、文本长度、判别种类、金额和时间校验以第 4 章及对应业务章节为准。
 
-HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
+HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。注解里用到带约束类型别名（如 `BusinessId`）的非可空查询参数用 `Annotated[类型, Query(...)]` 形式声明，不写成 `参数 = Query(...)` 的默认值形式（这种写法会丢掉别名上的全部约束；注解写成元数据里没有 `Query` 的 `Annotated[类型, ...]` 再另给 `Query(...)` 默认值时也一样）；约束直接写在 `Query(...)` 上的普通类型参数（如 `page: int = Query(1, ge=1)`）不受此限；可空查询参数保持 `类型 | None = Query(...)` 的联合注解形式。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
 
 ### 17.4 业务路由组织
 
@@ -5468,25 +5620,25 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 功能域与 ID | 路由族与操作 | 响应依据 |
 |---|---|---|
 | 账号 `AUTH-03`～`AUTH-05`、`AUTH-07` | `/accounts` 列表、新建、详情；`/{id}/active`；`/{id}/profile-link` | AccountView、Page 与关联结果 |
-| 会员 `MEM-01`～`MEM-04`、`MEM-06` | `/members` 列表、创建、详情、编辑；`/{id}/status` | MemberView、Page |
-| 健身房卡产品 `CARD-01`、`CARD-05`～`CARD-07` | `/gym-card-products` 列表、创建、详情、编辑、`/{id}/enabled` | 产品判别 View、Page |
-| 课包产品 `PKG-01`～`PKG-03`、`PKG-07` | `/lesson-package-products` 列表、创建、详情、编辑、`/{id}/enabled` | LessonPackageProductView、Page |
+| 会员 `MEM-01`～`MEM-04`、`MEM-06` | `/members` 列表、创建、详情、编辑；`/{id}/status`（仅管理员） | MemberView、Page |
+| 健身房卡产品 `CARD-01`、`CARD-05`～`CARD-07` | `/gym-card-products` 列表、创建、详情、编辑；`POST /{id}/sale-enabled`、`POST /{id}/gift-enabled`，请求体 `{enabled: boolean}` | 以 `kind` 判别的期限卡 / 次卡视图、Page |
+| 课包产品 `PKG-01`～`PKG-03`、`PKG-07` | `/lesson-package-products` 列表、创建、详情、编辑；`POST /{id}/sale-enabled`，请求体 `{enabled: boolean}` | LessonPackageProductView、Page |
 | 赠卡规则 `GIFT-01`～`GIFT-03` | `/gift-rules` 列表、新建版本、详情、`/{id}/enabled` | LessonPackageGiftRuleView、Page |
-| 销售 `CARD-02`、`CARD-08`、`PKG-04`、`SALE-01` | `POST /sales/gym-cards`、`POST /sales/lesson-packages`；`GET /sale-orders` 和 `/{id}` | GymCardSaleResultView / LessonPackageSaleResultView；查询返回 SaleOrderView、SaleOrderDetailView 或 Page |
+| 销售 `CARD-02`、`CARD-08`、`PKG-04`、`SALE-01` | `POST /sales/gym-cards`、`POST /sales/lesson-packages` 与各自的 `by-request/{requestId}` 核实；`GET /sale-orders` 和 `/{id}` | GymCardSaleResultView / LessonPackageSaleResultView；查询返回 SaleOrderView、SaleOrderDetailView 或 Page |
 | 卡、课包和资格 `CARD-03`、`CARD-09`、`CARD-10`、`CARD-12`、`PKG-05`、`PKG-06`、`PKG-08` | `/gym-cards`、`/lesson-packages` 列表与详情、`/{id}/void`；`GET /members/{id}/gym-membership` | 卡、课包、资格 View、Page |
 | 入场 `CARD-11` | `POST /entries`、`GET /entries/today?memberId=...` | EntryView |
-| 教练 `COACH-01`～`COACH-05` | `/coaches` 列表、创建、详情、编辑、`/{id}/active`；`GET /coaches/{id}/sessions` | CoachView、SessionView、Page |
+| 教练 `COACH-01`～`COACH-05` | `/coaches` 列表、创建（请求体带 `requestId`：规范 UUID，同一请求编号重复提交返回首次创建的档案）、详情、编辑、`/{id}/active`（请求体 `{isActive: boolean}`，返回 CoachView）；`GET /coaches/{id}/sessions` | CoachView、SessionView、Page |
 | 课程与场地 `COURSE-01`、`COURSE-04`～`COURSE-09`、`COURSE-11` | `/courses`（状态动作 `POST /{id}/active`，请求体 `{isActive: boolean}`，返回 CourseView，仅管理员）、`/rooms`（状态动作 `POST /rooms/{room_id}/active`，请求体 `{isActive: boolean}`，返回 RoomView，仅管理员）列表、创建、详情、编辑、状态动作 | CourseView、RoomView、Page |
 | 课次 `COURSE-02`、`COURSE-03`、`COURSE-10` | `/sessions` 列表、创建、详情；`POST /sessions/{id}/cancel`、`/complete` | SessionView、Page |
 | 预约 `BOOK-01`～`BOOK-05` | `/bookings` 创建、列表、详情；`POST /bookings/{id}/cancel`；`GET /sessions/{id}/attendees` | BookingView、Page |
 | 到课 `ATT-01`～`ATT-04` | `POST /bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show` | BookingView 或 ConsumptionView，按操作固定 |
 | 评价 `REVIEW-01`、`REVIEW-02` | `/reviews` 创建、按角色范围查询 | ReviewView、Page |
 | 体测 `MEASURE-01`～`MEASURE-03` | `/measurements` 创建、列表、详情；`GET /measurements/compare` | MeasurementView、MeasurementComparison、Page |
-| 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/{id}/retire`；`/{id}/maintenance` 列表与 `/{id}/maintenance/{maintenanceId}/finish` | EquipmentView、MaintenanceView、Page |
+| 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/faults/by-request/{requestId}`（报修与按请求编号核实报修结果）、`/{id}/retire`；`/{id}/maintenance` 列表与 `/{id}/maintenance/{maintenanceId}/finish` | EquipmentView、MaintenanceView、Page |
 | 收款 `PAY-01`、`PAY-02` | `GET /payments` 和 `/{id}` | PaymentView、Page；收款写入由销售用例完成 |
 | 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`/export` | 固定报表 View 或 CsvExport |
 | 候补 `WAI-01`～`WAI-03` | `/waitlist` 加入、列表、详情；`POST /waitlist/{id}/leave`；`GET /sessions/{id}/waitlist-summary` | WaitlistView、Page；本课教练的人数查询返回 WaitlistSummaryView |
-| 通知 `NOTIFY-01`～`NOTIFY-03` | `GET /notifications`；`POST /notifications/{id}/read`、`/read-all` | NotificationView、NotificationReadResultView、Page |
+| 通知 `NOTIFY-01`～`NOTIFY-03`（已接入） | `GET /api/notifications`（`unreadOnly`、`page`、`pageSize`）返回 Page[NotificationView]；`POST /api/notifications/{notification_id}/read` 返回 NotificationView；`POST /api/notifications/read-all` 返回 NotificationReadResultView；允许角色仅 member，由通知服务判定 | NotificationView、NotificationReadResultView、Page |
 | 标签与推荐 `TAG-01`～`TAG-03`、`REC-01` | `GET/POST /courses/{id}/tags` 查询及添加；`POST /courses/{id}/tags/remove`，请求体含 `tag`；`GET /recommendations?memberId=...` | CourseTagView、CourseTagRemovalView、推荐 Page |
 | 日志 `LOG-04` | `POST /log-snapshots`；`GET /log-snapshots/{snapshotId}/entries` | 快照标识与 Page[LogEntry] |
 
@@ -5494,7 +5646,10 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 - 已接入：认证（17.2）。
 - 已接入：会员 `/members`。
+- 已接入：课次查询 `GET /sessions`、`GET /sessions/{id}`、`GET /coaches/{id}/sessions`（课次的创建、取消与结束未接入）。
+- 已接入：账号 `/accounts`（列表、新建、详情、启停、档案关联与移交，见下文「账号路由细化」）。
 - 已接入：课程标签 `/courses/{id}/tags`（推荐查询 `/recommendations` 未接入）。
+- 已接入：器械 `/equipment`（列表、创建、详情、编辑、报修、按请求编号核实报修结果、维修记录列表、完成维修与报废）。
 
 `/measurements/compare` 等固定动作路由优先于 `/{id}` 匹配。路径的完整请求类型、返回类型和允许角色随对应 Logic 的字段与权限合同登记在路由声明中，OpenAPI 由同一类型声明生成。公开路由只连接用户用例；递补、关闭队列、快照刷新和 Worker 调度按系统用例执行。
 
@@ -5504,27 +5659,62 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 体测路由族按上表接入。`POST /measurements` 的 `measuredAt` 缺少时区信息时由路由层直接返回 `422`（响应不含 `fields`），提示「时刻必须包含时区信息」；数值字段为两位小数字符串，`Decimal` 金额之外的体测数值沿用同一表示。`GET` 的查询与路径编号未过校验时按第 17.5 节错误结构返回 `422`。
 
+#### 账号路由细化
+
+账号路由族 `/api/accounts` 已按上表接入，逐条请求与响应如下（允许角色均为仅管理员，由账号服务校验，路由层不重复判断）。单条响应使用 HTTP 类型 `AccountResponse`：`id`、`memberId`、`coachId` 为业务编号字符串，未关联的档案编号为 `null`，其余字段为 `username: string`、`role: "member" | "coach" | "receptionist" | "admin"`、`isActive: boolean`。
+
+| 方法与路径 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/accounts` | 查询参数 `page`（整数 ≥1，默认 1）、`pageSize`（整数 1～100，默认 20）、`keyword`（string，默认空，服务端去首尾空白后 ≤50 字符）、`isActive`（`true` / `false`，可空，缺省不过滤） | `Page[AccountResponse]` |
+| `POST /api/accounts` | 请求体 `{username, password, role}`：`username` 为必填 string，去首尾空白并转小写后匹配 `^[a-z0-9_]{3,50}$`；`password` 为必填 string，6～32 位且匹配 `^[A-Za-z0-9_-]{6,32}$`，响应与日志不回显；`role` 为必填的四角色枚举之一 | `AccountResponse`（新账号，`memberId` / `coachId` 为 `null`） |
+| `GET /api/accounts/{accountId}` | 路径编号 `accountId` 为 `BusinessId`（`^[1-9][0-9]{0,18}$` 且 ≤ 2^63-1，非法 422 且 `fields=["account_id"]`，路径参数按函数参数名进入 `fields`） | `AccountResponse` |
+| `POST /api/accounts/{accountId}/active` | 路径编号同上；请求体 `{isActive: boolean}`（必填，非布尔 422） | `AccountResponse`（更新后的账号） |
+| `POST /api/accounts/{accountId}/profile-link` | 首次关联。路径编号同上；请求体字段为 `memberId` 与 `coachId`（均为 `BusinessId`，可空、默认 `null`），两者必须恰好提供一个，否则 422「memberId 与 coachId 必须恰好提供一个」；请求体不含账号编号字段，账号编号只在路径中，不存在与路径编号重复的处理 | `AccountResponse`（关联后的账号） |
+| `PUT /api/accounts/{accountId}/profile-link` | 移交。路径编号与请求体同上一条；账号当前可以没有关联或关联另一档案，目标已是当前关联时返回当前结果 | `AccountResponse` |
+
+失败映射沿用 §17.5 的统一结构。422（`action="continue"`）：请求字段或编号格式校验失败（附 `fields`）、`keyword` 去首尾空白后超过 50 字符、关联请求体未恰好提供一个档案编号（固定消息、无 `fields`）。403：非管理员。404：账号不存在；关联与移交里会员或教练档案不存在同样 404。409：停用最后一名启用管理员（仅 `POST /{accountId}/active` 的停用方向）；首次关联时目标账号已关联其他档案；移交时新档案已被另一账号关联；账号角色与档案类型不匹配、教练档案已停用（`InvalidState`）。503 `verify`：提交结果未知，`recordId` 为目标账号编号字符串，按详情路由核实；503 `exit`：存储故障。首次关联重复提交同一关联、移交目标与当前关联一致时，服务返回当前 `AccountResponse`，按成功处理。
+
+产品路由族 `GET/POST /api/gym-card-products`、`GET/PUT /api/gym-card-products/{product_id}`、`POST /api/gym-card-products/{product_id}/sale-enabled` 与 `/gift-enabled`，以及 `/api/lesson-package-products` 下对应的五条路由，允许角色是：列表与详情为 receptionist 与 admin，创建、编辑与启停仅 admin。数据范围由 Service 判定：前台只得到可销售产品，停售产品的详情按 404 处理，会员与教练读写都是 403。列表路由的查询参数为 `page`、`pageSize`（1～100）、`keyword` 与 `isActive`（只接受 `true` 或 `false`，对应 `NamedQuery.is_active`，即销售状态）。请求体把产品条款平铺：健身房卡产品以 `kind`（`duration` / `visit`）判别，期限卡带 `validDays` 与 `startPolicy`，次卡带 `totalEntries`，另一种类的字段不允许出现，缺少或混用返回 422；课包产品的 `validDays` 是必填键，`null` 表示长期有效。`price` 是两位小数字符串（`0.01`～`99999999.99`）。响应同样平铺条款并以 `kind` 判别，期限卡带 `isGiftEnabled`，次卡不带。编辑请求不含两个启用状态，状态只经两个动作路由修改。产品写操作不记录请求编号：提交结果未知返回 503 `verify` 时，`recordId` 是创建时服务回填的新产品编号，或编辑、启停时路径里的产品编号；调用方按该编号重读详情并比对条款或状态，不自动重发。
+
+#### 收款路由细化
+
+收款路由族 `/api/payments` 的逐条请求与响应约定如下（允许角色均为前台与管理员，由报表服务校验，路由层不重复判断）。单条响应使用 HTTP 类型 `PaymentResponse`：`id`、`saleOrderId`、`memberId`、`operatorId` 为业务编号字符串（`BusinessId`），`memberName` 与 `operatorName` 为 `string`（取值规则见 13.8.1），`amount` 为保留两位小数的十进制字符串（如 `"199.00"`），`method` 为 `"cash" | "card" | "transfer"`，`paidAt` 为 UTC 时刻。
+
+| 方法与路径 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/payments` | 查询参数 `page`（整数 ≥1，默认 1）、`pageSize`（整数 1～100，默认 20）、`memberId`（`BusinessId`，可空，缺省不按会员筛选）、`method`（三种收款方式之一，可空，缺省不按方式筛选）、`start` 与 `end`（门店营业时区的日历日期 `YYYY-MM-DD`，必须同时提供，按付款时间筛选：组成前含后不含的日期窗口，前端把用户选择的结束日期加一天后作为 `end` 发送，后端按门店营业时区把两个日期换成当天零点；都不提供时不按时间筛选） | `Page[PaymentResponse]`，按付款时间降序，同一时刻按编号降序 |
+| `GET /api/payments/{paymentId}` | 路径编号 `paymentId` 为 `BusinessId`（`^[1-9][0-9]{0,18}$` 且 ≤ 2^63-1，非法 422 且 `fields=["payment_id"]`，路径参数按函数参数名进入 `fields`） | `PaymentResponse` |
+
+失败映射沿用 §17.5 的统一结构。422（`action="continue"`）：查询参数或编号格式校验失败（固定消息「请求字段格式不正确」，附 `fields`，路径参数按函数参数名、查询参数按别名进入）、`start` 与 `end` 只提供一个或 `start` 不早于 `end`、`method` 不在三种取值内（后两种输出异常自带的消息，无 `fields`）。403：会员或教练角色。404：收款记录不存在。503 `exit`：存储故障。
+销售办理与订单查询路由的允许角色：两条写入（`POST /api/sales/gym-cards`、`POST /api/sales/lesson-packages`）与两条按请求编号核实（`GET /api/sales/gym-cards/by-request/{requestId}`、`GET /api/sales/lesson-packages/by-request/{requestId}`）是 receptionist 与 admin；订单列表与详情（`GET /api/sale-orders`、`GET /api/sale-orders/{sale_order_id}`）是 member、receptionist 与 admin。售卡的请求体为 `{requestId, memberId, gymCardProductId, method}`，售课包的请求体为 `{requestId, memberId, lessonPackageProductId, method}`；`requestId` 在 HTTP 层只要求非空字符串，格式校验由 Logic 在开启会话之前完成，不合法返回 422（不带 `fields`）。核实只对创建该请求的操作者可见，别人的请求编号与没有这个编号一样返回 404；路径上的请求编号格式不合法同样返回 422（不带 `fields`），格式合法但查不到才是 404。订单列表的查询参数为 `page`、`pageSize`（1～100，默认 20）、`memberId`、`kind`（`gym_card` 或 `lesson_package`）、`operatorId`、`start`、`end`；`start`、`end` 是 `YYYY-MM-DD`，必须成对提供且 `start` 早于 `end`，按门店营业时区的日历日期组成前含后不含的窗口，不满足时返回 422，说明消息指出原因、不带 `fields`（`fields` 只用于请求字段本身的类型与范围校验，与 Logic 判定的其他输入不合法一致）。会员查询时不传 `memberId` 按本人查询，显式查询他人与订单不存在统一按 404 处理；没有会员档案的会员账号返回 403。排序固定为售出时间倒序，不开放参数。
+
 ### 17.5 请求恢复与错误响应
 
-`requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、售卡、售课包、创建或取消课次、预约、取消预约、入场和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
+`requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、创建教练、售卡、售课包、创建或取消课次、预约、取消预约、入场、报修和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
 
-器械域的写操作不带 `requestId`（操作结果登记表只收固定操作名），也不提供按请求编号核实的路由；提交结果未知时 `recordId` 携带对应业务编号——修改、完成维修与报废在开启事务时传入器械或维修记录编号，建档与报修的主键在服务返回后才确定、由 Logic 在提交未知时补进错误。
+器械域里只有报修带 `requestId`：`POST /equipment/{equipmentId}/faults` 的请求体是 `{ description, requestId }`，幂等、重放与同编号内容不一致时的 `409` 按第 12.7.1 节，结果未知的响应同时带 `requestId`；核实走下表的 `/equipment/faults/by-request/{requestId}`。建档、修改、完成维修与报废不带 `requestId`（操作结果登记表只收固定操作名），也不提供按请求编号核实的路由；提交结果未知时 `recordId` 携带对应业务编号——修改、完成维修与报废在开启事务时传入器械或维修记录编号，建档与报修的主键在服务返回后才确定、由 Logic 在提交未知时补进错误。
 
 结果核实按资源分别提供路由，各路由固定返回原用例的结果类型：
 
 | 核实路由（均为 GET，带 `/api` 前缀） | 固定结果 |
 |---|---|
 | `/members/by-request/{requestId}` | MemberView |
+| `/coaches/by-request/{requestId}` | CoachView |
 | `/sales/gym-cards/by-request/{requestId}` | GymCardSaleResultView |
 | `/sales/lesson-packages/by-request/{requestId}` | LessonPackageSaleResultView |
 | `/sessions/by-request/{requestId}` | SessionView |
 | `/bookings/by-request/{requestId}` | BookingView |
 | `/entries/by-request/{requestId}` | EntryView |
 | `/waitlist/by-request/{requestId}` | WaitlistView |
+| `/equipment/faults/by-request/{requestId}` | MaintenanceView |
 
 核实复用第 12.7.1 节的 Logic 结果查询方法；创建和取消分别核实对应操作记录，类型不匹配返回 `409`。查询不到记录返回 `404`，权限沿用各用例的原操作者或管理员规则。首次核实为未找到时页面允许再次查询；确认重试时继续使用原请求编号及原载荷。
 
+售卡与售课包的核实路由只对创建该请求的操作者可见，别人的请求编号与没有这个编号一样返回 404；路径上的请求编号格式不合法返回 422（`action` 为 `continue`，不带 `fields`）。响应里的卡带判别字段 `originKind`：购买的卡为 `purchase`，按启用的赠卡规则赠送的卡为 `gift`，两形各自只输出本形的字段；期限卡与次卡由 `kind` 判别。金额是两位小数的字符串，日期时间是 UTC 的 ISO 字符串，日期是 `YYYY-MM-DD`。
+
 签到、结算、已读、标签和启停等操作依照自然主键、状态检查或唯一约束返回当前结果或固定冲突。超时后先刷新目标记录；是否重试由该操作的状态和输入决定。
+
+教练域的创建操作带 `requestId`，按 `create_coach` 操作名记录操作结果，并提供按请求编号核实的路由；修改与启停不带 `requestId`，提交结果未知时 `recordId` 携带教练编号（开启事务时传入教练编号）。
 
 ```json
 {
@@ -5549,6 +5739,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 意外异常 | 500 | exit |
 
 错误结构总是包含 `message`、`action`、`errorType`、`requestId` 和 `recordId`，可选编号使用 `null`；有值的 `recordId` 按业务编号字符串输出。请求字段校验失败时额外提供 `fields: string[]` 安全字段路径，提示使用统一消息；`fields` 使用请求声明名：请求体与查询参数为 camelCase 别名（例如 `["memberId"]`、`["heightCm"]`），路径参数为 Python 参数名（例如 `["measurement_id"]`）。日志、错误与 OpenAPI 示例隐藏密码、访问令牌、连接串和完整敏感数据。浏览器收到 `exit` 时停止当前操作并显示服务不可用反馈；CLI 按错误处理合同结束交互流程。
+错误结构总是包含 `message`、`action`、`errorType`、`requestId` 和 `recordId`，可选编号使用 `null`；有值的 `recordId` 按业务编号字符串输出。`errorType` 是异常类名，同一状态码下需要区分情形的调用方按它判断，例如加入候补时课次尚有余位返回 409、`errorType` 为 `SessionNotFull`。请求字段校验失败时额外提供 `fields: string[]` 安全字段路径，提示使用统一消息；`fields` 使用请求声明名：请求体与查询参数为 camelCase 别名（例如 `["memberId"]`、`["heightCm"]`），路径参数为 Python 参数名（例如 `["measurement_id"]`）。日志、错误与 OpenAPI 示例隐藏密码、访问令牌、连接串和完整敏感数据。浏览器收到 `exit` 时停止当前操作并显示服务不可用反馈；CLI 按错误处理合同结束交互流程。提交结果未知的 503 响应固定输出上面示例中的消息，异常自带的消息只写入服务端日志；其余状态码不低于 500 的响应统一输出「服务暂时不可用，请联系维护人员检查。」。
 
 ### 17.6 日志快照与通知轮询
 

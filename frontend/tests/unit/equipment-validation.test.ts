@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ASSET_CODE_MAX_LENGTH, DESCRIPTION_MAX_LENGTH, LOCATION_MAX_LENGTH, NAME_MAX_LENGTH,
-  normalizeDescription, normalizeEquipmentInput, normalizeEquipmentUpdateInput,
+  isFaultReportInput, normalizeDescription, normalizeEquipmentInput, normalizeEquipmentUpdateInput,
 } from '../../src/features/equipment/validation'
 
 describe('器械表单校验', () => {
@@ -44,5 +44,18 @@ describe('器械表单校验', () => {
     expect(normalizeDescription('故'.repeat(DESCRIPTION_MAX_LENGTH)).description).toHaveLength(DESCRIPTION_MAX_LENGTH)
     expect(normalizeDescription('故'.repeat(DESCRIPTION_MAX_LENGTH + 1)).errors.description)
       .toBe(`故障描述不能超过 ${DESCRIPTION_MAX_LENGTH} 个字符。`)
+  })
+
+  it('报修输入的读回校验要求器械编号合法、描述是规范化后的原值', () => {
+    expect(isFaultReportInput({ equipmentId: '9007199254740993', description: '跑带打滑，速度调不上去。' })).toBe(true)
+    const bad = [
+      null, '跑带打滑', {},
+      { equipmentId: '012', description: '跑带打滑' },
+      { equipmentId: 6, description: '跑带打滑' },
+      { equipmentId: '6', description: ' 跑带打滑' },
+      { equipmentId: '6', description: '' },
+      { equipmentId: '6', description: '故'.repeat(DESCRIPTION_MAX_LENGTH + 1) },
+    ]
+    for (const value of bad) expect(isFaultReportInput(value), JSON.stringify(value)).toBe(false)
   })
 })
