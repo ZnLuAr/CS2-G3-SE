@@ -43,10 +43,11 @@ def seed_members_and_accounts(report_db):
 
 
 def add_payment(repo, order_id, *, member_id=1, amount="12.30", method="cash",
-                paid_at=START, operator_id=7):
+                paid_at=START, operator_id=7, member_name="Member One"):
     return repo.create(
         sale_order_id=order_id, member_id=member_id, amount=Decimal(amount),
         method=method, paid_at=paid_at, operator_id=operator_id,
+        member_name=member_name,
     )
 
 
@@ -105,6 +106,30 @@ def test_operator_display_name_prefers_member_profile_over_coach(report_db):
     assert total == 1
     assert rows[0].member_name == "Member One"
     assert rows[0].operator_name == "Member Two"
+
+
+def test_create_readback_does_not_join_member_table(report_db):
+    # member_id 99 在 members 表里没有行，模拟「会员行不在本事务读快照里」：
+    # 销售事务的读快照建立早于锁定会员行时正是这种交错。写入必须返回视图
+    # 且 member_name 取传入值；联表读取（get）在读不到会员行时返回 None，
+    # 说明回读不再依赖联表会员。
+    repo = PaymentRepository(report_db)
+    payment = add_payment(repo, 1, member_id=99, member_name="Snapshot newcomer")
+    assert isinstance(payment, PaymentView)
+    assert payment.member_id == 99
+    assert payment.member_name == "Snapshot newcomer"
+    assert payment.operator_name == "front_desk"
+    assert repo.get(payment.id) is None
+
+
+def test_missing_operator_account_raises_storage_error_without_committing(report_db):
+    # 操作者账号行读不到（SQLite 夹具不强制外键，允许先写入）：按保存后
+    # 读取失败处理，回滚后收款零行。
+    repo = PaymentRepository(report_db)
+    with pytest.raises(StorageError, match="保存后未能读取收款记录"):
+        add_payment(repo, 1, operator_id=99)
+    report_db.rollback()
+    assert report_db.execute(text("SELECT COUNT(*) FROM payments")).scalar_one() == 0
 
 
 def test_duplicate_payment_raises_storage_error_without_committing(report_db):
