@@ -8,34 +8,103 @@ from sqlalchemy import text
 
 from src.db.payment_repo import PaymentRepository
 from src.errors.storage import StorageError
-from src.models.contracts import DateWindow, PageRequest, PaymentQuery
-from src.models.payment import Payment
+from src.models.contracts import DateWindow, PageRequest, PaymentQuery, PaymentView
 
 
 START = datetime(2026, 10, 20, tzinfo=timezone.utc)
 WINDOW = DateWindow(start=START, end=START + timedelta(days=1))
 
 
-def add_payment(repo, order_id, *, member_id=1, amount="12.30", method="cash", paid_at=START):
+@pytest.fixture(autouse=True)
+def seed_members_and_accounts(report_db):
+    """预置联表需要的会员、账号与关联行，并先行提交。
+
+    仓储读取收款时联表会员与账号（内连接），这些行不预置查询就会落空；
+    先提交后，用例里的 rollback() 只回滚收款，回滚后「读不到」的断言
+    考的仍然是收款本身。
+    """
+    report_db.execute(text(
+        "INSERT INTO members (id, name, status) VALUES "
+        "(1, 'Member One', 'active'), (2, 'Member Two', 'active'), "
+        "(3, 'Linked Member', 'active')"
+    ))
+    report_db.execute(text(
+        "INSERT INTO accounts (id, username) VALUES "
+        "(7, 'front_desk'), (8, 'front_member'), (9, 'front_coach')"
+    ))
+    report_db.execute(text("INSERT INTO coaches (id, name) VALUES (5, 'Coach Five')"))
+    report_db.execute(text(
+        "INSERT INTO member_account_links (account_id, member_id) VALUES (8, 3)"
+    ))
+    report_db.execute(text(
+        "INSERT INTO coach_account_links (account_id, coach_id) VALUES (9, 5)"
+    ))
+    report_db.commit()
+
+
+def add_payment(repo, order_id, *, member_id=1, amount="12.30", method="cash",
+                paid_at=START, operator_id=7):
     return repo.create(
         sale_order_id=order_id, member_id=member_id, amount=Decimal(amount),
-        method=method, paid_at=paid_at, operator_id=7,
+        method=method, paid_at=paid_at, operator_id=operator_id,
     )
 
 
-def test_create_returns_model_in_utc_and_respects_caller_rollback(report_db):
+def test_create_returns_view_in_utc_and_respects_caller_rollback(report_db):
     repo = PaymentRepository(report_db)
     paid_at = START.astimezone(timezone(timedelta(hours=8)))
     payment = add_payment(repo, 1, paid_at=paid_at)
-    assert isinstance(payment, Payment)
+    assert isinstance(payment, PaymentView)
     assert payment.amount == Decimal("12.30")
     assert payment.paid_at == START
     assert payment.paid_at.tzinfo == timezone.utc
-    assert payment.created_at.tzinfo == timezone.utc
     assert repo.get_by_order(1) == payment
     report_db.rollback()
     assert repo.get(payment.id) is None
     assert repo.get_by_order(1) is None
+
+
+def test_views_carry_member_name_and_operator_display_name(report_db):
+    repo = PaymentRepository(report_db)
+    by_username = add_payment(repo, 1, operator_id=7)
+    by_member = add_payment(repo, 2, operator_id=8)
+    by_coach = add_payment(repo, 3, operator_id=9)
+    assert (by_username.member_name, by_username.operator_name) == ("Member One", "front_desk")
+    assert (by_member.member_name, by_member.operator_name) == ("Member One", "Linked Member")
+    assert (by_coach.member_name, by_coach.operator_name) == ("Member One", "Coach Five")
+    detail = repo.get(by_coach.id)
+    assert (detail.member_name, detail.operator_name) == ("Member One", "Coach Five")
+    batch = repo.list_batch(PaymentQuery())
+    assert [(row.member_name, row.operator_name) for row in batch] == [
+        ("Member One", "front_desk"),
+        ("Member One", "Linked Member"),
+        ("Member One", "Coach Five"),
+    ]
+
+
+def test_operator_display_name_prefers_member_profile_over_coach(report_db):
+    # 账号服务在业务路径上只给一个账号建一类关联，这条用例用同时有两类关联的数据
+    # 钉住合同 13.8.1 写明的取值顺序：关联会员档案的姓名优先于教练姓名。
+    report_db.execute(text(
+        "INSERT INTO accounts (id, username) VALUES (10, 'front_both')"
+    ))
+    report_db.execute(text(
+        "INSERT INTO member_account_links (account_id, member_id) VALUES (10, 2)"
+    ))
+    report_db.execute(text(
+        "INSERT INTO coach_account_links (account_id, coach_id) VALUES (10, 5)"
+    ))
+    repo = PaymentRepository(report_db)
+    payment = add_payment(repo, 1, operator_id=10)
+    assert payment.member_name == "Member One"
+    assert payment.operator_name == "Member Two"
+    detail = repo.get(payment.id)
+    assert detail.member_name == "Member One"
+    assert detail.operator_name == "Member Two"
+    rows, total = repo.list(PaymentQuery(paging=PageRequest(page_size=10)))
+    assert total == 1
+    assert rows[0].member_name == "Member One"
+    assert rows[0].operator_name == "Member Two"
 
 
 def test_duplicate_payment_raises_storage_error_without_committing(report_db):
@@ -66,6 +135,16 @@ def test_filters_are_combined_half_open_and_stable_across_pages(report_db):
     ))
     assert total == 2
     assert [item.id for item in rows] == [first.id]
+
+
+def test_same_timestamp_payments_are_ordered_by_id_descending(report_db):
+    repo = PaymentRepository(report_db)
+    first = add_payment(repo, 1)
+    second = add_payment(repo, 2)
+    later = add_payment(repo, 3, paid_at=START + timedelta(minutes=1))
+    rows, total = repo.list(PaymentQuery(paging=PageRequest(page_size=10)))
+    assert total == 3
+    assert [item.id for item in rows] == [later.id, second.id, first.id]
 
 
 def test_keyset_batches_preserve_filters_and_ignore_ui_page(report_db):
