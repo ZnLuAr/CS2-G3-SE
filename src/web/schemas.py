@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
@@ -20,6 +21,10 @@ from src.models.contracts import (
     EquipmentStatus,
     EquipmentView,
     MaintenanceView,
+    DurationGymCardProductView,
+    GymCardStartPolicy,
+    GymCardProductView,
+    LessonPackageProductView,
     MemberStatus,
     MemberView,
     NotificationKind,
@@ -30,6 +35,7 @@ from src.models.contracts import (
     RoomView,
     SessionStatus,
     SessionView,
+    VisitGymCardProductView,
 )
 
 
@@ -590,3 +596,149 @@ class CourseSessionResponse(ApiModel):
 
 
 CourseSessionPageResponse = PageResponse[CourseSessionResponse]
+
+
+# ---- 产品路由族（健身房卡产品与私教课包产品，合同 17.4）----
+
+_PRICE_PATTERN = r"^(0|[1-9][0-9]{0,7})\.[0-9]{2}$"
+
+
+def _validate_price(value: str) -> str:
+    """金额字符串：两位小数、不带符号；下限 0.01 由这里判断，上限由位数保证（合同 12.3.2）。"""
+    if Decimal(value) < Decimal("0.01"):
+        raise ValueError("金额低于下限")
+    return value
+
+
+ProductPrice = Annotated[
+    str, StringConstraints(strict=True, pattern=_PRICE_PATTERN), AfterValidator(_validate_price)
+]
+
+ProductCount = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+
+
+class GymCardProductRequest(ApiModel):
+    """健身房卡产品的条款请求（创建与编辑共用）。按 kind 决定哪一组条款必填，组合约束在路由里判断。"""
+
+    kind: Literal["duration", "visit"]
+    name: str = Field(min_length=1, max_length=100)
+    price: ProductPrice
+    valid_days: ProductCount | None = None
+    start_policy: GymCardStartPolicy | None = None
+    total_entries: ProductCount | None = None
+
+
+class LessonPackageProductRequest(ApiModel):
+    """私教课包产品的条款请求；validDays 是必填键，null 表示长期有效。"""
+
+    name: str = Field(min_length=1, max_length=100)
+    price: ProductPrice
+    lesson_credits: ProductCount
+    valid_days: ProductCount | None
+
+
+class ProductEnabledRequest(ApiModel):
+    """销售与赠送启停的请求体。"""
+
+    enabled: StrictBool
+
+
+class DurationGymCardProductResponse(ApiModel):
+    """期限卡产品的公共字段：条款平铺，带赠送状态。"""
+
+    kind: Literal["duration"]
+    id: BusinessId
+    name: str
+    price: str
+    valid_days: int
+    start_policy: GymCardStartPolicy
+    is_sale_enabled: bool
+    is_gift_enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: DurationGymCardProductView) -> "DurationGymCardProductResponse":
+        return cls(
+            kind="duration", id=str(view.id), name=view.terms.name,
+            price=format(view.terms.price, ".2f"), valid_days=view.terms.valid_days,
+            start_policy=view.terms.start_policy, is_sale_enabled=view.is_sale_enabled,
+            is_gift_enabled=view.is_gift_enabled,
+            created_at=to_utc(view.created_at), updated_at=to_utc(view.updated_at),
+        )
+
+
+class VisitGymCardProductResponse(ApiModel):
+    """次卡产品的公共字段：条款平铺，没有赠送状态。"""
+
+    kind: Literal["visit"]
+    id: BusinessId
+    name: str
+    price: str
+    total_entries: int
+    is_sale_enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: VisitGymCardProductView) -> "VisitGymCardProductResponse":
+        return cls(
+            kind="visit", id=str(view.id), name=view.terms.name,
+            price=format(view.terms.price, ".2f"), total_entries=view.terms.total_entries,
+            is_sale_enabled=view.is_sale_enabled,
+            created_at=to_utc(view.created_at), updated_at=to_utc(view.updated_at),
+        )
+
+
+GymCardProductResponse = Annotated[
+    DurationGymCardProductResponse | VisitGymCardProductResponse, Field(discriminator="kind")
+]
+
+
+def gym_card_product_response(view: GymCardProductView) -> DurationGymCardProductResponse | VisitGymCardProductResponse:
+    """按视图的种类选择响应类型。"""
+    if isinstance(view, DurationGymCardProductView):
+        return DurationGymCardProductResponse.from_view(view)
+    return VisitGymCardProductResponse.from_view(view)
+
+
+def gym_card_product_page(page: Page[GymCardProductView]) -> "GymCardProductPageResponse":
+    return GymCardProductPageResponse(
+        items=[gym_card_product_response(item) for item in page.items],
+        total=page.total, page=page.page, page_size=page.page_size,
+    )
+
+
+GymCardProductPageResponse = PageResponse[GymCardProductResponse]
+
+
+class LessonPackageProductResponse(ApiModel):
+    """私教课包产品的公共字段：条款平铺，validDays 为 null 表示长期有效。"""
+
+    id: BusinessId
+    name: str
+    price: str
+    lesson_credits: int
+    valid_days: int | None
+    is_sale_enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: LessonPackageProductView) -> "LessonPackageProductResponse":
+        return cls(
+            id=str(view.id), name=view.terms.name,
+            price=format(view.terms.price, ".2f"), lesson_credits=view.terms.lesson_credits,
+            valid_days=view.terms.valid_days, is_sale_enabled=view.is_sale_enabled,
+            created_at=to_utc(view.created_at), updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[LessonPackageProductView]) -> "LessonPackageProductPageResponse":
+        return LessonPackageProductPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total, page=page.page, page_size=page.page_size,
+        )
+
+
+LessonPackageProductPageResponse = PageResponse[LessonPackageProductResponse]
