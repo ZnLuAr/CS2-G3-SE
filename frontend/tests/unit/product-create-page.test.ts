@@ -33,9 +33,18 @@ const PACKAGE: LessonPackageProductView = {
   id: '21', name: '10 节私教课包', price: '2999.00', lessonCredits: 10, validDays: null,
   isSaleEnabled: true, createdAt: TS, updatedAt: TS,
 }
+const SENT_LEAVE_MESSAGE = '创建请求已经发出，离开后页面不再跟进创建结果；产品可能已经建立，再次建档前先到产品列表核对。'
 
 function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[], recordId: string | null = null) {
   return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId, fields }, status)
+}
+
+/** 结果由用例决定的一次请求：请求在途时切换页面，之后再用 resolve / reject 让它返回。 */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
 }
 
 function gymPage(items: GymCardProductView[], total = items.length): Page<GymCardProductView> {
@@ -499,5 +508,52 @@ describe('产品建档页（模拟响应）', () => {
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/service-unavailable')
     expect(page.find('dialog').exists()).toBe(false)
+  })
+
+  it('离开确认正文：没有发出请求时写还没有提交；提交中写创建请求已经发出、离开后不再跟进', async () => {
+    const pending = deferred<GymCardProductView>()
+    const { page, router } = await mountCreate({ createGymCardProduct: vi.fn().mockReturnValue(pending.promise) })
+    await page.get('#product-name').setValue('30 天期限卡')
+    const drafting = router.push('/admin/products')
+    await flushPromises()
+    expect(page.get('dialog .dialog__message').text()).toBe('产品名称和条款还没有提交，离开后需要重新填写。')
+    await page.get('dialog').findAll('button').find(button => button.text() === '继续填写')!.trigger('click')
+    await drafting
+
+    await page.get('#product-price').setValue('399')
+    await page.get('#product-valid-days').setValue('30')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    const submitting = router.push('/admin/products')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products/new')
+    expect(page.get('dialog .dialog__message').text()).toBe(SENT_LEAVE_MESSAGE)
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await submitting
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+  })
+
+  it('提交在途时取消并选「放弃」离开：迟到的创建成功只写详情缓存与失效产品查询，不再跳转', async () => {
+    const pending = deferred<GymCardProductView>()
+    const { page, router, queryClient } = await mountCreate({ createGymCardProduct: vi.fn().mockReturnValue(pending.promise) })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    expect(router.currentRoute.value.path).toBe('/admin/products/new')
+
+    const leaving = router.push('/admin/products')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+
+    const created = { ...DURATION, id: '34' }
+    pending.resolve(created)
+    await flushPromises()
+    // 用户已确认离开：迟到的成功不再把应用跳到新产品的详情页。
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+    expect(queryClient.getQueryData(['products', '4', 'gym-card', 'detail', '34'])).toEqual(created)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['products', '4'] })
   })
 })

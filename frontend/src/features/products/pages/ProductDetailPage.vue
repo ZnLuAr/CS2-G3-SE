@@ -88,7 +88,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
@@ -214,6 +214,15 @@ async function toggle(request: { action: 'sale' | 'gift'; enabled: boolean }): P
         ? await api.setGymCardProductSaleEnabled(id, { enabled: current.enabled })
         : await api.setGymCardProductGiftEnabled(id, { enabled: current.enabled })
     const valid = current.type === 'gym-card' ? isGymCardProductView(result) : isLessonPackageProductView(result)
+    // 页面已换到另一条产品后结论才到：只处理缓存，不碰界面（面板与提示条属于上一条产品）。
+    // 读到的结果有效时按原产品的键写进缓存并失效产品查询；形状不对按结果未知处理，让原产品的详情失效。
+    if (!owns(current)) {
+      if (valid) {
+        queryClient.setQueryData(['products', owner, current.type, 'detail', result.id], result)
+        void queryClient.invalidateQueries({ queryKey: ['products', owner] })
+      } else expireToggle(current)
+      return
+    }
     if (!valid) {
       // 2xx 但形状不对：结果按未知处理，自动按编号重读核对一次。
       enterPanel()
@@ -222,6 +231,11 @@ async function toggle(request: { action: 'sale' | 'gift'; enabled: boolean }): P
     }
     succeeded(current, result)
   } catch (error) {
+    // 页面已换到另一条产品后结论才到：不进面板、不核对；服务器没有给出明确结论时变更可能已经生效，只让原产品的详情缓存失效。
+    if (!owns(current)) {
+      if (!(error instanceof ApiError) || isUnknownOutcome(error)) expireToggle(current)
+      return
+    }
     // 接口适配之外抛出的异常同样按结果未知处理；401 与 action=exit 已交给全局处理。
     if (!(error instanceof ApiError)) {
       enterPanel()
@@ -274,6 +288,8 @@ async function verify(): Promise<void> {
     const view = current.type === 'lesson-package'
       ? await api.getLessonPackageProduct(current.productId)
       : await api.getGymCardProduct(current.productId)
+    // 读数返回时页面已换到另一条产品：不再跟进（原产品的详情缓存在换产品时已经失效）。
+    if (!owns(current)) return
     const valid = current.type === 'gym-card' ? isGymCardProductView(view) : isLessonPackageProductView(view)
     if (!valid) {
       verifyFailed()
@@ -294,7 +310,8 @@ async function verify(): Promise<void> {
     succeeded(current, view)
     panel.value = false
   } catch {
-    verifyFailed()
+    // 核对失败时页面已换到另一条产品：同样不写界面。
+    if (owns(current)) verifyFailed()
   }
 }
 
@@ -302,4 +319,35 @@ function verifyFailed(): void {
   phase.value = 'pending'
   note.value = 'failed'
 }
+
+/** 页面仍拥有这次启停：没有换到另一条产品（换产品会清掉 pendingToggle）。 */
+function owns(current: PendingToggle): boolean {
+  return pendingToggle === current
+}
+
+/** 上一条产品的启停还没有结论：变更可能已经生效，让它那条详情缓存失效。 */
+function expireToggle(current: PendingToggle): void {
+  void queryClient.invalidateQueries({ queryKey: ['products', owner, current.type, 'detail', current.productId] })
+}
+
+/** 换产品时上一条产品的启停还没有结论（请求在途，或停在待核实时）：先让它的详情缓存失效。 */
+function expireIfUnresolved(): void {
+  const current = pendingToggle
+  if (current && (busy.value || panel.value)) expireToggle(current)
+}
+
+/**
+ * 路由换到另一条产品的详情页（同一条路由记录，页面实例被复用，入口是浏览器历史的跳转菜单）：丢掉上一条产品的
+ * 待核见面板与提示条，在途的启停因 pendingToggle 已清空而不再跟进界面。上一条产品的启停还没有结论时先让它那条
+ * 详情缓存失效（变更可能已经生效）。类别与编号一起看：健身卡与课包是两条路由记录，同一个页面组件在两边复用。
+ * 用同步 watch：编号一变就重置，一定先于查询键切换后的界面更新。
+ */
+watch([productType, productId], () => {
+  expireIfUnresolved()
+  pendingToggle = null
+  phase.value = 'idle'
+  note.value = 'unchecked'
+  panel.value = false
+  statusNotice.value = null
+}, { flush: 'sync' })
 </script>

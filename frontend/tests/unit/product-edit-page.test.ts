@@ -6,7 +6,7 @@ import ProductEditPage from '../../src/features/products/pages/ProductEditPage.v
 import { appContextKey } from '../../src/app/context'
 import {
   productsApiKey,
-  type DurationGymCardProductView, type LessonPackageProductView,
+  type DurationGymCardProductView, type LessonPackageProductView, type VisitGymCardProductView,
 } from '../../src/features/products/api'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
@@ -38,7 +38,24 @@ function failure(status: number | null, message: string, action: 'continue' | 'l
   return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId: null, fields }, status)
 }
 
+/** 结果由用例决定的一次请求：请求在途时切换页面，之后再用 resolve / reject 让它返回。 */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
 const DETAIL_KEY = ['products', '4', 'gym-card', 'detail', '12']
+const KEY_12 = ['products', '4', 'gym-card', 'detail', '12']
+const KEY_34 = ['products', '4', 'gym-card', 'detail', '34']
+/** 换到另一条产品时用的第二条产品（34 号次卡）。 */
+const OTHER: VisitGymCardProductView = {
+  kind: 'visit', id: '34', name: '30 次入场卡', price: '599.00', totalEntries: 30, isSaleEnabled: true, createdAt: TS, updatedAt: TS,
+}
+/** 按编号返回产品：34 号是次卡，其余是 12 号期限卡。 */
+const byId = () => vi.fn().mockImplementation((id: string) => Promise.resolve(id === '34' ? OTHER : DURATION))
+const SENT_LEAVE_MESSAGE = '这次修改已经发出，离开后页面不再跟进保存结果；是否生效以产品详情显示的条款为准。'
 
 interface Harness {
   page: VueWrapper
@@ -348,5 +365,129 @@ describe('产品修改页（模拟响应）', () => {
     await page.get('form').trigger('submit')
     await flushPromises()
     expect(update.mock.calls[0]).toEqual(['21', { name: '10 节私教课包', price: '2999.00', lessonCredits: 10, validDays: null }])
+  })
+
+  it('换到另一条产品的修改页并选「放弃」：表单重置并回填新产品，上一条的草稿不记成冲突；此后的修改仍受刷新拦截，保存发给新产品', async () => {
+    const updateGymCardProduct = vi.fn().mockResolvedValue({ ...OTHER, price: '699.00' })
+    const { page, router } = await mountEdit({ getGymCardProduct: byId(), updateGymCardProduct })
+    await page.get('#product-name').setValue('改名后的期限卡')
+    const guarded = router.push('/admin/products/gym-card/34/edit')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products/gym-card/12/edit')
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await guarded
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products/gym-card/34/edit')
+    // 放弃的草稿没有带过来：表单是 34 号的条款，没有冲突条，页头种类是次卡、编号是 34。
+    expect(valueOf(page, 'product-name')).toBe('30 次入场卡')
+    expect(valueOf(page, 'product-price')).toBe('599.00')
+    expect(valueOf(page, 'product-total-entries')).toBe('30')
+    expect(page.find('#product-valid-days').exists()).toBe(false)
+    expect(page.text()).not.toContain('已被他人改为')
+    expect(page.get('.form__context').text()).toContain('次卡')
+    expect(page.get('.form__context').text()).toContain('34')
+    // 刚换过来时表单干净，刷新不拦；上一条确认留下的「正在离开」状态已经结束，再改字段就拦。
+    const clean = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(clean)
+    expect(clean.defaultPrevented).toBe(false)
+    await page.get('#product-price').setValue('699.00')
+    const guardedUnload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(guardedUnload)
+    expect(guardedUnload.defaultPrevented).toBe(true)
+    // 保存发给 34 号，请求体是 34 号的条款。
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(updateGymCardProduct.mock.calls[0]).toEqual(['34', { kind: 'visit', name: '30 次入场卡', price: '699.00', totalEntries: 30 }])
+    expect(page.get('.result-block').text()).toContain('30 次入场卡的条款已更新。')
+  })
+
+  it('保存请求在途时换到另一条产品并选「放弃」：原产品的详情缓存随即失效，迟到的保存成功不在新产品的页面上显示结果块，也不改新产品的缓存', async () => {
+    const pending = deferred<DurationGymCardProductView>()
+    const { page, router, queryClient } = await mountEdit({ getGymCardProduct: byId(), updateGymCardProduct: vi.fn().mockReturnValue(pending.promise) })
+    await page.get('#product-name').setValue('60 天期限卡')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+
+    const guarded = router.push('/admin/products/gym-card/34/edit')
+    await flushPromises()
+    expect(page.get('dialog .dialog__message').text()).toBe(SENT_LEAVE_MESSAGE)
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await guarded
+    await flushPromises()
+    expect(valueOf(page, 'product-name')).toBe('30 次入场卡')
+    // 换过去时上一条的保存还没有结论：12 号的详情缓存已经失效（修改可能已经提交）。
+    expect(queryClient.getQueryState(KEY_12)?.isInvalidated).toBe(true)
+
+    pending.resolve({ ...DURATION, name: '60 天期限卡' })
+    await flushPromises()
+    expect(page.find('.result-block').exists()).toBe(false)
+    expect(valueOf(page, 'product-name')).toBe('30 次入场卡')
+    expect(queryClient.getQueryData(KEY_34)).toEqual(OTHER)
+    expect(router.currentRoute.value.path).toBe('/admin/products/gym-card/34/edit')
+  })
+
+  it('保存请求在途时经「取消」离开到同一条产品的详情页并选「放弃」：页面卸载后保存以网络错误结束，修改可能已经提交，原产品的详情缓存失效', async () => {
+    const pending = deferred<DurationGymCardProductView>()
+    const { page, router, queryClient } = await mountEdit({ updateGymCardProduct: vi.fn().mockReturnValue(pending.promise) })
+    await page.get('#product-name').setValue('60 天期限卡')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    // 「取消」链接指向同一条产品的详情页，这里直接导航到同一目的地：路由仍带编号 12，换产品的重置不会触发，页面直接卸载。
+    const leaving = router.push('/admin/products/gym-card/12')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products/gym-card/12')
+    expect(queryClient.getQueryState(KEY_12)?.isInvalidated).toBe(false)
+
+    pending.reject(failure(null, '暂时无法连接服务，请稍后重试。'))
+    await flushPromises()
+    expect(queryClient.getQueryState(KEY_12)?.isInvalidated).toBe(true)
+  })
+
+  it('停在待核实时换到另一条产品并选「放弃」：面板不带到新产品的页面，原产品的详情缓存失效', async () => {
+    const { page, router, queryClient } = await mountEdit({ getGymCardProduct: byId(), updateGymCardProduct: vi.fn().mockRejectedValue(failure(null, '网络中断')) })
+    await page.get('#product-price').setValue('500.00')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('保存结果待核实')
+
+    const guarded = router.push('/admin/products/gym-card/34/edit')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await guarded
+    await flushPromises()
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(valueOf(page, 'product-name')).toBe('30 次入场卡')
+    expect(queryClient.getQueryState(KEY_12)?.isInvalidated).toBe(true)
+  })
+
+  it('自动核对在途时换到另一条产品并选「放弃」：核对读数返回后不在新产品的页面上显示结果块，也不改新产品的缓存', async () => {
+    const pending = deferred<DurationGymCardProductView>()
+    // 第一次 GET 是挂载时读 12 号；第二次是自动核对重读 12 号，先不返回；之后是 34 号的读取。
+    const getGymCardProduct = vi.fn()
+      .mockResolvedValueOnce(DURATION)
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue(OTHER)
+    const { page, router, queryClient } = await mountEdit({ getGymCardProduct, updateGymCardProduct: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')) })
+    await page.get('#product-price').setValue('500.00')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    expect(getGymCardProduct).toHaveBeenCalledTimes(2)
+    expect(page.get('.notice--warn').text()).toContain('保存结果待核实')
+
+    const guarded = router.push('/admin/products/gym-card/34/edit')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await guarded
+    await flushPromises()
+    expect(valueOf(page, 'product-name')).toBe('30 次入场卡')
+
+    pending.resolve({ ...DURATION, price: '500.00' })
+    await flushPromises()
+    expect(page.find('.result-block').exists()).toBe(false)
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(queryClient.getQueryData(KEY_34)).toEqual(OTHER)
   })
 })
