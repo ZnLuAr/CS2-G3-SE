@@ -2261,7 +2261,7 @@ test('产品列表页：一个 h1 与一个主按钮，筛选控件与分页按�
   for (const [index, height] of controls.entries()) {
     expect(height, `控件 ${index} 高度 ${height}`).toBeGreaterThanOrEqual(44)
   }
-  // 两级种类分段与全局分段同一口径：分段项 42px（含 1px 外框），不与 44px 控件混同。
+  // 一级类别分段与全局分段同一口径：分段项 42px（含 1px 外框），不与 44px 控件混同。
   for (const value of await heights(page, '.product-type-seg .seg button')) expect(value).toBeGreaterThanOrEqual(42)
 
   // 1024 宽表格不超出工作面：表格面板内没有横向溢出，最后一列不被裁。
