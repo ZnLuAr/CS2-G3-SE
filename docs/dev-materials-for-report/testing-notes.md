@@ -7,6 +7,11 @@
 
 ## 测试思路与策略
 
+### [2026-12-11] 教练请求编号补「非重复键的完整性错误」用例的验证
+- **用例**：`tests/unit/test_course_logic.py` 的 `CoachRequestTest` 新增一条——服务替身抛错误码 1452 的 `IntegrityError`，断言抛 `StorageError("保存教练档案失败")`、异常的 `__cause__` 是这个 `IntegrityError`、只开一个会话和一个事务、服务只被调用一次（没有换事务重试）、不记日志。
+- **结果**：`python -B -X utf8 -m pytest tests/unit/test_course_logic.py -q -p no:cacheprovider` 26 项通过（此前 25）；五个定向单元文件（`test_coach_service.py`、`test_course_logic.py`、`test_course_catalog_cli.py`、`test_course_session_cli.py`、`test_menu_operations.py`）合计 119 项通过（此前 118）；契约 `tests/contracts/test_backend_contracts.py` 9 项、`tests/contracts tests/api` 66 项通过；全量 `python -B -X utf8 -m src.cmd.test unit` 1561 项通过、204 项按入口 deselect。
+- **变异核对**（临时改源码、跑完按字节还原并核对 SHA-256；只运行 `test_course_logic.py`）：把 `is_duplicate_key` 的判断取反，新用例与两条重复键用例（换事务回放、回放后仍冲突）共 3 项失败、其余 23 项通过；把非重复键分支改成原样上抛，只有新用例 1 项失败、其余 25 项通过。
+
 ### [2026-12-08] 创建教练请求编号幂等的验证（单元、集成子集与变异核对已完成）
 - **环境**：Windows 11 独立工作树（分支 `feat/coach-request-id`，基于合并提交 `9f5e9ac`）；解释器用主检出的虚拟环境；MySQL 集成用例在专用测试环境（真实 MySQL）上运行。
 - **单元**：`pytest tests/unit/test_coach_service.py` 34 项、`tests/unit/test_course_logic.py` 与相邻两文件合计 68 项、`tests/unit/test_course_catalog_cli.py` 与 `tests/unit/test_menu_operations.py` 合计 47 项、契约 `tests/contracts/test_backend_contracts.py` 9 项、`tests/api` 52 项通过；收尾全量 `src.cmd.test unit` 1312 项通过、170 项按入口 deselect。

@@ -71,6 +71,15 @@ def _duplicate_key_error():
     )
 
 
+def _other_integrity_error():
+    """伪装的完整性错误：错误码不是重复键的 1062（这里用外键违反的 1452）。"""
+    return IntegrityError(
+        "INSERT INTO coaches ...",
+        {},
+        _Duplicate(1452, "Cannot add or update a child row: a foreign key constraint fails"),
+    )
+
+
 class _FakeSession:
     def __init__(self):
         self.closed = False
@@ -501,6 +510,21 @@ class CoachRequestTest(CourseLogicTestBase):
         self.assertEqual(str(ctx.exception), "同一请求编号并发提交，请按原编号核实结果")
         self.assertIsInstance(ctx.exception.__cause__, IntegrityError)
         self.assertEqual(len(self.transactions), 2)
+        self.assertEqual(self.request_logged, [])
+
+    def test_other_integrity_error_raises_storage_error_without_retry(self):
+        """不是重复键的完整性错误：和其他数据库错误一样转成 StorageError，不换事务重试。"""
+        service = _FakeService([_other_integrity_error(), _coach_view()])
+        self._wire(service, "_coach_service")
+
+        with self.assertRaises(StorageError) as ctx:
+            self.logic.create_coach(ADMIN, COACH_DATA, REQUEST_ID)
+        self.assertEqual(str(ctx.exception), "保存教练档案失败")
+        self.assertIsInstance(ctx.exception.__cause__, IntegrityError)
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual(len(self.transactions), 1)
+        self.assertEqual(len(service.calls), 1)
+        self.assertTrue(self.opened[0].closed)
         self.assertEqual(self.request_logged, [])
 
     def test_deadlock_1213_retries_once_with_same_request_id(self):

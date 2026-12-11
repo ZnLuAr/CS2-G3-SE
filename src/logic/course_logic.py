@@ -100,6 +100,9 @@ class CourseLogic:
             except IntegrityError as exc:
                 # 同一 request_id 的唯一约束冲突交给 create_coach 换新事务回放；
                 # 其他完整性错误和其他数据库错误一样转成 StorageError。
+                # 这样判断的前提是 coaches 表没有唯一键（只有自增主键）：事务里会落 1062 的
+                # 只有 operation_records 的 uq_operation_request；将来给 coaches 加唯一键时，
+                # 教练行上的重复键也会被当成请求编号冲突，要一并调整这里。
                 if is_duplicate_key(exc):
                     raise
                 raise StorageError("保存教练档案失败") from exc
