@@ -37,7 +37,7 @@ python -m pytest tests/contracts -q
 
 测试报告列出运行数、失败数和跳过原因。断言失败时同时检查业务输入、返回值和副作用；导入失败时确认已激活虚拟环境，且终端所在目录包含 `main.py`。
 
-完整合同目录还核对销售来源与规则版本的复合外键；单文件的标准库命令只运行公开声明检查。单元测试包含推荐快照交换期间保留新刷新请求的用例；API 测试包含 BIGINT 字符串编号和统一错误响应。实际执行结果记录在[测试笔记](../docs/dev-materials-for-report/testing-notes.md)。
+完整合同目录还核对销售来源与规则版本的复合外键；单文件的标准库命令只运行公开声明检查。单元测试包含推荐快照交换期间保留新刷新请求的用例；API 测试包含 BIGINT 字符串编号和统一错误响应。功能清单格式契约的换行符检查按字节进行：工作树按 CRLF 检出（Git 的 `core.autocrlf` 为 `true`）时，真实清单用例会报「文件包含回车符（CR）」，这是本机检出设置造成的，把 `core.autocrlf` 设为 `input` 后重新检出即可。实际执行结果记录在[测试笔记](../docs/dev-materials-for-report/testing-notes.md)。
 
 ## MySQL 集成测试
 

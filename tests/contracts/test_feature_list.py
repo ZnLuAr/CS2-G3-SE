@@ -333,7 +333,9 @@ class FeatureListContractTests(unittest.TestCase):
         other[1] = "预约"
         second = valid_record("DEMO-03")
         second[1] = "会员"
-        problems = find_problems(build_list_bytes([HEADER, first, other, second]))
+        third = valid_record("DEMO-04")
+        third[1] = "会员"
+        problems = find_problems(build_list_bytes([HEADER, first, other, second, third]))
         self.assertEqual(problems, ["第 4 行（ID DEMO-03）的模块「会员」此前已出现过，同一模块的记录应连续排列"])
 
     def test_module_suffix_descending_is_reported(self) -> None:
@@ -371,9 +373,12 @@ class FeatureListContractTests(unittest.TestCase):
     def test_module_suffix_check_skips_incomparable_rows(self) -> None:
         """编号形态非法或列数不对的行不参与顺序比较，也不产生级联问题。
 
-        后两组同时守护比较基准的维护：新模块首行编号形态非法时不沿用上一模块
-        的基准（否则会把上一模块的编号拿来比较、误报倒序）；同模块内跳过非法行
-        时不清空基准（否则非法行之后的真实倒序会漏报）。
+        参与比较以完整 ID 形态判定，不以数字结尾判定：DEMO_09 以数字结尾但含
+        下划线，仍不参与比较。列数不对的行在模块遍历中整个跳过，不更新模块与
+        基准状态：短行编号取大数后缀，参与比较会误报倒序；模块格错位的宽行若
+        参与，会把后续合法行误报成模块不连续。最后两组守护比较基准的维护：新
+        模块首行编号形态非法时不沿用上一模块的基准；同模块内跳过非法行时不清
+        空基准（否则非法行之后的真实倒序会漏报）。
         """
         comparable = []
         for identifier in ("SYS-01", "SYS-02"):
@@ -382,7 +387,7 @@ class FeatureListContractTests(unittest.TestCase):
             comparable.append(record)
         bad_shape = valid_record("DEMO-A")
         bad_shape[1] = "基础"
-        short_row = valid_record("DEMO-01")[:11]
+        short_row = valid_record("DEMO-09")[:11]
         short_row[1] = "基础"
 
         def in_module(identifier: str, module: str) -> list[str]:
@@ -393,7 +398,13 @@ class FeatureListContractTests(unittest.TestCase):
         cases = [
             ("编号形态非法", [HEADER, comparable[0], bad_shape, comparable[1]], 1,
              ["形态不符合约定"]),
+            ("编号形态非法但以数字结尾", [HEADER, comparable[0], in_module("DEMO_09", "基础"),
+             comparable[1]], 1,
+             ["形态不符合约定"]),
             ("列数不对", [HEADER, comparable[0], short_row, comparable[1]], 1,
+             ["应为 12 列"]),
+            ("列数不对且模块格错位", [HEADER, comparable[0],
+             ["X-07", "错位模块", *valid_record("X-07")[2:12], "多出的一格"], comparable[1]], 1,
              ["应为 12 列"]),
             ("新模块首行编号形态非法", [HEADER, in_module("MEM-05", "会员"),
              in_module("DEMO-A", "预约"), in_module("BOOK-01", "预约")], 1,
