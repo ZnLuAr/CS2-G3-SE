@@ -322,11 +322,13 @@ describe('教练详情面板（模拟响应）', () => {
     })
     await confirmActive(gone.panel, '停用教练', '.btn-danger')
     expect(gone.panel.get('.notice--warn').text()).toContain('没有查到这位教练的档案，请返回列表核对')
-    // 查不到的结论：主按钮是「返回列表核对」，点它收起面板回列表（不弹确认）；「重新提交」禁用并在悬浮说明里写明原因（保留而非移除）。
+    // 查不到的结论：主按钮是「返回列表核对」，点它收起面板回列表（不弹确认）；「重新提交」用 aria-disabled 标注不可用
+    //（不用原生 disabled，键盘焦点不会因禁用掉回页面）并在悬浮说明里写明原因（保留而非移除）。
     const goneActions = gone.panel.get('.notice__actions')
     expect(goneActions.get('.btn-primary').text()).toBe('返回列表核对')
     const goneResubmit = goneActions.findAll('button').find(button => button.text() === '重新提交')!
-    expect(goneResubmit.attributes('disabled')).toBeDefined()
+    expect(goneResubmit.attributes('disabled')).toBeUndefined()
+    expect(goneResubmit.attributes('aria-disabled')).toBe('true')
     expect(goneResubmit.attributes('title')).toBe('这次写入没有落地，没有可重新提交的内容')
     await goneActions.get('.btn-primary').trigger('click')
     await flushPromises()
@@ -344,6 +346,11 @@ describe('教练详情面板（模拟响应）', () => {
     const checkingActions = checking.panel.get('.notice__actions')
     expect(checkingActions.get('.btn-primary').text()).toBe('正在查询…')
     expect(checkingActions.findAll('button').find(button => button.text() === '重新提交')!.classes()).toContain('btn-secondary')
+    // 查询在途的「重新确认」保持可聚焦（不禁用），用 aria-busy / aria-disabled 传达在途状态。
+    const checkingVerify = checkingActions.findAll('button').find(button => button.text() === '正在查询…')!
+    expect(checkingVerify.attributes('disabled')).toBeUndefined()
+    expect(checkingVerify.attributes('aria-busy')).toBe('true')
+    expect(checkingVerify.attributes('aria-disabled')).toBe('true')
     // 同一条用例里连续两个场景：把上一幕的焦点还给页面主体，不残留给下一幕。
     ;(document.activeElement as HTMLElement | null)?.blur()
 
@@ -504,5 +511,89 @@ describe('教练详情面板（模拟响应）', () => {
     await flushPromises()
     expect(getCoach).toHaveBeenLastCalledWith('13', expect.any(AbortSignal))
     expect(panel.get('.notice--ok').text()).toContain('教练已停用')
+  })
+
+  it('保存请求在途时切换目标：迟到的成功只补上一位的详情缓存与列表失效，不在新面板显示提示', async () => {
+    // 对 LIN1 的保存请求挂起；期间换到 LIN2 并对它发起恢复（同样挂起），两个请求同时在途。
+    let resolveSave: ((view: CoachView) => void) | null = null
+    let resolveRecover: ((view: CoachView) => void) | null = null
+    const pendingSave = new Promise<CoachView>(resolve => { resolveSave = resolve })
+    const pendingRecover = new Promise<CoachView>(resolve => { resolveRecover = resolve })
+    const { panel, queryClient } = await mountDetail({
+      updateCoach: vi.fn().mockImplementationOnce(() => pendingSave),
+      setCoachActive: vi.fn().mockImplementationOnce(() => pendingRecover),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockResolvedValue(LIN2),
+    })
+    await enterEdit(panel)
+    await fill(panel, '林一一', '13800000000')
+    await save(panel)
+    await panel.setProps({ coachId: LIN2.id })
+    await flushPromises()
+    await confirmActive(panel, '恢复教练', '.btn-secondary')
+    expect(actionButton(panel, '修改资料').attributes('disabled')).toBeDefined()
+
+    // LIN1 的保存迟到返回成功：写入已经落在服务端，只补它的详情缓存并让列表失效重取。
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    resolveSave!({ ...LIN1, name: '林一一', updatedAt: '2026-12-12T12:00:00Z' })
+    await flushPromises()
+    expect(panel.find('.notice--ok').exists()).toBe(false)
+    expect(panel.find('.notice--warn').exists()).toBe(false)
+    expect(queryClient.getQueryData(['coach', '4', '13'])).toMatchObject({ id: '13', name: '林一一' })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['coaches', '4'] })
+    // LIN2 面板正在途的恢复标志不被迟到的保存误清：按钮仍禁用，恢复返回后按成功处理。
+    expect(actionButton(panel, '修改资料').attributes('disabled')).toBeDefined()
+    resolveRecover!({ ...LIN2, isActive: true })
+    await flushPromises()
+    expect(panel.get('.notice--ok').text()).toContain('教练已恢复')
+    expect(actionButton(panel, '修改资料').attributes('disabled')).toBeUndefined()
+  })
+
+  it('保存请求在途时切换目标：迟到的结果未知不进入新目标的待核实', async () => {
+    let rejectSave: ((error: ApiError) => void) | null = null
+    const pendingSave = new Promise<CoachView>((resolve, reject) => { rejectSave = reject })
+    const { panel } = await mountDetail({
+      updateCoach: vi.fn().mockImplementationOnce(() => pendingSave),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockResolvedValue(LIN2),
+    })
+    await enterEdit(panel)
+    await fill(panel, '林一一', '13800000000')
+    await save(panel)
+    await panel.setProps({ coachId: LIN2.id })
+    await flushPromises()
+
+    // LIN1 的保存迟到返回 503（结果未知）：上一位的命令不挂到新目标的面板上。
+    rejectSave!(failure(503, '服务暂时不可用', 'verify'))
+    await flushPromises()
+    expect(panel.find('.notice--warn').exists()).toBe(false)
+    expect(panel.find('.notice--ok').exists()).toBe(false)
+    expect(panel.findAll('.coach-panel__actions button').map(button => button.text())).toEqual(['恢复教练', '修改资料', '收起'])
+  })
+
+  it('停用请求在途时切换目标：迟到的明确拒绝不在新面板显示提示', async () => {
+    let rejectStop: ((error: ApiError) => void) | null = null
+    let resolveRecover: ((view: CoachView) => void) | null = null
+    const pendingStop = new Promise<CoachView>((resolve, reject) => { rejectStop = reject })
+    const pendingRecover = new Promise<CoachView>(resolve => { resolveRecover = resolve })
+    const { panel } = await mountDetail({
+      setCoachActive: vi.fn()
+        .mockImplementationOnce(() => pendingStop)
+        .mockImplementationOnce(() => pendingRecover),
+      getCoach: vi.fn().mockResolvedValueOnce(LIN1).mockResolvedValue(LIN2),
+    })
+    await confirmActive(panel, '停用教练', '.btn-danger')
+    await panel.setProps({ coachId: LIN2.id })
+    await flushPromises()
+    await confirmActive(panel, '恢复教练', '.btn-secondary')
+    expect(actionButton(panel, '修改资料').attributes('disabled')).toBeDefined()
+
+    // LIN1 的停用迟到返回 409（仍有未结束课次）：拒绝说明不写进新目标的面板，在途标志也不被误清。
+    rejectStop!(failure(409, '该教练仍有未结束课次，不能停用'))
+    await flushPromises()
+    expect(panel.text()).not.toContain('不能停用这位教练')
+    expect(panel.find('.notice--warn').exists()).toBe(false)
+    expect(actionButton(panel, '修改资料').attributes('disabled')).toBeDefined()
+    resolveRecover!({ ...LIN2, isActive: true })
+    await flushPromises()
+    expect(panel.get('.notice--ok').text()).toContain('教练已恢复')
   })
 })

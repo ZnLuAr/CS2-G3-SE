@@ -269,8 +269,11 @@ function verify(): void {
   void verifyByRequest()
 }
 
-/** 是否需要先确认才能关闭：结果待核实且管理员还没有核对过。 */
+/** 是否需要先确认才能关闭：提交在途（结果还没回来）或结果待核实且管理员还没有核对过。
+    提交在途就走出口的话，迟到的「结果未知且核实失败」没有人接，列表缓存不失效、
+    下一次全新提交换新请求编号，可能建出重复档案；先确认把管理员留在页面等结果。 */
 function needsConfirm(): boolean {
+  if (phase.value === 'submitting') return true
   return phase.value === 'unknown' && !verifyAsked.value
 }
 

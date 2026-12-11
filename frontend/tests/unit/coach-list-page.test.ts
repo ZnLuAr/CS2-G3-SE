@@ -44,7 +44,7 @@ interface Harness {
   getCoach: ReturnType<typeof vi.fn>
 }
 
-async function mountList(url = '/admin/coaches', listCoaches = vi.fn().mockResolvedValue(reply([LIN1, LIN2])), queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }), updateCoach = vi.fn()): Promise<Harness> {
+async function mountList(url = '/admin/coaches', listCoaches = vi.fn().mockResolvedValue(reply([LIN1, LIN2])), queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }), updateCoach = vi.fn(), createCoach: ReturnType<typeof vi.fn> = vi.fn()): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -61,7 +61,7 @@ async function mountList(url = '/admin/coaches', listCoaches = vi.fn().mockResol
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
-        [coachApiKey as symbol]: { listCoaches, getCoach, getCoachByRequest: vi.fn().mockReturnValue(new Promise<CoachView>(() => {})), createCoach: vi.fn(), updateCoach, setCoachActive: vi.fn() } as unknown as CoachApi,
+        [coachApiKey as symbol]: { listCoaches, getCoach, getCoachByRequest: vi.fn().mockReturnValue(new Promise<CoachView>(() => {})), createCoach, updateCoach, setCoachActive: vi.fn() } as unknown as CoachApi,
         // 列表页从应用上下文取当前账号放进查询键；上下文用 reactive 对齐真实 store 的 ref 解包。
         [appContextKey as symbol]: { auth: reactive({ actor: ADMIN }), fatalMessage: ref<string | null>(null) },
       },
@@ -263,5 +263,63 @@ describe('教练列表页（模拟响应）', () => {
     expect(staying.router.currentRoute.value.path).toBe('/admin/coaches')
     expect(staying.page.findComponent(CoachCreatePanel).exists()).toBe(true)
     expect(staying.page.get('.notice--warn').text()).toContain('建档结果待核实')
+  })
+
+  // 提交在途的三条出口（点「新建教练」、点行、离开本页）都要先确认：迟到的「结果未知且核实失败」
+  // 没有人接的话，列表缓存不失效、下一次全新提交换新请求编号，可能建出重复档案。
+  async function submitInFlight(): Promise<{ page: VueWrapper; router: ReturnType<typeof createRouter>; createCoach: ReturnType<typeof vi.fn> }> {
+    const createCoach = vi.fn().mockReturnValue(new Promise<CoachView>(() => {}))
+    const { page, router } = await mountList('/admin/coaches', vi.fn().mockResolvedValue(reply([LIN1, LIN2])), undefined, undefined, createCoach)
+    await createButton(page).trigger('click')
+    await flushPromises()
+    const form = page.getComponent(CoachCreatePanel)
+    await form.findAll('input')[0]!.setValue('林三')
+    await form.get('form').trigger('submit')
+    await flushPromises()
+    expect(createCoach).toHaveBeenCalledTimes(1)
+    return { page, router, createCoach }
+  }
+
+  it('提交在途时再点「新建教练」：先确认才收起，取消则留在面板', async () => {
+    const { page } = await submitInFlight()
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    await createButton(page).trigger('click')
+    await flushPromises()
+    const dialog = page.get('dialog')
+    expect(dialog.text()).toContain('收起后这次待核实状态不会保留')
+    await dialog.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(page.findComponent(CoachCreatePanel).exists()).toBe(true)
+
+    // 确认收起：面板卸载，这次在途提交由管理员自己结束。
+    await createButton(page).trigger('click')
+    await flushPromises()
+    await page.get('dialog').get('.btn-danger').trigger('click')
+    await flushPromises()
+    expect(page.findComponent(CoachCreatePanel).exists()).toBe(false)
+  })
+
+  it('提交在途时点表格行：先确认才切到详情，取消则留在新建面板', async () => {
+    const { page } = await submitInFlight()
+    await page.findAll('tbody tr')[0]!.trigger('click')
+    await flushPromises()
+    const dialog = page.get('dialog')
+    expect(dialog.text()).toContain('收起后这次待核实状态不会保留')
+    await dialog.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(page.findComponent(CoachCreatePanel).exists()).toBe(true)
+    expect(page.findComponent(CoachDetailPanel).exists()).toBe(false)
+  })
+
+  it('提交在途时离开本页：先确认才放行，取消则留在本页', async () => {
+    const { page, router } = await submitInFlight()
+    void router.push('/elsewhere')
+    await flushPromises()
+    const dialog = page.get('dialog')
+    expect(dialog.text()).toContain('离开后这次待核实状态不会保留')
+    await dialog.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/coaches')
+    expect(page.findComponent(CoachCreatePanel).exists()).toBe(true)
   })
 })

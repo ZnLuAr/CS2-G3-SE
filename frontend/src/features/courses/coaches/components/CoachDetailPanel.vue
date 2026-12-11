@@ -39,11 +39,12 @@
         <!-- 按钮的 DOM 顺序固定，主次只换类名；不适用的结论下「重新提交」禁用而不是移除，结论切换时键盘焦点不会因重建掉回页面 -->
         <template #actions>
           <!-- 核实期间不禁用这个按钮：verifyOnce 入口的在途守卫已经挡住重复查询，而禁用会丢掉
-               进入待核实时放到按钮上的焦点（禁用中的元素不能聚焦，聚焦中的元素被禁用时焦点掉回页面） -->
-          <button ref="verifyButton" type="button" class="btn" :class="verifyPrimary ? 'btn-primary' : 'btn-secondary'" @click="verifyOnce()">
+               进入待核实时放到按钮上的焦点（禁用中的元素不能聚焦，聚焦中的元素被禁用时焦点掉回页面）；
+               在途与不可用状态用 aria 标注传达，按钮保持可聚焦、可被读屏定位 -->
+          <button ref="verifyButton" type="button" class="btn" :class="verifyPrimary ? 'btn-primary' : 'btn-secondary'" :aria-busy="verifyChecking" :aria-disabled="verifyChecking" @click="verifyOnce()">
             {{ verifyChecking ? '正在查询…' : '重新确认' }}
           </button>
-          <button type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" :disabled="resubmitBlocked" :title="resubmitBlocked ? '这次写入没有落地，没有可重新提交的内容' : undefined" @click="resubmitPending">重新提交</button>
+          <button type="button" class="btn" :class="resubmitPrimary ? 'btn-primary' : 'btn-secondary'" :aria-disabled="resubmitBlocked" :title="resubmitBlocked ? '这次写入没有落地，没有可重新提交的内容' : undefined" @click="resubmitPending">重新提交</button>
           <button v-if="verifyNote === 'notFound'" type="button" class="btn btn-primary" @click="backToList">返回列表核对</button>
         </template>
       </NoticeBar>
@@ -159,7 +160,8 @@ const verifyNote = ref<'unchecked' | 'checking' | 'mismatch' | 'notFound' | 'fai
     其余（还没查、查询中、查询失败）主按钮都是「重新确认」，它始终保留。 */
 const resubmitPrimary = computed(() => verifyNote.value === 'mismatch')
 const verifyPrimary = computed(() => !resubmitPrimary.value && verifyNote.value !== 'notFound')
-/** 「查不到」的结论下「重新提交」禁用：这次写入没有落地，没有可重新提交的内容；按钮保留，悬浮说明写明原因。 */
+/** 「查不到」的结论下「重新提交」不可用：这次写入没有落地，没有可重新提交的内容；按钮保留并用 aria-disabled
+    标注（不用原生 disabled，避免键盘焦点因禁用掉回页面），悬浮说明写明原因，入口按同一条件挡住点击。 */
 const resubmitBlocked = computed(() => verifyNote.value === 'notFound')
 const verifyChecking = ref(false)
 const saving = ref(false)
@@ -210,6 +212,13 @@ function applied(view: CoachView, entry: { title: string; message?: string }): v
   mode.value = 'view'
   // 保存成功回到查看态后焦点回到「修改资料」按钮：它刚随查看态一起重新出现。
   void nextTick(() => editButton.value?.focus())
+}
+
+/** 换目标后迟到的成功只走缓存这一半：详情缓存写入服务端返回的档案、列表缓存失效重取。
+    不给当前面板提示、不进待核实、不动焦点——那些属于换目标后的新一轮交互。 */
+function cacheRemotely(view: CoachView): void {
+  queryClient.setQueryData(['coach', owner, view.id], view)
+  void queryClient.invalidateQueries({ queryKey: ['coaches', owner] })
 }
 
 /** 意料之外的异常与 5xx / verify 都按结果未知处理；401 由全局处理器回登录页。 */
@@ -275,7 +284,12 @@ async function sendUpdate(input: CoachInput): Promise<void> {
   saving.value = true
   try {
     const view = await api.updateCoach(props.coachId, input)
-    if (queryKey.value !== key) return
+    if (queryKey.value !== key) {
+      // 迟到的成功属于上一位教练：写入已经落在服务端，只把它的详情缓存与列表失效补上，
+      // 提示、模式、焦点与在途标志都归当前面板，不碰。
+      if (isCoachView(view)) cacheRemotely(view)
+      return
+    }
     // 2xx 但响应体不是教练档案：结果按未知处理，不能带着它进成功态。
     if (!isCoachView(view)) {
       enterVerify('update', { input })
@@ -348,7 +362,11 @@ async function sendActive(isActive: boolean): Promise<void> {
   setting.value = true
   try {
     const view = await api.setCoachActive(props.coachId, isActive)
-    if (queryKey.value !== key) return
+    if (queryKey.value !== key) {
+      // 迟到的成功属于上一位教练：写入已经落在服务端，只把它的详情缓存与列表失效补上。
+      if (isCoachView(view)) cacheRemotely(view)
+      return
+    }
     if (!isCoachView(view)) {
       enterVerify(kind, { target: isActive })
       return
@@ -489,10 +507,11 @@ async function verifyOnce(): Promise<void> {
   }
 }
 
-/** 修改与启停都是幂等的：用同一份输入或同一个目标状态再发一次是安全的。 */
+/** 修改与启停都是幂等的：用同一份输入或同一个目标状态再发一次是安全的。
+    「查不到」的结论下没有可重新提交的内容，aria-disabled 之外由这里挡住点击。 */
 async function resubmitPending(): Promise<void> {
   const pending = pendingVerify.value
-  if (!pending) return
+  if (!pending || resubmitBlocked.value) return
   pendingVerify.value = null
   verifyNote.value = 'unchecked'
   if (pending.kind === 'update' && pending.input) await sendUpdate(pending.input)

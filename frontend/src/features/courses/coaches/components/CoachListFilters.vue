@@ -48,7 +48,7 @@ const emit = defineEmits<{ apply: [draft: CoachFilterDraft]; clear: []; create: 
 
 const keyword = ref(props.keyword)
 
-// 地址栏变化（前进后退、清除筛选、建档待核实的按姓名核对）时同步到输入框。
+// 地址栏变化（前进后退、清除筛选）时同步到输入框。
 watch(() => props.keyword, next => { keyword.value = next })
 
 function draft(isActive: boolean | undefined): CoachFilterDraft {
