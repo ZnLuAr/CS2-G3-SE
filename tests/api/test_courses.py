@@ -245,7 +245,7 @@ def test_create_reports_unknown_outcome_without_identifiers(client):
     assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
     # 异常在服务返回前抛出，新模板的编号还不知道：没有可核实的编号，前端按名称筛选人工核对。
     assert body["requestId"] is None and body["recordId"] is None
-    assert body["message"] == "服务暂时不可用，请联系维护人员检查。"
+    assert body["message"] == "请求结果尚未确认，请查询原请求"
 
 
 def test_create_unknown_outcome_with_record_id_reports_record_id(client):
@@ -260,7 +260,7 @@ def test_create_unknown_outcome_with_record_id_reports_record_id(client):
     body = response.json()
     assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
     assert body["requestId"] is None and body["recordId"] == "7"
-    assert body["message"] == "服务暂时不可用，请联系维护人员检查。"
+    assert body["message"] == "请求结果尚未确认，请查询原请求"
 
 
 @pytest.mark.parametrize(("body", "fields"), [
