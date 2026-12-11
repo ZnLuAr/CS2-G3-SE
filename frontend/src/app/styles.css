@@ -484,6 +484,41 @@ svg { display: block; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
 
+/* ---------- 体测：列表行内展开详情与对比区 ---------- */
+.expanded-row td { height: auto; padding: 0; }
+.expanded-row .expanded-sheet { border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; padding: var(--s-3) var(--s-4); }
+.expanded-sheet .kv { font-size: 14px; }
+.compare { display: grid; gap: var(--s-3); padding: var(--s-4); }
+.compare-selects { display: flex; gap: var(--s-3); flex-wrap: wrap; }
+.compare-selects .field { flex: 1 1 240px; }
+/* 对比板沿用共享网格的斜纹装饰轨，三个差值格等宽排在后面 */
+/* 共享的平板记分牌规则给两行排布留了 192px 最小高度；对比板只有一行，恢复桌面单行的高度。 */
+.compare-board { grid-template-columns: 16px 1fr 1fr 1fr; min-height: 96px; }
+.compare-detail { display: block; font-size: 13px; color: var(--text-rail-dim); }
+@media (max-width: 719px) {
+  .compare-board { grid-template-columns: minmax(0, 1fr); }
+  .compare-board .board__cell { border-left: 0; flex-wrap: wrap; }
+  /* 记分牌的窄屏隐藏标签会让对比板只剩差值数字，这里恢复标签并让它独占一行 */
+  .compare-board .board__label { display: inline; flex-basis: 100%; }
+  /* 窄屏展开行只有跨列的一格，不参与卡片的列网格，整行铺开成块 */
+  .data.rows-plain tr.expanded-row { display: block; }
+  /* 卡片态补列名（沿用表头文字含单位）：编号与测量时间留在第一行，按钮固定在第一行末列。
+     器械与课表的窄屏块也写了 .data td.c-action，这里用 rows-plain 限定本页表格并提高特异度，
+     避免同特异度下被后置的器械规则覆盖成整行。 */
+  .data td.c-time { grid-row: 1; }
+  .data.rows-plain td.c-action { grid-row: 1; grid-column: -2; }
+  .data td.c-member { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); }
+  .data td.c-height, .data td.c-weight, .data td.c-fat { grid-column: 1 / -1; grid-row: auto; }
+  .data td.c-member::before { content: "会员编号 "; }
+  .data td.c-height::before { content: "身高 (cm) "; }
+  .data td.c-weight::before { content: "体重 (kg) "; }
+  .data td.c-fat::before { content: "体脂率 (%) "; }
+  .data td.c-member::before, .data td.c-height::before, .data td.c-weight::before, .data td.c-fat::before {
+    font-family: var(--font-cn); font-size: 13px; font-weight: 400; color: var(--text-3);
+  }
+}
+
+
 /* ===== 教练管理 ===== */
 /* 教练表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
 .coach-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }

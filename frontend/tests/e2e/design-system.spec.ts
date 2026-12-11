@@ -1463,6 +1463,83 @@ test('手形光标：整行可点击的会员列表行是 pointer，不带修饰
   expect(plainRowCursor, '不带修饰类的 .data 表格行').toBe('auto')
 })
 
+test('体测录入页布局 1440 / 1024 / 1023 / 390 宽：无横向滚动、一页一个 h1 与主按钮、表单落在共享网格上、对比板保留斜纹轨且窄屏标签独占一行', async ({ page }) => {
+  // 教练完整页面态：表单卡（唯一主按钮）+ 记分牌 + 表格 + 对比板。
+  const COACH = { accountId: '3', role: 'coach', memberId: null, coachId: '13' }
+  const RECORDED = '2026-10-19T02:00:00Z'
+  const view = (id: string, measuredAt: string) => ({
+    id, memberId: '12', coachId: '13', measuredAt, createdAt: '2026-10-19T03:00:00Z',
+    heightCm: '172.00', weightKg: '65.50', bodyFatPct: '21.30',
+  })
+  const pageData = { items: [view('7', RECORDED), view('9', '2026-08-19T02:00:00Z')], total: 2, page: 1, pageSize: 20 }
+  const comparison = {
+    before: view('9', '2026-08-19T02:00:00Z'), after: view('7', RECORDED),
+    heightDeltaCm: '-1.00', weightDeltaKg: '-1.40', bodyFatDeltaPct: '0.00',
+  }
+  await signIn(page, COACH)
+  await page.route(/\/api\/measurements(\?|$)/, route => route.fulfill({ json: pageData }))
+  await page.route(/\/api\/measurements\/compare/, route => route.fulfill({ json: comparison }))
+  await page.goto('/coach/members/12/measurements')
+
+  const checkLayout = async (width: number) => {
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 表单主按钮是页面唯一主按钮。
+    await expect(page.locator('.btn-primary')).toHaveCount(1)
+    await expect(page.locator('.btn-primary')).toHaveText('保存体测记录')
+    for (const value of await heights(page, '.form .btn')) expect(value, '.form .btn').toBeGreaterThanOrEqual(44)
+    // 列表展开按钮与对比下拉都是触控目标。
+    for (const value of await heights(page, '.btn-expand')) expect(value, '.btn-expand').toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.compare-selects .select')) expect(value, '.compare .select').toBeGreaterThanOrEqual(44)
+    if (width < 720) {
+      // 窄屏对比板三格折成单列：minmax(0, 1fr) 序列化后带逗号，不能按空格拆分计列数。
+      const columns = await page.locator('.compare-board').evaluate(element => getComputedStyle(element).gridTemplateColumns)
+      expect(columns).toBe('minmax(0px, 1fr)')
+      // 窄屏恢复差值格的标签（记分牌的隐藏规则不适用于对比板），每个标签独占一行。
+      // CSS 里写的是 display: inline，但标签是 flex 子项，计算值块化为 block；独占一行由 flex-basis: 100% 保证。
+      const labels = page.locator('.compare-board .board__label')
+      await expect(labels).toHaveCount(3)
+      for (const label of await labels.all()) {
+        await expect(label).toBeVisible()
+        expect(await label.evaluate(element => getComputedStyle(element).display)).toBe('block')
+        expect(await label.evaluate(element => getComputedStyle(element).flexBasis)).toBe('100%')
+      }
+    } else {
+      // 桌面档：斜纹装饰轨保留（16px），三个差值格等宽且排在同一行。
+      const columns = await page.locator('.compare-board').evaluate(element => getComputedStyle(element).gridTemplateColumns)
+      const tracks = columns.split(' ')
+      expect(tracks, `${width} 宽轨道`).toHaveLength(4)
+      expect(tracks[0]).toBe('16px')
+      const boardHeight = await page.locator('.compare-board').evaluate(element => element.getBoundingClientRect().height)
+      expect(boardHeight, `${width} 宽对比板单行`).toBeLessThan(200)
+      // 共享平板规则给记分牌留了 192px 最小高度；对比板分节覆盖回 96px，板高不被它撑高。
+      const boardMinHeight = await page.locator('.compare-board').evaluate(element => getComputedStyle(element).minHeight)
+      expect(boardMinHeight, `${width} 宽对比板最小高度`).toBe('96px')
+      // 表单卡落在共享表单网格上：图例与首字段标签不重叠，字段间距是 32px 间距档
+      // （间距取「下一字段标签顶 − 上一字段输入框底」，即网格行距本身；输入框顶到底的距离会含下一字段的标签与帮助行）。
+      const formGeometry = await page.evaluate(() => {
+        const legend = document.querySelector('.form__legend')!.getBoundingClientRect()
+        const labels = [...document.querySelectorAll('.form label')].map(element => element.getBoundingClientRect())
+        const inputs = [...document.querySelectorAll('.form .input')] as HTMLElement[]
+        const rects = inputs.map(element => element.getBoundingClientRect())
+        // slice(1) 之后的下标从 1 开始：labels[index + 1] 配 rects[index]（上一个输入框），不能配 rect 本身（下一个输入框）。
+        const gaps = rects.slice(1).map((_, index) => Math.round((labels[index + 1]!.y - rects[index]!.bottom) * 10) / 10)
+        return { legendOverlap: Math.round((legend.bottom - labels[0]!.y) * 10) / 10, gaps }
+      })
+      expect(formGeometry.legendOverlap, '图例与首标签重叠量').toBeLessThanOrEqual(0)
+      expect(formGeometry.gaps, `${width} 宽字段间距`).toEqual([32, 32, 32, 32])
+    }
+  }
+
+  for (const width of [1440, 1024, 1023, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(page.locator('.compare-board .board__cell')).toHaveCount(3)
+    await checkLayout(width)
+  }
+})
+
 // —— 器械单元追加（七条）——
 // 器械页的对比度配对在各自用例里核对：badge-warn 只在器械页存在，加进上面跑在会员页的 CONTRAST_PAIRS 会找不到元素；c-updated 等布局类不引入新颜色，无需量测。
 const EQ_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
@@ -2625,7 +2702,6 @@ test('订单详情页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1�
     }
   }
 })
-
 
 test('教练详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、动作按钮 ≥ 44px', async ({ page }) => {
   await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[1] }))
