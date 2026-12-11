@@ -70,6 +70,8 @@ async function mountCreate(options: {
       { path: '/admin/products', component: { template: '<div>产品列表</div>' } },
       { path: '/admin/products/gym-card/:productId', component: { template: '<div>卡详情 {{ $route.params.productId }}</div>' } },
       { path: '/admin/products/lesson-package/:productId', component: { template: '<div>课包详情 {{ $route.params.productId }}</div>' } },
+      { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
+      { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务暂时不可用</div>' } },
     ],
   })
   router.push(options.url ?? '/admin/products/new')
@@ -479,5 +481,23 @@ describe('产品建档页（模拟响应）', () => {
     const guarded = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(guarded)
     expect(guarded.defaultPrevented).toBe(true)
+  })
+
+  it('离开确认放行：登录失效回登录页时不弹确认，直接离开', async () => {
+    const { page, router } = await mountCreate()
+    await page.get('#product-name').setValue('30 天期限卡')
+    await router.push('/login')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(page.find('dialog').exists()).toBe(false)
+  })
+
+  it('离开确认放行：跳到服务不可用页时不弹确认，直接离开', async () => {
+    const { page, router } = await mountCreate()
+    await page.get('#product-name').setValue('30 天期限卡')
+    await router.push('/service-unavailable')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/service-unavailable')
+    expect(page.find('dialog').exists()).toBe(false)
   })
 })
