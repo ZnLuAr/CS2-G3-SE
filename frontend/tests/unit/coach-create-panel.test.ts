@@ -338,6 +338,41 @@ describe('教练新建面板（模拟响应）', () => {
     expect(panel.findAll('button').find(button => button.text() === '正在建档…')!.attributes('disabled')).toBeDefined()
   })
 
+  it('查不到后「重新提交」在途时点「取消」：先确认才收起，取消则留在面板等结果', async () => {
+    const createCoach = vi.fn()
+      .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))
+      .mockReturnValueOnce(new Promise<CoachView>(() => {}))
+    const { panel } = await mountPanel({ createCoach, getCoachByRequest: vi.fn().mockRejectedValue(failure(404, '没有这次提交的记录')) })
+    await fill(panel, '林一', '13800000000')
+    await submit(panel)
+    expect(panel.get('.notice--warn').text()).toContain('这次提交没有建立教练档案')
+    await panel.findAll('button').find(button => button.text() === '重新提交')!.trigger('click')
+    await flushPromises()
+    expect(createCoach).toHaveBeenCalledTimes(2)
+
+    // 「重新提交」是一次新的在途建档命令：之前查不到的结论不豁免它，点「取消」先弹确认。
+    await panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    const dialog = panel.get('dialog')
+    expect(dialog.text()).toContain('收起后这次待核实状态不会保留')
+    expect(panel.emitted('close')).toBeUndefined()
+
+    // 对话框的「取消」是主按钮：留在面板，提示仍是查不到的结论，「重新提交」仍在途。
+    await dialog.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(panel.find('dialog').exists()).toBe(false)
+    expect(panel.emitted('close')).toBeUndefined()
+    expect(panel.get('.notice--warn').text()).toContain('这次提交没有建立教练档案')
+    expect(panel.findAll('button').find(button => button.text() === '正在建档…')!.attributes('disabled')).toBeDefined()
+
+    // 再点「取消」并确认收起：这时才发出 close。
+    await panel.findAll('button').find(button => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    await panel.get('dialog').get('.btn-danger').trigger('click')
+    await flushPromises()
+    expect(panel.emitted('close')).toHaveLength(1)
+  })
+
   it('重新提交成功后，迟到的上一轮核实不产生第二个 created', async () => {
     const createCoach = vi.fn()
       .mockRejectedValueOnce(failure(503, '服务暂时不可用', 'verify'))

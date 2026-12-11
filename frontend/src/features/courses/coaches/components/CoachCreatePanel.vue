@@ -88,7 +88,8 @@ const verifyNote = ref<VerifyNote>('checking')
 const verifyChecking = ref(false)
 /** 核实流程的代次：每次启动核实或「重新提交」都加一，迟到的上一轮按代次失效，不再动在途标志。 */
 let verifyGeneration = 0
-/** 是否核对过（核实得出「这次提交没有建出档案」的结论或点过「重新确认」）：核对过之后关闭面板不再弹确认。 */
+/** 是否核对过（核实得出「这次提交没有建出档案」的结论或点过「重新确认」）：核对过之后关闭面板不再弹确认。
+    点「重新提交」会回到未核对：新的在途建档命令期间出口仍先确认。 */
 const verifyAsked = ref(false)
 
 const submitting = computed(() => phase.value === 'submitting')
@@ -131,6 +132,8 @@ async function resubmit(): Promise<void> {
   const input = submitted.value
   const requestId = pendingRequestId.value
   if (!input || !requestId || resubmitting.value) return
+  // 重新提交是一次新的在途建档命令：回到「未核对」状态，POST 在途期间走出口与全新提交同样先确认。
+  verifyAsked.value = false
   const generation = ++verifyGeneration
   resubmitting.value = true
   try {
@@ -271,7 +274,8 @@ function verify(): void {
 
 /** 是否需要先确认才能关闭：提交在途（结果还没回来）或结果待核实且管理员还没有核对过。
     提交在途就走出口的话，迟到的「结果未知且核实失败」没有人接，列表缓存不失效、
-    下一次全新提交换新请求编号，可能建出重复档案；先确认把管理员留在页面等结果。 */
+    下一次全新提交换新请求编号，可能建出重复档案；先确认把管理员留在页面等结果。
+    「重新提交」在途期间也按未核对处理：之前核对过的结论随新的在途命令作废。 */
 function needsConfirm(): boolean {
   if (phase.value === 'submitting') return true
   return phase.value === 'unknown' && !verifyAsked.value
