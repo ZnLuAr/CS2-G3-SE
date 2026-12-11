@@ -29,9 +29,9 @@ describe('侧栏导航分组', () => {
     // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；课程安排随后挂上页面；通知页与我的订单挂上页面后也已实现；我的候补随候补页挂上。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
     expect(member.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/bookings', '/equipment', '/notifications', '/orders', '/profile', '/sessions', '/waitlist'])
-    // 前台的已实现入口按侧栏渲染顺序排列（会员分组在前，销售与预约分组在后）；订单查询随订单页挂上，候补办理随候补页挂上。
+    // 前台的已实现入口按侧栏渲染顺序排列（会员分组在前，销售与预约分组在中，器械在公共分组）；订单查询随订单页挂上，候补办理随候补页挂上。
     const front = navigationFor('receptionist', featureRoutes).flatMap(group => group.entries)
-    expect(front.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/front/members', '/front/orders', '/front/bookings', '/front/waitlist'])
+    expect(front.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/front/members', '/front/orders', '/front/bookings', '/front/waitlist', '/equipment'])
   })
 
   it('子页面也高亮所属入口，相似前缀不算', () => {
