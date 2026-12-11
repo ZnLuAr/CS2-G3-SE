@@ -709,7 +709,7 @@ def reservation_logic(initialized_mysql_database):
         BookingService(auth, timezone_name=ZONE),
         CourseService(auth),
         NotificationService(auth, timezone_name=ZONE),
-        WaitlistService(auth),
+        WaitlistService(auth, timezone_name=ZONE),
     )
     with patch("src.services.booking_service.datetime", utc_clock_at(CANCEL_CLOCK)), patch(
         "src.logic.reservation_logic.datetime", utc_clock_at(CANCEL_CLOCK),
