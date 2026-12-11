@@ -1,5 +1,6 @@
-# 容器编排：MySQL、后端 API 与前端站点。完整步骤与常见失败见
-# docs/deployment.md。所有变量来自同目录的 .env（模板 .env.example）。
+# 容器编排：MySQL（db）、后端 API（api）与前端站点（web）。完整步骤与
+# 常见失败见 docs/deployment.md。所有变量来自同目录的 .env（模板
+# .env.example）。
 name: gym
 
 services:
@@ -24,7 +25,7 @@ services:
       start_period: 60s
     restart: unless-stopped
 
-  backend:
+  api:
     build:
       context: .
       dockerfile: Dockerfile
@@ -42,31 +43,21 @@ services:
       - backend-logs:/app/logs
     restart: unless-stopped
 
-  frontend:
+  web:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      # 构建期注入统一路径前缀（.env 的 WEB_BASE）：资源、路由与 API 回退
+      # 三处共用，不在容器运行阶段拼前缀。
+      args:
+        VITE_BASE: ${WEB_BASE:-/}
     depends_on:
-      - backend
+      - api
     ports:
-      - "${SITE_PORT:-8080}:8080"
-    # 接入既有 Caddy 网关（生产环境）时：删除上面的 ports，改用下面的固定
-    # 别名加入网关网络；同时取消文件末尾 networks 段的注释。步骤见
-    # docs/deployment.md「接入既有 Caddy 网关」。
-    # networks:
-    #   default: {}
-    #   gateway:
-    #     aliases:
-    #       - gym-frontend
+      # 默认只发布到宿主机回环，经前置网关转发；SITE_BIND/SITE_PORT 可改。
+      - "${SITE_BIND:-127.0.0.1}:${SITE_PORT:-30022}:8080"
     restart: unless-stopped
 
 volumes:
   db-data:
   backend-logs:
-
-# 接入既有 Caddy 网关时取消注释：GATEWAY_NETWORK 填网关容器所在的
-# Docker 网络名（在 .env 中设置）。
-# networks:
-#   gateway:
-#     external: true
-#     name: ${GATEWAY_NETWORK:?请在 .env 设置 GATEWAY_NETWORK}

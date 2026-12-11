@@ -18,7 +18,9 @@ declare module 'vue-router' {
 
 export function createAppRouter(
   auth: AuthStore,
-  history: RouterHistory = createWebHistory(),
+  // 默认 history base 跟随构建 base（import.meta.env.BASE_URL），子路径
+  // 部署时页面地址与静态资源使用同一前缀；调用方显式传入时不受影响。
+  history: RouterHistory = createWebHistory(import.meta.env.BASE_URL),
   hasFatalError: () => boolean = () => false,
 ) {
   const router = createRouter({

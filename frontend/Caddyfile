@@ -1,6 +1,6 @@
 # 前端站点与 API 代理配置。站点地址默认容器内 8080（非特权端口，非 root
 # 可监听），接入外部网关时由环境变量 SITE_ADDRESS 覆盖。
-# /api/* 反向代理到 backend:8000 并保留路径前缀；其余地址回退 index.html
+# /api/* 反向代理到 api:8000 并保留路径前缀；其余地址回退 index.html
 # （Vue Router 使用 History 路由）。压缩由 encode 提供。
 {
 	admin off
@@ -12,7 +12,7 @@
 	root * /srv
 
 	handle /api/* {
-		reverse_proxy backend:8000
+		reverse_proxy api:8000
 	}
 
 	handle {

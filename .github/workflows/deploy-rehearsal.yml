@@ -41,6 +41,7 @@ jobs:
     timeout-minutes: 40
     env:
       SITE_PORT: "8080"
+      WEB_BASE: "/"
       DEMO_PASSWORD: "change-me-demo-password"
     steps:
       - uses: actions/checkout@v4

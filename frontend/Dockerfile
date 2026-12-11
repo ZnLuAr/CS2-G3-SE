@@ -1,11 +1,20 @@
 # 前端镜像：第一阶段用 Node 22 执行类型检查与构建，第二阶段把产物交给
-# Caddy 托管并反向代理 /api 到 backend:8000。
+# Caddy 托管并反向代理 /api 到 api:8000。
 FROM node:22-slim AS build
 WORKDIR /app
 
 # 先复制依赖清单再安装，让依赖层在源码变动之间可复用。
 COPY package.json package-lock.json ./
 RUN npm ci
+
+# 构建参数 VITE_BASE 是资源、路由与 API 回退共用的统一路径前缀，由 compose
+# 的 WEB_BASE 传入；默认 / 即站点根路径。
+ARG VITE_BASE=/
+ENV VITE_BASE=${VITE_BASE}
+
+# 把 Node 堆上限封在 1280 MB：内存紧张的构建机上堆耗尽以明确报错结束，
+# 而不是被内核 OOM 杀掉机器上的随机进程。该配置只作用于构建阶段。
+ENV NODE_OPTIONS=--max-old-space-size=1280
 
 COPY . .
 RUN npm run build
