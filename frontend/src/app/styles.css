@@ -484,6 +484,67 @@ svg { display: block; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
 
+/* ===== 课程管理 ===== */
+/* 课程表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
+.course-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
+/* 课程详情面板：资料、动作、标签分区纵向排布；复用 .sheet、.kv、.footnote，只补面板自身的网格、内边距与间距 */
+.course-panel { display: grid; gap: var(--s-3); padding: var(--s-4); }
+.course-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* 课程页带动作按钮的待核实提示条（新建面板、详情面板、标签分节）：正文占满一行，按钮另起一行并允许折行，三种宽度下排布一致；共享 .notice 不动 */
+.course-create .notice--warn, .course-panel .notice--warn { flex-direction: column; align-items: stretch; }
+.course-create .notice--warn .notice__actions, .course-panel .notice--warn .notice__actions { flex-wrap: wrap; }
+/* 查询中的「重新确认」不用 disabled：按钮带 disabled 时浏览器会把正在聚焦的按钮的焦点交回 body，查询结束也不回来；
+   改用 aria-disabled 保留焦点与键盘行为，点击由脚本守卫拦住，外观与共享 .btn:disabled 相同 */
+.course-create .btn[aria-disabled="true"], .course-panel .btn[aria-disabled="true"], .course-tags .btn[aria-disabled="true"] { background: var(--line); border-color: var(--line); color: var(--text-3); cursor: not-allowed; }
+/* 面板标题是程序聚焦的落点（tabindex="-1"，Tab 不到达）：脚本聚焦后浏览器可能画出焦点环，这里去掉 */
+.course-panel > .section-title:focus, .course-edit > .section-title:focus { outline: none; }
+/* 课程说明是多行文本：按填写时的换行显示，长串在任意处折行；限宽与表单、标签添加行对齐 */
+.course-panel__desc { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 640px; }
+/* 说明输入框是多行：.input 默认固定 44px 高，这里放开高度并给出行高 */
+.input.input-area { height: auto; min-height: 132px; padding: var(--s-2); line-height: 1.5; resize: vertical; }
+/* 标签分区：与上方资料用一条分隔线隔开；标题下的提示条、添加表单、列表与分页条纵向排布。
+   分区标题比面板标题低一级：用令牌阶梯里 .board__text / .state h2 的 20px 档 */
+.course-tags { display: grid; gap: var(--s-3); border-top: 1px solid var(--line); padding-top: var(--s-3); }
+.course-tags .section-title { font-size: 20px; font-weight: 600; }
+.course-tags__add { display: grid; gap: var(--s-3); max-width: 640px; }
+.course-tags__row { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.course-tags__row .input { flex: 1 1 200px; }
+/* 标签表与上方 640 的添加表单对齐：三列缩进同一宽度，操作列不再按剩余空间摊开 */
+.course-tag-table { max-width: 640px; }
+/* 「操作」列只放一个「移除」按钮：固定 120，剩余宽度留给标签列（固定前这列按剩余空间摊到约 200） */
+.course-tag-table :is(th, td):last-child { width: 120px; }
+/* 点行或点「新建模板」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
+.course-panel, .course-create, .course-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+@media (max-width: 719px) {
+  /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
+  .course-panel, .course-create, .course-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+  /* 详情面板与标签分区的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
+  .course-panel__actions .btn, .course-tags__row .btn, .course-tags .btn-danger { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 折卡片后放开课程表格名称格的禁折行：长名称在这里折行，不盖住也不裁掉同行的状态徽标（限定课程表格，不动会员页） */
+  .course-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+  /* 窄屏键值两列时课程说明每行只有约 10 字：说明独占整行，一行约 18 字 */
+  .course-panel__desc { grid-column: 1 / -1; }
+  /* 标签允许 1～32 位：共享的 .data 禁折行会让长标签把面板撑破——窄屏放开标签列折行
+     （桌面档标签表在 640 限宽内，长标签已在折行规则之外保持原样） */
+  .course-tag-table td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+  /* 折卡片后每行两排：标签独占第一排，添加时间与「移除」并排在第二排；桌面档的固定列宽在这里不适用
+     （共享卡片布局的中间轨会被时间列的固定宽压成 0，时间文字被「移除」按钮盖住） */
+  .course-tag-table tbody tr { grid-template-columns: minmax(0, 1fr) auto; }
+  .course-tag-table td.c-tag { grid-column: 1 / -1; }
+  .course-tag-table td.c-tagged, .course-tag-table td.c-act { width: auto; }
+  .course-tag-table .btn { min-height: var(--ctl-h); }
+}
+/* 中窄屏（720-1279）：侧栏加主区后六列全禁折行的最小内容宽度超过可用空间，会把页面撑出横向滚动。
+   名称是唯一弹性列：限宽后超出部分省略，行高仍是表格统一的 48px；编号、类型、时长、状态、创建时间列内容固定，保持原样 */
+@media (min-width: 720px) and (max-width: 1279px) {
+  .course-table td.c-name { max-width: 280px; min-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+}
+/* 720-1151 名称列限 240：720-1023 侧栏收成抽屉但内边距占掉更多比例，280px 仍会溢出；
+   1024-1151 侧栏加主区后六列最小内容宽 732 超过页面可见宽 712，名称列让出 40px 后表宽 692、余量 18px
+   （1152 起名称列 280 时余量 108，不再需要限宽） */
+@media (min-width: 720px) and (max-width: 1151px) {
+  .course-table td.c-name { max-width: 240px; }
+}
 /* ---------- 体测：列表行内展开详情与对比区 ---------- */
 .expanded-row td { height: auto; padding: 0; }
 .expanded-row .expanded-sheet { border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; padding: var(--s-3) var(--s-4); }
@@ -517,7 +578,6 @@ svg { display: block; }
     font-family: var(--font-cn); font-size: 13px; font-weight: 400; color: var(--text-3);
   }
 }
-
 
 /* ===== 教练管理 ===== */
 /* 教练表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
