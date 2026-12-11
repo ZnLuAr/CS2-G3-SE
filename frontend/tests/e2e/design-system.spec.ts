@@ -2226,6 +2226,95 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
   }
 })
 
+// ---------- 销售订单：列表与详情页（订单查询 /front/orders 与详情） ----------
+
+// 形状按合同的 SaleOrder 与 SaleOrderDetail；20 条正好一页。
+const SALE_SOLD_AT = '2026-12-01T02:30:00Z'
+const SALE_ORDERS = Array.from({ length: 20 }, (_, index) => ({
+  id: String(301 + index),
+  memberId: '12',
+  kind: index % 3 === 2 ? 'lesson_package' : 'gym_card',
+  totalAmount: index % 3 === 2 ? '3200.00' : '1280.00',
+  soldAt: SALE_SOLD_AT,
+  operatorId: '3',
+}))
+const SALE_LIST_URL = /\/api\/sale-orders(\?|$)/
+const SALE_DETAIL_URL = /\/api\/sale-orders\//
+const SALE_DETAIL = {
+  order: { id: '301', memberId: '12', kind: 'lesson_package', totalAmount: '4480.00', soldAt: SALE_SOLD_AT, operatorId: '3' },
+  items: [
+    { id: '351', saleOrderId: '301', kind: 'lesson_package', productId: '21', productName: '体态改善 10 节私教课包', quantity: 1, unitPrice: '3200.00', lineAmount: '3200.00' },
+    { id: '352', saleOrderId: '301', kind: 'gym_card', productId: '11', productName: '十次入场卡', quantity: 1, unitPrice: '1280.00', lineAmount: '1280.00' },
+  ],
+  payment: { id: '401', saleOrderId: '301', memberId: '12', amount: '4480.00', method: 'transfer', paidAt: SALE_SOLD_AT, operatorId: '3' },
+  gymCards: [
+    {
+      kind: 'visit', id: '501', memberId: '12', productId: '11', name: '十次入场卡',
+      totalEntries: 10, remainingEntries: 10, status: 'active',
+      origin: { originKind: 'purchase', saleOrderId: '301', saleItemId: '352' }, createdAt: SALE_SOLD_AT, updatedAt: SALE_SOLD_AT,
+    },
+    {
+      kind: 'duration', id: '502', memberId: '12', productId: '12', name: '单月健身卡',
+      validDays: 30, startPolicy: 'append', validFrom: '2026-12-06', validUntil: '2027-01-05', status: 'active',
+      origin: { originKind: 'gift', giftGrantId: '601', triggerSaleOrderId: '301', triggerSaleItemId: '351', giftRuleId: '71' },
+      createdAt: SALE_SOLD_AT, updatedAt: SALE_SOLD_AT,
+    },
+  ],
+  lessonPackages: [
+    {
+      id: '801', memberId: '12', productId: '21', saleOrderId: '301', saleItemId: '351', name: '体态改善 10 节私教课包',
+      totalLessons: 10, remainingLessons: 10, reservedLessons: 0, validFrom: '2026-12-06', validUntil: null, status: 'active',
+      createdAt: SALE_SOLD_AT, updatedAt: SALE_SOLD_AT,
+    },
+  ],
+  giftGrants: [
+    { id: '601', memberId: '12', triggerSaleOrderId: '301', triggerSaleItemId: '351', giftRuleId: '71', sequence: 1, gymCardId: '502', grantedAt: SALE_SOLD_AT },
+  ],
+}
+
+/** 订单列表页：按前台角色登录、拦截订单接口、进入页面并等记录出现。 */
+async function openOrderList(page: Page, path = '/front/orders'): Promise<void> {
+  await signIn(page, RECEPTIONIST)
+  await page.route(SALE_LIST_URL, route => route.fulfill({ json: { items: SALE_ORDERS, total: 128, page: 1, pageSize: 20 } }))
+  await page.goto(path)
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+}
+
+/** 订单详情页：按前台角色登录、拦截详情接口、进入页面并等键值面板出现。 */
+async function openOrderDetail(page: Page, path = '/front/orders/301'): Promise<void> {
+  await signIn(page, RECEPTIONIST)
+  await page.route(SALE_DETAIL_URL, route => route.fulfill({ json: SALE_DETAIL }))
+  await page.goto(path)
+  await expect(page.locator('dl.kv').first()).toBeVisible()
+}
+
+test('订单列表页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1、没有主按钮、按钮与输入不低于 44px、分段项不低于 42px、表格行 48px', async ({ page }) => {
+  await openOrderList(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    // 只读页面不设页面级主按钮：「查询」与「详情」用次按钮样式。
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+    // 筛选条里的编号输入与按钮不低于 44px；种类分段沿用共用分段条，42px 高（与会员页分段同款）。
+    for (const value of await heights(page, '.order-filters .input, .order-filters .btn')) {
+      expect(value, `${width} 宽筛选控件`).toBeGreaterThanOrEqual(44)
+    }
+    for (const value of await heights(page, '.order-filters .seg button')) {
+      expect(value, `${width} 宽分段项`).toBeGreaterThanOrEqual(42)
+    }
+    for (const value of await heights(page, 'tbody tr')) expect(value, `${width} 宽表格行`).toBeGreaterThanOrEqual(48)
+    // 窄屏卡片式布局：表头视觉隐藏但仍在无障碍树里，会员编号前带 CSS 生成的列名。
+    if (width < 720) {
+      await expect(page.locator('thead th', { hasText: '会员编号' })).toBeAttached()
+      const label = await page.locator('tbody tr td.c-member').first().evaluate(element => getComputedStyle(element, '::before').content)
+      expect(label, `${width} 宽会员编号列名`).toContain('会员编号')
+    }
+  }
+})
+
 // ── 产品管理（健身卡产品与私教课包产品）：页面渲染在真实样式上的核对。数据仍是拦截返回的固定形状。──
 const PRODUCT_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const PRODUCT_STAMP = '2026-12-01T02:00:00Z'
@@ -2515,6 +2604,29 @@ test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按
   }
 })
 
+test('订单详情页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1、没有主按钮、各节表格与按钮触控达标', async ({ page }) => {
+  await openOrderDetail(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+    for (const value of await heights(page, '.btn')) expect(value, `${width} 宽按钮`).toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.order-items tbody tr, .order-cards tbody tr, .order-packages tbody tr, .order-grants tbody tr')) {
+      expect(value, `${width} 宽表格行`).toBeGreaterThanOrEqual(48)
+    }
+    // 窄屏卡片式布局：销售项目表头视觉隐藏但仍在无障碍树里，数量前带 CSS 生成的列名。
+    if (width < 720) {
+      await expect(page.locator('.order-items thead th', { hasText: '数量' })).toBeAttached()
+      const label = await page.locator('.order-items tbody td.c-qty').first().evaluate(element => getComputedStyle(element, '::before').content)
+      expect(label, `${width} 宽数量列名`).toContain('数量')
+    }
+  }
+})
+
+
 test('教练详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、动作按钮 ≥ 44px', async ({ page }) => {
   await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[1] }))
   await openCoachList(page)
@@ -2685,4 +2797,65 @@ test('教练管理页 390 宽：长姓名折行不裁切，停用教练的动作
   await openCoachDetail(page, 1)
   await expect(page.locator('.coach-panel__actions .btn')).toHaveCount(3)
   for (const value of await heights(page, '.coach-panel__actions .btn')) expect(value).toBeGreaterThanOrEqual(44)
+})
+
+// ---------- 销售办理页 /front/sales：分步表单与主按钮层级 ----------
+
+// 候选产品与所选会员，形状按合同 GymCardProduct 与 MemberView；提交与待核实流程在 sales.spec.ts 核对。
+const SALES_MEMBER = { id: '12', name: '顾清言', phone: '13800000000', status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: CREATED }
+const SALES_CARD_PRODUCTS = {
+  items: [
+    { kind: 'duration', id: '201', name: '季卡', price: '1500.00', validDays: 90, startPolicy: 'immediate', isSaleEnabled: true, isGiftEnabled: false, createdAt: CREATED, updatedAt: CREATED },
+    { kind: 'visit', id: '202', name: '十次入场卡', price: '1280.00', totalEntries: 10, isSaleEnabled: true, createdAt: CREATED, updatedAt: CREATED },
+  ],
+  total: 2, page: 1, pageSize: 100,
+}
+const GYM_PRODUCT_URL = /\/api\/gym-card-products(\?|$)/
+const LESSON_PRODUCT_URL = /\/api\/lesson-package-products(\?|$)/
+
+/** 办理页：拦截候选产品与所选会员详情后进入页面。 */
+async function openSalesDesk(page: Page): Promise<void> {
+  await signIn(page, RECEPTIONIST)
+  await page.route(GYM_PRODUCT_URL, route => route.fulfill({ json: SALES_CARD_PRODUCTS }))
+  await page.route(LESSON_PRODUCT_URL, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 100 } }))
+  await page.route(DETAIL_URL, route => route.fulfill({ json: SALES_MEMBER }))
+  await page.goto('/front/sales')
+  await expect(page.getByRole('heading', { level: 1, name: '销售办理' })).toBeVisible()
+}
+
+test('办理页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1 与一个可见主按钮、控件与产品单选行不低于 44px；确认对话框打开时页面主按钮降为次按钮', async ({ page }) => {
+  await openSalesDesk(page)
+  // 未选会员：唯一的主按钮是会员选择面板的「选择会员」。
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('选择会员')
+
+  // 选齐会员、产品与付款方式：主按钮换成「确认销售」，仍是唯一一枚。
+  await page.locator('#picker-member-id').fill('12')
+  await page.getByRole('button', { name: '选择会员', exact: true }).click()
+  await page.locator('input[name="sales-product"]').first().check()
+  await page.getByRole('button', { name: '现金', exact: true }).click()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('确认销售')
+
+  // 确认对话框打开期间：页面上的「确认销售」降为次按钮，对话框的主按钮是更安全的「再检查一下」。
+  await page.getByRole('button', { name: '确认销售', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '确认销售？' })
+  await expect(dialog).toBeVisible()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('再检查一下')
+  await dialog.getByRole('button', { name: '再检查一下', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    // 触控目标：按钮（不含低调按钮）、输入框与产品单选行不低于 44px。
+    for (const value of await heights(page, '.sales-main .btn:not(.btn-quiet)')) expect(value, `${width} 宽按钮`).toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.sales-main .input')) expect(value, `${width} 宽输入框`).toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.sales-products__item')) expect(value, `${width} 宽产品单选行`).toBeGreaterThanOrEqual(44)
+  }
 })
