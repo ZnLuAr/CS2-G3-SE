@@ -37,7 +37,7 @@ from src.models.contracts import (
     SaleOrderView,
     VisitGymCardView,
 )
-from src.services.member_service import normalize_request_id
+from src.services.sales_service import normalize_request_id
 from src.web.main import create_app
 from src.web.security import TokenManager
 
@@ -537,6 +537,7 @@ def test_sell_gym_card_reports_unknown_outcome_with_identifiers(client):
     assert response.status_code == 503
     body = response.json()
     assert body["action"] == "verify" and body["errorType"] == "OutcomeUnknownError"
+    assert body["message"] == "请求结果尚未确认，请查询原请求"
     assert body["requestId"] == REQUEST_ID and body["recordId"] == "9001"
 
 
@@ -619,9 +620,9 @@ def test_verification_conflicting_operation_maps_to_conflict(client, path):
 
 
 @pytest.mark.parametrize(("malformed", "message"), [
-    ("not-a-uuid", "请求编号格式不合法"),
-    ("550E8400-E29B-41D4-A716-446655440000", "请求编号必须是标准小写 UUID"),
-    ("%7B245d76fe-87de-4b15-b167-d625353c90b2%7D", "请求编号必须是标准小写 UUID"),
+    ("not-a-uuid", "请求编号必须是有效的 UUID"),
+    ("550E8400-E29B-41D4-A716-446655440000", "请求编号必须使用小写的标准 UUID 格式"),
+    ("%7B245d76fe-87de-4b15-b167-d625353c90b2%7D", "请求编号必须使用小写的标准 UUID 格式"),
 ])
 def test_verification_malformed_request_id_is_reported_as_422(client, malformed, message):
     """编号格式在查询前校验（Logic 进会话前跑 normalize_request_id）：非 UUID、大写、花括号都不合法。"""
