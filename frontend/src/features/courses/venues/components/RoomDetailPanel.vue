@@ -279,10 +279,15 @@ async function save(): Promise<void> {
   await sendUpdate(normalized.input)
 }
 
+// 在途请求的目标核对：写请求与核实请求发起时记下目标编号（与缓存键），落定时编号已换（点列表切到另一间场地）就丢弃结果，
+// 迟到的保存、启停结果与核实结论不写进新目标的缓存与界面。旧编号的详情缓存由换目标的监听失效，切回时重取。
+
 async function sendUpdate(input: RoomInput): Promise<void> {
+  const targetId = props.roomId
   saving.value = true
   try {
-    const view = await api.updateRoom(props.roomId, input)
+    const view = await api.updateRoom(targetId, input)
+    if (targetId !== props.roomId) return
     // 2xx 但响应体不是场地档案：结果按未知处理，不能带着它进成功态。
     if (!isRoomView(view)) {
       enterVerify('update', { input })
@@ -290,6 +295,7 @@ async function sendUpdate(input: RoomInput): Promise<void> {
     }
     applied(view, { title: '场地资料已保存' }, { focusEdit: true })
   } catch (writeError) {
+    if (targetId !== props.roomId) return
     handleWriteError(writeError, {
       unknown: () => enterVerify('update', { input }),
       rejected: rejectEdit,
@@ -347,9 +353,11 @@ function askActivate(): void {
 
 async function sendActive(isActive: boolean): Promise<void> {
   const kind: VerifyKind = isActive ? 'activate' : 'deactivate'
+  const targetId = props.roomId
   setting.value = true
   try {
-    const view = await api.setRoomActive(props.roomId, isActive)
+    const view = await api.setRoomActive(targetId, isActive)
+    if (targetId !== props.roomId) return
     if (!isRoomView(view)) {
       enterVerify(kind, { target: isActive })
       return
@@ -358,6 +366,7 @@ async function sendActive(isActive: boolean): Promise<void> {
       ? { title: '场地已恢复', message: `「${view.name}」已恢复，可以重新给它排课。` }
       : { title: '场地已停用', message: `「${view.name}」已停用，不能再给它排新课；之后可以恢复。` })
   } catch (writeError) {
+    if (targetId !== props.roomId) return
     // 仍有未结束课次：状态不变，提示处理要求；第一句是后端说明原文，第二句是处理要求。
     if (writeError instanceof ApiError && writeError.status === 409) {
       const reason = writeError.payload.message.endsWith('。') ? writeError.payload.message : `${writeError.payload.message}。`
@@ -455,19 +464,23 @@ async function verifyOnce(): Promise<void> {
   if (!pending || verifyChecking.value) return
   verifyChecking.value = true
   verifyNote.value = 'checking'
+  // 目标与缓存键在发起时定死：迟到的核实结论不写新目标的缓存，也不与新目标的待核实命令比对。
+  const targetId = props.roomId
+  const key = queryKey.value
   try {
     const view = await queryClient.fetchQuery({
-      queryKey: [...queryKey.value, 'verify'],
-      queryFn: ({ signal }) => api.getRoom(props.roomId, signal),
+      queryKey: [...key, 'verify'],
+      queryFn: ({ signal }) => api.getRoom(targetId, signal),
       staleTime: 0,
       retry: false,
       networkMode: 'always',
     })
+    if (targetId !== props.roomId) return
     if (!isRoomView(view)) {
       verifyNote.value = 'failed'
       return
     }
-    queryClient.setQueryData(queryKey.value, view)
+    queryClient.setQueryData(key, view)
     // 修改比提交的输入（sameText 与新建面板同一规则），启停比目标状态；一致视为这次写入已经生效，按成功处理。
     const matches = pending.kind === 'update'
       ? sameText(view.name, pending.input?.name ?? null) && sameText(view.location ?? null, pending.input?.location ?? null)
@@ -482,6 +495,7 @@ async function verifyOnce(): Promise<void> {
       verifyNote.value = 'mismatch'
     }
   } catch (queryError) {
+    if (targetId !== props.roomId) return
     if (queryError instanceof ApiError && queryError.status === 404) {
       verifyNote.value = 'notFound'
       return

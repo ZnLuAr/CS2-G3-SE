@@ -381,4 +381,90 @@ describe('场地详情面板（模拟响应）', () => {
     expect(called).toHaveBeenCalledTimes(3)
     expect(panel.findAll('dl.kv dd').map(dd => dd.text())[3]).toBe('停用')
   })
+
+  // ===== 在途请求换目标的目标核对：迟到的结果不写进新目标的缓存与界面 =====
+  // 扣住一个请求的落定时机，模拟「写请求在途时点列表切到另一间场地」。
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    let reject!: (reason: unknown) => void
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+    return { promise, resolve, reject }
+  }
+
+  it('核实在途时换目标：迟到的核实结论不写新目标的缓存，面板仍显示新目标且不挂提示', async () => {
+    const verify = deferred<RoomView>()
+    let loads13 = 0
+    const getRoom = vi.fn((id: string) => {
+      if (id === ROOM1.id) {
+        loads13 += 1
+        return loads13 === 1 ? Promise.resolve(ROOM1) : verify.promise
+      }
+      return Promise.resolve(ROOM2)
+    })
+    const { panel, queryClient, setRoomActive } = await mountDetail({
+      getRoom,
+      setRoomActive: vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify')),
+    })
+    await confirmActive(panel, '停用场地', '.btn-danger--solid')
+    expect(panel.find('.notice--warn').exists()).toBe(true)
+    // 核实查询在途时换到 7 号。
+    await panel.setProps({ roomId: ROOM2.id })
+    await flushPromises()
+    expect(panel.findAll('dl.kv dd').map(dd => dd.text())[1]).toBe('泳池')
+    // 13 号停用后的档案迟到：不写进 7 号的详情缓存，面板仍显示 7 号的资料，不挂任何提示。
+    verify.resolve({ ...ROOM1, isActive: false })
+    await flushPromises()
+    expect(queryClient.getQueryData(['room', '4', '7'])).toEqual(ROOM2)
+    expect(panel.findAll('dl.kv dd').map(dd => dd.text()))
+      .toEqual(['7', '泳池', '—', '停用', formatDateTime(CREATED), formatDateTime(CREATED)])
+    expect(panel.find('.notice--ok').exists()).toBe(false)
+    expect(panel.find('.notice--err').exists()).toBe(false)
+    expect(panel.find('.notice--warn').exists()).toBe(false)
+    expect(setRoomActive).toHaveBeenCalledTimes(1)
+    expect(setRoomActive).toHaveBeenCalledWith('13', false)
+  })
+
+  it('修改请求在途时换目标：迟到的结果未知不在新目标上挂待核实，也没有向新目标重发的入口', async () => {
+    const write = deferred<RoomView>()
+    const updateRoom = vi.fn().mockReturnValueOnce(write.promise).mockResolvedValue({ ...ROOM2 })
+    const { panel, updateRoom: called } = await mountDetail({ updateRoom })
+    await enterEdit(panel)
+    await fill(panel, '操房 A1', '3 层东侧')
+    await save(panel)
+    expect(called).toHaveBeenCalledWith('13', { name: '操房 A1', location: '3 层东侧' })
+    // 保存请求在途时换到 7 号。
+    await panel.setProps({ roomId: ROOM2.id })
+    await flushPromises()
+    expect(panel.findAll('dl.kv dd').map(dd => dd.text())[1]).toBe('泳池')
+    // 13 号保存的结果未知迟到：新目标上不出现待核实提示，也就没有「重新提交」入口向 7 号重发。
+    write.reject(failure(503, '服务暂时不可用', 'verify'))
+    await flushPromises()
+    expect(panel.find('.notice--warn').exists()).toBe(false)
+    expect(panel.findAll('button').find(button => button.text() === '重新提交')).toBeUndefined()
+    expect(panel.findAll('dl.kv dd').map(dd => dd.text())[1]).toBe('泳池')
+    expect(updateRoom).toHaveBeenCalledTimes(1)
+    // 在途标志随旧请求落定复位：新目标的操作按钮没有被旧请求长期锁住。
+    expect(panel.findAll('button').find(button => button.text() === '修改资料')!.attributes('disabled')).toBeUndefined()
+  })
+
+  it('启停在途时换目标：迟到的成功不把提示挂到新目标上，也不动新目标的界面与缓存', async () => {
+    const write = deferred<RoomView>()
+    const setRoomActive = vi.fn().mockReturnValueOnce(write.promise)
+    const { panel, queryClient } = await mountDetail({ setRoomActive })
+    await confirmActive(panel, '停用场地', '.btn-danger--solid')
+    // 停用请求在途时换到 7 号。
+    await panel.setProps({ roomId: ROOM2.id })
+    await flushPromises()
+    // 13 号停用成功的档案迟到：不提示、不动 7 号的界面与详情缓存，也不发 refresh-list。
+    write.resolve({ ...ROOM1, isActive: false })
+    await flushPromises()
+    expect(panel.find('.notice--ok').exists()).toBe(false)
+    expect(panel.findAll('dl.kv dd').map(dd => dd.text()))
+      .toEqual(['7', '泳池', '—', '停用', formatDateTime(CREATED), formatDateTime(CREATED)])
+    expect(queryClient.getQueryData(['room', '4', '7'])).toEqual(ROOM2)
+    expect(panel.emitted('refresh-list')).toBeUndefined()
+    expect(setRoomActive).toHaveBeenCalledTimes(1)
+    expect(setRoomActive).toHaveBeenCalledWith('13', false)
+  })
 })
