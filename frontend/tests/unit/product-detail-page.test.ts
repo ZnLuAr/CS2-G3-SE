@@ -6,7 +6,7 @@ import ProductDetailPage from '../../src/features/products/pages/ProductDetailPa
 import { appContextKey } from '../../src/app/context'
 import {
   productsApiKey,
-  type DurationGymCardProductView, type GymCardProductView, type LessonPackageProductView,
+  type DurationGymCardProductView, type GymCardProductView, type LessonPackageProductView, type VisitGymCardProductView,
 } from '../../src/features/products/api'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
@@ -34,6 +34,23 @@ const PACKAGE: LessonPackageProductView = {
 function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue') {
   return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId: null }, status)
 }
+
+/** 结果由用例决定的一次请求：请求在途时切换页面，之后再用 resolve / reject 让它返回。 */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+const KEY_12 = ['products', '4', 'gym-card', 'detail', '12']
+const KEY_34 = ['products', '4', 'gym-card', 'detail', '34']
+/** 换到另一条产品时用的第二条产品（34 号次卡）。 */
+const OTHER: VisitGymCardProductView = {
+  kind: 'visit', id: '34', name: '30 次入场卡', price: '599.00', totalEntries: 30, isSaleEnabled: true, createdAt: TS, updatedAt: TS,
+}
+/** 按编号返回产品：34 号是次卡，其余是 12 号期限卡。 */
+const byId = () => vi.fn().mockImplementation((id: string) => Promise.resolve(id === '34' ? OTHER : DURATION))
 
 interface Harness {
   page: VueWrapper
@@ -255,5 +272,68 @@ describe('产品详情页（模拟响应）', () => {
     await retry.page.findAll('button').find(button => button.text() === '重试')!.trigger('click')
     await flushPromises()
     expect(failing).toHaveBeenCalledTimes(2)
+  })
+
+  it('停在待核实时换到另一条产品：面板与提示条不带到新产品的页面，开关可点，原产品的详情缓存失效', async () => {
+    const setGymCardProductSaleEnabled = vi.fn().mockRejectedValue(failure(null, '网络中断'))
+    const { page, router, queryClient } = await mountDetail({ getGymCardProduct: byId(), setGymCardProductSaleEnabled })
+    await page.findAll('.product-action button').find(button => button.text() === '停售')!.trigger('click')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '停售')!.trigger('click')
+    await flushPromises()
+    expect(page.get('.notice--warn').text()).toContain('销售状态待核实')
+
+    // 详情页不拦离开：同一条路由记录换编号，页面实例被复用。
+    await router.push('/admin/products/gym-card/34')
+    await flushPromises()
+    expect(page.get('.product-identity__name').text()).toBe('30 次入场卡')
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(page.findAll('.product-action button').every(button => button.attributes('disabled') === undefined)).toBe(true)
+    expect(queryClient.getQueryState(KEY_12)?.isInvalidated).toBe(true)
+  })
+
+  it('启停请求在途时换到另一条产品：迟到的成功只把结果写进原产品的缓存并失效产品查询，新产品的页面没有提示条', async () => {
+    const pending = deferred<GymCardProductView>()
+    const setGymCardProductSaleEnabled = vi.fn().mockReturnValue(pending.promise)
+    const { page, router, queryClient } = await mountDetail({ getGymCardProduct: byId(), setGymCardProductSaleEnabled })
+    await page.findAll('.product-action button').find(button => button.text() === '停售')!.trigger('click')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '停售')!.trigger('click')
+    await flushPromises()
+    expect(setGymCardProductSaleEnabled).toHaveBeenCalledTimes(1)
+
+    await router.push('/admin/products/gym-card/34')
+    await flushPromises()
+    const stopped = { ...DURATION, isSaleEnabled: false }
+    pending.resolve(stopped)
+    await flushPromises()
+    expect(page.find('.notice--ok').exists()).toBe(false)
+    expect(queryClient.getQueryData(KEY_12)).toEqual(stopped)
+    expect(queryClient.getQueryData(KEY_34)).toEqual(OTHER)
+    expect(router.currentRoute.value.path).toBe('/admin/products/gym-card/34')
+  })
+
+  it('自动核对在途时换到另一条产品：核对读数返回后不在新产品的页面上给提示', async () => {
+    const pending = deferred<GymCardProductView>()
+    const getGymCardProduct = vi.fn()
+      .mockResolvedValueOnce(DURATION)
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue(OTHER)
+    const setGymCardProductSaleEnabled = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'verify'))
+    const { page, router, queryClient } = await mountDetail({ getGymCardProduct, setGymCardProductSaleEnabled })
+    await page.findAll('.product-action button').find(button => button.text() === '停售')!.trigger('click')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '停售')!.trigger('click')
+    await flushPromises()
+    expect(getGymCardProduct).toHaveBeenCalledTimes(2)
+
+    await router.push('/admin/products/gym-card/34')
+    await flushPromises()
+    expect(page.get('.product-identity__name').text()).toBe('30 次入场卡')
+    pending.resolve({ ...DURATION, isSaleEnabled: false })
+    await flushPromises()
+    expect(page.find('.notice--ok').exists()).toBe(false)
+    expect(page.find('.notice--warn').exists()).toBe(false)
+    expect(queryClient.getQueryData(KEY_34)).toEqual(OTHER)
   })
 })

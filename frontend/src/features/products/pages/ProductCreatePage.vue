@@ -110,7 +110,7 @@
       v-if="leaveConfirming"
       v-model:open="leaveConfirming"
       title="放弃已填写的内容？"
-      message="产品名称和条款还没有提交，离开后需要重新填写。"
+      :message="leaveMessage"
       confirm-label="放弃"
       cancel-label="继续填写"
       danger
@@ -119,7 +119,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
@@ -287,12 +287,13 @@ async function submit(): Promise<void> {
     }
     if (isUnknownOutcome(error)) {
       enterPanel()
-      // 503 verify 且服务端回填了新产品编号：按编号重读详情，与冻结输入逐字段比对，自动核对一次。
+      // 503 verify 且服务端回填了新产品编号：回填后走已有的 verify() 自动核对一次；它自带失败处理，
+      // 读取失败落到面板的 failed 说明，异常不会从 submit() 抛出把页面困在「正在查询…」。
       // 其他未知结果（网络错误、无编号的 5xx）停面板等用户点「再查一次」按名称核对。
       // 401 与 action=exit 已由全局处理器接手跳转，不再发核对请求。
       if (error.payload.action === 'verify' && error.status !== 401 && error.payload.recordId !== null) {
         current.recordId = error.payload.recordId
-        await verifyByRecordId(current)
+        await verify()
       }
       return
     }
@@ -321,6 +322,9 @@ function enterPanel(): void {
   panel.value = true
   note.value = 'unchecked'
   match.value = null
+  // 结果未知时产品可能已经建立：让本账号的产品列表缓存过期，之后离开页面回到列表时会重新读取，
+  // 离开确认的正文让用户「到产品列表核对」时看得到这条产品。
+  void queryClient.invalidateQueries({ queryKey: ['products', owner] })
 }
 
 /** 「返回修改」：退出面板，表单恢复可编辑，内容保留。 */
@@ -445,9 +449,12 @@ function openMatch(): void {
 
 /** 创建成功：写详情缓存、失效本账号的全部产品查询，替换地址栏进详情页。 */
 function confirmed(current: FrozenCreate, view: GymCardProductView | LessonPackageProductView): void {
-  redirecting.value = true
   queryClient.setQueryData(['products', owner, current.type, 'detail', view.id], view)
   void queryClient.invalidateQueries({ queryKey: ['products', owner] })
+  // 提交在途时用户确认离开，请求在页面卸载后才成功：产品已经建立，详情缓存已写、列表已失效；
+  // 用户已确认离开，这里不再跳转。
+  if (unmounted) return
+  redirecting.value = true
   phase.value = 'form'
   void router.replace(productDetailPath(current.type, view.id))
 }
@@ -461,4 +468,13 @@ const { confirming: leaveConfirming, resolve: resolveLeave } = useLeaveGuard(
   computed(() => !redirecting.value && (dirty.value || panel.value)),
   computed(() => dirty.value || busy.value || panel.value),
 )
+
+/** 页面已卸载：提交在途时用户确认离开后请求才成功，这时只写缓存，不跳转（见 confirmed）。 */
+let unmounted = false
+onBeforeUnmount(() => { unmounted = true })
+
+/** 离开确认的正文按创建请求是否已经发出区分：提交中、核对中、结果待核实都算已发出。 */
+const DRAFT_LEAVE_MESSAGE = '产品名称和条款还没有提交，离开后需要重新填写。'
+const SENT_LEAVE_MESSAGE = '创建请求已经发出，离开后页面不再跟进创建结果；产品可能已经建立，再次建档前先到产品列表核对。'
+const leaveMessage = computed(() => (phase.value === 'form' ? DRAFT_LEAVE_MESSAGE : SENT_LEAVE_MESSAGE))
 </script>

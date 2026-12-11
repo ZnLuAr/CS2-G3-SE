@@ -52,7 +52,6 @@ from src.models.contracts import (
     MAX_GIFT_REWARD_QUANTITY,
     Page,
     PageRequest,
-    PaymentView,
     PurchasedDurationGymCardCreate,
     PurchasedVisitGymCardCreate,
     RewardGymCardProductSnapshot,
@@ -72,7 +71,6 @@ if TYPE_CHECKING:
     from src.models.gym_card import GymCardAggregate
     from src.models.lesson_package import LessonPackage
     from src.models.operation import OperationRecord
-    from src.models.payment import Payment
     from src.models.sale_item import SaleItem
     from src.models.sale_order import SaleOrder, SaleOrderAggregate
 
@@ -201,6 +199,7 @@ class SalesService:
             sale_order_id=order.id, member_id=data.member_id,
             amount=root.price, method=data.method,
             paid_at=now_utc, operator_id=current.account_id,
+            member_name=member.name,
         )
         operations.create(
             request_id=canonical, actor_id=current.account_id,
@@ -210,7 +209,7 @@ class SalesService:
         return GymCardSaleResultView(
             order=_order_view(order),
             item=_item_view(item, data.gym_card_product_id),
-            payment=_payment_view(payment),
+            payment=payment,
             card=_card_view(card),
         )
 
@@ -328,6 +327,7 @@ class SalesService:
             sale_order_id=order.id, member_id=data.member_id,
             amount=product.price, method=data.method,
             paid_at=now_utc, operator_id=current.account_id,
+            member_name=member.name,
         )
 
         grants: list[GiftGrant] = []
@@ -383,7 +383,7 @@ class SalesService:
         return LessonPackageSaleResultView(
             order=_order_view(order),
             item=_item_view(item, data.lesson_package_product_id),
-            payment=_payment_view(payment),
+            payment=payment,
             package=_package_view(package, order.id, item.id),
             gift_grants=tuple(
                 _grant_view(grant, order.id, cards_by_grant[grant.id].card.id)
@@ -636,7 +636,7 @@ class SalesService:
         return GymCardSaleResultView(
             order=_order_view(aggregate.order),
             item=_item_view(item, card.card.product_id),
-            payment=_payment_view(aggregate.payment),
+            payment=aggregate.payment,
             card=_card_view(card),
         )
 
@@ -667,7 +667,7 @@ class SalesService:
         return LessonPackageSaleResultView(
             order=_order_view(aggregate.order),
             item=_item_view(item, package.product_id),
-            payment=_payment_view(aggregate.payment),
+            payment=aggregate.payment,
             package=_package_view(package, aggregate.order.id, item.id),
             gift_grants=tuple(
                 _grant_view(grant, aggregate.order.id,
@@ -697,7 +697,7 @@ class SalesService:
                 _item_view(item, item_product_ids[item.id])
                 for item in aggregate.items
             ),
-            payment=_payment_view(aggregate.payment),
+            payment=aggregate.payment,
             gym_cards=tuple(_card_view(card) for card in aggregate.gym_cards),
             lesson_packages=tuple(
                 _package_view(package, aggregate.order.id,
@@ -831,16 +831,6 @@ def _item_view(item: SaleItem, product_id: int) -> SaleItemView:
         product_id=product_id, product_name=item.product_name,
         quantity=item.quantity, unit_price=item.unit_price,
         line_amount=item.line_amount,
-    )
-
-
-def _payment_view(payment: Payment) -> PaymentView:
-    """把收款存储模型转换为对外的 PaymentView。"""
-    return PaymentView(
-        id=payment.id, sale_order_id=payment.sale_order_id,
-        member_id=payment.member_id, amount=payment.amount,
-        method=payment.method, paid_at=payment.paid_at,
-        operator_id=payment.operator_id,
     )
 
 

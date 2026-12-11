@@ -17,8 +17,9 @@ from src.db.payment_repo import PaymentRepository
 from src.errors import AuthenticationError, InvalidInputError, NotFoundError, PermissionDenied, StorageError
 from src.errors.business import ResourceError
 from src.logic.report_logic import ReportLogic
-from src.models.contracts import Actor, DateWindow, MembershipStats, PageRequest, PaymentQuery, SessionQuery
-from src.models.payment import Payment
+from src.models.contracts import (
+    Actor, DateWindow, MembershipStats, PageRequest, PaymentQuery, PaymentView, SessionQuery,
+)
 from src.services.report_service import ReportService
 
 
@@ -28,6 +29,17 @@ MEMBER = replace(ADMIN, role="member", member_id=8)
 COACH = replace(ADMIN, role="coach", coach_id=9)
 START = datetime(2026, 10, 20, tzinfo=timezone.utc)
 WINDOW = DateWindow(start=START, end=START + timedelta(days=1))
+
+
+def _seed_payment_joins(report_db):
+    """补齐收款联表需要的会员与账号行；仓储按内连接读取姓名。"""
+    report_db.execute(text(
+        "INSERT INTO members (id, name, status) VALUES (8, 'Report Member', 'active')"
+    ))
+    report_db.execute(text(
+        "INSERT INTO accounts (id, username) VALUES (1, 'admin_user')"
+    ))
+    report_db.commit()
 
 
 @pytest.fixture
@@ -51,9 +63,15 @@ def test_private_roles_cannot_query_payments_or_reports(service, report_db, acto
 
 
 def test_front_desk_can_query_payment_views_but_not_export(service, report_db):
-    payment = PaymentRepository(report_db).create(7, 8, Decimal("12.30"), "cash", START, 1)
+    _seed_payment_joins(report_db)
+    payment = PaymentRepository(report_db).create(
+        7, 8, Decimal("12.30"), "cash", START, 1, member_name="Report Member",
+    )
     result = service.list_payments(report_db, FRONT, PaymentQuery())
     assert (result.total, result.items[0].sale_order_id, result.items[0].amount) == (1, 7, Decimal("12.30"))
+    assert (result.items[0].member_name, result.items[0].operator_name) == (
+        "Report Member", "admin_user",
+    )
     assert service.get_payment(report_db, FRONT, payment.id) == result.items[0]
     assert service._auth.verify_actor.call_count == 2
     assert not hasattr(result.items[0], "membership_id")
@@ -86,6 +104,7 @@ def test_invalid_payment_queries_are_project_errors(service, report_db, query):
 
 def test_fall_back_window_uses_utc_order_and_half_open_bounds(service, report_db):
     zone = ZoneInfo("America/New_York")
+    _seed_payment_joins(report_db)
     window = DateWindow(
         start=datetime(2026, 11, 1, 1, 45, tzinfo=zone, fold=0),
         end=datetime(2026, 11, 1, 1, 15, tzinfo=zone, fold=1),
@@ -93,8 +112,9 @@ def test_fall_back_window_uses_utc_order_and_half_open_bounds(service, report_db
     repository = PaymentRepository(report_db)
     included = repository.create(
         1, 8, Decimal("12.30"), "cash", datetime(2026, 11, 1, 6, tzinfo=timezone.utc), 1,
+        member_name="Report Member",
     )
-    repository.create(2, 8, Decimal("20.00"), "cash", window.end, 1)
+    repository.create(2, 8, Decimal("20.00"), "cash", window.end, 1, member_name="Report Member")
     result = service.list_payments(report_db, ADMIN, PaymentQuery(window=window))
     assert result.total == 1
     assert [item.id for item in result.items] == [included.id]
@@ -132,10 +152,11 @@ def test_all_empty_exports_keep_headers(service, report_db):
 
 
 def test_payment_export_uses_all_filtered_rows_ignoring_ui_page(service, report_db):
+    _seed_payment_joins(report_db)
     repo = PaymentRepository(report_db)
     for order in range(1, 505):
-        repo.create(order, 8, Decimal("0.10"), "cash", START, 1)
-    repo.create(505, 8, Decimal("90.00"), "card", START, 1)
+        repo.create(order, 8, Decimal("0.10"), "cash", START, 1, member_name="Report Member")
+    repo.create(505, 8, Decimal("90.00"), "card", START, 1, member_name="Report Member")
     export = service.export_payments(report_db, ADMIN, PaymentQuery(
         method="cash", paging=PageRequest(page=2, page_size=1),
     ))
@@ -149,8 +170,10 @@ def test_payment_export_uses_all_filtered_rows_ignoring_ui_page(service, report_
 @pytest.mark.parametrize("count", [10_000, 10_001])
 def test_export_limit_is_exact_and_never_truncates(service, report_db, monkeypatch, count):
     def batch(repository, query, *, after_id=0, limit=500):
-        return [Payment(id=index, sale_order_id=index, member_id=8, amount=Decimal("1.00"),
-                        method="cash", paid_at=START, operator_id=1, created_at=START)
+        return [PaymentView(id=index, sale_order_id=index, member_id=8,
+                            member_name="Report Member", amount=Decimal("1.00"),
+                            method="cash", paid_at=START, operator_id=1,
+                            operator_name="admin_user")
                 for index in range(after_id + 1, min(count + 1, after_id + limit + 1))]
     monkeypatch.setattr(PaymentRepository, "list_batch", batch)
     if count == 10_001:
@@ -173,7 +196,7 @@ def test_csv_handles_formulas_unicode_missing_values_and_negative_numbers(servic
 
 
 def test_current_membership_export_generates_its_own_utc_time(service, report_db):
-    report_db.execute(text("INSERT INTO members VALUES (1, 'active')"))
+    report_db.execute(text("INSERT INTO members (id, name, status) VALUES (1, NULL, 'active')"))
     before = datetime.now(timezone.utc)
     export = ReportLogic(lambda: report_db, service).export_memberships(ADMIN)
     row = csv_rows(export)[1]

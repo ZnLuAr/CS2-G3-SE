@@ -42,7 +42,6 @@ from src.models.gym_card import DurationGymCard, GymCard, GymCardAggregate
 from src.models.lesson_package import LessonPackage
 from src.models.member import Member
 from src.models.operation import OperationRecord
-from src.models.payment import Payment
 from src.models.sale_item import SaleItem
 from src.models.sale_order import SaleOrder, SaleOrderAggregate
 from src.services.sales_service import SalesService, normalize_request_id
@@ -100,9 +99,10 @@ def _item(item_id=500, order_id=900, kind="gym_card", product_name="年卡"):
 
 
 def _payment(order_id=900):
-    return Payment(
-        id=600, sale_order_id=order_id, member_id=7, amount=Decimal("1999.00"),
-        method="cash", paid_at=NOW, operator_id=10, created_at=NOW,
+    return PaymentView(
+        id=600, sale_order_id=order_id, member_id=7, member_name="张三",
+        amount=Decimal("1999.00"), method="cash", paid_at=NOW,
+        operator_id=10, operator_name="前台一号",
     )
 
 
@@ -541,6 +541,8 @@ class SellGymCardServiceTests(SalesServiceTestBase):
         self.assertEqual(len(_FakeGymCardRepo.created), 1)
         self.assertEqual(_FakeSaleOrderRepo.created[0]["total_amount"], Decimal("1999.00"))
         self.assertEqual(_FakePaymentRepo.created[0]["amount"], Decimal("1999.00"))
+        # 回读不再联表会员：姓名由本事务锁定的会员行传入。
+        self.assertEqual(_FakePaymentRepo.created[0]["member_name"], "张三")
         # 幂等记录与业务写入同事务，操作名与结果编号齐全。
         self.assertEqual(len(_FakeOperationRepo.created), 1)
         record = _FakeOperationRepo.created[0]
@@ -672,6 +674,7 @@ class SellGymCardServiceTests(SalesServiceTestBase):
         self.assertEqual(view.card.remaining_entries, 20)
         # 次卡不进入日期接续，两个接续方法都没有被调用。
         self.assertEqual(_FakeGymCardRepo.calls, [])
+        self.assertEqual(_FakePaymentRepo.created[0]["member_name"], "张三")
 
     def test_duration_card_valid_days_overflow_raises_storage_error(self):
         """期限卡的有效天数大到日期加法溢出：按存储错误拒绝，不抛未归类的 OverflowError。"""
@@ -704,6 +707,7 @@ class SellGymCardServiceTests(SalesServiceTestBase):
         self.assertEqual(_FakeSaleOrderRepo.created, [])
         self.assertEqual(_FakeMemberRepo.instances, [])
         self.assertEqual(_FakeOperationRepo.created, [])
+        self.assertEqual(_FakePaymentRepo.created, [])
 
     def test_locked_recheck_replays_after_locks(self):
         _FakeMemberRepo.rows[7] = _member()
@@ -729,6 +733,7 @@ class SellGymCardServiceTests(SalesServiceTestBase):
         self.assertEqual(_FakeSaleOrderRepo.created, [])
         self.assertEqual(_FakeGymCardRepo.created, [])
         self.assertEqual(_FakeOperationRepo.created, [])
+        self.assertEqual(_FakePaymentRepo.created, [])
 
     def test_replay_conflict_on_different_payload(self):
         _FakeMemberRepo.rows[7] = _member()
@@ -821,6 +826,7 @@ class SellLessonPackageServiceTests(SalesServiceTestBase):
         self.assertEqual(view.package.total_lessons, 10)
         self.assertEqual(view.package.remaining_lessons, 10)
         self.assertEqual(view.package.reserved_lessons, 0)
+        self.assertEqual(_FakePaymentRepo.created[0]["member_name"], "张三")
         self.assertEqual(len(_FakeOperationRepo.created), 1)
         self.assertEqual(_FakeOperationRepo.created[0]["operation"], "sell_lesson_package")
 
@@ -1029,6 +1035,7 @@ class SellLessonPackageServiceTests(SalesServiceTestBase):
         self.assertEqual(len(view.gift_grants), 1)
         self.assertEqual(view.gift_grants[0].gym_card_id, 102)
         self.assertEqual(_FakeSaleOrderRepo.created, [])
+        self.assertEqual(_FakePaymentRepo.created, [])
         self.assertEqual(_FakeOperationRepo.created, [])
 
 

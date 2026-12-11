@@ -145,7 +145,7 @@
       v-if="leaveConfirming"
       v-model:open="leaveConfirming"
       title="放弃已修改的内容？"
-      message="条款还没有保存，返回后需要重新填写。"
+      :message="leaveMessage"
       confirm-label="放弃"
       cancel-label="继续修改"
       danger
@@ -154,7 +154,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../app/context'
@@ -169,7 +169,7 @@ import {
   isGymCardProductView, isLessonPackageProductView, malformedProductView, productKindLabel,
   productTermsText, useProductsApi,
   type DurationGymCardInput, type GymCardProductView,
-  type LessonPackageInput, type LessonPackageProductView, type StartPolicy, type VisitGymCardInput,
+  type LessonPackageInput, type LessonPackageProductView, type StartPolicy, type ProductType, type VisitGymCardInput,
 } from '../api'
 import TermsFields from '../components/TermsFields.vue'
 import { ADMIN_PRODUCTS_PATH, productDetailPath } from '../listQuery'
@@ -294,8 +294,16 @@ const panel = ref(false)
 const conflicts = ref<Partial<Record<FieldKey, FieldConflict>>>({})
 /** 保存成功结果块里展示的视图（保存响应或核对读数）。 */
 const resultView = ref<GymCardProductView | LessonPackageProductView | null>(null)
-/** 结果未知的这次提交的冻结输入；核对与差异行都用它。 */
-let frozenSave: { id: EntityId; input: DurationGymCardInput | VisitGymCardInput | LessonPackageInput } | null = null
+/** 结果未知的这次提交的冻结输入与目标产品；核对、差异行与缓存键都用它，换到另一条产品时清空。 */
+interface FrozenSave {
+  id: EntityId
+  type: ProductType
+  input: DurationGymCardInput | VisitGymCardInput | LessonPackageInput
+}
+let frozenSave: FrozenSave | null = null
+/** 页面已卸载：卸载后才到的保存与核对结果不写界面（见 owns）。去同一条产品的详情页时路由仍带同一个编号，不会触发换产品的重置，靠这个标记认出来。 */
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
 
 const busy = computed(() => phase.value === 'saving' || phase.value === 'verifying')
 const submitting = computed(() => phase.value === 'saving')
@@ -411,22 +419,32 @@ async function submit(): Promise<void> {
     Object.assign(errors, normalized.errors)
     return
   }
-  const id = productId.value
-  frozenSave = { id, input: normalized.input }
+  const current: FrozenSave = { id: productId.value, type: productType.value, input: normalized.input }
+  frozenSave = current
   phase.value = 'saving'
   try {
-    const view = productType.value === 'lesson-package'
-      ? await api.updateLessonPackageProduct(id, frozenSave.input as LessonPackageInput)
-      : await api.updateGymCardProduct(id, frozenSave.input as DurationGymCardInput | VisitGymCardInput)
-    const valid = productType.value === 'gym-card' ? isGymCardProductView(view) : isLessonPackageProductView(view)
+    const view = current.type === 'lesson-package'
+      ? await api.updateLessonPackageProduct(current.id, current.input as LessonPackageInput)
+      : await api.updateGymCardProduct(current.id, current.input as DurationGymCardInput | VisitGymCardInput)
+    const valid = current.type === 'gym-card' ? isGymCardProductView(view) : isLessonPackageProductView(view)
+    // 页面已卸载、或已换到另一条产品后结论才到：不写界面，只让这次保存的产品的详情缓存失效（下次进入时重新读取）。
+    if (!owns(current)) {
+      expireSave(current)
+      return
+    }
     if (!valid) {
       // 2xx 但响应体不是产品对象（空响应体、形状不对）：结果按未知处理，自动按编号重读核对一次。
       enterPanel()
       await verify()
       return
     }
-    succeeded(view)
+    succeeded(current, view)
   } catch (error) {
+    // 页面已卸载、或已换到另一条产品后结论才到：不写界面、不核对。服务器没有给出明确结论（结果未知）时修改可能已经提交，只让那条详情缓存失效。
+    if (!owns(current)) {
+      if (!(error instanceof ApiError) || isUnknownOutcome(error)) expireSave(current)
+      return
+    }
     // 接口适配之外抛出的异常同样按结果未知处理，不重发 PUT。
     if (!(error instanceof ApiError)) {
       enterPanel()
@@ -469,9 +487,9 @@ function enterPanel(): void {
   conflicts.value = {}
 }
 
-/** 保存成功：写详情缓存、失效本账号的产品查询，进结果块展示保存后的条款。 */
-function succeeded(view: GymCardProductView | LessonPackageProductView): void {
-  queryClient.setQueryData(detailQueryKey.value, view)
+/** 保存成功：按发起保存时的编号与类别写详情缓存、失效本账号的产品查询，进结果块展示保存后的条款。 */
+function succeeded(current: FrozenSave, view: GymCardProductView | LessonPackageProductView): void {
+  queryClient.setQueryData(['products', owner, current.type, 'detail', current.id], view)
   void queryClient.invalidateQueries({ queryKey: ['products', owner] })
   resultView.value = view
   phase.value = 'saved'
@@ -492,21 +510,25 @@ function backToForm(): void {
  */
 async function verify(): Promise<void> {
   const current = frozenSave
-  const id = productId.value
-  if (!current || !id || phase.value === 'verifying') return
+  if (!current || phase.value === 'verifying') return
   phase.value = 'verifying'
   try {
-    const view = productType.value === 'lesson-package'
-      ? await api.getLessonPackageProduct(id)
-      : await api.getGymCardProduct(id)
-    const valid = productType.value === 'gym-card' ? isGymCardProductView(view) : isLessonPackageProductView(view)
+    const view = current.type === 'lesson-package'
+      ? await api.getLessonPackageProduct(current.id)
+      : await api.getGymCardProduct(current.id)
+    // 读数返回时页面已卸载、或已换到另一条产品：不再跟进，只让那条产品的详情缓存失效。
+    if (!owns(current)) {
+      expireSave(current)
+      return
+    }
+    const valid = current.type === 'gym-card' ? isGymCardProductView(view) : isLessonPackageProductView(view)
     if (!valid) {
       verifyFailed()
       return
     }
     const found = editMatches(current.input, view)
     if (found === null) {
-      succeeded(view)
+      succeeded(current, view)
       return
     }
     // 逐字段比对，把不一致的字段记成冲突（面板差异行与退出面板后的冲突提示条共用这份数据）。
@@ -514,10 +536,12 @@ async function verify(): Promise<void> {
     note.value = 'mismatch'
     phase.value = 'pending'
     // 核对读数写进详情缓存，让「返回修改」后的跟随与冲突提示条直接可用；列表一并失效。
-    queryClient.setQueryData(detailQueryKey.value, view)
+    queryClient.setQueryData(['products', owner, current.type, 'detail', current.id], view)
     void queryClient.invalidateQueries({ queryKey: ['products', owner] })
   } catch {
-    verifyFailed()
+    // 核对失败时页面已卸载、或已换到另一条产品：同样不写界面，只让那条详情缓存失效。
+    if (owns(current)) verifyFailed()
+    else expireSave(current)
   }
 }
 
@@ -563,8 +587,54 @@ const dirty = computed(() => {
   return activeKeys(shape.value).some(key => draft[key] !== baseline.value![key]) || panel.value
 })
 // 刷新与关闭标签页的拦截口径：有未保存的修改、保存中、核对中、待核实时拦，保存成功后不拦（口径同会员建档页）。
-const { confirming: leaveConfirming, resolve: resolveLeave } = useLeaveGuard(
+const { confirming: leaveConfirming, resolve: resolveLeave, resetDeparture } = useLeaveGuard(
   computed(() => phase.value !== 'saved' && dirty.value),
   computed(() => phase.value !== 'saved' && (dirty.value || busy.value)),
 )
+
+/** 离开确认的正文按修改是否已经发出区分：保存中、核对中、结果待核实都算已发出。 */
+const DRAFT_LEAVE_MESSAGE = '条款还没有保存，返回后需要重新填写。'
+const SENT_LEAVE_MESSAGE = '这次修改已经发出，离开后页面不再跟进保存结果；是否生效以产品详情显示的条款为准。'
+const leaveMessage = computed(() => (phase.value === 'idle' ? DRAFT_LEAVE_MESSAGE : SENT_LEAVE_MESSAGE))
+
+/** 页面仍拥有这次提交：没有卸载，也没有换到另一条产品（换产品会清掉 frozenSave）。 */
+function owns(current: FrozenSave): boolean {
+  return !disposed && frozenSave === current
+}
+
+/** 页面已不拥有这次提交时它的结论才到，或被丢下时还没有结论：修改可能已经提交，让这条产品的详情缓存失效，下次进入时重新读取。 */
+function expireSave(current: FrozenSave): void {
+  void queryClient.invalidateQueries({ queryKey: ['products', owner, current.type, 'detail', current.id] })
+}
+
+/** 换产品时上一条产品的提交还没有结论（请求在途，或停在待核实时）：先让它的详情缓存失效。 */
+function expireIfUnresolved(): void {
+  const current = frozenSave
+  if (current && (busy.value || panel.value)) expireSave(current)
+}
+
+/**
+ * 路由换到另一条产品的修改页（同一条路由记录，页面实例被复用，入口是浏览器历史的跳转菜单）：丢掉上一条产品的
+ * 草稿、冲突、面板与提交记录，新产品的详情返回后由上面的 watch(data) 整体回填。在途的旧提交因 frozenSave 已清空，
+ * 走「只让原产品的详情失效、不写界面」。上一条产品的提交还没得出结论时先让它的缓存失效（修改可能已经提交）。
+ * departing 一并复位：用户确认的是换产品，这次导航成功后页面还在，新产品的草稿仍要刷新拦截。
+ * 类别与编号一起看：健身卡与课包是两条路由记录，同一个页面组件在两边复用，只换类别不换编号时也要重置。
+ * 用同步 watch：编号一变就重置，一定先于查询键切换后的回填，否则回填会被重置清掉。
+ */
+function reset(): void {
+  expireIfUnresolved()
+  frozenSave = null
+  baselineView.value = null
+  baseline.value = null
+  Object.assign(draft, EMPTY_DRAFT)
+  clearErrors()
+  conflicts.value = {}
+  resultView.value = null
+  deletedDuringSave.value = false
+  phase.value = 'idle'
+  note.value = 'unchecked'
+  panel.value = false
+  resetDeparture()
+}
+watch([productType, productId], () => reset(), { flush: 'sync' })
 </script>

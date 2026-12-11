@@ -25,6 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.config import LogConfig
+from src.db.connection import transaction
 from src.db.operation_repo import OperationRepository
 from src.db.payment_repo import PaymentRepository
 from src.errors import (
@@ -205,6 +206,8 @@ def test_sell_gym_card_creates_single_order_item_payment_and_card(initialized_my
     assert result.order.total_amount == 1999.00
     assert result.item.product_name == "Year card"
     assert result.payment.method == "cash"
+    assert result.payment.member_name == "Sale member 7"
+    assert result.payment.operator_name == "sale_front1"
     assert result.card.kind == "duration"
     assert result.card.valid_from == sold_date
     assert result.card.valid_until == sold_date + timedelta(days=365)
@@ -286,6 +289,72 @@ def test_immediate_and_append_examples(initialized_mysql_database):
         )).all()
     assert [row.valid_from for row in rows] == [sampled_date - timedelta(days=20), existing_end]
     assert rows[0].valid_until == rows[1].valid_from
+
+
+def test_gym_card_sale_reads_member_committed_after_snapshot(initialized_mysql_database):
+    """会员行在销售事务读快照之后提交：售卡照常返回，收款视图带该会员姓名。
+
+    交错固定为两会话顺序执行：甲会话先做一次普通读建立读快照，乙会话随后
+    插入一个在档会员并提交，甲会话在同一个事务里把自己的会话传给销售服务、
+    给这个新会员售卡。锁定读看得到快照之后提交的会员行，销售正常进行；
+    收款回读只读 payments 单表、会员姓名由调用方传入。旧实现（插入后联表
+    会员回读）在这条交错下于回读处抛 StorageError("保存后未能读取收款记录")，
+    整笔销售回滚。
+    """
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    service = SalesService(AuthService(log_config=LogConfig()), timezone_name=ZONE)
+
+    with Session(engine) as seller:
+        with transaction(seller):
+            seller.execute(text("SELECT COUNT(*) FROM members"))
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "INSERT INTO members (id, name, phone, status) VALUES "
+                    "(70, 'Late commit member', NULL, 'active')"
+                ))
+            result = service.sell_gym_card(
+                seller, ACTOR1,
+                GymCardSaleInput(member_id=70, gym_card_product_id=1, method="cash"),
+                REQUEST_ID,
+            )
+
+    assert result.payment.member_name == "Late commit member"
+    with Session(engine) as reader:
+        recorded = PaymentRepository(reader).get_by_order(result.order.id)
+    assert recorded == result.payment
+
+
+def test_lesson_package_sale_reads_member_committed_after_snapshot(initialized_mysql_database):
+    """同一条交错下的售课包：收款回读同样不依赖联表会员，整笔销售提交。
+
+    与售卡用例相同的两会话交错（甲会话先建立读快照，乙会话之后提交新会员，
+    甲会话在同一事务里售课包）；旧实现在这条交错下同样在回读处抛
+    StorageError("保存后未能读取收款记录")，整笔销售回滚。
+    """
+    engine = initialized_mysql_database
+    _seed_base(engine)
+    _seed_lesson_product(engine, 4)
+    service = SalesService(AuthService(log_config=LogConfig()), timezone_name=ZONE)
+
+    with Session(engine) as seller:
+        with transaction(seller):
+            seller.execute(text("SELECT COUNT(*) FROM members"))
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "INSERT INTO members (id, name, phone, status) VALUES "
+                    "(71, 'Late commit buyer', NULL, 'active')"
+                ))
+            result = service.sell_lesson_package(
+                seller, ACTOR1,
+                LessonPackageSaleInput(member_id=71, lesson_package_product_id=4, method="card"),
+                REQUEST_ID,
+            )
+
+    assert result.payment.member_name == "Late commit buyer"
+    with Session(engine) as reader:
+        recorded = PaymentRepository(reader).get_by_order(result.order.id)
+    assert recorded == result.payment
 
 
 def test_same_request_id_replay_does_not_double_charge(initialized_mysql_database):
@@ -677,6 +746,8 @@ def test_gift_grants_and_cards_same_transaction(initialized_mysql_database):
     assert len(with_gift.gift_grants) == 2
     assert len(with_gift.gifted_cards) == 2
     assert _counts(engine, "payments") == 1  # 赠卡没有第二笔付款
+    assert with_gift.payment.member_name == "Sale member 7"
+    assert with_gift.payment.operator_name == "sale_front1"
     assert _counts(engine, "gift_grants") == 2
     assert _counts(engine, "lesson_packages") == 1
     with engine.connect() as connection:

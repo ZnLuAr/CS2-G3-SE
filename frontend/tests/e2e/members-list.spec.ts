@@ -37,7 +37,7 @@ test('mock：前台首页进入会员列表，按合同响应渲染表格、脱�
 
   const nav = page.getByRole('navigation', { name: '功能导航' })
   await expect(nav.getByRole('link', { name: '会员资料', exact: true })).toHaveAttribute('aria-current', 'page')
-  await expect(nav.getByRole('link', { name: '销售办理', exact: true })).toHaveClass(/todo/)
+  await expect(nav.getByRole('link', { name: '销售办理', exact: true })).not.toHaveClass(/todo/)
   await expect(nav.getByRole('heading', { name: '销售与收款' })).toBeVisible()
 
   await rows.nth(1).click()

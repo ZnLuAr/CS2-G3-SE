@@ -47,7 +47,9 @@ def _order(session, order_id, *, kind="gym_card", amount=Decimal("100.10"), at=S
 
 def _paid(session, order_id, *, kind="gym_card", amount=Decimal("100.10"), at=START, method="cash"):
     _order(session, order_id, kind=kind, amount=amount, at=at)
-    return PaymentRepository(session).create(order_id, 10, amount, method, at, 2)
+    return PaymentRepository(session).create(
+        order_id, 10, amount, method, at, 2, member_name="Report member",
+    )
 
 
 def _logic(engine):
@@ -82,7 +84,9 @@ def test_one_payment_per_order_is_enforced_by_mysql(initialized_mysql_database):
     with Session(engine) as session:
         with pytest.raises(StorageError):
             with transaction(session):
-                PaymentRepository(session).create(1, 10, Decimal("100.10"), "card", START, 2)
+                PaymentRepository(session).create(
+                    1, 10, Decimal("100.10"), "card", START, 2, member_name="Report member",
+                )
     with Session(engine) as session:
         recorded = PaymentRepository(session).get_by_order(1)
         assert recorded.id == original.id and recorded.method == "cash"

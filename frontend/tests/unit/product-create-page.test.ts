@@ -33,9 +33,18 @@ const PACKAGE: LessonPackageProductView = {
   id: '21', name: '10 节私教课包', price: '2999.00', lessonCredits: 10, validDays: null,
   isSaleEnabled: true, createdAt: TS, updatedAt: TS,
 }
+const SENT_LEAVE_MESSAGE = '创建请求已经发出，离开后页面不再跟进创建结果；产品可能已经建立，再次建档前先到产品列表核对。'
 
 function failure(status: number | null, message: string, action: 'continue' | 'login' | 'exit' | 'verify' = 'continue', fields?: string[], recordId: string | null = null) {
   return new ApiError({ message, action, errorType: 'HttpError', requestId: null, recordId, fields }, status)
+}
+
+/** 结果由用例决定的一次请求：请求在途时切换页面，之后再用 resolve / reject 让它返回。 */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
 }
 
 function gymPage(items: GymCardProductView[], total = items.length): Page<GymCardProductView> {
@@ -70,6 +79,8 @@ async function mountCreate(options: {
       { path: '/admin/products', component: { template: '<div>产品列表</div>' } },
       { path: '/admin/products/gym-card/:productId', component: { template: '<div>卡详情 {{ $route.params.productId }}</div>' } },
       { path: '/admin/products/lesson-package/:productId', component: { template: '<div>课包详情 {{ $route.params.productId }}</div>' } },
+      { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
+      { path: '/service-unavailable', name: 'unavailable', component: { template: '<div>服务暂时不可用</div>' } },
     ],
   })
   router.push(options.url ?? '/admin/products/new')
@@ -421,6 +432,21 @@ describe('产品建档页（模拟响应）', () => {
     expect(page.findAll('.btn-secondary').map(button => button.text())).toEqual(['返回修改'])
   })
 
+  it('503 verify 带编号但自动核对读取失败：面板说明暂时无法查询，再查一次与返回修改可点，不停在「正在查询…」', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用，请核实。', 'verify', undefined, '34'))
+    const getGymCardProduct = vi.fn().mockRejectedValue(failure(503, '服务暂时不可用'))
+    const { page, getGymCardProduct: get } = await mountCreate({ createGymCardProduct, getGymCardProduct })
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+
+    // 自动核对的读取失败被接住并落到面板的 failed 说明，异常不从 submit() 抛出。
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(page.get('.notice--warn').text()).toContain('创建结果待核实')
+    expect(page.get('.notice--warn').text()).toContain('暂时无法查询，请稍后再试。')
+    expect(page.findAll('button').some(button => button.text() === '正在查询…')).toBe(false)
+    expect(page.findAll('button').find(button => button.text() === '再查一次')!.attributes('disabled')).toBeUndefined()
+    expect(page.findAll('button').find(button => button.text() === '返回修改')!.attributes('disabled')).toBeUndefined()
+  })
+
   it('私教课包建档：初始分段来自地址参数，请求体带 null 天数，成功后进课包详情', async () => {
     const { page, router, createLessonPackageProduct } = await mountCreate({ url: '/admin/products/new?type=lesson-package' })
     await page.get('#product-name').setValue('10 节私教课包')
@@ -464,5 +490,109 @@ describe('产品建档页（模拟响应）', () => {
     const guarded = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(guarded)
     expect(guarded.defaultPrevented).toBe(true)
+  })
+
+  it('离开确认放行：登录失效回登录页时不弹确认，直接离开', async () => {
+    const { page, router } = await mountCreate()
+    await page.get('#product-name').setValue('30 天期限卡')
+    await router.push('/login')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(page.find('dialog').exists()).toBe(false)
+  })
+
+  it('离开确认放行：跳到服务不可用页时不弹确认，直接离开', async () => {
+    const { page, router } = await mountCreate()
+    await page.get('#product-name').setValue('30 天期限卡')
+    await router.push('/service-unavailable')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/service-unavailable')
+    expect(page.find('dialog').exists()).toBe(false)
+  })
+
+  it('离开确认正文：没有发出请求时写还没有提交；提交中写创建请求已经发出、离开后不再跟进', async () => {
+    const pending = deferred<GymCardProductView>()
+    const { page, router } = await mountCreate({ createGymCardProduct: vi.fn().mockReturnValue(pending.promise) })
+    await page.get('#product-name').setValue('30 天期限卡')
+    const drafting = router.push('/admin/products')
+    await flushPromises()
+    expect(page.get('dialog .dialog__message').text()).toBe('产品名称和条款还没有提交，离开后需要重新填写。')
+    await page.get('dialog').findAll('button').find(button => button.text() === '继续填写')!.trigger('click')
+    await drafting
+
+    await page.get('#product-price').setValue('399')
+    await page.get('#product-valid-days').setValue('30')
+    await page.get('form').trigger('submit')
+    await flushPromises()
+    const submitting = router.push('/admin/products')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products/new')
+    expect(page.get('dialog .dialog__message').text()).toBe(SENT_LEAVE_MESSAGE)
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await submitting
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+  })
+
+  it('提交在途时取消并选「放弃」离开：迟到的创建成功只写详情缓存与失效产品查询，不再跳转', async () => {
+    const pending = deferred<GymCardProductView>()
+    const { page, router, queryClient } = await mountCreate({ createGymCardProduct: vi.fn().mockReturnValue(pending.promise) })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    expect(router.currentRoute.value.path).toBe('/admin/products/new')
+
+    const leaving = router.push('/admin/products')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+
+    const created = { ...DURATION, id: '34' }
+    pending.resolve(created)
+    await flushPromises()
+    // 用户已确认离开：迟到的成功不再把应用跳到新产品的详情页。
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+    expect(queryClient.getQueryData(['products', '4', 'gym-card', 'detail', '34'])).toEqual(created)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['products', '4'] })
+  })
+
+  it('创建结果未知后停在待核实面板：产品查询随即失效，选「放弃」后回到列表页', async () => {
+    const createGymCardProduct = vi.fn().mockRejectedValue(failure(null, '暂时无法连接服务，请稍后重试。'))
+    const { page, router, queryClient } = await mountCreate({ createGymCardProduct })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+    // 产品可能已经建立：一进面板就让本账号的产品查询过期，不等用户离开。
+    expect(page.get('.notice--warn').text()).toContain('创建结果待核实')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['products', '4'] })
+
+    const leaving = router.push('/admin/products')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+  })
+
+  it('提交在途时确认离开、随后请求以结果未知收场：页面已卸载也让产品查询过期，不再跳转', async () => {
+    const pending = deferred<GymCardProductView>()
+    const { page, router, queryClient } = await mountCreate({ createGymCardProduct: vi.fn().mockReturnValue(pending.promise) })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await fillDuration(page, '30 天期限卡', '399.00', '30')
+
+    const leaving = router.push('/admin/products')
+    await flushPromises()
+    await page.get('dialog').findAll('button').find(button => button.text() === '放弃')!.trigger('click')
+    await leaving
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/products')
+    expect(invalidate).not.toHaveBeenCalled()
+
+    pending.reject(failure(null, '暂时无法连接服务，请稍后重试。'))
+    await flushPromises()
+    // 页面已经卸载：产品可能已经建立，这次结果未知照样让本账号的产品查询过期；面板不再显示，也不跳转。
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['products', '4'] })
+    expect(router.currentRoute.value.path).toBe('/admin/products')
   })
 })
