@@ -7,6 +7,14 @@
 ---
 
 ## 测试思路与策略
+### [2026-12-11] 部署编排固定容器名与冷启动健康窗口的本地验证（deploy/compose）
+- **环境**：Windows 11 的 Git Bash，独立工作树（分支 `deploy/compose`，基于部署候选头 `d6f4a5f3`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 Docker，不连接 MySQL、不登录 VM、不推远端；本轮只改 `compose.yml`、`tests/contracts/` 与文档。
+- **问题来源**：目标服务器（VM）首次 `docker compose up -d` 实测：`db` 的 MySQL 首次初始化未在当时的健康窗口（`start_period: 60s`，加 `retries: 20 × interval: 5s` 的重试预算共 160 秒）内完成，`api` 与 `web` 保持 Created；数据库随后实际转为健康，第二次执行同一命令成功，判定为冷启动窗口不足而非初始化失败。容器名来自用户询问生产环境是否保留 `gym-db-1` 这类 Compose 默认名，主会话定案按固定单实例名称处理。
+- **改动**：`compose.yml` 三个服务增加 `container_name: gym-db/gym-api/gym-web`；db 健康检查 `start_period` 60s 改 300s（`interval: 5s`、`timeout: 5s`、`retries: 20` 保留）。新增 `tests/contracts/test_compose_contracts.py`：标准库解析编排用到的受限 YAML 子集，不引入第三方依赖，固定服务名恰为 db/api/web、三个容器名、web 独占发布且默认回环 `127.0.0.1:30022`、db 健康探测走 TCP、冷启动窗口 ≥ 300 秒且其余参数保留、api 等 db healthy、web 等 api、顶层卷仍为 db-data 与 backend-logs，共 8 项。
+- **本地结果**：系统解释器运行 `python -B -X utf8 -m unittest discover -s tests/contracts -p test_compose_contracts.py -v`，8 项通过（证明只用标准库）；虚拟环境运行 `python -B -X utf8 -m pytest tests/unit/test_deploy_bootstrap.py tests/contracts -q`，47 项通过（21 项引导替身用例沿用，合同 26 项含新增 8 项）。
+- **变异核对**：临时删掉 `gym-web` 的 `container_name` 行，容器名用例失败（`'web': None != 'gym-web'`）；临时把 `start_period` 缩回 `60s`，冷启动窗口用例失败（`60 not greater than or equal to 300`）。两次变异均按字节还原（`cmp` 核对无差异）后复跑 8 项通过。
+- **未执行项**：VM 上固定容器名与放宽窗口后的首次启动复测由主会话执行，网关链路、VPS 与重启复测不在本轮范围；专用测试环境（真实 MySQL）未运行——本轮不改 `deploy/bootstrap.py`、`src/` 与 `sql/`，依赖 MySQL 的测试模块闭包未变。
+
 ### [2026-12-11] 部署单元独立审核的历史验证状态修正
 - **审核范围**：`399730fe..ecd8e2ad` 的 18 个文件。审核在提交快照中重跑 `tests/unit/test_deploy_bootstrap.py`，21 项通过；去掉 `close_engine` 后 6 项失败，翻转空库分支与演示数据开关后 2 项失败，说明资源关闭和分支开关断言有效。两次临时变异均按字节还原。
 - **发现与修正**：`docs/deployment.md` 把 `f82cbf7b` 的历史演练归到了当时尚不存在的 `WEB_BASE=/` 配置，现把历史通过结果与当前编排的待复验项目分开写；`frontend/Caddyfile` 顶部注释改为只在需要按具体地址匹配站点时设置 `SITE_ADDRESS`，经前置网关转发通常不需要设置。本次没有修改可执行代码与配置值。

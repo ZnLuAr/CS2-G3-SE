@@ -1,6 +1,6 @@
 # 容器部署（Docker Compose）
 
-本页说明用 Docker Compose 在一台装好 Docker 的机器上部署系统：MySQL 数据库、后端 API 与前端站点三个容器，服务名分别为 `db`、`api`、`web`。命令行界面（CLI）不单独做镜像，与后端共用同一镜像按需运行。系统有两种发布形态，共用同一套镜像与代码，差别只在构建参数 `WEB_BASE` 与发布方式：独立运行（站点构建在根路径，直接访问发布端口，适合干净机器演示，纯 HTTP）；经前置网关的路径前缀发布（站点与 API 挂在 `/gym/` 路径树下，TLS 由网关终结，见[经前置网关的路径前缀发布](#经前置网关的路径前缀发布生产环境)）。
+本页说明用 Docker Compose 在一台装好 Docker 的机器上部署系统：MySQL 数据库、后端 API 与前端站点三个容器，服务名分别为 `db`、`api`、`web`，容器名固定为 `gym-db`、`gym-api`、`gym-web`。命令行界面（CLI）不单独做镜像，与后端共用同一镜像按需运行。系统有两种发布形态，共用同一套镜像与代码，差别只在构建参数 `WEB_BASE` 与发布方式：独立运行（站点构建在根路径，直接访问发布端口，适合干净机器演示，纯 HTTP）；经前置网关的路径前缀发布（站点与 API 挂在 `/gym/` 路径树下，TLS 由网关终结，见[经前置网关的路径前缀发布](#经前置网关的路径前缀发布生产环境)）。
 
 ## 部署形态
 
@@ -25,6 +25,8 @@
 - `db`：`mysql:8.4`，字符集 `utf8mb4`，数据保存在命名卷 `db-data`，不向宿主机发布端口。
 - `api`：仓库根目录 `Dockerfile` 构建的镜像，安装 `requirements/all.txt`，非 root 用户运行；配置文件 `config.json` 只读挂载，数据库主机名填服务名 `db`，密码与签名密钥经环境变量注入；日志写入命名卷 `backend-logs`。启动前由引导脚本（`deploy/entrypoint.sh` 与 `deploy/bootstrap.py`）核对数据库：空库自动执行 `db init`，库中已有表时执行 `db check` 核对结构版本，不符合则启动失败等待人工处理；环境变量 `SEED_DEMO_DATA=1` 时自动生成演示数据。
 - `web`：`frontend/Dockerfile` 构建的多阶段镜像，Node 22 执行 `npm ci && npm run build`（构建期经 `VITE_BASE` 注入统一路径前缀，Node 堆上限设为 1280 MB），产物交给以非 root 用户运行的 Caddy 托管（配置见 `frontend/Caddyfile`：`/api/` 反向代理到 `api:8000` 并保留（容器内）路径，页面地址回退 `index.html`，响应压缩）。
+
+容器名的约定：`compose.yml` 为三个服务设置 `container_name`，容器名固定为 `gym-db`、`gym-api`、`gym-web`；不设置时 Compose 会按「项目名-服务名-实例序号」生成默认名（项目名 `gym` 下即 `gym-db-1` 这类）。默认名的价值在于同一台机器并行第二套实例或扩展副本，本系统的部署合同是一台机器一套单实例，固定名让 `docker ps`、`docker inspect` 与日志等运维输出有稳定引用，代价是同一台机器不能再并行运行第二套本编排（容器名冲突）。容器名不参与容器之间的连接：编排网络内的服务发现解析的仍是服务名，`config.json` 的数据库主机名 `db` 与前端 Caddyfile 的 `api:8000` 都不因容器名而变。
 
 ## 前提
 
@@ -99,7 +101,7 @@ docker compose build
 docker compose up -d
 ```
 
-预期结果：`docker compose ps` 显示 `db`、`api`、`web` 三个服务。首次启动时 `api` 的引导脚本先等待数据库健康，空库自动建表（输出 `✓ 成功创建 35 张表` 与 `✓ 数据库版本：4`）；`SEED_DEMO_DATA=1` 时接着生成演示数据（输出已生成的账号与档案数），随后 Uvicorn 监听 8000 端口。首次初始化需要拉取镜像、安装依赖并建表，通常需要几分钟。内存紧张的机器上把 `docker compose build` 拆成先 `build api` 再 `build web`，失败定位更清楚。
+预期结果：`docker compose ps` 显示 `db`、`api`、`web` 三个服务。首次启动时 `db` 容器要先初始化 MySQL 数据目录，冷初始化在小型机器上可能需要数分钟；期间 db 的健康状态保持 starting，`api` 与 `web` 因等待依赖保持 Created，db 转为 healthy 后自动继续，这是首次启动的预期过程，不需要干预。`api` 的引导脚本随后等待数据库健康，空库自动建表（输出 `✓ 成功创建 35 张表` 与 `✓ 数据库版本：4`）；`SEED_DEMO_DATA=1` 时接着生成演示数据（输出已生成的账号与档案数），随后 Uvicorn 监听 8000 端口。首次初始化需要拉取镜像、安装依赖并建表，通常需要几分钟。内存紧张的机器上把 `docker compose build` 拆成先 `build api` 再 `build web`，失败定位更清楚。
 
 ### 4. 验证部署（独立运行形态）
 
@@ -210,6 +212,7 @@ docker compose restart
 ## 命令的验证状态
 
 - 已验证（历史提交 `f82cbf7b`）：`GitHub Actions` 的「部署演练」工作流在一次性 runner 上完成了早期编排的占位配置、`docker compose build`、`up -d`、登录页与未登录 401、`/profile` 回退、演示账号登录、`restart` 后数据保留、`down -v` 后重新初始化；运行结果记录在[测试笔记](./dev-materials-for-report/testing-notes.md)。该运行早于本次服务配置调整与 `WEB_BASE` 引入，不作为当前编排的验证结果。
+- 已在目标服务器暴露并本地修正（VM 复测待执行）：首次在目标服务器执行 `docker compose up -d` 时，`db` 的首次初始化未在当时的健康检查窗口（`start_period: 60s`）内完成，`api` 与 `web` 保持 Created；初始化随后实际完成，第二次执行同一命令成功。已把冷启动窗口放宽为 `start_period: 300s`（保留探测节奏与失败次数上限），并把容器名固定为 `gym-db`、`gym-api`、`gym-web`，两项均以静态合同测试固定编排，待在目标服务器复测。
 - 计划中（尚未验证）：当前编排在 PR 部署演练工作流中按 `WEB_BASE=/`、显式 `SITE_PORT=8080` 重新执行上述步骤；在真实服务器上按上文 VM 清单部署、经前置网关的 `/gym/` 前缀形态完成完整链路（含网关剥前缀）；生产数据的备份与恢复。这些项目前只保证 compose 配置与文档一致，未在目标环境执行。
 
 ## 常见失败
@@ -221,6 +224,7 @@ docker compose restart
 - **密钥未设置或过短**：`.env` 缺 `GYM_JWT_SECRET` 时 `docker compose up` 直接报变量缺失；设了过短的值时 api 日志出现签名密钥相关报错。生成一个至少 32 字节的随机值填入，例如 `openssl rand -base64 32`。
 - **镜像构建失败**：`docker compose build` 报错多与网络（拉取基础镜像或 pip、npm 下载依赖）有关，重试或配置镜像源；`npm run build` 的 TypeScript 报错说明前端源码本身有问题，按 CI 的前端作业排查。
 - **`config.json` 不存在**：启动前必须先创建该文件，Docker 对不存在的挂载源会自动创建同名目录，api 随即报 `找不到配置文件：/app/config.json` 之类的错误；删除误建的目录、按第 2 步创建文件后重新启动。
+- **首次启动后 `api`/`web` 保持 Created、db 显示 unhealthy**：db 首次初始化数据目录的耗时超过了健康检查窗口。先查 `docker compose logs db` 确认初始化是否完成或报错，再看 `docker inspect --format '{{json .State.Health}}' gym-db` 的健康状态；数据库实际已健康（或仍在初始化）时重新执行 `docker compose up -d` 即可。不要 `docker compose down -v` 或删除数据卷——那会丢掉已完成初始化的数据库。当前窗口已按小型机器的冷初始化放宽（`start_period: 300s`，另加探测重试预算），仍持续失败时按 db 日志排查磁盘空间与内存。
 - **数据库等待超时**：api 日志出现 `等待数据库就绪超时`。查看 `docker compose logs db`；MySQL 首次初始化较慢，通常重试 `docker compose up -d` 即可，持续失败时检查磁盘空间。
 - **忘记 `.env` 或占位值未改**：`docker compose up` 会对缺失的必填变量报 `required variable is missing a value` 并指明变量名；按报错补齐后重试。
 

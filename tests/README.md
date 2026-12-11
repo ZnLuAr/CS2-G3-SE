@@ -4,7 +4,7 @@
 
 | 目录 | 职责 | 当前用例 |
 |---|---|---|
-| `contracts/` | 通过静态解析核对类型、公开签名、SQL 与架构合同 | 后端声明与 v4 结构一致性 |
+| `contracts/` | 通过静态解析核对类型、公开签名、SQL、架构与容器编排合同 | 后端声明与 v4 结构一致性；部署 Compose 的服务名、容器名、回环发布与冷启动健康窗口 |
 | `unit/` | 使用替身隔离数据库、输入和外部资源 | 配置、CLI、数据库命令、初始脚本的外键自动索引规则、会员档案、资源清理、Worker |
 | `api/` | 使用 FastAPI TestClient 与 Logic 替身验证 HTTP 适配 | 登录、身份、退出、令牌和错误响应 |
 | `integration/` | 使用独立 MySQL 测试库验证持久化与完整调用 | CLI 启停、结构初始化与版本检查、演示数据、体测、报表、收款查询（`test_payment_query.py`）、课程评价、会员建档并发与档案读写、卡产品与课包产品仓储、赠卡规则约束与并发（`test_gift_rules.py`）、MySQL 完整性错误的异常类别、预约落行与并发竞争（`test_bookings.py`）、取消课次整体取消与候选漂移重开（`test_course_cancellation.py`）、候补入队退出查询与递补关闭、并发竞争（`test_waitlist.py`）、排课与结束课次的并发与幂等（`test_course_sessions.py`）、门禁入场登记与并发（`test_gym_entries.py`） |

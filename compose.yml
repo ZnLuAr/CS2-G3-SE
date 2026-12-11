@@ -16,13 +16,20 @@ services:
       MYSQL_PASSWORD: ${DB_PASSWORD:?请在 .env 设置 DB_PASSWORD}
     volumes:
       - db-data:/var/lib/mysql
+    # 固定单实例容器名（部署合同为一台机器一套实例）：取代 Compose 默认的
+    # gym-db-1 这类带序号名称，便于运维命令与文档引用；容器名不参与服务
+    # 间连接，网络内的名称解析仍是服务名 db。
+    container_name: gym-db
     # 用 TCP 探测避免被初始化阶段的临时实例（仅监听 Unix socket）骗过。
+    # 首次启动要先初始化数据目录，小型虚拟机上需要数分钟；start_period
+    # 内的探测失败不计入 retries，窗口要覆盖整个冷初始化，否则 api 与
+    # web 会因依赖未就绪保持 Created。
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "--protocol=tcp", "-h", "127.0.0.1"]
       interval: 5s
       timeout: 5s
       retries: 20
-      start_period: 60s
+      start_period: 300s
     restart: unless-stopped
 
   api:
@@ -41,6 +48,7 @@ services:
       # 配置文件只读挂载；密码与签名密钥经环境变量注入，不写入文件。
       - ./config.json:/app/config.json:ro
       - backend-logs:/app/logs
+    container_name: gym-api
     restart: unless-stopped
 
   web:
@@ -56,6 +64,7 @@ services:
     ports:
       # 默认只发布到宿主机回环，经前置网关转发；SITE_BIND/SITE_PORT 可改。
       - "${SITE_BIND:-127.0.0.1}:${SITE_PORT:-30022}:8080"
+    container_name: gym-web
     restart: unless-stopped
 
 volumes:

@@ -17,6 +17,12 @@
 
 ## 日志
 
+### [2026-12-11] 部署编排固定单实例容器名并放宽数据库冷启动健康窗口
+- **变更内容**：`compose.yml` 为 `db`/`api`/`web` 三个服务设置 `container_name: gym-db/gym-api/gym-web`，取代 Compose 依项目名生成的默认名（`gym-db-1` 这类带实例序号）；db 健康检查 `start_period` 由 60s 放宽到 300s，`interval: 5s`、`timeout: 5s`、`retries: 20` 保留。新增 `tests/contracts/test_compose_contracts.py`，用标准库静态解析编排固定服务名、容器名、web 回环默认发布、冷启动窗口下限与依赖条件（8 项）。`docs/deployment.md` 补容器名约定（默认名与固定名的关系、不影响服务间连接、单实例取舍）、首次启动 db 冷初始化的预期过程与对应常见失败条目，验证状态补记 VM 首次启动暴露的问题与本地修正；`tests/README.md` 合同目录职责同步。
+- **原因**：用户询问生产环境是否保留 `gym-db-1` 这类默认容器名，部署合同为单实例，固定名让运维输出有稳定引用；VM 首次 `docker compose up -d` 实测 db 首次初始化超出当时 160 秒的健康窗口（60s start_period 加 100s 重试预算），api/web 保持 Created，第二次 up 才成功，判定为窗口不足而非初始化失败。
+- **测试**：标准库入口新合同 8 项通过；`pytest tests/unit/test_deploy_bootstrap.py tests/contracts` 47 项通过；删一个 `container_name` 与把 `start_period` 缩回 60s 两组变异分别被对应用例抓住，按字节还原后复跑通过。命令与数字见测试笔记同日条目。
+- **遗留问题**：VM 上固定容器名与放宽窗口后的首次启动复测待主会话执行；`docs/deployment.md` 的 VM 部署清单整体仍标注待验证。
+
 ### [2026-12-11] 部署编排支持统一路径前缀并收紧站点端口发布，补容器数据库引导的替身单元测试
 - **变更内容**：前端统一路径前缀（代码提交 `f43413e6`）：`frontend/vite.config.ts` 增加 `base: env.VITE_BASE || '/'`，`frontend/src/app/router.ts` 默认 history 改为 `createWebHistory(import.meta.env.BASE_URL)`，`frontend/src/app/createApplication.ts` 的空值 API 回退从 `'/api'` 改为按构建 base 派生（`` `${import.meta.env.BASE_URL}api` ``），显式 `baseURL` 与 `VITE_API_BASE_URL` 的覆盖优先级不变；`frontend/Dockerfile` 构建阶段在依赖安装后加入 `ARG VITE_BASE` 并把 Node 堆上限设为 1280 MB，`frontend/Caddyfile` 上游改 `api:8000`；`compose.yml` 服务更名 `backend/frontend` 为 `api/web`，web 构建参数 `VITE_BASE: ${WEB_BASE:-/}`，端口发布改为 `"${SITE_BIND:-127.0.0.1}:${SITE_PORT:-30022}:8080"`，删除 external gateway 网络块；`.env.example` 新增 `WEB_BASE`/`SITE_BIND`、`SITE_PORT` 默认 30022、删除 `GATEWAY_NETWORK`；部署演练工作流显式 `WEB_BASE=/`。新增 `tests/unit/test_deploy_bootstrap.py`（21 条替身用例，提交 `e7f92f2d`）；前端补子路径 API 回退与默认路由 base 守护用例各 1 条。`docs/deployment.md` 重写为独立根路径与 `/gym/` 前置网关两种形态并补目标服务器部署清单（标注计划中待验证），`docs/architecture/backend.md` §17.1、`docs/architecture/frontend.md` §9、`frontend/README.md` 生产部署段同步。
 - **原因**：目标环境经前置网关以 `/gym/` 路径树发布，现有前端把资源、路由与 API 固定在站点根路径，根绝对 `/api` 会绕过网关前缀直接失败；容器编排把 web 端口发布到所有网卡并依赖共享 Docker 网关网络，与网关运行在宿主机网络的实际不符。
