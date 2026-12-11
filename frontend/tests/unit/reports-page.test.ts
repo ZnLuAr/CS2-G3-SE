@@ -182,7 +182,7 @@ describe('经营统计页（模拟响应）', () => {
     expect(router.currentRoute.value.query).toEqual({})
   })
 
-  it('翻页与每页条数写回地址栏；两张表共用每页条数，改动后两张表都回第 1 页', async () => {
+  it('地址栏参数按表映射、每页条数两表共用；课次表翻页写回地址栏不改教练表页码', async () => {
     const api = stubApi()
     // 课次总数超过每页 50 条，让课次表出现第 2 页可以点
     api.getSessionStats.mockResolvedValue({ ...SESSION_PAGE, total: 60 })
