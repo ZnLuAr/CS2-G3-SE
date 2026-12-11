@@ -169,7 +169,7 @@ def _logic(engine) -> ReservationLogic:
         BookingService(auth, timezone_name=zone),
         CourseService(auth),
         NotificationService(auth, timezone_name=zone),
-        WaitlistService(auth),
+        WaitlistService(auth, timezone_name=zone),
     )
 
 

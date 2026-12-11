@@ -130,7 +130,8 @@ def product_menu(handler: ProductHandler) -> list[MenuItem]:
     """产品与门禁子菜单：产品与权益查询对会员开放，写入口按角色收窄。
 
     菜单键 1～5 属产品管理，6～9 属赠卡规则，10～16 属权益查询与作废，
-    17、18 属销售办理，19、20 属订单查询；办理权限由服务按角色复核。"""
+    17、18 属销售办理，19、20 属订单查询，21～23 属门禁入场；
+    办理权限由服务按角色复核。"""
     role = handler.current_role
     items: list[MenuItem] = []
     if role in {"receptionist", "admin"}:
@@ -233,6 +234,22 @@ def product_menu(handler: ProductHandler) -> list[MenuItem]:
                 key="20", label="订单列表", operation=Operation.SALE_ORDER_QUERY.value,
                 action=handler.list_sale_orders,
             ),
+            MenuItem(
+                key="21", label="今日入场查询", operation=Operation.ENTRY_QUERY.value,
+                action=handler.check_entry,
+            ),
+        ])
+    if role in {"receptionist", "admin"}:
+        items.extend([
+            MenuItem(
+                key="22", label="登记入场", operation=Operation.ENTRY_REGISTER.value,
+                action=handler.register_entry,
+            ),
+            MenuItem(
+                key="23", label="按请求编号核实在场记录",
+                operation=Operation.ENTRY_REQUEST_QUERY.value,
+                action=handler.get_entry_by_request,
+            ),
         ])
     return items
 
@@ -240,34 +257,36 @@ def product_menu(handler: ProductHandler) -> list[MenuItem]:
 def course_menu(handler: CourseHandler) -> list[MenuItem]:
     """课程菜单：管理员含教练、模板与场地的全部维护入口及排课收尾，其他角色只看查询项。
 
-    写操作只在 admin 登记编号 1～23；结束课次对本课教练开放（编号 9），
-    排课与按请求编号核实只对 admin 显示；非管理员由服务复核权限，菜单只给查询。
-    停用与恢复是同一处理器的两个入口，分别传 is_active 布尔值。"""
+    写操作只在 admin 登记编号 1～24；结束课次对本课教练开放（编号 9），
+    排课与按请求编号核实（教练建档、课次）只对 admin 显示；非管理员由服务
+    复核权限，菜单只给查询。停用与恢复是同一处理器的两个入口，分别传
+    is_active 布尔值。"""
     if handler.current_role == "admin":
         return [
             MenuItem(key="1", label="创建教练", operation=Operation.COACH_CREATE.value, action=handler.create_coach),
-            MenuItem(key="2", label="修改教练", operation=Operation.COACH_UPDATE.value, action=handler.update_coach),
-            MenuItem(key="3", label="教练详情", operation=Operation.COACH_QUERY.value, action=handler.get_coach),
-            MenuItem(key="4", label="教练列表", operation=Operation.COACH_QUERY.value, action=handler.list_coaches),
-            MenuItem(key="5", label="停用教练", operation=Operation.COACH_DEACTIVATE.value, action=lambda: handler.set_coach_active(False)),
-            MenuItem(key="6", label="恢复教练", operation=Operation.COACH_ACTIVATE.value, action=lambda: handler.set_coach_active(True)),
-            MenuItem(key="7", label="创建课程模板", operation=Operation.COURSE_CREATE.value, action=handler.create_course),
-            MenuItem(key="8", label="修改课程模板", operation=Operation.COURSE_UPDATE.value, action=handler.update_course),
-            MenuItem(key="9", label="课程模板详情", operation=Operation.COURSE_QUERY.value, action=handler.get_course),
-            MenuItem(key="10", label="课程模板列表", operation=Operation.COURSE_QUERY.value, action=handler.list_courses),
-            MenuItem(key="11", label="归档课程模板", operation=Operation.COURSE_DEACTIVATE.value, action=lambda: handler.set_course_active(False)),
-            MenuItem(key="12", label="恢复课程模板", operation=Operation.COURSE_ACTIVATE.value, action=lambda: handler.set_course_active(True)),
-            MenuItem(key="13", label="课次详情", operation=Operation.SESSION_QUERY.value, action=handler.get_session),
-            MenuItem(key="14", label="课表浏览", operation=Operation.SESSION_QUERY.value, action=handler.list_sessions),
-            MenuItem(key="15", label="新增场地", operation=Operation.ROOM_CREATE.value, action=handler.create_room),
-            MenuItem(key="16", label="修改场地", operation=Operation.ROOM_UPDATE.value, action=handler.update_room),
-            MenuItem(key="17", label="场地详情", operation=Operation.ROOM_QUERY.value, action=handler.get_room),
-            MenuItem(key="18", label="场地列表", operation=Operation.ROOM_QUERY.value, action=handler.list_rooms),
-            MenuItem(key="19", label="停用场地", operation=Operation.ROOM_DEACTIVATE.value, action=lambda: handler.set_room_active(False)),
-            MenuItem(key="20", label="恢复场地", operation=Operation.ROOM_ACTIVATE.value, action=lambda: handler.set_room_active(True)),
-            MenuItem(key="21", label="排课", operation=Operation.SESSION_CREATE.value, action=handler.create_session),
-            MenuItem(key="22", label="按请求编号核实课次", operation=Operation.SESSION_QUERY.value, action=handler.get_session_by_request),
-            MenuItem(key="23", label="结束课次", operation=Operation.SESSION_COMPLETE.value, action=handler.complete_session),
+            MenuItem(key="2", label="按请求编号核实教练", operation=Operation.COACH_QUERY.value, action=handler.get_coach_by_request),
+            MenuItem(key="3", label="修改教练", operation=Operation.COACH_UPDATE.value, action=handler.update_coach),
+            MenuItem(key="4", label="教练详情", operation=Operation.COACH_QUERY.value, action=handler.get_coach),
+            MenuItem(key="5", label="教练列表", operation=Operation.COACH_QUERY.value, action=handler.list_coaches),
+            MenuItem(key="6", label="停用教练", operation=Operation.COACH_DEACTIVATE.value, action=lambda: handler.set_coach_active(False)),
+            MenuItem(key="7", label="恢复教练", operation=Operation.COACH_ACTIVATE.value, action=lambda: handler.set_coach_active(True)),
+            MenuItem(key="8", label="创建课程模板", operation=Operation.COURSE_CREATE.value, action=handler.create_course),
+            MenuItem(key="9", label="修改课程模板", operation=Operation.COURSE_UPDATE.value, action=handler.update_course),
+            MenuItem(key="10", label="课程模板详情", operation=Operation.COURSE_QUERY.value, action=handler.get_course),
+            MenuItem(key="11", label="课程模板列表", operation=Operation.COURSE_QUERY.value, action=handler.list_courses),
+            MenuItem(key="12", label="归档课程模板", operation=Operation.COURSE_DEACTIVATE.value, action=lambda: handler.set_course_active(False)),
+            MenuItem(key="13", label="恢复课程模板", operation=Operation.COURSE_ACTIVATE.value, action=lambda: handler.set_course_active(True)),
+            MenuItem(key="14", label="课次详情", operation=Operation.SESSION_QUERY.value, action=handler.get_session),
+            MenuItem(key="15", label="课表浏览", operation=Operation.SESSION_QUERY.value, action=handler.list_sessions),
+            MenuItem(key="16", label="新增场地", operation=Operation.ROOM_CREATE.value, action=handler.create_room),
+            MenuItem(key="17", label="修改场地", operation=Operation.ROOM_UPDATE.value, action=handler.update_room),
+            MenuItem(key="18", label="场地详情", operation=Operation.ROOM_QUERY.value, action=handler.get_room),
+            MenuItem(key="19", label="场地列表", operation=Operation.ROOM_QUERY.value, action=handler.list_rooms),
+            MenuItem(key="20", label="停用场地", operation=Operation.ROOM_DEACTIVATE.value, action=lambda: handler.set_room_active(False)),
+            MenuItem(key="21", label="恢复场地", operation=Operation.ROOM_ACTIVATE.value, action=lambda: handler.set_room_active(True)),
+            MenuItem(key="22", label="排课", operation=Operation.SESSION_CREATE.value, action=handler.create_session),
+            MenuItem(key="23", label="按请求编号核实课次", operation=Operation.SESSION_QUERY.value, action=handler.get_session_by_request),
+            MenuItem(key="24", label="结束课次", operation=Operation.SESSION_COMPLETE.value, action=handler.complete_session),
         ]
     items = [
         MenuItem(key="1", label="教练详情", operation=Operation.COACH_QUERY.value, action=handler.get_coach),
@@ -293,7 +312,10 @@ def booking_menu(handler: BookingHandler) -> list[MenuItem]:
 
     创建与取消预约面向会员、前台和管理员（教练不可代约代取消）；预约详情、
     按请求编号核实与预约列表对全部角色开放（范围由服务按身份收口）；
-    取消课次仅管理员可见。只返回界面菜单项；业务列表仍使用 Page。"""
+    取消课次仅管理员可见。候补的退出、详情、按请求编号核实与列表面向
+    会员、前台和管理员；候补人数面向教练与管理员，教练只能查本人课次。
+    加入候补不单设菜单项，入口在创建预约的满员分支里。菜单项按选择键
+    从小到大排列。只返回界面菜单项；业务列表仍使用 Page。"""
     items = [
         MenuItem(
             key="1", label="创建预约", operation=Operation.BOOKING_CREATE.value,
@@ -316,13 +338,38 @@ def booking_menu(handler: BookingHandler) -> list[MenuItem]:
             action=handler.list_bookings,
         ),
     ]
+    summary = MenuItem(
+        key="11", label="候补人数", operation=Operation.WAITLIST_QUERY.value,
+        action=handler.get_waitlist_summary,
+    )
     if handler.current_role not in {"member", "receptionist", "admin"}:
-        return items[2:]
+        # 教练只有查询入口：键 3～5，另加本人课次的候补人数。
+        return items[2:] + [summary]
     if handler.current_role == "admin":
         items.append(MenuItem(
             key="6", label="取消课次", operation=Operation.SESSION_CANCEL.value,
             action=handler.cancel_session,
         ))
+    items.extend([
+        MenuItem(
+            key="7", label="退出候补", operation=Operation.WAITLIST_LEAVE.value,
+            action=handler.leave_waitlist,
+        ),
+        MenuItem(
+            key="8", label="候补详情", operation=Operation.WAITLIST_QUERY.value,
+            action=handler.get_waitlist,
+        ),
+        MenuItem(
+            key="9", label="按请求编号核实候补", operation=Operation.WAITLIST_QUERY.value,
+            action=handler.get_waitlist_by_request,
+        ),
+        MenuItem(
+            key="10", label="候补列表", operation=Operation.WAITLIST_QUERY.value,
+            action=handler.list_waitlist,
+        ),
+    ])
+    if handler.current_role == "admin":
+        items.append(summary)
     return items
 
 

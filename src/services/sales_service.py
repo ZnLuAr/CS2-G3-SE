@@ -199,6 +199,7 @@ class SalesService:
             sale_order_id=order.id, member_id=data.member_id,
             amount=root.price, method=data.method,
             paid_at=now_utc, operator_id=current.account_id,
+            member_name=member.name,
         )
         operations.create(
             request_id=canonical, actor_id=current.account_id,
@@ -326,6 +327,7 @@ class SalesService:
             sale_order_id=order.id, member_id=data.member_id,
             amount=product.price, method=data.method,
             paid_at=now_utc, operator_id=current.account_id,
+            member_name=member.name,
         )
 
         grants: list[GiftGrant] = []

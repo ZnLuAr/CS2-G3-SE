@@ -1,4 +1,4 @@
-"""销售与按请求核实的命令行交互：输入采集、确认、请求编号生成与结果展示。
+"""销售、按请求核实与门禁入场的命令行交互：输入采集、确认、请求编号生成与结果展示。
 
 Logic 用 Mock 替身；格式化断言检查关键行文案。取消经 InputCancelled
 传播回菜单，异常处理由 app.invoke_action 负责，这里只验证透传。
@@ -23,9 +23,15 @@ from src.errors.business import (
 from src.logging import Operation
 from src.models.contracts import (
     Actor,
+    BookingEntryAuthorization,
+    BookingEntrySourceInput,
+    DurationGymCardEntryAuthorization,
+    DurationGymCardEntrySourceInput,
     DurationGymCardProductTerms,
     DurationGymCardProductView,
     DurationGymCardView,
+    EntryInput,
+    EntryView,
     GiftGrantView,
     GymCardSaleResultView,
     GymMembershipView,
@@ -40,6 +46,8 @@ from src.models.contracts import (
     SaleItemView,
     SaleOrderDetailView,
     SaleOrderView,
+    VisitGymCardEntryAuthorization,
+    VisitGymCardEntrySourceInput,
     VisitGymCardProductTerms,
     VisitGymCardProductView,
     VisitGymCardView,
@@ -82,9 +90,9 @@ def _item(order_id, kind, name, product_id, amount="1999.00"):
     )
 
 
-def _purchased_duration_card():
+def _purchased_duration_card(name="年卡"):
     return DurationGymCardView(
-        kind="duration", id=800, member_id=7, product_id=1, name="年卡",
+        kind="duration", id=800, member_id=7, product_id=1, name=name,
         valid_days=365, start_policy="append", valid_from=date(2026, 12, 8),
         valid_until=date(2027, 12, 8), status="active",
         origin=PurchasedGymCardOriginView(sale_order_id=900, sale_item_id=500),
@@ -170,6 +178,38 @@ def _void_duration_card():
         valid_until=date(2027, 12, 8), status="void",
         origin=PurchasedGymCardOriginView(sale_order_id=900, sale_item_id=500),
         created_at=NOW, updated_at=NOW,
+    )
+
+
+def _active_visit_card(card_id=810, remaining=3, name="30次卡"):
+    return VisitGymCardView(
+        kind="visit", id=card_id, member_id=7, product_id=2, name=name,
+        total_entries=30, remaining_entries=remaining, status="active",
+        origin=PurchasedGymCardOriginView(sale_order_id=903, sale_item_id=503),
+        created_at=NOW, updated_at=NOW,
+    )
+
+
+def _entry_view(entry_id=300, kind="duration_gym_card"):
+    if kind == "duration_gym_card":
+        authorization = DurationGymCardEntryAuthorization(
+            kind=kind, entry_id=entry_id, member_id=7,
+            business_date=date(2026, 12, 8), gym_card_id=800, authorized_at=NOW,
+        )
+    elif kind == "visit_gym_card":
+        authorization = VisitGymCardEntryAuthorization(
+            kind=kind, entry_id=entry_id, member_id=7,
+            business_date=date(2026, 12, 8), gym_card_id=810,
+            remaining_entries=9, authorized_at=NOW,
+        )
+    else:
+        authorization = BookingEntryAuthorization(
+            kind=kind, entry_id=entry_id, member_id=7,
+            business_date=date(2026, 12, 8), booking_id=700, authorized_at=NOW,
+        )
+    return EntryView(
+        id=entry_id, member_id=7, authorization=authorization,
+        business_date=date(2026, 12, 8), entered_at=NOW, operator_id=10,
     )
 
 
@@ -847,6 +887,206 @@ class OrderCliTest(ProductCliTestBase):
         self.assertIn("私教课包", output)
 
 
+class EntryCliTest(ProductCliTestBase):
+    def test_check_entry_shows_existing_entry_and_reuse_hint(self):
+        self.access_logic.get_today_entry.return_value = _entry_view()
+        self._input(["7"])
+
+        output = self._run(self.handler.check_entry)
+
+        args, _ = self.access_logic.get_today_entry.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(args[1], 7)
+        self.assertIn("入场来源：期限卡", output)
+        self.assertIn("该会员今日已入场，可凭此记录重复入场。", output)
+        self.entitlement_logic.get_gym_membership.assert_not_called()
+
+    def test_check_entry_lists_eligible_cards_when_no_entry(self):
+        self.access_logic.get_today_entry.side_effect = NotFoundError("该会员今日尚无入场记录")
+        self.entitlement_logic.get_gym_membership.return_value = GymMembershipView(
+            member_id=7, business_date=date(2026, 12, 8), is_member=True,
+            eligible_card_ids=(800, 810),
+        )
+        self.entitlement_logic.get_gym_card.side_effect = [
+            _purchased_duration_card(), _active_visit_card(),
+        ]
+        self._input(["7"])
+
+        output = self._run(self.handler.check_entry)
+
+        self.assertIn("卡 800（年卡，期限卡，2026-12-08 至 2027-12-08）", output)
+        self.assertIn("卡 810（30次卡，次卡，剩余 3 次）", output)
+        self.assertIn(
+            "可在『登记入场』中选择上述卡作为入场来源；"
+            "若会员今天有私教预约，也可选择预约来源。",
+            output,
+        )
+        self.entitlement_logic.get_gym_membership.assert_called_once_with(self.actor, 7)
+        self.entitlement_logic.get_gym_card.assert_called_with(self.actor, 810)
+
+    def test_check_entry_escapes_control_characters_in_card_name(self):
+        """卡名含控制字符时按转义后的字面形式输出，原始 ESC 不进输出。"""
+        self.access_logic.get_today_entry.side_effect = NotFoundError("该会员今日尚无入场记录")
+        self.entitlement_logic.get_gym_membership.return_value = GymMembershipView(
+            member_id=7, business_date=date(2026, 12, 8), is_member=True,
+            eligible_card_ids=(810,),
+        )
+        self.entitlement_logic.get_gym_card.return_value = _active_visit_card(
+            name="A\x1b[2JB",
+        )
+        self._input(["7"])
+
+        output = self._run(self.handler.check_entry)
+
+        self.assertIn("卡 810（A\\x1b[2JB，次卡，剩余 3 次）", output)
+        self.assertNotIn("\x1b", output)
+
+    def test_check_entry_escapes_control_characters_in_duration_card_name(self):
+        """期限卡那一行同样转义卡名，原始 ESC 不进输出。"""
+        self.access_logic.get_today_entry.side_effect = NotFoundError("该会员今日尚无入场记录")
+        self.entitlement_logic.get_gym_membership.return_value = GymMembershipView(
+            member_id=7, business_date=date(2026, 12, 8), is_member=True,
+            eligible_card_ids=(800,),
+        )
+        self.entitlement_logic.get_gym_card.return_value = _purchased_duration_card(
+            name="A\x1b[2JB",
+        )
+        self._input(["7"])
+
+        output = self._run(self.handler.check_entry)
+
+        self.assertIn("卡 800（A\\x1b[2JB，期限卡，2026-12-08 至 2027-12-08）", output)
+        self.assertNotIn("\x1b", output)
+
+    def test_check_entry_without_cards_reports_no_entry_and_no_card(self):
+        self.access_logic.get_today_entry.side_effect = NotFoundError("该会员今日尚无入场记录")
+        self.entitlement_logic.get_gym_membership.return_value = GymMembershipView(
+            member_id=7, business_date=date(2026, 12, 8), is_member=True,
+            eligible_card_ids=(),
+        )
+        self._input(["7"])
+
+        output = self._run(self.handler.check_entry)
+
+        self.assertIn("该会员今日尚无入场记录，也没有可用的健身房卡。", output)
+        self.entitlement_logic.get_gym_card.assert_not_called()
+
+    def test_check_entry_non_member_profile_reports_no_card(self):
+        """资格查询判为非会员（历史已删档）时同样按无可用卡提示。"""
+        self.access_logic.get_today_entry.side_effect = NotFoundError("该会员今日尚无入场记录")
+        self.entitlement_logic.get_gym_membership.return_value = GymMembershipView(
+            member_id=7, business_date=date(2026, 12, 8), is_member=False,
+            eligible_card_ids=(800,),
+        )
+        self._input(["7"])
+
+        output = self._run(self.handler.check_entry)
+
+        self.assertIn("也没有可用的健身房卡。", output)
+        self.entitlement_logic.get_gym_card.assert_not_called()
+
+    def test_member_checks_own_entry_without_id_prompt(self):
+        self.actor = _member_actor()
+        self.access_logic.get_today_entry.return_value = _entry_view()
+        self._input([])
+
+        output = self._run(self.handler.check_entry)
+
+        self.assertIn("查询本人会员（编号 7）。", output)
+        self.assertEqual(self.access_logic.get_today_entry.call_args.args[1], 7)
+
+    def test_member_without_linked_profile_prints_notice_and_returns(self):
+        self.actor = _member_actor(member_id=None)
+        self._input([])
+
+        output = self._run(self.handler.check_entry)
+
+        self.assertIn("当前账号未关联会员档案，无法查询入场记录。", output)
+        self.access_logic.get_today_entry.assert_not_called()
+
+    def test_register_entry_with_duration_source_prints_request_id(self):
+        self.access_logic.register_entry.return_value = _entry_view()
+        self._input(["7", "1", "800", "y"])
+
+        output = self._run(self.handler.register_entry)
+
+        args, _ = self.access_logic.register_entry.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(args[1], EntryInput(
+            member_id=7,
+            source=DurationGymCardEntrySourceInput(
+                kind="duration_gym_card", gym_card_id=800,
+            ),
+        ))
+        self.assertRegex(
+            args[2], r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        )
+        self.assertIn("本次登记的请求编号：", output)
+        self.assertIn(args[2], output)
+        self.assertIn("入场来源：期限卡", output)
+
+    def test_register_entry_with_visit_source_renders_remaining(self):
+        self.access_logic.register_entry.return_value = _entry_view(kind="visit_gym_card")
+        self._input(["7", "2", "810", "y"])
+
+        output = self._run(self.handler.register_entry)
+
+        self.assertEqual(
+            self.access_logic.register_entry.call_args.args[1],
+            EntryInput(
+                member_id=7,
+                source=VisitGymCardEntrySourceInput(kind="visit_gym_card", gym_card_id=810),
+            ),
+        )
+        self.assertIn("入场来源：入场次卡", output)
+        self.assertIn("剩余入场次数：9", output)
+
+    def test_register_entry_with_booking_source(self):
+        self.access_logic.register_entry.return_value = _entry_view(kind="booking")
+        self._input(["7", "3", "700", "y"])
+
+        output = self._run(self.handler.register_entry)
+
+        self.assertEqual(
+            self.access_logic.register_entry.call_args.args[1],
+            EntryInput(
+                member_id=7,
+                source=BookingEntrySourceInput(kind="booking", booking_id=700),
+            ),
+        )
+        self.assertIn("入场来源：私教预约", output)
+
+    def test_declined_registration_does_not_call_logic(self):
+        self._input(["7", "1", "800", "n"])
+
+        output = self._run(self.handler.register_entry)
+
+        self.access_logic.register_entry.assert_not_called()
+        self.assertNotIn("本次登记的请求编号：", output)
+        self.assertIn("已取消。", output)
+
+    def test_cancel_at_source_choice_returns_to_menu(self):
+        self._input(["7", "q"])
+        with self.assertRaises(InputCancelled):
+            self.handler.register_entry()
+        self.access_logic.register_entry.assert_not_called()
+
+    def test_get_entry_by_request_prints_original_record_notice(self):
+        self.access_logic.get_entry_by_request.return_value = _entry_view()
+        self._input([REQUEST_ID])
+
+        output = self._run(self.handler.get_entry_by_request)
+
+        args, _ = self.access_logic.get_entry_by_request.call_args
+        self.assertIs(args[0], self.actor)
+        self.assertEqual(args[1], REQUEST_ID)
+        self.assertIn(
+            "以上为该请求编号的原始入场记录（入场日期为原登记日期），本次查询不产生新入场。",
+            output,
+        )
+        self.assertIn("入场日期", output)
+
+
 def _menu(role):
     actor = Actor(
         account_id=10, role=role,
@@ -864,7 +1104,7 @@ class ProductMenuTest(unittest.TestCase):
 
         self.assertEqual(
             set(menu.keys()),
-            {str(k) for k in range(1, 21)},
+            {str(k) for k in range(1, 24)},
         )
         self.assertEqual(menu["1"].operation, Operation.PRODUCT_QUERY.value)
         self.assertEqual(menu["3"].operation, Operation.PRODUCT_CREATE.value)
@@ -875,13 +1115,17 @@ class ProductMenuTest(unittest.TestCase):
         self.assertEqual(menu["15"].operation, Operation.GYM_CARD_VOID.value)
         self.assertEqual(menu["16"].operation, Operation.LESSON_PACKAGE_VOID.value)
         self.assertEqual(menu["19"].operation, Operation.SALE_ORDER_QUERY.value)
+        self.assertEqual(menu["21"].operation, Operation.ENTRY_QUERY.value)
+        self.assertEqual(menu["22"].operation, Operation.ENTRY_REGISTER.value)
+        self.assertEqual(menu["23"].operation, Operation.ENTRY_REQUEST_QUERY.value)
 
     def test_receptionist_menu_excludes_admin_only_keys(self):
         menu = _menu("receptionist")
 
         self.assertEqual(
             set(menu.keys()),
-            {"1", "2", "10", "11", "12", "13", "14", "17", "18", "19", "20"},
+            {"1", "2", "10", "11", "12", "13", "14", "17", "18",
+             "19", "20", "21", "22", "23"},
         )
         self.assertNotIn("3", menu)
         self.assertNotIn("4", menu)
@@ -889,14 +1133,17 @@ class ProductMenuTest(unittest.TestCase):
         self.assertNotIn("15", menu)
         self.assertNotIn("16", menu)
 
-    def test_member_menu_only_entitlement_and_orders(self):
+    def test_member_menu_only_entitlement_orders_and_entry_query(self):
         menu = _menu("member")
 
         self.assertEqual(
-            set(menu.keys()), {"10", "11", "12", "13", "14", "19", "20"},
+            set(menu.keys()), {"10", "11", "12", "13", "14", "19", "20", "21"},
         )
         self.assertEqual(menu["10"].operation, Operation.GYM_CARD_QUERY.value)
         self.assertEqual(menu["20"].operation, Operation.SALE_ORDER_QUERY.value)
+        self.assertEqual(menu["21"].operation, Operation.ENTRY_QUERY.value)
+        self.assertNotIn("22", menu)
+        self.assertNotIn("23", menu)
 
     def test_coach_menu_is_empty(self):
         self.assertEqual(_menu("coach"), {})

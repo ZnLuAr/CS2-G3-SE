@@ -9,12 +9,13 @@ from threading import Barrier, Event, Thread, local
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.config import LogConfig
 from src.db.course_repo import SessionRepository
 from src.db.member_repo import MemberRepository
-from src.errors import InvalidState
+from src.errors import InvalidState, StorageError
 from src.logic.reservation_logic import ReservationLogic
 from src.models.contracts import Actor, BookingInput
 from src.services.auth_service import AuthService
@@ -148,7 +149,7 @@ def _logic(engine) -> ReservationLogic:
         BookingService(auth, timezone_name=zone),
         CourseService(auth),
         NotificationService(auth, timezone_name=zone),
-        WaitlistService(auth),
+        WaitlistService(auth, timezone_name=zone),
     )
 
 
@@ -462,23 +463,97 @@ def test_cancel_session_failure_rolls_back_all(initialized_mysql_database):
     assert _rows(engine, "SELECT id FROM operation_records") == []
 
 
-def test_cancel_session_waitlist_waiting_rejected(initialized_mysql_database):
+def test_cancel_session_with_waitlist_closes_all(initialized_mysql_database):
+    """取消课次在同一事务里取消开放预约、释放占用、关闭全部等待中的候补并逐条写关闭通知。"""
     engine = initialized_mysql_database
     _seed(engine)
     _book_via_sql(engine, 1, 10, 1, 1)
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO waitlist_entries (member_id,session_id,lesson_package_id,status) "
-            "VALUES (11,1,2,'waiting')"
+            "VALUES (11,1,2,'waiting'),(12,1,3,'waiting')"
         ))
     logic = _logic(engine)
 
-    with pytest.raises(InvalidState):
+    view = logic.cancel_session(ADMIN, 1, RID)
+
+    assert view.id == 1 and view.status == "cancelled"
+    session_row = _one(engine, "SELECT status FROM course_sessions WHERE id = 1")
+    assert session_row["status"] == "cancelled"
+    booking = _one(engine, "SELECT status,closed_at FROM bookings WHERE id = 1")
+    assert booking["status"] == "cancelled" and booking["closed_at"] is not None
+    # 只有预约占用的课节被释放；候补不占课节，候补所用课包的占用保持不变。
+    packages = {row["id"]: row["reserved_lessons"] for row in _rows(
+        engine, "SELECT id,reserved_lessons FROM lesson_packages WHERE id IN (1,2,3)")}
+    assert packages == {1: 0, 2: 0, 3: 0}
+    entries = _rows(
+        engine,
+        "SELECT id,member_id,status,booking_id,closed_at FROM waitlist_entries ORDER BY id",
+    )
+    assert [(row["id"], row["member_id"], row["status"], row["booking_id"]) for row in entries] == [
+        (1, 11, "closed", None), (2, 12, "closed", None),
+    ]
+    notifications = _rows(
+        engine,
+        "SELECT member_id,session_id,kind,created_at FROM notifications ORDER BY id",
+    )
+    assert [(row["member_id"], row["session_id"], row["kind"]) for row in notifications] == [
+        (11, 1, "waitlist_closed"), (12, 1, "waitlist_closed"),
+    ]
+    # 预约关闭、候补关闭与两封通知共用同一次生成的当前时刻，微秒一致。
+    moments = {
+        booking["closed_at"],
+        *(row["closed_at"] for row in entries),
+        *(row["created_at"] for row in notifications),
+    }
+    assert len(moments) == 1
+    records = _rows(engine, "SELECT request_id,operation,result_id FROM operation_records")
+    assert [(row["request_id"], row["operation"], row["result_id"]) for row in records] == [
+        (RID, "cancel_session", 1),
+    ]
+
+
+def test_cancel_session_rollback(initialized_mysql_database, monkeypatch):
+    """关闭第二条候补时数据库写入失败：课次状态、预约取消、课包释放与候补关闭整体回滚。"""
+    engine = initialized_mysql_database
+    _seed(engine)
+    _book_via_sql(engine, 1, 10, 1, 1)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO waitlist_entries (member_id,session_id,lesson_package_id,status) "
+            "VALUES (11,1,2,'waiting'),(12,1,3,'waiting')"
+        ))
+    logic = _logic(engine)
+    original_close = WaitlistService.close_waitlist
+    close_calls: list[int] = []
+
+    def close_until_second(self, session, waitlist_id, closed_at):
+        # 第一条候补照常关闭；第二条在写入时失败，模拟事务中途的数据库故障。
+        close_calls.append(waitlist_id)
+        if len(close_calls) == 2:
+            raise SQLAlchemyError("UPDATE waitlist_entries SET status = 'closed' ...")
+        return original_close(self, session, waitlist_id, closed_at)
+
+    monkeypatch.setattr(WaitlistService, "close_waitlist", close_until_second)
+
+    with pytest.raises(StorageError) as exc:
         logic.cancel_session(ADMIN, 1, RID)
 
+    assert str(exc.value) == "取消课次失败"
+    assert len(close_calls) == 2
     session_row = _one(engine, "SELECT status FROM course_sessions WHERE id = 1")
-    booking = _one(engine, "SELECT status FROM bookings WHERE id = 1")
-    assert session_row["status"] == "scheduled" and booking["status"] == "reserved"
+    assert session_row["status"] == "scheduled"
+    booking = _one(engine, "SELECT status,closed_at FROM bookings WHERE id = 1")
+    assert booking["status"] == "reserved" and booking["closed_at"] is None
+    package = _one(engine, "SELECT reserved_lessons FROM lesson_packages WHERE id = 1")
+    assert package["reserved_lessons"] == 1
+    entries = _rows(
+        engine, "SELECT status,booking_id,closed_at FROM waitlist_entries ORDER BY id",
+    )
+    assert [(row["status"], row["booking_id"], row["closed_at"]) for row in entries] == [
+        ("waiting", None, None), ("waiting", None, None),
+    ]
+    assert _rows(engine, "SELECT id FROM notifications") == []
     assert _rows(engine, "SELECT id FROM operation_records") == []
 
 

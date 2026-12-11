@@ -79,6 +79,8 @@ class Operation(str, Enum):
 
     # 入场
     ENTRY_REGISTER = "entry.register"
+    ENTRY_QUERY = "entry.query"
+    ENTRY_REQUEST_QUERY = "entry_request.query"
 
     # 教练
     COACH_CREATE = "coach.create"
@@ -107,6 +109,13 @@ class Operation(str, Enum):
     BOOKING_CREATE = "booking.create"
     BOOKING_CANCEL = "booking.cancel"
     BOOKING_QUERY = "booking.query"   # 预约详情、按编号核实与预约列表的菜单项 operation；成功不记日志
+
+    # 候补（查询类成功不记日志；系统递补与核对只记失败）
+    WAITLIST_JOIN = "waitlist.join"          # 入队（写）
+    WAITLIST_LEAVE = "waitlist.leave"        # 退出（写）
+    WAITLIST_QUERY = "waitlist.query"        # 详情、核实、列表、人数共用的查询名
+    WAITLIST_SYSTEM_PROMOTE = "waitlist.system_promote"  # 取消触发的递补（系统入口，只记失败）
+    WAITLIST_RECONCILE = "waitlist.reconcile"            # 空位核对（系统入口，只记失败）
 
     # 签到与消课
     ATTENDANCE_CHECKIN = "attendance.checkin"

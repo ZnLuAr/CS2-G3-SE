@@ -1,5 +1,6 @@
 """课程目录（教练、课程模板、场地）、课次只读查询、排课、按请求编号核实与结束课次的命令行交互。
 
+教练建档与排课带请求编号并在提交前打印，核实入口按编号查询已提交的结果；
 取消课次的入口在预约处理器；取消输入（q/Q）不调用业务用例，异常交给 CLI 操作边界统一处理。
 """
 
@@ -68,16 +69,33 @@ class CourseHandler:
 
     # ===== 教练 =====
     def create_coach(self) -> None:
-        """采集姓名与电话，确认后创建教练档案并展示结果。
+        """采集姓名与电话，确认后带请求编号创建教练档案并展示结果。
 
+        请求编号由界面用标准 UUID 在确认之后、提交之前生成并打印，与销售、
+        预约取消和门禁入场的顺序一致：用户否认确认时不留作废的编号；提交
+        结果未知时按该编号在课程菜单的「按请求编号核实教练」入口查询。
         输入由 prompts 采集；成功结果交给 formatters 展示。
-        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
+        异常交给 CLI 操作边界处理；取消输入与拒绝确认不写业务数据。"""
         actor = self._get_actor()
         name = prompts.prompt_text("教练姓名（q 取消）：")
         phone = prompts.prompt_optional_text("教练电话（可留空，q 取消）：")
         if not prompts.prompt_confirm("确认创建教练档案？"):
             return
-        view = self._logic.create_coach(actor, CoachInput(name=name, phone=phone))
+        request_id = str(uuid.uuid4())
+        print(f"本次教练建档请求编号：{request_id}")
+        print("如提交后未显示结果，请用该编号在课程菜单中核实。")
+        view = self._logic.create_coach(actor, CoachInput(name=name, phone=phone), request_id)
+        print(formatters.format_coach(view, timezone_name=self._timezone_name))
+
+    def get_coach_by_request(self) -> None:
+        """按请求编号核实教练建档并展示其当前结果；只读，不重新建档。
+
+        教练在建档后可能已被修改或停用，展示的是当前状态的 View。
+        输入由 prompts 采集；成功结果交给 formatters 展示。
+        异常交给 CLI 操作边界处理；取消输入不写业务数据。"""
+        actor = self._get_actor()
+        request_id = prompts.prompt_text("教练建档请求编号（q 取消）：")
+        view = self._logic.get_coach_by_request(actor, request_id)
         print(formatters.format_coach(view, timezone_name=self._timezone_name))
 
     def update_coach(self) -> None:

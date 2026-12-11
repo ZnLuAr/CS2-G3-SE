@@ -2,7 +2,7 @@
 
 
 from __future__ import annotations
-from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseTagRemovalView, CourseTagView, CourseView, DurationGymCardProductView, EntryView, EquipmentView, GiftGrantView, GymCardOriginView, GymCardProductView, GymCardSaleResultView, GymCardView, GymMembershipView, LessonPackageGiftRuleView, LessonPackageProductView, LessonPackageSaleResultView, LessonPackageView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, NotificationReadResultView, NotificationView, Page, PaymentView, PurchasedGymCardOriginView, RecommendedCourseView, RevenueView, ReviewView, RoomView, SaleOrderDetailView, SaleOrderView, SessionStatsView, SessionView, VisitGymCardProductView
+from src.models.contracts import AccountView, Actor, BookingView, CoachStatsView, CoachView, ConsumptionView, CourseTagRemovalView, CourseTagView, CourseView, DurationGymCardProductView, EntryView, EquipmentView, GiftGrantView, GymCardOriginView, GymCardProductView, GymCardSaleResultView, GymCardView, GymMembershipView, LessonPackageGiftRuleView, LessonPackageProductView, LessonPackageSaleResultView, LessonPackageView, LogEntry, MaintenanceView, MeasurementComparison, MeasurementView, MemberView, MembershipStats, NotificationReadResultView, NotificationView, Page, PaymentView, PurchasedGymCardOriginView, RecommendedCourseView, RevenueView, ReviewView, RoomView, SaleOrderDetailView, SaleOrderView, SessionStatsView, SessionView, VisitGymCardProductView, WaitlistSummaryView, WaitlistView
 
 
 
@@ -544,6 +544,71 @@ def format_recommended_course(view: RecommendedCourseView, *, timezone_name: str
 def format_recommendations(page: Page[RecommendedCourseView], *, timezone_name: str) -> str:
     """返回推荐结果分页的中文展示文本。"""
     return _page(page, format_recommended_course, timezone_name)
+
+
+_WAITLIST_WORDS = {
+    "waiting": "排队中", "promoted": "已转正", "cancelled": "已退出", "closed": "已关闭",
+}
+
+
+def _minute(value: datetime, zone: str) -> str:
+    """把带时区的时刻转为门店时区，展示到分钟，不带时区后缀。"""
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("展示时刻必须带时区")
+    return value.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M")
+
+
+def _waitlist_position(view: WaitlistView) -> str:
+    """队列位置只有排队中的候补有，其余状态显示短横线。"""
+    if view.status == "waiting":
+        return f"第 {view.queue_position} 位"
+    return "-"
+
+
+def format_waitlist(view: WaitlistView, *, timezone_name: str) -> str:
+    """返回单条候补的中文展示文本；时刻转门店时区，展示到分钟。
+
+    队列位置只在排队中显示，转正预约编号只在已转正时显示，关闭时刻为空
+    （仍在排队中）时显示短横线。候补记录不含会员联系方式。
+    """
+    return _lines([
+        ("候补编号", view.id),
+        ("会员编号", view.member_id),
+        ("课次编号", view.session_id),
+        ("私教课包编号", view.lesson_package_id),
+        ("状态", _WAITLIST_WORDS[view.status]),
+        ("队列位置", _waitlist_position(view)),
+        ("转正预约编号", view.booking_id if view.status == "promoted" else "-"),
+        ("加入时刻", _minute(view.joined_at, timezone_name)),
+        ("关闭时刻", "-" if view.closed_at is None else _minute(view.closed_at, timezone_name)),
+    ], timezone_name)
+
+
+def format_waitlists(page: Page[WaitlistView], *, timezone_name: str) -> str:
+    """返回候补分页的表格文本：页信息、列头，随后每行一条候补。
+
+    没有记录时与其他分页一样显示「暂无记录。」；时刻转门店时区到分钟，
+    列表只列课次编号，不附课次摘要。
+    """
+    pages = max(1, (page.total + page.page_size - 1) // page.page_size)
+    lines = [
+        f"第 {page.page}/{pages} 页，共 {page.total} 条",
+        "候补编号 / 会员 / 课次 / 课包 / 状态 / 队列位置 / 加入时刻",
+    ]
+    if not page.items:
+        lines.append("暂无记录。")
+    for view in page.items:
+        lines.append(" / ".join([
+            str(view.id), str(view.member_id), str(view.session_id),
+            str(view.lesson_package_id), _WAITLIST_WORDS[view.status],
+            _waitlist_position(view), _minute(view.joined_at, timezone_name),
+        ]))
+    return "\n".join(lines)
+
+
+def format_waitlist_summary(view: WaitlistSummaryView, *, timezone_name: str) -> str:
+    """返回课次候补人数的一行文本；人数只统计排队中的候补，按加入先后排序。"""
+    return f"课次 {view.session_id} 当前候补人数：{view.waiting_count}（按加入先后排序）"
 
 
 def format_gift_rule(view: LessonPackageGiftRuleView, *, timezone_name: str) -> str:
