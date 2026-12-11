@@ -374,6 +374,61 @@ class ApiErrorResponse(ApiModel):
     record_id: BusinessId | None = None
 
 
+class CoachInputRequest(ApiModel):
+    """教练编辑的请求体：完整提交姓名与电话，电话可空。"""
+
+    name: str
+    phone: str | None
+
+
+class CoachCreateRequest(ApiModel):
+    """教练建档的请求体：在编辑字段之外带 `requestId`，与会员建档同一结构（合同 17.5）。"""
+
+    name: str
+    phone: str | None
+    request_id: str
+
+
+class CoachActiveRequest(ApiModel):
+    """停用与恢复共用的请求体：目标状态。"""
+
+    is_active: bool
+
+
+class CoachResponse(ApiModel):
+    """`CoachView` 的公共字段；编号输出为十进制字符串，时间输出为 UTC。"""
+
+    id: BusinessId
+    name: str
+    phone: str | None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: CoachView) -> CoachResponse:
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            phone=view.phone,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[CoachView]) -> CoachPageResponse:
+        return CoachPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+CoachPageResponse = PageResponse[CoachResponse]
+
+
 class EquipmentCreateRequest(ApiModel):
     """器械建档请求；去空白后的 1～N 字规则由 Service 判断，这里只拦长度。"""
 
@@ -427,7 +482,6 @@ class EquipmentResponse(ApiModel):
             page=page.page,
             page_size=page.page_size,
         )
-
 
 EquipmentPageResponse = PageResponse[EquipmentResponse]
 

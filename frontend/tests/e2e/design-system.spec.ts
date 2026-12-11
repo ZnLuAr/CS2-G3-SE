@@ -2228,6 +2228,92 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
   }
 })
 
+// ---------- 销售订单：列表与详情页（订单查询 /front/orders 与详情） ----------
+
+// 形状按合同的 SaleOrder 与 SaleOrderDetail；20 条正好一页。
+const SALE_SOLD_AT = '2026-12-01T02:30:00Z'
+const SALE_ORDERS = Array.from({ length: 20 }, (_, index) => ({
+  id: String(301 + index),
+  memberId: '12',
+  kind: index % 3 === 2 ? 'lesson_package' : 'gym_card',
+  totalAmount: index % 3 === 2 ? '3200.00' : '1280.00',
+  soldAt: SALE_SOLD_AT,
+  operatorId: '3',
+}))
+const SALE_LIST_URL = /\/api\/sale-orders(\?|$)/
+const SALE_DETAIL_URL = /\/api\/sale-orders\//
+const SALE_DETAIL = {
+  order: { id: '301', memberId: '12', kind: 'lesson_package', totalAmount: '4480.00', soldAt: SALE_SOLD_AT, operatorId: '3' },
+  items: [
+    { id: '351', saleOrderId: '301', kind: 'lesson_package', productId: '21', productName: '体态改善 10 节私教课包', quantity: 1, unitPrice: '3200.00', lineAmount: '3200.00' },
+    { id: '352', saleOrderId: '301', kind: 'gym_card', productId: '11', productName: '十次入场卡', quantity: 1, unitPrice: '1280.00', lineAmount: '1280.00' },
+  ],
+  payment: { id: '401', saleOrderId: '301', memberId: '12', amount: '4480.00', method: 'transfer', paidAt: SALE_SOLD_AT, operatorId: '3' },
+  gymCards: [
+    {
+      kind: 'visit', id: '501', memberId: '12', productId: '11', name: '十次入场卡',
+      totalEntries: 10, remainingEntries: 10, status: 'active',
+      origin: { originKind: 'purchase', saleOrderId: '301', saleItemId: '352' }, createdAt: SALE_SOLD_AT, updatedAt: SALE_SOLD_AT,
+    },
+    {
+      kind: 'duration', id: '502', memberId: '12', productId: '12', name: '单月健身卡',
+      validDays: 30, startPolicy: 'append', validFrom: '2026-12-06', validUntil: '2027-01-05', status: 'active',
+      origin: { originKind: 'gift', giftGrantId: '601', triggerSaleOrderId: '301', triggerSaleItemId: '351', giftRuleId: '71' },
+      createdAt: SALE_SOLD_AT, updatedAt: SALE_SOLD_AT,
+    },
+  ],
+  lessonPackages: [
+    {
+      id: '801', memberId: '12', productId: '21', saleOrderId: '301', saleItemId: '351', name: '体态改善 10 节私教课包',
+      totalLessons: 10, remainingLessons: 10, reservedLessons: 0, validFrom: '2026-12-06', validUntil: null, status: 'active',
+      createdAt: SALE_SOLD_AT, updatedAt: SALE_SOLD_AT,
+    },
+  ],
+  giftGrants: [
+    { id: '601', memberId: '12', triggerSaleOrderId: '301', triggerSaleItemId: '351', giftRuleId: '71', sequence: 1, gymCardId: '502', grantedAt: SALE_SOLD_AT },
+  ],
+}
+
+/** 订单列表页：按前台角色登录、拦截订单接口、进入页面并等记录出现。 */
+async function openOrderList(page: Page, path = '/front/orders'): Promise<void> {
+  await signIn(page, RECEPTIONIST)
+  await page.route(SALE_LIST_URL, route => route.fulfill({ json: { items: SALE_ORDERS, total: 128, page: 1, pageSize: 20 } }))
+  await page.goto(path)
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+}
+
+/** 订单详情页：按前台角色登录、拦截详情接口、进入页面并等键值面板出现。 */
+async function openOrderDetail(page: Page, path = '/front/orders/301'): Promise<void> {
+  await signIn(page, RECEPTIONIST)
+  await page.route(SALE_DETAIL_URL, route => route.fulfill({ json: SALE_DETAIL }))
+  await page.goto(path)
+  await expect(page.locator('dl.kv').first()).toBeVisible()
+}
+
+test('订单列表页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1、没有主按钮、按钮与输入不低于 44px、分段项不低于 42px、表格行 48px', async ({ page }) => {
+  await openOrderList(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    // 只读页面不设页面级主按钮：「查询」与「详情」用次按钮样式。
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+    // 筛选条里的编号输入与按钮不低于 44px；种类分段沿用共用分段条，42px 高（与会员页分段同款）。
+    for (const value of await heights(page, '.order-filters .input, .order-filters .btn')) {
+      expect(value, `${width} 宽筛选控件`).toBeGreaterThanOrEqual(44)
+    }
+    for (const value of await heights(page, '.order-filters .seg button')) {
+      expect(value, `${width} 宽分段项`).toBeGreaterThanOrEqual(42)
+    }
+    for (const value of await heights(page, 'tbody tr')) expect(value, `${width} 宽表格行`).toBeGreaterThanOrEqual(48)
+    // 窄屏卡片式布局：表头视觉隐藏但仍在无障碍树里，会员编号前带 CSS 生成的列名。
+    if (width < 720) {
+      await expect(page.locator('thead th', { hasText: '会员编号' })).toBeAttached()
+      const label = await page.locator('tbody tr td.c-member').first().evaluate(element => getComputedStyle(element, '::before').content)
+      expect(label, `${width} 宽会员编号列名`).toContain('会员编号')
+
 // ── 产品管理（健身卡产品与私教课包产品）：页面渲染在真实样式上的核对。数据仍是拦截返回的固定形状。──
 const PRODUCT_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
 const PRODUCT_STAMP = '2026-12-01T02:00:00Z'
@@ -2353,6 +2439,363 @@ test('产品建档页：主按钮唯一，必填标记与行内错误可读，�
   expect(await contrast(page, '.form__legend', '.sheet')).toBeGreaterThanOrEqual(4.5)
   expect(await contrast(page, '#product-price-error', '.sheet')).toBeGreaterThanOrEqual(4.5)
 })
+
+// ===== 教练管理页（/admin/coaches，只对管理员开放） =====
+const COACH_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const COACH_CREATED = '2026-10-19T02:00:00Z'
+// 形状按合同 CoachView；前三位固定：启用、停用、40 个汉字的姓名，其余补足 20 行（total 41）。
+const COACH_PROFILE_ROWS = [
+  { id: '5', name: '陈一', phone: '13812345344', isActive: true, createdAt: COACH_CREATED, updatedAt: COACH_CREATED },
+  { id: '7', name: '陈二', phone: null, isActive: false, createdAt: COACH_CREATED, updatedAt: COACH_CREATED },
+  { id: '9', name: '龙'.repeat(40), phone: null, isActive: true, createdAt: COACH_CREATED, updatedAt: COACH_CREATED },
+  ...Array.from({ length: 17 }, (_, index) => ({
+    id: String(20 + index),
+    name: `教练${index}`,
+    phone: index % 3 === 1 ? null : `1390000${String(1000 + index)}`,
+    isActive: index % 4 !== 3,
+    createdAt: COACH_CREATED,
+    updatedAt: COACH_CREATED,
+  })),
+]
+const COACH_PAGE = { items: COACH_PROFILE_ROWS, total: 41, page: 1, pageSize: 20 }
+const COACH_LIST_URL = /\/api\/coaches(\?|$)/
+const COACH_DETAIL_URL = /\/api\/coaches\//
+// 建档结果未知时自动按请求编号核实的地址；挂在第一个路由（LIST）上处理 503。
+const COACH_BY_REQUEST_URL = /\/api\/coaches\/by-request\//
+// 启停 POST 的地址；它的处理器要注册在通用的列表与详情拦截之后（后注册的先匹配）。
+const COACH_ACTIVE_URL = /\/api\/coaches\/\d+\/active$/
+
+/** 登录管理员、拦截列表返回第一页 20 行（total 41），进入教练管理页。 */
+async function openCoachList(page: Page): Promise<void> {
+  await signIn(page, COACH_ADMIN)
+  await page.route(COACH_LIST_URL, route => route.fulfill({ json: COACH_PAGE }))
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+}
+
+/** 点表格第 index 行打开详情面板，等键值区出现。 */
+async function openCoachDetail(page: Page, index: number): Promise<void> {
+  await page.locator('tbody tr').nth(index).click()
+  await expect(page.locator('.coach-panel .kv')).toBeVisible()
+}
+
+test('教练列表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1、筛选条控件 ≥ 44px', async ({ page }) => {
+  for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await openCoachList(page)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+
+    const rows = await heights(page, 'tbody tr')
+    expect(rows).toHaveLength(20)
+    if (width >= 720) {
+      expect(rows).toEqual(rows.map(() => 48))
+      expect(await heights(page, 'thead th')).toEqual([40, 40, 40, 40, 40])
+    } else {
+      for (const row of rows) expect(row).toBeGreaterThanOrEqual(48)
+      // 表头只是视觉隐藏：读屏软件仍能按列名读值，按角色还能找到列标题。
+      await expect(page.locator('thead')).toBeHidden()
+      await expect(page.getByRole('columnheader', { name: '姓名' })).toHaveCount(1)
+    }
+
+    // 筛选条触控目标：输入与按钮 44px；分段项 42px 加 1px 外框（与会员列表同一口径）。
+    for (const selector of ['.filters .input', '.filters .btn:not(.btn-quiet)']) {
+      for (const value of await heights(page, selector)) expect(value, selector).toBeGreaterThanOrEqual(44)
+    }
+    for (const value of await heights(page, '.filters .seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    expect((await heights(page, '.filters .seg'))[0]).toBeGreaterThanOrEqual(44)
+  }
+})
+
+test('教练新建面板布局 1440 / 1024 / 390 宽：一页一个 h1 与主按钮、控件 ≥ 44px、提示条单列与输入同宽两列横跨', async ({ page }) => {
+  await signIn(page, COACH_ADMIN)
+  await page.route(COACH_LIST_URL, route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: COACH_PAGE })
+    return route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+  })
+  // 核实一直挂着不返回：提示条停在「正在核对」态，主按钮仍是「重新确认」。
+  await page.route(COACH_BY_REQUEST_URL, route => new Promise<void>(() => {}))
+  await page.goto('/admin/coaches')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create')).toBeVisible()
+
+  /** primary 是当前唯一主按钮的文字：表单态是「创建教练」，待核实态换成提示条里的「重新确认」。 */
+  const checkLayout = async (width: number, primary: string) => {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveText(primary)
+    for (const value of await heights(page, 'form.coach-create .btn:not(.btn-quiet)')) expect(value).toBeGreaterThanOrEqual(44)
+    expect(await heights(page, 'form.coach-create .input')).toEqual([44, 44])
+    // 两个字段上下排布；字段内按「标签 → 帮助 → 输入」，有错误时帮助让位。
+    const fields = page.locator('form.coach-create .field')
+    await expect(fields).toHaveCount(2)
+    const boxes = await fields.evaluateAll(elements => elements.map(element => (element as HTMLElement).getBoundingClientRect().toJSON()))
+    expect(boxes[0]!.bottom).toBeLessThanOrEqual(boxes[1]!.top)
+    for (const field of [fields.nth(0), fields.nth(1)]) {
+      const label = (await field.locator('.field__label').boundingBox())!
+      const input = (await field.locator('.input').boundingBox())!
+      const hint = await field.locator('.field__hint').count() ? await field.locator('.field__hint').boundingBox() : null
+      expect(label.y + label.height).toBeLessThanOrEqual(hint ? hint.y : input.y)
+      if (hint) expect(hint.y + hint.height).toBeLessThanOrEqual(input.y)
+      expect(label.x).toBe(input.x)
+    }
+    // 必填说明在第一个字段上方，按钮区在最后一个字段下方。
+    const legend = (await page.locator('form.coach-create .form__legend').boundingBox())!
+    expect(legend.y + legend.height).toBeLessThanOrEqual(boxes[0]!.top)
+    const actions = (await page.locator('form.coach-create .form__actions').boundingBox())!
+    expect(actions.y).toBeGreaterThanOrEqual(boxes[1]!.bottom)
+  }
+
+  // 空提交：姓名字段出现错误说明，帮助让位。
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .field__error')).toHaveCount(1)
+  for (const width of [1440, 1024, 390]) await checkLayout(width, '创建教练')
+
+  // 结果未知停在待核实：主按钮换成提示条里的「重新确认」。
+  await page.locator('form.coach-create input[name="name"]').fill('陈一')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .notice--warn')).toBeVisible()
+  for (const width of [1440, 1024, 390]) {
+    await checkLayout(width, '重新确认')
+    const notice = (await page.locator('form.coach-create .notice').boundingBox())!
+    const input = (await page.locator('form.coach-create input[name="name"]').boundingBox())!
+    // 待核实提示条的按钮行在正文下方另起一行：正文占满一行，不再被动作按钮挤窄。
+    const noticeParts = await page.evaluate(() => {
+      const bar = document.querySelector('form.coach-create .notice')!
+      const text = bar.querySelector('.notice__text')!.getBoundingClientRect()
+      const actionRow = bar.querySelector('.notice__actions')!.getBoundingClientRect()
+      return { textBottom: text.bottom, actionTop: actionRow.top }
+    })
+    expect(noticeParts.actionTop, `${width} 宽提示条按钮行在正文下方`).toBeGreaterThanOrEqual(noticeParts.textBottom - 0.5)
+    if (width >= 720) {
+      // 两列布局（720 起，1024 与 1440 都在其中）：提示条横跨主列与说明列，与卡片内容区同宽，比主列里的输入框宽。
+      const content = await page.locator('form.coach-create').evaluate(form => {
+        const element = form as HTMLElement
+        const style = getComputedStyle(element)
+        return element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      })
+      expect(Math.abs(notice.width - content), `${width} 宽提示条横跨两列`).toBeLessThan(1)
+      expect(notice.width - input.width, `${width} 宽提示条宽于主列输入`).toBeGreaterThan(1)
+      // 主列与说明栏按黄金比例分列（1 : 0.618），说明栏在主列右侧。
+      const columns = await page.evaluate(() => {
+        const form = document.querySelector('form.coach-create') as HTMLElement
+        const main = form.querySelector('.coach-form__main') as HTMLElement
+        const aside = form.querySelector('.coach-form__aside') as HTMLElement
+        return {
+          mainRight: main.getBoundingClientRect().right,
+          asideLeft: aside.getBoundingClientRect().left,
+          ratio: main.clientWidth / aside.clientWidth,
+        }
+      })
+      expect(columns.asideLeft - columns.mainRight, `${width} 宽说明栏在主列右侧`).toBeGreaterThanOrEqual(24)
+      expect(Math.abs(columns.ratio - 1 / 0.618), `${width} 宽两列黄金比例`).toBeLessThan(0.01)
+    } else {
+      // 单列布局（719 以下）：提示条与输入框同宽（都在卡片的内边距里），不会被动作按钮挤窄。
+      expect(Math.abs(notice.width - input.width), `${width} 宽提示条与输入同宽`).toBeLessThan(1)
+    }
+  }
+})
+
+test('订单详情页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1、没有主按钮、各节表格与按钮触控达标', async ({ page }) => {
+  await openOrderDetail(page)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+    for (const value of await heights(page, '.btn')) expect(value, `${width} 宽按钮`).toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.order-items tbody tr, .order-cards tbody tr, .order-packages tbody tr, .order-grants tbody tr')) {
+      expect(value, `${width} 宽表格行`).toBeGreaterThanOrEqual(48)
+    }
+    // 窄屏卡片式布局：销售项目表头视觉隐藏但仍在无障碍树里，数量前带 CSS 生成的列名。
+    if (width < 720) {
+      await expect(page.locator('.order-items thead th', { hasText: '数量' })).toBeAttached()
+      const label = await page.locator('.order-items tbody td.c-qty').first().evaluate(element => getComputedStyle(element, '::before').content)
+      expect(label, `${width} 宽数量列名`).toContain('数量')
+    }
+  }
+
+test('教练详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、动作按钮 ≥ 44px', async ({ page }) => {
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[1] }))
+  await openCoachList(page)
+  await openCoachDetail(page, 1)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 键值两列（与会员详情同一个 .kv 类，断点行为一致）：各键左缘对齐，值在键的右侧。
+    expect(new Set(await edges(page, '.coach-panel .kv dt', 'left')).size).toBe(1)
+    const firstDt = (await page.locator('.coach-panel .kv dt').first().boundingBox())!
+    const firstDd = (await page.locator('.coach-panel .kv dd').first().boundingBox())!
+    expect(firstDd.x).toBeGreaterThan(firstDt.x)
+    // 动作按钮三个宽度下都 ≥ 44px；≤719 时「收起」由窄屏规则补足到触控高度。
+    for (const value of await heights(page, '.coach-panel__actions .btn')) expect(value, '.coach-panel__actions .btn').toBeGreaterThanOrEqual(44)
+  }
+  // 停用教练的详情里主按钮是「恢复教练」。
+  await expect(page.locator('.coach-panel .btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.coach-panel .btn-primary:visible')).toHaveText('恢复教练')
+  // 启用教练的详情里没有主按钮：「停用教练」按样式表约定用次按钮，不用实色红。
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[0] }))
+  await page.getByRole('button', { name: '收起', exact: true }).click()
+  await openCoachDetail(page, 0)
+  await expect(page.locator('.coach-panel .badge')).toHaveText('启用')
+  await expect(page.locator('.coach-panel .btn-primary')).toHaveCount(0)
+})
+
+test('教练管理页一页只有一个主按钮：列表在筛选条、新建面板在表单、编辑态是保存', async ({ page }) => {
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[0] }))
+  await openCoachList(page)
+  // 有数据的列表：主按钮是筛选条上的「新建教练」。
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.filters .btn-primary')).toHaveText('新建教练')
+
+  // 新建面板：主按钮是表单的「创建教练」。
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('form.coach-create .btn-primary')).toHaveText('创建教练')
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.locator('form.coach-create')).toHaveCount(0)
+
+  // 编辑态：主按钮是「保存」。
+  await openCoachDetail(page, 0)
+  await page.getByRole('button', { name: '修改资料', exact: true }).click()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('form.coach-edit .btn-primary')).toHaveText('保存')
+  // 恢复的确认对话框打开时不计数：对话框的「取消」也是主按钮（模态期间页面其余部分不可达）。
+})
+
+test('教练管理页焦点环：表格行画墨黑 2px 实线且落在行内，面板标题可聚焦', async ({ page }) => {
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[0] }))
+  await openCoachList(page)
+  const row = page.locator('.coach-table tbody tr').first()
+  await row.focus()
+  await expect(row).toBeFocused()
+  expect(await outline(page, '.coach-table tbody tr')).toEqual(['solid', '2px', 'rgb(0, 0, 0)'])
+  // 焦点环画在行内侧：外层 .sheet 为了圆角裁切溢出，画在外面会被裁掉左右两侧。
+  expect(await row.evaluate(element => getComputedStyle(element).outlineOffset)).toBe('-2px')
+
+  await row.click()
+  await expect(page.locator('.coach-panel')).toBeVisible()
+  await expect(page.locator('.coach-panel h2')).toBeFocused()
+})
+
+// 教练详情面板（.sheet 底）上的键值、徽标、次按钮与提示条，以及新建面板的帮助、字段错误与顶部错误。
+const COACH_CONTRAST_PAIRS: ReadonlyArray<[foreground: string, background: string]> = [
+  ['.coach-panel .kv dt', '.coach-panel'],
+  ['.coach-panel .kv dd', '.coach-panel'],
+  ['.coach-panel .badge-ok', '.coach-panel'],
+  ['.coach-panel .badge-muted', '.coach-panel'],
+  ['.coach-panel .btn-secondary', '.coach-panel .btn-secondary'],
+  ['.coach-panel .notice--ok', '.coach-panel .notice--ok'],
+  ['.coach-panel .notice--warn', '.coach-panel .notice--warn'],
+  ['.coach-create .field__hint', '.coach-create'],
+  ['.coach-create .field__error', '.coach-create'],
+  ['.coach-create .notice--err', '.coach-create .notice--err'],
+]
+
+/** 从配对表里挑出当前这一步要量的选择器。 */
+function pickPairs(selectors: string[]): ReadonlyArray<[string, string]> {
+  return COACH_CONTRAST_PAIRS.filter(([foreground]) => selectors.includes(foreground))
+}
+
+/**
+ * 把教练页的对比度配对分步摆出来，每摆出一组就交给 check 量：
+ * 停用教练详情（键值、停用徽标、次按钮）→ 恢复成功（成功提示、启用徽标）→ 再停用遇到结果未知停在待核实（警告条）
+ * → 新建面板（帮助 → 字段错误 → 顶部错误；后两者不同时出现，分两步量）。
+ */
+async function walkCoachContrastTargets(
+  page: Page,
+  check: (pairs: ReadonlyArray<[string, string]>) => Promise<void>,
+  options: { dark?: boolean } = {},
+): Promise<void> {
+  // 详情按流程返回「当前是否启用」：恢复成功后置为启用，停用回 503 时不改。
+  // 停用待核实的自动核实因此拿到「仍启用」，与目标不一致，停在待核实的警告条，用例才量得到它。
+  let active = false
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: { ...COACH_PROFILE_ROWS[1], isActive: active } }))
+  await page.route(COACH_ACTIVE_URL, route => {
+    const body = route.request().postDataJSON() as { isActive: boolean }
+    if (!body.isActive) return route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError') })
+    active = true
+    return route.fulfill({ json: { ...COACH_PROFILE_ROWS[1], isActive: true } })
+  })
+  await openCoachList(page)
+  if (options.dark) await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  await openCoachDetail(page, 1)
+  await check(pickPairs(['.coach-panel .kv dt', '.coach-panel .kv dd', '.coach-panel .badge-muted', '.coach-panel .btn-secondary']))
+
+  await page.getByRole('button', { name: '恢复教练', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '确认恢复', exact: true }).click()
+  await expect(page.locator('.coach-panel .notice--ok')).toBeVisible()
+  await check(pickPairs(['.coach-panel .badge-ok', '.coach-panel .notice--ok']))
+
+  // 再停用遇到结果未知：自动核实后仍是启用状态，停在待核实，警告条出现。
+  await page.getByRole('button', { name: '停用教练', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '确认停用', exact: true }).click()
+  await expect(page.locator('.coach-panel .notice--warn')).toBeVisible()
+  await check(pickPairs(['.coach-panel .notice--warn']))
+
+  // 新建面板：打开就有帮助文字；空提交出字段错误；填写后再提交被 422 拒绝出顶部错误。
+  await page.route(COACH_LIST_URL, route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: COACH_PAGE })
+    return route.fulfill({ status: 422, json: errorPayload('请求字段格式不正确', 'continue', 'ValidationError', ['requestId']) })
+  })
+  await page.getByRole('button', { name: '新建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create')).toBeVisible()
+  await check(pickPairs(['.coach-create .field__hint']))
+
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .field__error')).toHaveCount(1)
+  await check(pickPairs(['.coach-create .field__error']))
+
+  await page.locator('form.coach-create input[name="name"]').fill('陈二')
+  await page.getByRole('button', { name: '创建教练', exact: true }).click()
+  await expect(page.locator('form.coach-create .notice--err')).toBeVisible()
+  await check(pickPairs(['.coach-create .notice--err']))
+}
+
+/** 量一组教练页配对：正文类要求 ≥ 4.5:1。 */
+async function checkCoachContrast(page: Page, pairs: ReadonlyArray<[string, string]>): Promise<void> {
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+  }
+}
+
+test('教练管理页对比度：浅色主题下详情面板、徽标、提示条与表单错误达到 4.5:1', async ({ page }) => {
+  // .btn 基类的颜色有 0.12 秒过渡：减弱动效下过渡时长为 0，量到的才是稳定后的色值。
+  // test.use({ reducedMotion }) 在 Playwright 1.57 + Edge 通道下没有生效，改用 emulateMedia。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await walkCoachContrastTargets(page, pairs => checkCoachContrast(page, pairs))
+})
+
+test('教练管理页对比度：深色主题下详情面板、徽标、提示条与表单错误达到 4.5:1', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await walkCoachContrastTargets(page, pairs => checkCoachContrast(page, pairs), { dark: true })
+})
+
+test('教练管理页 390 宽：长姓名折行不裁切，停用教练的动作行每个按钮 ≥ 44px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[1] }))
+  await openCoachList(page)
+  // 长姓名在姓名格里折行（overflow-wrap: anywhere），不撑破也不裁切。
+  const cell = page.locator('tbody tr td.c-name').nth(2)
+  expect(await cell.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  // 停用教练的详情动作行：恢复、修改资料、收起三个按钮都是触控高度（收起由窄屏规则抬到 44px）。
+  await openCoachDetail(page, 1)
+  await expect(page.locator('.coach-panel__actions .btn')).toHaveCount(3)
+  for (const value of await heights(page, '.coach-panel__actions .btn')) expect(value).toBeGreaterThanOrEqual(44)
+})
+
 // ============================================================================
 // 我的预约页、前台预约办理页与预约面板的核对项（预约单元新增）。
 // ============================================================================
