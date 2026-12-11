@@ -25,15 +25,15 @@ describe('侧栏导航分组', () => {
   it('只有声明了页面的入口算已实现，其余在侧栏只变暗', () => {
     const admin = navigationFor('admin', featureRoutes).flatMap(group => group.entries)
     expect(admin.filter(entry => entry.implemented).map(entry => entry.path).sort())
-      .toEqual(['/admin/accounts', '/admin/members', '/front/entries', '/front/members'])
-    // 前台分组的已实现入口：会员管理与入场登记。
+      .toEqual(['/admin/accounts', '/admin/coaches', '/admin/equipment', '/admin/members', '/admin/products', '/equipment', '/front/entries', '/front/members', '/front/orders', '/front/sales'])
+    // 前台分组的已实现入口：会员管理、入场登记与销售订单、销售办理，公共器械页也已挂上页面。
     const receptionist = navigationFor('receptionist', featureRoutes).flatMap(group => group.entries)
     expect(receptionist.filter(entry => entry.implemented).map(entry => entry.path).sort())
-      .toEqual(['/front/entries', '/front/members'])
-    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；健身卡与课包列表已挂上页面。
+      .toEqual(['/equipment', '/front/entries', '/front/members', '/front/orders', '/front/sales'])
+    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；健身卡与课包列表、我的订单、通知页与课程安排都已挂上页面。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
-    expect(member.filter(entry => entry.implemented).map(entry => entry.path)).toEqual(['/profile', '/entitlements/cards', '/entitlements/packages', '/sessions'])
-    expect(member.find(entry => entry.path === '/orders')).toMatchObject({ implemented: false })
+    expect(member.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/entitlements/cards', '/entitlements/packages', '/equipment', '/notifications', '/orders', '/profile', '/sessions'])
+    expect(member.find(entry => entry.path === '/bookings')).toMatchObject({ implemented: false })
   })
 
   it('子页面也高亮所属入口，相似前缀不算', () => {

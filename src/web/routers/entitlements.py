@@ -30,7 +30,7 @@ from src.web.schemas import (
     GymCardResponse,
     LessonPackagePageResponse,
     LessonPackageResponse,
-    gym_card_from_view,
+    _card_from_view,
 )
 
 gym_cards_router = APIRouter(prefix="/api/gym-cards", tags=["gym-cards"])
@@ -80,7 +80,7 @@ def get_gym_card(
     不存在的卡一样返回 404「健身房卡不存在」（Service 判定）。
     """
 
-    return gym_card_from_view(logic.entitlements.get_gym_card(actor, int(gym_card_id)))
+    return _card_from_view(logic.entitlements.get_gym_card(actor, int(gym_card_id)))
 
 @gym_cards_router.post("/{gym_card_id}/void", response_model=GymCardResponse)
 def void_gym_card(
@@ -94,7 +94,7 @@ def void_gym_card(
     提交结果未知时按路径里的卡编号重读详情比对 `status` 核实。
     """
 
-    return gym_card_from_view(logic.entitlements.void_gym_card(actor, int(gym_card_id)))
+    return _card_from_view(logic.entitlements.void_gym_card(actor, int(gym_card_id)))
 
 @lesson_packages_router.get("", response_model=LessonPackagePageResponse)
 def list_lesson_packages(

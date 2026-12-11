@@ -19,6 +19,7 @@ from src.errors.business import (
     InsufficientCredits,
     InvalidInputError,
     InvalidState,
+    LessonPackageNotEligible,
     NotFoundError,
     PermissionDenied,
     ResourceError,
@@ -60,7 +61,7 @@ async def gym_error_handler(_: Request, error: GymError) -> JSONResponse:
     elif isinstance(
         error,
         (BookingEntryNotEligible, ConflictError, InvalidState, CapacityExceeded,
-         CardNotEligible, InsufficientCredits, ScheduleConflict),
+         CardNotEligible, InsufficientCredits, ScheduleConflict, LessonPackageNotEligible)
     ):
         status, action = 409, "continue"
     else:
