@@ -64,7 +64,9 @@ def test_private_roles_cannot_query_payments_or_reports(service, report_db, acto
 
 def test_front_desk_can_query_payment_views_but_not_export(service, report_db):
     _seed_payment_joins(report_db)
-    payment = PaymentRepository(report_db).create(7, 8, Decimal("12.30"), "cash", START, 1)
+    payment = PaymentRepository(report_db).create(
+        7, 8, Decimal("12.30"), "cash", START, 1, member_name="Report Member",
+    )
     result = service.list_payments(report_db, FRONT, PaymentQuery())
     assert (result.total, result.items[0].sale_order_id, result.items[0].amount) == (1, 7, Decimal("12.30"))
     assert (result.items[0].member_name, result.items[0].operator_name) == (
@@ -110,8 +112,9 @@ def test_fall_back_window_uses_utc_order_and_half_open_bounds(service, report_db
     repository = PaymentRepository(report_db)
     included = repository.create(
         1, 8, Decimal("12.30"), "cash", datetime(2026, 11, 1, 6, tzinfo=timezone.utc), 1,
+        member_name="Report Member",
     )
-    repository.create(2, 8, Decimal("20.00"), "cash", window.end, 1)
+    repository.create(2, 8, Decimal("20.00"), "cash", window.end, 1, member_name="Report Member")
     result = service.list_payments(report_db, ADMIN, PaymentQuery(window=window))
     assert result.total == 1
     assert [item.id for item in result.items] == [included.id]
@@ -152,8 +155,8 @@ def test_payment_export_uses_all_filtered_rows_ignoring_ui_page(service, report_
     _seed_payment_joins(report_db)
     repo = PaymentRepository(report_db)
     for order in range(1, 505):
-        repo.create(order, 8, Decimal("0.10"), "cash", START, 1)
-    repo.create(505, 8, Decimal("90.00"), "card", START, 1)
+        repo.create(order, 8, Decimal("0.10"), "cash", START, 1, member_name="Report Member")
+    repo.create(505, 8, Decimal("90.00"), "card", START, 1, member_name="Report Member")
     export = service.export_payments(report_db, ADMIN, PaymentQuery(
         method="cash", paging=PageRequest(page=2, page_size=1),
     ))
