@@ -56,6 +56,7 @@ async function openAccounts(page: Page): Promise<void> {
   await page.route(ACCOUNTS_URL, route => route.fulfill({ json: ACCOUNT_PAGE }))
   await page.goto('/admin/accounts')
   await expect(page.locator('tbody tr')).toHaveCount(3)
+}
 
 // 经营统计页的四个读取接口样例（形状按合同 §13.8.1），供报表页布局核对项使用。
 const REPORT_REVENUE = {
