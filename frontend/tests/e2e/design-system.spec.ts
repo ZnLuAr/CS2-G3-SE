@@ -2703,6 +2703,7 @@ test('订单详情页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1�
   }
 })
 
+
 test('教练详情面板布局 1440 / 1024 / 390 宽：键值按断点排布、动作按钮 ≥ 44px', async ({ page }) => {
   await page.route(COACH_DETAIL_URL, route => route.fulfill({ json: COACH_PROFILE_ROWS[1] }))
   await openCoachList(page)
@@ -2873,6 +2874,67 @@ test('教练管理页 390 宽：长姓名折行不裁切，停用教练的动作
   await openCoachDetail(page, 1)
   await expect(page.locator('.coach-panel__actions .btn')).toHaveCount(3)
   for (const value of await heights(page, '.coach-panel__actions .btn')) expect(value).toBeGreaterThanOrEqual(44)
+})
+
+// ---------- 销售办理页 /front/sales：分步表单与主按钮层级 ----------
+
+// 候选产品与所选会员，形状按合同 GymCardProduct 与 MemberView；提交与待核实流程在 sales.spec.ts 核对。
+const SALES_MEMBER = { id: '12', name: '顾清言', phone: '13800000000', status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: CREATED }
+const SALES_CARD_PRODUCTS = {
+  items: [
+    { kind: 'duration', id: '201', name: '季卡', price: '1500.00', validDays: 90, startPolicy: 'immediate', isSaleEnabled: true, isGiftEnabled: false, createdAt: CREATED, updatedAt: CREATED },
+    { kind: 'visit', id: '202', name: '十次入场卡', price: '1280.00', totalEntries: 10, isSaleEnabled: true, createdAt: CREATED, updatedAt: CREATED },
+  ],
+  total: 2, page: 1, pageSize: 100,
+}
+const GYM_PRODUCT_URL = /\/api\/gym-card-products(\?|$)/
+const LESSON_PRODUCT_URL = /\/api\/lesson-package-products(\?|$)/
+
+/** 办理页：拦截候选产品与所选会员详情后进入页面。 */
+async function openSalesDesk(page: Page): Promise<void> {
+  await signIn(page, RECEPTIONIST)
+  await page.route(GYM_PRODUCT_URL, route => route.fulfill({ json: SALES_CARD_PRODUCTS }))
+  await page.route(LESSON_PRODUCT_URL, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 100 } }))
+  await page.route(DETAIL_URL, route => route.fulfill({ json: SALES_MEMBER }))
+  await page.goto('/front/sales')
+  await expect(page.getByRole('heading', { level: 1, name: '销售办理' })).toBeVisible()
+}
+
+test('办理页布局 1440 / 1024 / 390 宽：无横向滚动、一个 h1 与一个可见主按钮、控件与产品单选行不低于 44px；确认对话框打开时页面主按钮降为次按钮', async ({ page }) => {
+  await openSalesDesk(page)
+  // 未选会员：唯一的主按钮是会员选择面板的「选择会员」。
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('选择会员')
+
+  // 选齐会员、产品与付款方式：主按钮换成「确认销售」，仍是唯一一枚。
+  await page.locator('#picker-member-id').fill('12')
+  await page.getByRole('button', { name: '选择会员', exact: true }).click()
+  await page.locator('input[name="sales-product"]').first().check()
+  await page.getByRole('button', { name: '现金', exact: true }).click()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('确认销售')
+
+  // 确认对话框打开期间：页面上的「确认销售」降为次按钮，对话框的主按钮是更安全的「再检查一下」。
+  await page.getByRole('button', { name: '确认销售', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '确认销售？' })
+  await expect(dialog).toBeVisible()
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('再检查一下')
+  await dialog.getByRole('button', { name: '再检查一下', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    // 触控目标：按钮（不含低调按钮）、输入框与产品单选行不低于 44px。
+    for (const value of await heights(page, '.sales-main .btn:not(.btn-quiet)')) expect(value, `${width} 宽按钮`).toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.sales-main .input')) expect(value, `${width} 宽输入框`).toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.sales-products__item')) expect(value, `${width} 宽产品单选行`).toBeGreaterThanOrEqual(44)
+  }
 })
 
 // ===== 课程管理页（/admin/courses，仅管理员）=====
