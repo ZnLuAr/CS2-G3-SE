@@ -63,6 +63,7 @@ async function mountPage(
       { path: '/sessions', component: MemberSchedulePage },
       { path: '/sessions/:sessionId', component: { template: '<div>详情 {{ $route.params.sessionId }}</div>' } },
       { path: '/coach/sessions', component: CoachSchedulePage },
+      { path: '/coach/sessions/:sessionId/attendees', component: { template: '<div>名单 {{ $route.params.sessionId }}</div>' } },
     ],
   })
   router.push(url)
@@ -379,11 +380,12 @@ describe('教练课表页（模拟响应）', () => {
     expect(ignored.listSessions).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, status: 'scheduled' }, expect.any(AbortSignal))
   })
 
-  it('教练课表的行不可点击，教练列不存在', async () => {
+  it('教练课表的行不可点击，课程名是学员名单链接，教练列不存在', async () => {
     const { wrapper, router } = await mountCoach('/coach/sessions', vi.fn().mockResolvedValue(reply(COACH_ROWS)))
     const headers = wrapper.findAll('thead th').map(th => th.text())
     expect(headers).toEqual(['时间', '课程', '场地', '名额', '状态'])
-    expect(wrapper.find('tbody .name').exists()).toBe(false)
+    // 课程名是指向学员名单的链接（入口已在到课单元接入），行本身仍不可点。
+    expect(wrapper.get('tbody .name').attributes('href')).toBe('/coach/sessions/9101/attendees')
     expect(wrapper.find('tbody .session-coach-button').exists()).toBe(false)
     await wrapper.get('tbody tr').trigger('click')
     await flushPromises()

@@ -14,6 +14,7 @@ import { createCoachApi, coachApiKey } from '../features/courses/coaches/api'
 import { createMemberApi, memberApiKey } from '../features/members/api'
 import { createEquipmentApi, equipmentApiKey } from '../features/equipment/api'
 import { courseSessionApiKey, createCourseSessionApi } from '../features/courses/sessions/api'
+import { attendanceApiKey, createAttendanceApi } from '../features/attendance/api'
 import { courseApiKey, createCourseApi } from '../features/courses/templates/api'
 import { createMeasurementApi, measurementApiKey } from '../features/measurements/api'
 import { createRoomApi, roomApiKey } from '../features/courses/venues/api'
@@ -67,6 +68,7 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.provide(coachApiKey, createCoachApi(client))
   app.provide(equipmentApiKey, createEquipmentApi(client))
   app.provide(courseSessionApiKey, createCourseSessionApi(client))
+  app.provide(attendanceApiKey, createAttendanceApi(client))
   app.provide(courseApiKey, createCourseApi(client))
   app.provide(measurementApiKey, createMeasurementApi(client))
   app.provide(roomApiKey, createRoomApi(client))
