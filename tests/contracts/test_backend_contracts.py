@@ -386,7 +386,7 @@ class ContractConsistencyTests(unittest.TestCase):
         )
 
     def test_waitlist_history_rule_is_not_frozen_by_unique_constraint(self) -> None:
-        """未确认的历史重入规则不能由候补表唯一约束提前决定。"""
+        """候补的历史记录由用例层校验，表上不设会员与课次的唯一约束；转正记录的预约编号唯一。"""
         sql_source = (ROOT / "sql/001_initial_schema.sql").read_text(encoding="utf-8")
         design_tables = dict(re.findall(
             r"CREATE TABLE (\w+) \((.*?)\) ENGINE=InnoDB", self.design, re.S,
