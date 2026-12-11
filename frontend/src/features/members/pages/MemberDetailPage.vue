@@ -312,7 +312,7 @@ async function submitStatus(explicit?: MemberStatus): Promise<void> {
   // 命令发出前记下详情缓存的写入标记：返回后标记没变才把返回的档案直接写进缓存，变了只失效（见 applyResult）。
   const snapshot = cacheWriteMark(queryClient, detailKey(subject))
   try {
-    const updated = await api.setMemberStatus(current.id, target)
+    const updated = await api.setMemberStatus(subject, target)
     // 2xx 但响应体不是档案对象：结果按未知处理，没有编号可查。
     if (!isMemberView(updated)) { enterPending(attempt, target, null, subject); return }
     await applyResult(updated, attempt, subject, snapshot)
