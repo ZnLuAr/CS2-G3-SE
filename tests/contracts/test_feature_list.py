@@ -1,8 +1,8 @@
 """核对功能清单的交付格式契约；只解析 docs/feature-list.csv，不运行业务代码。
 
 在仓库根目录运行：python -B -X utf8 -m unittest discover -s tests/contracts -p "test_*.py" -v
-这些检查只能发现编码、列结构、取值白名单、引用完整性、列错位和模块归组问题，
-不能判断各功能的「状态」是否与实际交付一致，也不核对模块内的编号顺序。
+这些检查只能发现编码、列结构、取值白名单、引用完整性、列错位、模块归组
+和模块内编号顺序问题，不能判断各功能的「状态」是否与实际交付一致。
 """
 
 from __future__ import annotations
@@ -24,9 +24,10 @@ HEADER = [
     "状态", "验收要点", "开发备注", "交付类别", "关联ID", "依赖ID",
 ]
 
-# 状态、优先级和交付类别的取值白名单。功能清单新增这三列的取值时，
-# 必须同步修改下面三个常量，否则本测试会把新取值当作问题报出来。
-STATUSES = ("待开发", "待验收", "开发中", "待确认")
+# 状态、优先级和交付类别的取值白名单。状态取值与 docs/README.md 功能清单一节
+# 的约定一致：待开发、开发中、待验收、已完成，遇到阻碍时标阻塞。
+# 功能清单新增这三列的取值时，必须同步修改下面三个常量，否则本测试会把新取值当作问题报出来。
+STATUSES = ("待开发", "待验收", "开发中", "待确认", "已完成", "阻塞")
 PRIORITIES = ("P0", "P1", "P2")
 DELIVERY_KINDS = ("工程", "后端业务", "前端", "扩展", "测试")
 
@@ -121,13 +122,30 @@ def find_problems(data: bytes) -> list[str]:
                     problems.append(f"{label}的「{column}」引用了清单中不存在的编号：{token}")
 
     # 记录按模块归组：同一模块再次出现，说明有记录插进了别的模块的块里。
+    # 同一连续块内还检查编号后缀不倒序：后缀取 ID 末尾的十进制数字，只有完整 ID
+    # 符合 ID_PATTERN 的行参与比较；列数不对或编号非法的行跳过，避免级联误报。
     seen_modules: set[str] = set()
     current_module: str | None = None
+    previous_id: str | None = None
+    previous_number: int | None = None
     for line_number, row in enumerate(rows[1:], start=2):
         if len(row) != len(HEADER):
             continue
         module = row[1]
+        identifier = row[0]
+        suffix: int | None = None
+        if ID_PATTERN.fullmatch(identifier):
+            suffix = int(re.search(r"[0-9]+$", identifier).group())
         if module == current_module:
+            if suffix is None:
+                continue
+            if previous_number is not None and suffix < previous_number:
+                problems.append(
+                    f"第 {line_number} 行（ID {identifier}）的编号后缀 {suffix} 小于"
+                    f"同模块前一条可比较记录（ID {previous_id}）的编号 {previous_number}，"
+                    "同一模块内的编号不得倒序"
+                )
+            previous_id, previous_number = identifier, suffix
             continue
         if module in seen_modules:
             problems.append(
@@ -136,6 +154,10 @@ def find_problems(data: bytes) -> list[str]:
             )
         seen_modules.add(module)
         current_module = module
+        if suffix is None:
+            previous_id, previous_number = None, None
+        else:
+            previous_id, previous_number = identifier, suffix
 
     return problems
 
@@ -230,16 +252,31 @@ class FeatureListContractTests(unittest.TestCase):
     def test_whitelist_violations_are_reported(self) -> None:
         """状态、优先级、交付类别出现白名单以外的取值时逐列报出。"""
         record = valid_record("DEMO-01")
-        record[6], record[4], record[9] = "已完成", "P3", "线上交付"
+        record[6], record[4], record[9] = "已上线", "P3", "线上交付"
         problems = find_problems(build_list_bytes([HEADER, record]))
         self.assertEqual(len(problems), 3)
         joined = "\n".join(problems)
         self.assertIn("「状态」取值不在白名单", joined)
         self.assertIn("「优先级」取值不在白名单", joined)
         self.assertIn("「交付类别」取值不在白名单", joined)
-        self.assertIn("：已完成", joined)
+        self.assertIn("：已上线", joined)
         self.assertIn("：P3", joined)
         self.assertIn("：线上交付", joined)
+
+    def test_every_status_value_passes_whitelist(self) -> None:
+        """遍历 STATUSES：每个合法状态单独出现在清单里都不产生问题。"""
+        for status in STATUSES:
+            with self.subTest(status=status):
+                record = valid_record("DEMO-01")
+                record[6] = status
+                self.assertEqual(find_problems(build_list_bytes([HEADER, record])), [])
+
+    def test_status_whitelist_covers_documented_values(self) -> None:
+        """STATUSES 恰为 docs/README.md 约定的状态集合：四种进度外加已完成与阻塞。"""
+        self.assertEqual(
+            set(STATUSES),
+            {"待开发", "待验收", "开发中", "待确认", "已完成", "阻塞"},
+        )
 
     def test_reference_to_unknown_id_is_reported(self) -> None:
         """「关联ID」或「依赖ID」引用清单里不存在的编号时要报出列名与编号。"""
@@ -298,6 +335,59 @@ class FeatureListContractTests(unittest.TestCase):
         second[1] = "会员"
         problems = find_problems(build_list_bytes([HEADER, first, other, second]))
         self.assertEqual(problems, ["第 4 行（ID DEMO-03）的模块「会员」此前已出现过，同一模块的记录应连续排列"])
+
+    def test_module_suffix_descending_is_reported(self) -> None:
+        """同一模块块内编号后缀倒序时，报出行号、ID 与前后两条记录的编号。"""
+        rows = [HEADER]
+        for number in (1, 3, 2):
+            record = valid_record(f"SYS-{number:02d}")
+            record[1] = "基础"
+            rows.append(record)
+        problems = find_problems(build_list_bytes(rows))
+        self.assertEqual(
+            problems,
+            ["第 4 行（ID SYS-02）的编号后缀 2 小于同模块前一条可比较记录（ID SYS-03）的编号 3，"
+             "同一模块内的编号不得倒序"],
+        )
+
+    def test_module_suffix_equal_numbers_and_module_restart_are_allowed(self) -> None:
+        """同号不同前缀先后排列、新模块重新从小编号开始，都不算倒序。"""
+        same_number = []
+        for identifier in ("SYS-01", "SYS-02", "UI-02", "UI-03"):
+            record = valid_record(identifier)
+            record[1] = "基础"
+            same_number.append(record)
+        restart = []
+        for identifier, module in (
+            ("MEM-05", "会员"), ("MEM-06", "会员"), ("BOOK-01", "预约"), ("BOOK-02", "预约"),
+        ):
+            record = valid_record(identifier)
+            record[1] = module
+            restart.append(record)
+        for name, rows in (("同号不同前缀", same_number), ("跨模块重开小编号", restart)):
+            with self.subTest(case=name):
+                self.assertEqual(find_problems(build_list_bytes([HEADER, *rows])), [])
+
+    def test_module_suffix_check_skips_incomparable_rows(self) -> None:
+        """编号形态非法或列数不对的行不参与顺序比较，也不产生级联问题。"""
+        comparable = []
+        for identifier in ("SYS-01", "SYS-02"):
+            record = valid_record(identifier)
+            record[1] = "基础"
+            comparable.append(record)
+        bad_shape = valid_record("DEMO-A")
+        bad_shape[1] = "基础"
+        short_row = valid_record("DEMO-01")[:11]
+        short_row[1] = "基础"
+        cases = [
+            ("编号形态非法", [HEADER, comparable[0], bad_shape, comparable[1]], "形态不符合约定"),
+            ("列数不对", [HEADER, comparable[0], short_row, comparable[1]], "应为 12 列"),
+        ]
+        for name, rows, expected in cases:
+            with self.subTest(case=name):
+                problems = find_problems(build_list_bytes(rows))
+                self.assertEqual(len(problems), 1)
+                self.assertIn(expected, problems[0])
 
 
 if __name__ == "__main__":
