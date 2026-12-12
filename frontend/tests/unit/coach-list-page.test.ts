@@ -231,15 +231,16 @@ describe('教练列表页（模拟响应）', () => {
     await flushPromises()
     expect(page.findComponent(CoachDetailPanel).exists()).toBe(true)
 
-    // 页面没有顶栏元素，表格整个在视口下方：页面先把它滚回来，再把焦点交给它。
+    // 页面没有顶栏元素，表格整个在视口下方：页面先滚动窗口把它滚回来，再把焦点交给它。
     const table = page.get('table.coach-table').element
     table.getBoundingClientRect = () => ({ top: window.innerHeight + 100, bottom: window.innerHeight + 400 } as DOMRect)
-    const scrollIntoView = vi.spyOn(table, 'scrollIntoView')
+    // jsdom 没有实现窗口滚动：打桩后断言调用。
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
 
     await page.findAll('button').find(button => button.text() === '收起')!.trigger('click')
     await flushPromises()
     expect(page.findComponent(CoachDetailPanel).exists()).toBe(false)
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+    expect(scrollTo).toHaveBeenCalledOnce()
     expect(document.activeElement).toBe(table)
   })
 

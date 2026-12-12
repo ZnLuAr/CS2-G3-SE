@@ -613,8 +613,8 @@ test('mock：收起新建面板后表头不被吸顶顶栏盖住', async ({ page
   })
   await page.goto('/admin/coaches')
   await expect(page.locator('tbody tr')).toHaveCount(20)
-  // 收起后表格（或筛后的表头）要在吸顶顶栏下方完整可见：无触发行时焦点交还表格本身，
-  // 浏览器把表格顶滚到视口顶会连表头带第一行被顶栏盖住，表格取与面板同一组 scroll-margin-top 补偿。
+  // 收起后表格（或筛后的表头）要在吸顶顶栏下方完整可见：无触发行时焦点交还表格本身，表格上沿被顶栏盖住时
+  // 页面先按表格的 scroll-margin-top（与面板同一组）滚动窗口、把表格滚回顶栏下方；只交给浏览器的聚焦滚动时表格上沿会贴到视口顶端。
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 })
     await page.goto('/admin/coaches')
