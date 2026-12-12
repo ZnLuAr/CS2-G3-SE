@@ -1,9 +1,8 @@
 <template>
   <main id="main-content" class="login-page" tabindex="-1">
     <section class="login-intro">
-      <RouterLink class="login-brand" to="/">健身房管理</RouterLink>
-      <h1>每一次到场，<br />都安排妥当。</h1>
-      <p>课程、预约与日常服务，从这里开始。</p>
+      <h1><RouterLink class="login-brand" to="/">健身房管理系统</RouterLink></h1>
+      <p>会员、教练、前台与管理员都在这里登录。<span class="login-intro-more">登录后预约课程、查看课表与体测记录，或办理建档、签到与日常管理。</span></p>
     </section>
     <section class="login-form-panel" aria-labelledby="login-title">
       <h2 id="login-title">登录账号</h2>
