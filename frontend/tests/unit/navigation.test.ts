@@ -26,8 +26,8 @@ describe('侧栏导航分组', () => {
   it('只有声明了页面的入口算已实现，其余在侧栏只变暗', () => {
     const admin = navigationFor('admin', featureRoutes).flatMap(group => group.entries)
     expect(admin.filter(entry => entry.implemented).map(entry => entry.path).sort())
-      .toEqual(["/admin/accounts", "/admin/attendance", "/admin/coaches", "/admin/courses", "/admin/equipment", "/admin/members", "/admin/products", "/admin/reports", "/admin/reviews", "/admin/venues", "/equipment", "/front/bookings", "/front/members", "/front/orders", "/front/recommendations", "/front/sales", "/front/waitlist"])
-    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；「我的体测」随体测功能上线；课程安排、通知页、我的订单、课程推荐与「我的评价」评价页挂上页面后也已实现；我的预约与我的候补随各自页面挂上；经营统计页随报表单元交付。
+      .toEqual(["/admin/accounts", "/admin/attendance", "/admin/coaches", "/admin/courses", "/admin/equipment", "/admin/members", "/admin/products", "/admin/reports", "/admin/reviews", "/admin/sessions", "/admin/venues", "/equipment", "/front/bookings", "/front/members", "/front/orders", "/front/recommendations", "/front/sales", "/front/waitlist"])
+    // 会员的「我的资料」与会员详情共用详情页，随详情页一起算已实现；「我的体测」随体测功能上线；课程安排、通知页、我的订单、课程推荐与「我的评价」评价页挂上页面后也已实现；我的预约与我的候补随各自页面挂上；经营统计页随报表单元交付；排课管理页随排课单元上线。
     const member = navigationFor('member', featureRoutes).flatMap(group => group.entries)
     expect(member.filter(entry => entry.implemented).map(entry => entry.path).sort()).toEqual(['/bookings', '/equipment', '/measurements', '/notifications', '/orders', '/profile', '/recommendations', '/reviews', '/sessions', '/waitlist'])
     // 教练侧的体测过渡入口、课表、到课记录、课次候补人数、课次评价与器械浏览入口已实现；业务页本身 navigation: false 不进侧栏。

@@ -2452,7 +2452,6 @@ test('课表页对比度：浅色与深色主题下正文、三种状态徽标�
   }
 })
 
-
 // ===== 课程管理页（/admin/courses，仅管理员）=====
 
 const COURSE_ADMIN = { accountId: '1', role: 'admin', memberId: null, coachId: null }
@@ -3216,6 +3215,95 @@ test('课次详情页（前台角色）：返回链接指向课程推荐且触�
   await page.setViewportSize({ width: 390, height: 844 })
   expect((await heights(page, '.back'))[0]).toBeGreaterThanOrEqual(44)
   await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+})
+
+// ---------- 排课管理页与课次详情页动作区 ----------
+
+// 创建课次表单的候选下拉与筛选条的教练、场地读这三类接口；给空页即可，布局断言不依赖候选内容。
+const SCHEDULE_CANDIDATE_URLS = [/\/api\/courses(\?|$)/, /\/api\/coaches(\?|$)/, /\/api\/rooms(\?|$)/]
+
+/** 排课管理页：管理员登录、拦列表与候选接口、进入页面并等表格出现。 */
+async function openAdminSchedule(page: Page): Promise<void> {
+  await signIn(page, ADMIN)
+  await page.route(SESSION_LIST_URL, route => route.fulfill({ json: { items: SESSION_ROWS, total: SESSION_ROWS.length, page: 1, pageSize: 20 } }))
+  for (const url of SCHEDULE_CANDIDATE_URLS) {
+    await page.route(url, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 100 } }))
+  }
+  await page.goto('/admin/sessions')
+  await expect(page.locator('tbody tr')).toHaveCount(SESSION_ROWS.length)
+}
+
+for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
+  test(`排课管理页布局 ${width} 宽：无横向滚动、一页一个 h1 与主按钮、行高与触控尺寸、动作区按钮 ≥ 44px`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openAdminSchedule(page)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    // 表格形态下照会员列表的做法：单元格不折行、超宽的表格收进 .sheet 面板横向滚动，页面自身不横向滚动；
+    // 390 宽折成卡片式后长文字折行，面板不应再出现横向滚动。
+    if (width < 720) {
+      const [sheetScroll, sheetClient] = await overflowPair(page, '.scheduling-main .sheet')
+      expect(sheetScroll, `${width} 宽`).toBe(sheetClient)
+    } else {
+      // 表格确实超宽（长名称行把列撑宽），滚动收在列表面板里而不是把页面撑宽：面板能横向滚动，表格右缘超出面板可见右缘。
+      const metrics = await page.evaluate(() => {
+        const sheet = document.querySelector('.scheduling-main .sheet')!
+        const table = sheet.querySelector('table.data')
+        return {
+          scrollWidth: sheet.scrollWidth,
+          clientWidth: sheet.clientWidth,
+          overflowX: getComputedStyle(sheet).overflowX,
+          sheetRight: sheet.getBoundingClientRect().right,
+          tableRight: table ? table.getBoundingClientRect().right : null,
+        }
+      })
+      expect(metrics.scrollWidth, `${width} 宽面板 scrollWidth`).toBeGreaterThan(metrics.clientWidth)
+      expect(metrics.overflowX, `${width} 宽面板 overflow-x`).toBe('auto')
+      expect(metrics.tableRight!, `${width} 宽表格右缘`).toBeGreaterThan(metrics.sheetRight)
+    }
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 创建课次是本页唯一的主按钮，其余动作都是次按钮。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+
+    const rows = await heights(page, 'tbody tr')
+    expect(rows, `${width} 宽`).toHaveLength(20)
+    if (width >= 720) {
+      // 数据里 index 1～3 是长课名、长教练名与长场地名：三列在表格形态下不折行，长名称行与其余行同为 48px。
+      expect(rows).toEqual(rows.map(() => 48))
+    } else {
+      for (const row of rows) expect(row, `${width} 宽`).toBeGreaterThanOrEqual(48)
+      await expect(page.locator('thead')).toBeHidden()
+      // 表头只是视觉隐藏：读屏软件仍能按六个列名读值。
+      for (const name of ['时间', '课程', '教练', '场地', '名额', '状态']) {
+        await expect(page.getByRole('columnheader', { name })).toHaveCount(1)
+      }
+    }
+    for (const selector of ['.btn:not(.btn-quiet)', '.input', '.select', '#app-sidebar nav a']) {
+      for (const value of await heights(page, selector)) expect(value, `${width} 宽 ${selector}`).toBeGreaterThanOrEqual(44)
+    }
+    // 选中第一行：右侧所选课次卡出现，动作区按钮（学员名单、结束课次、取消课次）不低于 44px。
+    // 课次详情页的动作区只对本课教练显示，管理员视角的动作区按钮在这里核对。
+    await page.locator('tbody tr').first().click()
+    await expect(page.getByText('所选课次')).toBeVisible()
+    for (const value of await heights(page, '.scheduling-actions .btn')) expect(value, `${width} 宽动作区`).toBeGreaterThanOrEqual(44)
+  })
+}
+
+test('课次详情页教练动作区：学员名单与结束课次按钮不低于 44px，页面无横向滚动', async ({ page }) => {
+  await signIn(page, COACH)
+  // 已下课的已排课课次：动作区出现且结束入口可用。
+  await page.route(SESSION_DETAIL_URL, route => route.fulfill({ json: sessionRecord({ startsAt: '2020-01-05T02:00:00Z', endsAt: '2020-01-05T03:00:00Z' }) }))
+  await page.goto('/sessions/9001')
+  await expect(page.locator('section[aria-label="课次操作"]')).toBeVisible()
+
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+  expect(scrollWidth).toBe(clientWidth)
+  const buttons = await heights(page, 'section[aria-label="课次操作"] .btn')
+  expect(buttons.length).toBe(2)
+  for (const value of buttons) expect(value).toBeGreaterThanOrEqual(44)
+  await expect(page.getByRole('button', { name: '结束课次' })).toBeEnabled()
 })
 
 // ---------- 销售订单：列表与详情页（订单查询 /front/orders 与详情） ----------

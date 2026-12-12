@@ -327,4 +327,44 @@ describe('外壳的待核实横幅', () => {
     expect(elsewhere[0]!.get('a').attributes('href')).toBe('/front/sales')
     expect(elsewhere[1]!.text()).toContain('建档结果待核实：顾清言')
   })
+
+  it('排课与取消课次的记录：横幅说明是哪笔业务，「去处理」指向排课管理；排课管理页自己不叠横幅', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+    const actor: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+    const create: PendingCommand = {
+      requestId: '550e8400-e29b-41d4-a716-446655440000', operation: 'create_session', savedAt: '2026-12-08T06:32:00.000Z',
+      input: { courseId: '21', coachId: '13', roomId: '4', startsAt: '2099-01-05T02:00:00.000Z', endsAt: '2099-01-05T03:00:00.000Z' },
+    }
+    const cancel: PendingCommand = {
+      requestId: '0b1e8a5e-6f1d-4d2b-9c3a-7e5f1a2b3c4d', operation: 'cancel_session', input: { sessionId: '9001' }, savedAt: '2026-12-08T06:40:00.000Z',
+    }
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/admin/sessions', component: { template: '<div>排课管理</div>' }, meta: { title: '排课管理', roles: ['admin'] } },
+        { path: '/admin/members', component: { template: '<div>会员管理</div>' }, meta: { title: '会员资料', roles: ['admin'] } },
+      ],
+    })
+    router.push('/admin/members')
+    await router.isReady()
+    const wrapper = mount(App, {
+      global: {
+        plugins: [router, [VueQueryPlugin, { queryClient: shellQueryClient() }]],
+        provide: { ...contextFor(actor, [create, cancel]), [notificationApiKey as symbol]: notificationApiStub() },
+      },
+    })
+    await flushPromises()
+    // 每条记录一条横幅；摘要里的时间按浏览器时区（UTC+8）显示：2099-01-05T02:00:00Z 是 01-05 10:00。
+    const banners = wrapper.findAll('.notice--warn')
+    expect(banners).toHaveLength(2)
+    expect(banners[0]!.text()).toContain('排课结果待核实：01-05 10:00 开始的课次')
+    expect(banners[0]!.get('a').text()).toBe('去处理')
+    expect(banners[0]!.get('a').attributes('href')).toBe('/admin/sessions')
+    expect(banners[1]!.text()).toContain('取消课次结果待核实：课次 9001')
+    expect(banners[1]!.get('a').attributes('href')).toBe('/admin/sessions')
+
+    await router.push('/admin/sessions/')
+    await flushPromises()
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+  })
 })
