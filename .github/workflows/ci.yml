@@ -103,9 +103,10 @@ jobs:
       - name: 安装 Chromium 与系统依赖
         run: npx playwright install --with-deps chromium
       # playwright.config.ts 的 reporter 是 list；这里追加 html，失败时产出
-      # 可直接打开的 playwright-report/，本地行为保持不变。
+      # 可直接打开的 playwright-report/，本地行为保持不变。GitHub 托管的运行器是 4 核，
+      # Playwright 默认只用一半（2 个工作进程）；这里用满 4 个，缩短全套用例的耗时。
       - name: 运行浏览器测试
-        run: npm run test:e2e -- --reporter=list,html
+        run: npm run test:e2e -- --reporter=list,html --workers=4
       # 失败才上传；trace 由配置的 trace: retain-on-failure 留在 test-results/。
       - name: 上传失败现场
         if: failure()
