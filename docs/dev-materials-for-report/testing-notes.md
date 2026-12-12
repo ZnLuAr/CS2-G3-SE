@@ -17,6 +17,17 @@
 - **踩坑**：第一版作业用 `ubuntu-latest`，该标签已指向 26.04，Playwright 1.57 的 `install --with-deps` 不支持给 ubuntu26.04 装系统依赖，作业 13 秒即失败（https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47749690158）；作业固定到 `ubuntu-24.04` 后通过。
 
 
+### [2026-12-13] Linux Chromium 上两处浏览器用例失败的定位与修正后的验证
+
+- **环境与版本**：Windows 11，独立工作树（分支 `fix/web-e2e-linux-chromium`，基于开发分支头 `0bdf25f7`），被测的是修正提交 `eed7bd77`（焦点回落）与 `3d58788b`（记分牌高度上限）。本机没有 Playwright 1.57 对应的 Chromium 修订版，浏览器用例走 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`，Edge 159.0.4402.55，Node v25.2.1）。Linux 上的数字取自持续集成运行 `49014284623`（修正前的头 `52e24888`，ubuntu-24.04、Node 22、Chromium 143，无界面模式）。
+- **现象**：该次运行 481 项里 479 项通过、2 项失败。`design-system.spec.ts` 在 720 宽深色主题下报记分牌（列表页顶部的数据摘要条）高度 201 大于上限 200；`venues.spec.ts` 在 1440 宽走「确认收起」路径（建档结果待核实，点「取消」后在确认对话框点「仍然离开」）后报表格上沿 0 小于 71。两条在本机 Edge 通道上都通过。
+- **定位**：
+  - 焦点一条：该面板从筛选条的按钮打开，不是从表格行打开的，收起时没有触发行，页面把焦点交给表格容器；表格组件原来只调用 `focus()`。本机 Edge 上聚焦前后表格上沿都留在吸顶顶栏下方；持续集成的 Chromium 上聚焦后把表格上沿滚到 0，没有应用表格的 `scroll-margin-top`。两个浏览器的内核版本与平台都不同，没有进一步区分是版本差异还是平台差异。`scrollIntoView({ block: 'start' })` 会应用 `scroll-margin-top`，所以改成由页面先滚动、再不带动滚动地聚焦。教练与账号两个表格组件在这条路径上是同一种写法，一并改掉。
+  - 记分牌一条：用临时探针在 Edge 上量 720、768、1023 三档宽度，浅色主题都是 195px（第一行 103px、第二行 92px），深色主题都是 197px；持续集成的失败信息里 Linux Chromium 在 720 档是浅色 199px（105 + 94）、深色 201px。两平台相差 4px，推断来自中文回退字体的行框高度，没有直接验证字体。
+- **修正后的本地结果**（Edge 通道）：`npx vitest run` 跑五个相关单元文件 60 项通过（`focus.test.ts` 6 项，`list-table-focus.test.ts` 3 项，`room-list-page.test.ts` 15 项，`coach-list-page.test.ts` 16 项，`accounts-list-page.test.ts` 20 项）。变异核对两项：把 `RoomTable.vue` 临时退回只调用 `focus()`，`room-list-page.test.ts` 新增的一项失败（连同 `focus.test.ts` 共 21 项里 1 failed / 20 passed），恢复后通过；把 `CoachTable.vue` 与 `AccountTable.vue` 临时退回只调用 `focus()`，`list-table-focus.test.ts` 的两项失败（2 failed / 1 passed），恢复后通过。`npx vue-tsc --noEmit` 退出码 0。浏览器用例两条通过（`--trace on`）：`venues.spec.ts` 的「mock：收起面板后表格与首卡的上沿不被吸顶顶栏盖住」（三条收起路径 × 1440、1024、390 三档宽度，1 passed，7.4 秒）与 `design-system.spec.ts` 的「布局 720～1023 宽：记分牌条两行排布，三格避开条纹列且高度紧凑」（1 passed，4.4 秒）。
+- **专用测试环境**：本分支只改 `frontend/`、前端合同与开发记录。开发分支上最近一次专用全套的被测提交是 `4828f326`（`3837 passed, 201 warnings`，24 分 02 秒，退出码 0）。从它到本分支最终头的两条核对：后端导入闭包逐模块相同；排除允许差异的目录（`frontend`、`docs`、`src/web`、`tests/api`、`tests/unit`、`tests/contracts`）后无差异，两条命令退出码均为 0。按后端测试说明的条文沿用该结果，不在本分支另跑全套。
+- **未验证**：修正后的两条用例在 Linux Chromium 上的结果，要等本分支并入 #48 的分支后，在它的持续集成运行上确认；本机没有 Linux Chromium。教练列表与账号列表「触发行不在文档里」的收起路径没有浏览器用例，只有组件一级的单元用例。
+
 ### [2026-12-12] 统计单元独立审核意见落实后的验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`，已并入开发分支头），用主检出的虚拟环境解释器在工作树根目录运行；本机不连数据库，各项检查串行执行。
