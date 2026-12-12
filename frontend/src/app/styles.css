@@ -365,6 +365,39 @@ svg { display: block; }
 .status-page { display: grid; gap: var(--s-3); width: 100%; }
 .status-back { justify-self: center; }
 
+/* ---------- 评价：评分控件（radiogroup 星形）、留言多行框与计数 ---------- */
+/* 五个触控目标各 44px；radio 视觉隐藏但可聚焦，焦点环落在星形上（全局 2px 规则作用于 radio，星形随选中态着色） */
+.rating { display: flex; align-items: center; gap: var(--s-1); }
+.rating__star { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; cursor: pointer; }
+/* appearance:none 去掉原生圆点（overflow 裁不掉控件的自身绘制，星心会漏出 1px 灰点）；
+   不用 clip-path：它会连命中区域一起裁掉，点击 radio 本身的自动化与辅助点击会落空 */
+.rating__input { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; appearance: none; }
+.rating__glyph { font-size: 24px; line-height: 1; color: var(--line-control); }
+.star--on .rating__glyph { color: var(--signal); text-shadow: 0 0 1px var(--text); }
+.star--off .rating__glyph { color: var(--line-control); }
+/* radio 的焦点环画在星形上：radio 本身视觉隐藏，用 :focus-visible 让标签内图形出现描边 */
+.rating__star:has(.rating__input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-s); }
+.rating__value { font-size: 14px; color: var(--text-2); margin-left: var(--s-1); }
+/* 表格与结果面板里的评分徽标：星形随文字色，数字用 .num */
+.rating-badge { color: inherit; margin-right: 2px; }
+/* 留言多行框：复用 .input 的边框与底色变量，垂直可拉伸 */
+.textarea { height: auto; min-height: 96px; padding: var(--s-1) var(--s-2); resize: vertical; line-height: 1.5; }
+.comment-count { justify-self: end; }
+/* 待核实面板里只读清单上方的一句衔接说明 */
+.pending-note { font-size: 14px; color: var(--text-2); margin: 0 0 var(--s-2); }
+
+/* 评价表格（限定 .review-table，不动 .data 的共享规则）：
+   行不可点击（评价没有详情页），悬停底色保留作阅读引导 */
+.review-table tbody tr { cursor: default; }
+/* 桌面与平板：留言列固定宽度、单行省略，title 提示全文。用固定 width 而不是 max-width：
+   auto 布局里格的 max-width 只压低最大内容宽度，列的最小内容宽度仍由内容决定，
+   多位编号把其余列挤宽时留言列让不出空间（4 位编号配长留言在 1024 宽就整页横向滚动）。
+   承载层 width 0 加 min-width 100%：留言内容不参与列的最小宽度，编号位数多时表格收在面板里，
+   格内仍是整格宽、超出省略。1024 与 1152 宽给 340；1280 及以上给 540（1440 下其余各列约 100）。 */
+.review-table td.c-comment { width: 340px; }
+.review-table .comment-clip { display: block; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 1280px) { .review-table td.c-comment { width: 540px; } }
+
 /* ---------- 深色主题的组件级覆盖 ----------
    炭黑面在深色画布上失去对比，号牌、分段控件选中项与当前页码反转为「浅底深字」；
    悬停与表头改用略亮的炭黑档，轨道与记分牌补一圈分隔线。 */
@@ -577,6 +610,17 @@ svg { display: block; }
   .data td.c-member::before, .data td.c-height::before, .data td.c-weight::before, .data td.c-fat::before {
     font-family: var(--font-cn); font-size: 13px; font-weight: 400; color: var(--text-3);
   }
+  /* ---------- 评价卡片（窄屏，沿用 .data 的 719px 折卡片规则） ----------
+     第一行会员 / 课次 / 教练三个编号，前面带列名；第二行评分加留言，留言折行显示全文
+     （评价没有详情页，截断就看不全了）；第三行提交时间通栏灰字（共享规则已定）。
+     格子顶对齐覆盖共享规则的整行居中——不覆盖时评分格相对整行（含第一行编号）居中，
+     长留言下「★N」停在留言正中而不是第二行行首。 */
+  .review-table td { align-self: start; }
+  .review-table td.c-member, .review-table td.c-session, .review-table td.c-coach { grid-row: 1; }
+  .review-table td.c-member::before, .review-table td.c-session::before, .review-table td.c-coach::before { content: attr(data-label) " "; color: var(--text-3); }
+  .review-table td.c-rating { grid-row: 2; }
+  .review-table td.c-comment { grid-column: 2 / -1; grid-row: 2; width: auto; }
+  .review-table .comment-clip { max-width: none; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 }
 
 /* ===== 教练管理 ===== */

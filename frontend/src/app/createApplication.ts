@@ -12,6 +12,7 @@ import { createAuthApi } from '../features/auth/api'
 import { createAuthStore, type AuthStore } from '../features/auth/store'
 import { createCoachApi, coachApiKey } from '../features/courses/coaches/api'
 import { createMemberApi, memberApiKey } from '../features/members/api'
+import { createReviewApi, reviewApiKey } from '../features/reviews/api'
 import { createEquipmentApi, equipmentApiKey } from '../features/equipment/api'
 import { courseSessionApiKey, createCourseSessionApi } from '../features/courses/sessions/api'
 import { attendanceApiKey, createAttendanceApi } from '../features/attendance/api'
@@ -65,6 +66,7 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.use(router)
   app.provide(appContextKey, { auth, fatalMessage, pendingCommands, pendingSpecs })
   app.provide(memberApiKey, createMemberApi(client))
+  app.provide(reviewApiKey, createReviewApi(client))
   app.provide(coachApiKey, createCoachApi(client))
   app.provide(equipmentApiKey, createEquipmentApi(client))
   app.provide(courseSessionApiKey, createCourseSessionApi(client))

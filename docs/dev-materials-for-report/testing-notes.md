@@ -1889,6 +1889,50 @@
   2. 修改页对 `PUT` 与核实 `GET` 的 2xx 响应体没有校验（PR #30 给建档页补同类修正时顺带核对发现）：空响应体会被写进详情缓存并当作已保存跳回详情页，核实返回形状不对的值会被拿去比较、写缓存或回填。补 `isMemberView` 校验与 2 项单测。
 - **未运行**：真实 API 联调 0 项；Chromium 通道未验证。
 
+### [2026-12-11] 评价页待核实面板状态机修正与错误文案对齐
+
+- **环境**：工作树 `feat/web-reviews`（Windows 本地，Node 25.2.1、Vitest 4.1.12 jsdom、Playwright 1.57 Edge 通道）；前端命令串行运行。
+- **面板状态机修正**：2026-12-11 的设计评审（对象为第二轮修正后的评价页，提交 `7874e4d2`）指出待核实面板只在 `pending` 一个状态渲染——核实与重发在途时用户看到的被换回表单（自动核实期间表单变回可编辑且点击被丢弃、面板点「再查一次」后换成空表单、重发被拒后原内容不可见），面板里「正在查询…」「正在提交…」两个按钮文案永不出现。修正为面板在待核实（pending）、核实进行中（verifying）、面板发起的重发（resending）三个状态保持渲染，`phase` 增加 `resending` 区分两侧发起的提交；重发被拒绝时留在面板显示原因（面板自己的错误提示条），只读清单里的原内容仍可见；再次重发的在途期间上一次的拒绝原因保留显示，提交确认成功时清掉。
+- **新增用例（延迟 Promise 控制在途时刻）**：`reviews-page` 补 3 项——503 `verify` 自动核实进行中面板保持渲染并显示原内容、两个按钮禁用；待核实面板点「再查一次」后核实进行中面板不被空表单替换、原内容保留、查到后进成功面板；面板「按原内容重试」被拒留在面板显示原因且原内容可见，再次重发在途期间原因仍显示、成功确认后清掉。「网络错误重试收到 409」既有用例补断言：留在待核实面板、清单原内容仍可见。
+- **错误文案对齐**：单元与浏览器用例的替身消息换成后端真实消息（404「预约不存在或不可见」、未完成 409「只有已完成的预约可以评价」，来自 `ReviewService.create_review`），断言随之改；前端合同评价段改为「显示后端返回的 404 / 409 说明；重复评价 409 固定显示并刷新本人列表」。
+- **回归**：Vitest 22 个文件 194 项通过（191 + 新增 3）、`npm run build` 通过、Edge Playwright 全量 56 项通过（统一入口；开发服务器起在本工作树、5173 监听进程的命令行核对过指向本工作树后才跑）。
+
+### [2026-12-08] 评价页第二轮修正：留言列固定宽度与卡片顶对齐的量测
+
+- **环境**：同视觉修正轮条目（工作树 `feat/web-reviews`，Windows 本地）；2026-12-08 对视觉修正后评价页（提交 `f5856afa`）的设计评审复核给出的两条 P2 出在本轮取证没覆盖的数据上——上限长度留言配 4 位以上编号（表格形态）与长留言的 390 卡片。改法在该轮设计评审复核里已用样式注入验证，本轮照落地并复测。
+- **留言列改固定宽度**：auto 布局里格的 `max-width` 同时压低最大内容宽度、列的最小内容宽度仍由内容决定，`max-width: 340px` 实际成了留言列的下限，4 位编号配 1000 字留言在 1024 整页 1044/1024、10 位 1172/1024（1152 同样 1172/1152）。改为 `width`（1024/1152 档 340、`min-width: 1280px` 档 540）加承载层 `width: 0; min-width: 100%`（留言内容不参与列的最小宽度）后复测：1000 字留言 × 编号 1～2 位 / 10 位 × 1024/1152/1440 整页与面板（`.sheet`）全部 `scrollWidth === clientWidth`（1024 面板 710、1152 面板 838、1440 面板 1126），留言格 1～2 位 283/340/540、10 位 141/245/514，均单行省略；10 位配短留言不省略、不撑宽。该轮设计评审复核提醒且复测证实：只给承载层加 `width: 0; min-width: 100%` 而保留 `td` 的 `max-width` 不行（1440 下留言列反而缩到 179.94）。
+- **390 卡片顶对齐**：共享折卡片规则的 `align-items: center` 让评分格相对整行（含第一行编号）居中，65 字留言下评分格顶在行顶 +78.75、1000 字时 +666.75。加 `.review-table td { align-self: start }` 后复测：65 字与 1000 字留言下评分格与留言格顶缘都在 268.0（同行第一行编号顶缘 236.0），行高 175.5 / 910.5，行内与整页无横滚。
+- **浏览器用例**：`reviews.spec.ts` 新增多位编号（6 位与 10 位）配 60 字留言的用例，断言 1024 与 1440 宽整页与面板无横滚、每行留言省略；390 下 10 位编号号牌自身的溢出是另案，不进该用例断言。待核实清单断言改为对三个 `dd` 逐项核对（`'8'`、`'★4 星'`、留言原文）并核对清单上方说明句。统一入口 `reviews.spec.ts` 12 项全过（含上一轮断言修正后的 390 卡片用例）、`design-system.spec.ts -g 评价` 1 项通过；新断言先在独立端口的开发服务器上按用例逻辑等效执行 15 项全过，再经统一入口执行。
+- **回归**：Vitest 22 个文件 191 项通过、`npm run build` 通过、`tests/api`（主检出解释器）88 项通过。负责人在最终提交上复跑全量浏览器测试：56 项通过 / 0 失败（基线 43，本分支新增 13——`reviews.spec.ts` 12 项与 `design-system.spec.ts` 评价核对 1 项）。量测与截图落工作树 `tmp/` 下本轮取证目录（`measure.json`）。
+
+### [2026-12-07] 评价页视觉修正的量测取证与两条用例断言缺陷
+
+- **环境**：同上一条（工作树 `feat/web-reviews`，Windows 本地）；取证用独立端口的 Vite 开发服务器加一次性 Playwright 脚本，修正前后各跑一遍，量测（`measure.json`）与前后截图落在工作树 `tmp/` 下的取证目录。
+- **量测取证**：60 字留言在 1440 / 1024 / 390 三个宽度核对整页 `scrollWidth === clientWidth` 与留言格表现。修正前 1440 与 1024 整页 1520 撑出横滚、390 卡片留言格 255px 硬裁；修正后留言列上限 340px（1024 六列内容区 712px，420 会到 786 撑出横滚，按量测定为 340），1440 / 1024 留言省略（承载层 span `scrollWidth > clientWidth`，clip 506/840、308/840），390 折行显示全文（行高 176.5、行内无横滚）。省略量测对象是格内 span 而不是 td：td `overflow: visible` 时 `td.scrollWidth` 不反映子元素的裁切，1440 下 surplus 分配可让格宽超过 max-width（实测 538px），量 td 会得到「未省略」的假象。
+- **用例断言缺陷两条**（`reviews.spec.ts` 390 卡片用例，统一入口两遍各 10/11，失败均为该新用例）：① Chromium 的 `innerText` 不序列化 `::before` 生成内容，用 `row.innerText()` 断言卡片列名永远失败——改按 `getComputedStyle(td, '::before').content` 核对（计算样式实测返回 `"会员 "` 等且 aria 快照里列名可见，视觉本身正常）；② `locator.evaluateAll` 不等待元素出现，`goto` 后立即取格时数据行还没渲染（`evaluateAll` 返回空数组）——先等 `tbody tr td.c-comment .comment-clip` 出现再取。修正后该用例逻辑在独立端口的开发服务器上按原样逐步执行 7 项断言全过；最终提交上的全量浏览器测试 56 项通过，含该用例。
+- **评分单选的隐藏方式**：`clip-path: inset(50%)` 会把 1×1 radio 的命中区域一起裁掉，Playwright `.check()` 报「glyph intercepts pointer events」；改 `appearance: none` 只去原生圆点、保留命中区域，`.check()` 无需改动。
+- **回归**：Vitest 22 个文件 190 项通过（两遍：全量确认与提交拆分后的恢复复核）、`npm run build` 通过；`tests/api` 用主检出解释器 88 项通过；统一入口 `design-system.spec.ts -g 评价` 1 项通过。
+
+### [2026-12-07] 评价域浏览器用例实测与成功态列表保留修正
+
+- **环境**：同上一条（工作树 `feat/web-reviews`，Vitest 4.1.12 jsdom）；Playwright 全量由负责人统一执行，本条记录其两遍实测结果。
+- **浏览器用例实测**：第一遍 48 / 5，三个根因——① 成功面板外层 section 与结果面板内层都带 `.result-block` 类，`page.locator('.result-block')` 命中两个元素（strict mode violation），页面改为外层不带该类、只留内层；② `design-system.spec.ts` 的拦截对 POST 也返回 Page 形状，页面 `isReviewView` 守卫按结果未知进了待核实面板，拦截改按方法区分（GET 返回 Page、POST 返回一条 `ReviewView`）；③ 首个用例填完字段没点第二次「提交评价」就等 `waitForRequest`。第二遍 51 / 2，暴露真缺陷——成功态 `<template v-if="phase !== 'success'">` 把「我的评价」列表段整个卸载，成功面板「查看我的评价」的 `scrollIntoView` 锚点为 null，点击无效；按设计定稿去掉该 `v-if`（成功面板替换表单位置、列表段保留，与待核实等其他状态列表可见一致）。
+- **单元补测**：`reviews-page` 补 1 项「提交成功后列表段保留：「查看我的评价」滚动到列表锚点，成功面板不退出」——jsdom 没实现 `scrollIntoView`，记原值后用 `Element.prototype.scrollIntoView` 替身替换、用完恢复（TS2790：`delete` 操作数必须是可选属性，不能直接 `delete`）；去掉 `v-if` 时这条用例失败，锁住行为。重跑 Vitest 22 个文件 190 项、`npm run build` 通过。
+- **对比度口径**：选中星填充 `--signal`（青柠）对浅色卡片底约 1.32，物理达不到 3:1；星形可见边界由 1px 文字描边提供，核对按描边色（`textShadow`，即 `--text`）对卡片底测量，阈值不变；对比度断言挪到表单态——成功面板替换表单后评分控件与留言计数消失。
+
+### [2026-12-06] 评价域验证（FE-REVIEW-01～04）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-reviews`，基于 dev 的 `87e63ef`）；pytest 用主检出 `.venv` 的 Python 3.13，前端 Node 25.2.1、Vitest 4.1.12（jsdom）。pytest、`npm ci`、`npx vitest run`、`npm run build` 串行执行，同一时间只运行其中一条命令。
+- **准备**：路由测试用 `FakeReviewLogic`（记录调用参数、可注入异常）加 `FakeRuntime`（`SimpleNamespace(reviews=…)`），断言「查询串 camelCase → `ReviewQuery` 映射、不触发逻辑的请求返回 422 且 `calls == []`」；页面单元测试用 `createMemoryHistory` 加 `RouterView` 挂载会员页，`provide` `reviewApiKey`（`createReview` / `getReview` / `listReviews` 的 `vi.fn()`）与应用上下文替身，`findComponent(MemberReviewsPage)` 取页面实例断言内部状态，DOM 断言用宿主 wrapper——组件卸载后 `findComponent` 查不到元素，`get` 会抛错，卸载后的提示条改在宿主上找。
+- **后端路由**：`pytest tests/api`，36 项新用例全部通过（连同既有路由测试共 88 项）。覆盖列表参数映射（`page` / `pageSize` / `memberId` / `coachId`）、默认值、422 参数化（类型错、缺字段、多余字段时 `logic().calls == []`）、三种 401、前台列表 403、教练创建 403、前台详情 403、404、503 `exit`、创建体原样透传（留言带首尾空格不截断，`rating=4.5` / `"4"` / `true` / `0` / `6` 均 422）、`OutcomeUnknownError` 503 带 `recordId`、路径编号非法 422（`fields=["review_id"]`）、2^53+1 边界编号透传（查询参数与路径编号超出 JS 安全整数仍按字符串完整传递）与超出数据库上限一位（2^63）的编号 422、naive 时间补 `Z`。
+- **前端单元**：`npx vitest run`，22 个文件 190 项通过（新增 `reviews-api` 3、`reviews-page` 13、`reviews-list-page` 6，`navigation` 既有用例补入两个新实现入口，用例数不变）。覆盖：接口形状守卫 `isReviewView`（编号、评分整数 1～5、时间字符串）；页面状态机空闲 → 前端校验（编号去前导 0、未选评分、留言超 1000 字）→ 提交成功（体不带 `requestId`、留言不 strip）→ 422 行内与顶部 / 404 / 403 / 409 两种文案 / 503 `verify` 自动按 `recordId` 核实 → 核实 404 停待核实面板 → 重试 409 视为已评价并刷新 / 网络错误无 `recordId` 只重试 / 2xx 响应体不是评价对象按未知处理 / 提交在途离开（迟到成功只失效缓存、迟到失败不报错，断言卸载后 DOM）/ 失败回表单保留输入；列表面板按 `variant`（教练无筛选条与会员列、管理员非法编号不发请求、合法筛选写地址栏回第 1 页、清除筛选、空库与筛选无结果文案、越界回第 1 页且 `listReviews` 共调 2 次、后台刷新失败保留表格）。
+- **前端构建**：`npm run build`（`vue-tsc` 加 `vite build`）通过。
+- **未运行**：Playwright e2e 9 项（`reviews.spec.ts`）与 `design-system.spec.ts` 评价页布局 1 项只写未跑（按任务范围不起浏览器）；真实 API 联调 0 项。
+- **发现与修正**：
+  1. 页面组件模板里 `phase` 收窄后比较 `'pending'` 与 `'verifying'` 报 TS2367：加 `verifying` / `resending` 两个 computed 供面板按钮文案用，模板不再直接比较 phase 字面量。
+  2. 断言「未选评分」时上次用例选过的 radio 保留了值：校验用例各自独立挂载，另补「编号输入只保留数字并去前导 0」用例。
+  3. 越界页空态断言两次失败后确认是断言错而非实现错：守卫回第 1 页后替身仍返回空数据，显示空态文案是正确行为，改为断言地址栏 query 清空且 `listReviews` 调 2 次。
+
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-create`，基于 `feat/frontend-member-detail` 的 `8a71adc` 开发，复核后 rebase 到 `39ad15d`，合并前再 rebase 到 `d6e4c1b`（详情页分支挪到 dev 之后），PR #26 合并后再 rebase 到 dev 的 `53e9781`，计数为最后一次 rebase 后的实测）。前端 Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；跑浏览器测试前用 `netstat -ano | grep :5173` 确认端口空闲，不复用别的工作树起的服务。

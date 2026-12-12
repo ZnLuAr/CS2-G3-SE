@@ -33,6 +33,8 @@ const DETAIL_URL = /\/api\/members\//
 const BY_REQUEST_URL = /\/api\/members\/by-request\//
 // 详情页会员卡与键值的样例，形状按合同 MemberView。
 const DETAIL_MEMBER = { id: '1043', name: '林晓棠', phone: '13800000000', status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: CREATED }
+// 评价页样例，形状按合同 ReviewView。
+const REVIEW = { id: '1062', bookingId: '8', memberId: '11', sessionId: '5', coachId: '13', rating: 4, comment: '教练很专业', createdAt: CREATED }
 const LIME = 'rgb(198, 240, 0)'
 const BONE = 'rgb(243, 242, 238)'
 
@@ -1254,6 +1256,97 @@ test('字体随包分发：页面不请求外部资源，Barlow Condensed 已加
   expect(await page.evaluate(() => document.fonts.check('600 16px "Barlow Condensed"'))).toBe(true)
   await expect(page.locator('.board__big')).toHaveCSS('font-family', /Barlow Condensed/)
   await expect(page.locator('.plate').first()).toHaveCSS('font-family', /Barlow Condensed/)
+})
+
+const REVIEW_MEMBER = { accountId: '2', role: 'member', memberId: '11', coachId: null }
+const REVIEW_ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+const REVIEW_PAGE = { items: [REVIEW], total: 1, page: 1, pageSize: 20 }
+const REVIEW_LIST_URL = /\/api\/reviews(\?|$)/
+
+/** 打开会员评价页（列表有一条）；管理员评价查询页用 variant='admin' 的同一接口。
+ * 列表与创建共用路径：GET 返回 Page，POST（提交评价）返回一条 ReviewView。 */
+async function openReviewList(page: Page, actor: typeof REVIEW_MEMBER | typeof REVIEW_ADMIN, path: '/reviews' | '/admin/reviews'): Promise<void> {
+  await signIn(page, actor)
+  await page.route(REVIEW_LIST_URL, route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: REVIEW_PAGE })
+    return route.fulfill({ json: REVIEW })
+  })
+  await page.goto(path)
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+}
+
+// 评价页核对：三种宽度无横向滚动、一页一个 h1、主按钮唯一性、评分控件 44px、星形与计数对比度、窄屏表头可达。
+test('评价页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1、控件与评分星 ≥ 44px、窄屏能找到列标题；会员页主按钮唯一性在表单与成功面板两种状态都成立', async ({ page }) => {
+  await openReviewList(page, REVIEW_MEMBER, '/reviews')
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+
+  const checkListLayout = async (width: number) => {
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 会员页列表段没有主按钮（主按钮在表单的「提交评价」上）。
+    for (const value of await heights(page, '.btn')) expect(value, '.btn').toBeGreaterThanOrEqual(44)
+    for (const value of await heights(page, '.rating__star')) expect(value, '评分星触控目标').toBeGreaterThanOrEqual(44)
+    if (width < 720) await expect(page.getByRole('columnheader', { name: '评分' })).toHaveCount(1)
+  }
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await checkListLayout(width)
+  }
+
+  // 表单态：唯一主按钮是「提交评价」。
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  await expect(page.locator('.btn-primary')).toHaveText('提交评价')
+
+  // 星形是图形（选中星描边对卡片底 ≥ 3:1）、留言计数是文字（≥ 4.5:1），浅色与深色都要过；
+  // 成功面板替换表单后评分控件与计数随之消失，对比度必须在进入成功面板之前测完。
+  await page.locator('#review-booking').fill('8')
+  await page.locator('input[name="rating"]').nth(3).check()
+  const starContrast = page.evaluate(() => {
+    const channels = (css: string) => css.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+    const luminance = ([r, g, b]: number[]) => {
+      const linear = (v: number) => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    // 选中星填充 --signal（青柠）对浅色卡片底物理达不到 3:1；星形的可见边界由 1px 文字描边提供，
+    // 设计核对点「星形看得清」按描边色（--text）对卡片底测量，阈值不变。
+    const glyph = channels(getComputedStyle(document.querySelector('.rating__star.star--on .rating__glyph')!).textShadow)
+    const surface = channels(getComputedStyle(document.querySelector('.sheet')!).backgroundColor)
+    return (Math.max(...[luminance(glyph), luminance(surface)]) + 0.05) / (Math.min(...[luminance(glyph), luminance(surface)]) + 0.05)
+  })
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(theme)
+    expect(await starContrast, `评分星对卡片底（${theme}）`).toBeGreaterThanOrEqual(3)
+    expect(await contrast(page, '#review-comment-count', '.sheet.form'), `留言计数（${theme}）`).toBeGreaterThanOrEqual(4.5)
+  }
+  await setTheme('light')
+
+  // 成功面板态：唯一主按钮是「再评价一条」。
+  await page.getByRole('button', { name: '提交评价', exact: true }).click()
+  await expect(page.locator('.result-block')).toContainText('已提交')
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  await expect(page.locator('.btn-primary')).toHaveText('再评价一条')
+
+  // 管理员评价查询页：无主按钮，搜索是次按钮；同样三宽度与列标题核对。
+  await openReviewList(page, REVIEW_ADMIN, '/admin/reviews')
+  await expect(page.locator('.btn-primary')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '搜索', exact: true })).toHaveClass(/btn-secondary/)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    if (width < 720) await expect(page.getByRole('columnheader', { name: '会员' })).toHaveCount(1)
+  }
 })
 
 test('低调按钮：清除筛选在两个主题下底色透明，文字对页面底色达到 4.5:1', async ({ page }) => {

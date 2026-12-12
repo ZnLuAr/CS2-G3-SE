@@ -36,6 +36,7 @@ from src.models.contracts import (
     NotificationReadResultView,
     NotificationView,
     Page,
+    ReviewView,
     Role,
     RoomView,
     SessionStatus,
@@ -330,6 +331,52 @@ class NotificationReadResultResponse(ApiModel):
             updated_count=view.updated_count,
             read_at=to_utc(view.read_at),
         )
+
+
+class ReviewCreateRequest(ApiModel):
+    """提交评价请求；评分限定 1～5 的整数，留言长度由服务层校验（去首尾空白后 ≤ 1000 码点）。"""
+
+    booking_id: BusinessId
+    rating: int = Field(ge=1, le=5, strict=True)
+    comment: str
+
+
+class ReviewResponse(ApiModel):
+    """`ReviewView` 的 HTTP 表示：编号统一为字符串，时间输出 UTC。"""
+
+    id: BusinessId
+    booking_id: BusinessId
+    member_id: BusinessId
+    session_id: BusinessId
+    coach_id: BusinessId
+    rating: int
+    comment: str
+    created_at: datetime
+
+    @classmethod
+    def from_view(cls, view: ReviewView) -> ReviewResponse:
+        return cls(
+            id=str(view.id),
+            booking_id=str(view.booking_id),
+            member_id=str(view.member_id),
+            session_id=str(view.session_id),
+            coach_id=str(view.coach_id),
+            rating=view.rating,
+            comment=view.comment,
+            created_at=to_utc(view.created_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[ReviewView]) -> ReviewPageResponse:
+        return ReviewPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+ReviewPageResponse = PageResponse[ReviewResponse]
 
 
 class LoginRequest(ApiModel):
