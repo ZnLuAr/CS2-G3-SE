@@ -131,7 +131,7 @@
 
 `__init__.py` 标识 Python 包，异常包还统一导出公共类型。共用的数据类型在 [contracts.py](./src/models/contracts.py)；[会员档案服务](./src/services/member_service.py)展示公开方法签名和中文说明的写法。后端测试分类与运行步骤见 [tests/README.md](./tests/README.md)，浏览器应用与测试见 [frontend/README.md](./frontend/README.md)。
 
-**当前状态**：会员、教练、前台和管理员四类身份的业务按「购买产品 → 约私教 → 签到 → 消课 → 评价」接入后端三层，另有器械管理、体测记录、门禁入场、候补、赠卡规则、通知、操作日志与经营报表。预约、签到消课、课程评价、会员档案、课程与排课、器械、体测、通知、推荐和报表提供命令行入口；浏览器端 `frontend/` 是 Vue 单页应用，提供登录、会员、教练、前台与管理员页面及前端测试入口。各项功能的交付状态以[功能清单](./docs/feature-list.csv)为准，验证记录见[测试笔记](./docs/dev-materials-for-report/testing-notes.md)。
+**当前状态**：会员、教练、前台和管理员四类身份的业务按「购买产品 → 约私教 → 签到 → 消课 → 评价」接入后端三层，另有器械管理、体测记录、门禁入场、候补、赠卡规则、通知、操作日志与经营报表。产品与销售（含会员卡与课包权益、赠卡规则、订单查询和门禁入场）、账号维护与操作日志查询、预约、签到消课、课程评价、会员档案、课程与排课、器械、体测、通知、推荐和报表提供命令行入口；浏览器端 `frontend/` 是 Vue 单页应用，提供登录、会员、教练、前台与管理员页面及前端测试入口。各项功能的交付状态以[功能清单](./docs/feature-list.csv)为准，验证记录见[测试笔记](./docs/dev-materials-for-report/testing-notes.md)。
 
 架构入口见 `docs/architecture.md`，详细合同分别见前后端分册。`--help` 和 `python -m src.cmd.test` 不连接 MySQL。
 
