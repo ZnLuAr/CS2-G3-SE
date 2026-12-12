@@ -630,7 +630,7 @@ class LogicBundle:
 ```python
 CURRENT_SCHEMA_VERSION: int = 4
 OPERATION_CHECK_CONSTRAINT: str = "ck_operation_records_operation"
-REQUIRED_OPERATION_CHECK_VALUES: tuple[str, ...] = ("report_fault",)
+REQUIRED_OPERATION_CHECK_VALUES: tuple[str, ...] = ("report_fault", "create_coach")
 
 def create_engine(settings: AppSettings) -> Engine: ...
 def create_session_factory(engine: Engine) -> Callable[[], Session]: ...
@@ -5570,7 +5570,9 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 本地运行 API 时，先在仓库根目录安装 `requirements/all.txt`，或依次安装 `requirements/core.txt` 和 `requirements/web.txt`，准备包含 v4 结构的 MySQL 配置，并设置至少 32 字节的随机签名密钥，再执行 `python -m src.web.main`。启动成功后，Uvicorn 按 `web.host` 和 `web.port` 监听，API 文档位于 `/docs`。依赖缺失时安装 `requirements/all.txt`；签名密钥缺失或过短时设置 `web.jwt_secret_env_var` 指定的环境变量；数据库连接或结构检查失败时，先检查 `config.json` 和 v4 初始化结果。登录和当前身份路由调用 `AuthLogic`，退出路由校验令牌并返回客户端会话结束确认。`AuthLogic.login`、`AuthLogic.get_current_actor`、账号维护和日志查询已实现；账号路由族 `/api/accounts` 已接入；Web 路径的结构化错误日志与日志查询路由仍由 Web/API 负责人接入。
 
-浏览器生产资源由静态服务器托管在站点根路径，`/api/` 请求反向代理到 API 并保留路径前缀；页面地址由静态服务器回退到 `index.html`。跨域直连时，`web.allowed_origins` 填写浏览器的准确来源，跨域配置允许 `Authorization` 和 `Content-Type` 请求头。静态服务、代理前提及待部署验证的 Nginx 示例见[前端参与说明](../../frontend/README.md#生产部署)。
+浏览器生产资源由静态服务器托管在站点根路径或统一的路径前缀下。同一构建 base 同时驱动资源地址、路由 history base 与默认 API 基址：根路径构建时 API 基址仍为 `/api`；带前缀构建（如 `/gym/`）时基址为 `/gym/api`，由前置网关剥掉前缀后转发，容器内静态服务与 API 收到的都是无前缀路径，`/api/` 请求反向代理到 API 并保留该路径；页面地址由静态服务器回退到 `index.html`。跨域直连时，`web.allowed_origins` 填写浏览器的准确来源，跨域配置允许 `Authorization` 和 `Content-Type` 请求头。静态服务与代理前提见[前端参与说明](../../frontend/README.md#生产部署)。
+
+容器部署形态（后端镜像、Compose 编排、配置注入与数据库初始化引导）已在仓库交付：根目录 `Dockerfile`、`compose.yml` 与 `deploy/` 目录，用法见[容器部署](../deployment.md)；验证记录见测试笔记。生产环境经既有 Caddy 网关终结 TLS，按统一路径前缀剥前缀后转发到容器发布的宿主机回环端口。Web API 合同本身不因容器部署改变。
 
 ### 17.2 身份与登录响应
 

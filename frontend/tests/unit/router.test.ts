@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory } from 'vue-router'
 import { createPinia } from 'pinia'
 import { createAppRouter } from '../../src/app/router'
@@ -21,11 +21,23 @@ function setup(role?: Role) {
 }
 
 beforeEach(() => sessionStorage.clear())
+afterEach(() => vi.unstubAllEnvs())
 describe('角色路由（模拟身份）', () => {
   it('未登录访问受保护页面返回登录页', async () => {
     const { router } = setup()
     await router.push('/admin/accounts')
     expect(router.currentRoute.value.name).toBe('login')
+  })
+
+  it('不传history时默认路由base跟随构建BASE_URL', () => {
+    vi.stubEnv('BASE_URL', '/gym/')
+    const auth = createAuthStore({
+      storage: sessionStorage,
+      clearPrivateState: vi.fn(),
+      api: { login: vi.fn(), me: vi.fn(), logout: vi.fn() },
+    })(createPinia())
+    const router = createAppRouter(auth)
+    expect(router.resolve('/login').href).toBe('/gym/login')
   })
 
   it.each(['member', 'coach', 'receptionist', 'admin'] as const)('%s 登录后进入自己的首页', async role => {

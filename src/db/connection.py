@@ -29,7 +29,7 @@ REQUIRED_SCHEMA_TABLES: tuple[str, ...] = (
 
 # 结构脚本就地修改 CHECK 取值后，在这里登记新增的取值：结构检查据此识别用旧脚本建成的库。
 OPERATION_CHECK_CONSTRAINT = "ck_operation_records_operation"
-REQUIRED_OPERATION_CHECK_VALUES: tuple[str, ...] = ("report_fault",)
+REQUIRED_OPERATION_CHECK_VALUES: tuple[str, ...] = ("report_fault", "create_coach")
 
 
 def create_engine(settings: AppSettings) -> Engine:
