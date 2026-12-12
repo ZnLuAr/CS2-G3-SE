@@ -22,5 +22,8 @@ export const salesRoutes: FeatureRoute[] = [
     page: () => import('./pages/OrderDetailPage.vue'),
   },
   { path: '/front/payments', title: '收款记录', description: '查询收款流水与明细。', roles: frontRoles },
-  { path: '/front/entries', title: '入场登记', description: '核实会员权益并办理入场。', roles: frontRoles },
+  {
+    path: '/front/entries', title: '入场登记', description: '核实会员权益并办理入场。', roles: frontRoles,
+    page: () => import('./entries/pages/EntryRegisterPage.vue'),
+  },
 ]

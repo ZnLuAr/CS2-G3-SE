@@ -12,7 +12,7 @@
     <!-- 抽屉打开期间主区 inert：鼠标点不到，Tab 也到不了被遮住的菜单按钮、退出按钮和页面控件。Vue 不把 inert 当布尔属性，关闭时传 undefined 才会移除。 -->
     <div class="app__main" :inert="menuOpen || undefined">
       <TopBar
-        :title="route.meta.title"
+        :title="route.meta.staffTitle && auth.actor?.role !== 'member' ? route.meta.staffTitle : route.meta.title"
         :role="auth.actor.role"
         :account-id="auth.actor.accountId"
         :menu-open="menuOpen"

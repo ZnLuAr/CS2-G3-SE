@@ -9,6 +9,7 @@ import { appContextKey } from '../../src/app/context'
 import { createAppRouter } from '../../src/app/router'
 import { createAuthStore } from '../../src/features/auth/store'
 import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
+import { entitlementApiKey, type EntitlementApi } from '../../src/features/products/entitlements/api'
 import { memberRoutes } from '../../src/features/members/routes'
 import { takeMemberSaved } from '../../src/features/members/savedNotice'
 import { ApiError } from '../../src/shared/api/errors'
@@ -172,6 +173,12 @@ async function mountGuarded(role: Role, path: string, getMember: Mock = vi.fn().
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
         [memberApiKey as symbol]: { getMember, updateMember: vi.fn() } as unknown as MemberApi,
+        // 真实路由表会渲染会员详情页，它还要读权益 API 显示资格摘要。
+        [entitlementApiKey as symbol]: {
+          listGymCards: vi.fn(), getGymCard: vi.fn(), voidGymCard: vi.fn(),
+          listPackages: vi.fn(), getPackage: vi.fn(), voidPackage: vi.fn(),
+          getGymMembership: vi.fn().mockResolvedValue({ memberId: '1043', businessDate: '2026-12-09', isMember: false, eligibleCardIds: [] }),
+        } as unknown as EntitlementApi,
         [appContextKey as symbol]: { auth, fatalMessage: ref<string | null>(null) },
       },
     },

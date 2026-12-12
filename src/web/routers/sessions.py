@@ -1,8 +1,8 @@
-"""课次查询路由：课表列表、课次详情与指定教练的课表。
+"""课次路由：课表列表、课次详情、指定教练的课表，以及排课创建、按请求编号核实、取消与结束。
 
-按合同 17.4 的 `/sessions` 与 `/coaches/{id}/sessions` 路由族，把 HTTP 请求映射为
-`CourseLogic` 的只读查询；权限与数据范围（会员只看未开始的已排课课次、教练只看
-本人课次）由 Service 判定，路由不另加角色判断。
+按合同 17.4 与 17.5 的 `/sessions` 路由族，把 HTTP 请求映射为 `CourseLogic`
+与 `ReservationLogic` 的用例；权限与数据范围（会员只看未开始的已排课课次、
+教练只看本人课次、取消与结束的角色门槛）由 Service 判定，路由不另加角色判断。
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from src.models.contracts import (
     CourseKind,
     DateWindow,
     PageRequest,
+    SessionInput,
     SessionQuery,
     SessionStatus,
 )
@@ -28,6 +29,8 @@ from src.web.schemas import (
     CourseSessionDate,
     CourseSessionPageResponse,
     CourseSessionResponse,
+    SessionCancelRequest,
+    SessionCreateRequest,
 )
 
 router = APIRouter(prefix="/api", tags=["course-sessions"])
@@ -87,6 +90,21 @@ def list_sessions(
     return CourseSessionResponse.from_page(logic.courses.list_sessions(actor, query))
 
 
+@router.get("/sessions/by-request/{request_id}", response_model=CourseSessionResponse)
+def get_session_by_request(
+    request_id: str,
+    actor: Actor = Depends(get_current_actor),
+    logic: LogicBundle = Depends(get_logic_bundle),
+) -> CourseSessionResponse:
+    """按请求编号核实课次结果：输入请求编号，返回该编号提交的课次视图。
+
+    允许角色：原操作者本人或 admin，由 Service 判定。接受创建与取消两类操作
+    记录；路径编号是普通字符串，路由不校验 UUID 格式，原样交给 Logic，
+    查不到或格式不合法统一按 404 处理。
+    """
+    return CourseSessionResponse.from_view(logic.courses.get_session_by_request(actor, request_id))
+
+
 @router.get("/sessions/{session_id}", response_model=CourseSessionResponse)
 def get_session(
     session_id: BusinessId,
@@ -130,3 +148,60 @@ def list_coach_sessions(
         paging=PageRequest(page=page, page_size=page_size),
     )
     return CourseSessionResponse.from_page(logic.courses.list_sessions(actor, query))
+
+
+@router.post("/sessions", response_model=CourseSessionResponse)
+def create_session(
+    payload: SessionCreateRequest,
+    actor: Actor = Depends(get_current_actor),
+    logic: LogicBundle = Depends(get_logic_bundle),
+) -> CourseSessionResponse:
+    """创建课次：选择课程模板、教练、场地与起止时间，提交一次排课。
+
+    允许角色：admin（非管理员由 Service 抛角色拒绝）。请求编号格式在 Logic
+    进入事务前校验，模板类型、时长一致、撞期、停用状态与开课边界等业务规则
+    由 Service 校验，路由不做二次判断。
+    """
+    view = logic.courses.create_session(
+        actor,
+        SessionInput(
+            course_id=int(payload.course_id),
+            coach_id=int(payload.coach_id),
+            room_id=int(payload.room_id),
+            starts_at=payload.starts_at,
+            ends_at=payload.ends_at,
+        ),
+        payload.request_id,
+    )
+    return CourseSessionResponse.from_view(view)
+
+
+@router.post("/sessions/{session_id}/cancel", response_model=CourseSessionResponse)
+def cancel_session(
+    session_id: BusinessId,
+    payload: SessionCancelRequest,
+    actor: Actor = Depends(get_current_actor),
+    logic: LogicBundle = Depends(get_logic_bundle),
+) -> CourseSessionResponse:
+    """取消课次：取消编排（释放预约占用、关闭候补）与课次状态变更在同一事务完成。
+
+    允许角色：admin（只有管理员可以取消课次，由 Service 判定）。取消在
+    `ReservationLogic` 里编排，路由原样转发课次编号与请求编号。
+    """
+    return CourseSessionResponse.from_view(
+        logic.reservations.cancel_session(actor, int(session_id), payload.request_id)
+    )
+
+
+@router.post("/sessions/{session_id}/complete", response_model=CourseSessionResponse)
+def complete_session(
+    session_id: BusinessId,
+    actor: Actor = Depends(get_current_actor),
+    logic: LogicBundle = Depends(get_logic_bundle),
+) -> CourseSessionResponse:
+    """结束课次：不带请求编号，重复调用返回当前课次状态（自然幂等）。
+
+    允许角色：本课教练或 admin，其他角色与不存在的课次统一按 404 处理，
+    由 Service 判定。提交结果未知时按课次编号核实。
+    """
+    return CourseSessionResponse.from_view(logic.courses.complete_session(actor, int(session_id)))

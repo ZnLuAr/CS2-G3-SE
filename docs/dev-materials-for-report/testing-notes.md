@@ -8,6 +8,16 @@
 
 ## 测试思路与策略
 
+
+
+### [2026-12-12] 统计单元独立审核意见落实后的验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`，已并入开发分支头），用主检出的虚拟环境解释器在工作树根目录运行；本机不连数据库，各项检查串行执行。
+- **用例变化**：`tests/unit/test_equipment_measurement_statistics.py` 从 12 条补到 18 条，覆盖审核列出的六条边界：分子为零但总数非零时百分比为 `Decimal("0.00")` 而不是 `None`；有器械但维修记录为空时解决率为 `None`；三状态均分时三个百分比合计为 99.99（各自独立舍入的固有性质）；同一测量时刻的两条体测记录按记录编号决定首末；器械、维修、体测三处非 View 输入各自抛 `InvalidInputError`；两个统计函数接受生成器输入（单次遍历的 Iterable）。
+- **结果**：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 18 项通过；`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出与本文件既有条目记录的固定预期一致；`python -B -X utf8 -m pytest tests/contracts -q -p no:cacheprovider` 42 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p "test_*.py"` 33 项 OK。开发记录的结构检查（相对基线提交的重复标题、重复正文与旧说法，以及合并残留的孤立标题）与 `git diff --check` 在本轮提交前通过。去掉第三方包路径再启动示例（`python -S -B -X utf8 -m examples.statistics_demo`），在导入阶段报 `No module named 'sqlalchemy'`，所以示例说明保留「先安装依赖」这一前提。
+- **专用测试环境的正式结果**：被测提交 `784b78b3`（本分支并入开发分支头 `2e7d860f` 之后的最终头），全套 `3560 passed, 201 warnings`，用时 22 分 13 秒，退出码 0。本分支改动了允许差异目录之外的文件（`src/`、`examples/`、`tests/README.md`），所以不沿用开发分支被测提交的结果，在本分支的最终头上实跑。
+- **遗留问题**：最后一轮独立审核（对象同一提交）没有阻塞和应修，有一条建议未采纳，见开发日志同日条目。
+
 ### [2026-12-12] 根说明与后端测试说明的收口变更（docs/wrap-up）
 
 - **环境与版本**：Windows 11 宿主上的独立工作树（分支 `docs/wrap-up`，基于开发分支头 `ea3c0f26`）；本地检查用主检出的虚拟环境解释器在工作树根目录运行，不连数据库。数据库全套在专用测试环境（同机虚拟机上的真实 MySQL 8.4）运行。
@@ -44,11 +54,22 @@
 - **变异核对**：临时去掉接管函数里新加的销售办理页分支，`npx vitest run tests/unit/shell.test.ts` 中新用例失败（办理页上期望 1 条横幅、实际 2 条），同文件其余 6 项不受影响；恢复分支后 7 项通过。
 - **数据库测试的沿用**：真实 MySQL 全套不在本分支重跑，按两条核对沿用开发分支被测提交 `04c6b1a4` 的结果：排除前端、文档、Web 适配层与替身测试目录后的差异比对退出 0；后端导入闭包比对退出 0（两侧各 158 个模块逐模块相同）。
 
+
+### [2026-12-12] 权益来源判别字段回正与第一轮复核修正的验证
+- **环境**：Windows 11 独立工作树（分支 `feat/web-entry`）；各项检查串行运行。
+- **命令与结果**：来源判别字段回正（提交 `f57ae4e9`）：`pytest tests/contracts tests/api` 594 项通过；全量 Vitest 68 个文件 1023 项通过；`npm run build` 通过；触及的浏览器用例文件只做用例清点（`entitlements.spec.ts` 8 项、`entries.spec.ts` 6 项）。第一轮复核修正（提交 `3a1483ec`）：定向单元测试 6 个文件 98 项通过（含新补的资格摘要形状不合规用例），生产构建通过，浏览器用例清点（`design-system.spec.ts` 79 项、`entitlements.spec.ts` 8 项、`entries.spec.ts` 6 项、`member-detail.spec.ts` 6 项）；路由说明修正（提交 `3202fe0a`）：`pytest tests/api` 576 项通过。
+
 ### [2026-12-12] 销售订单与销售办理检查点的全量验证
 - **环境**：Windows 11 独立工作树（分支 `feat/web-sale-orders`）。被测提交 `8a23ee81`：销售订单与销售办理经合并头 `9b973bb9`、`b9f5183f` 合入同一条链（链上另有修正 `116fc7b4` 与 `a1b4e54e`），其后并入开发分支 `4a950433`、`ba85852c`（合并头 `3e0d664e`、`b1d9c445`）；开发分支头核对时仍为 `ba85852c`，`frontend` 与 `src/web` 两个目录的树与并入时相同；Windows 宿主上不运行数据库全套，结果按两条核对沿用开发分支被测提交的全套结果。
 - **命令与结果**（各项检查串行运行）：工作树根目录 `python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 18 项通过；`python -B -X utf8 -m pytest tests/api -q -rs -p no:cacheprovider` 495 项通过（1 条 httpx 弃用警告）。`frontend/` 下 `npx vitest run` 59 个文件 913 项通过、`npm run build` 通过。全量浏览器测试 238 项通过 / 0 失败（Edge 通道、`--workers=1`，约 4.8 分钟；按文件：`design-system.spec.ts` 73、`equipment.spec.ts` 43、`coaches.spec.ts` 21、`accounts.spec.ts` 16、`products.spec.ts` 14、`schedule.spec.ts` 10、`notifications.spec.ts` 9、`member-edit.spec.ts` 9、`member-create.spec.ts` 9、`shell.spec.ts` 7、`members-list.spec.ts` 6、`member-detail.spec.ts` 6、`member-archive.spec.ts` 6、`sales.spec.ts` 5、`sale-orders.spec.ts` 4）。
 - **数据库测试的沿用**：真实 MySQL 全套不在本分支重跑，按两条核对沿用开发分支被测提交 `04c6b1a4` 的结果：排除前端、文档、Web 适配层与替身测试目录后的差异比对退出 0；后端导入闭包比对退出 0（两侧各 158 个模块逐模块相同）。
 - **本条回填**：只改文档，被测提交之后没有改代码与用例，上述数字沿用。
+
+### [2026-12-11] 体测单元修正轮（`e8a72473`）的用例补齐、变异核对与计数核对
+- **环境**：同 2026-12-08 体测条目（Windows 11 独立工作树；Node 25.2.1，Vitest 4.1.12（jsdom，UTC+8），Playwright（Edge 通道，UTC+8）），本轮分支 `pre/fe4-measurements`。
+- **用例变化**：`measurement-compare.test.ts` 补两条——选项查询失败显示错误说明与重试（断言不出现「记录不足」、不出下拉框、不发对比，重试成功后撤掉提示、出现两个下拉框并自动对比）、选项未返回时不先显示空态（选项查询挂起期间只有标题）。`measurement-record-form.test.ts` 补迟到的网络错误一条（换会员后放行拒绝，断言原会员的查询缓存失效、不进待核实面板），迟到的结果未知（带编号）用例补失效断言、迟到的 422 用例补缓存不动断言，422 行内用例改走真实后端分支；挂载夹具把 `QueryClient` 提升出来——列表页与对比区夹具返回它，录入表单夹具返回 `invalidateQueries` 的监视。`measurements-list-page.test.ts` 补三条——已有结果后的刷新失败保留表格与分页（失效列表键后断言行数与分页仍在、上方给出重试提示）、页码越界回第 1 页（地址栏回到无参数、按第 1 页重取）、切换每页条数回到第 1 页（地址栏只留 `pageSize`、按第 1 页 50 条重取）。`measurements-query.test.ts` 参数表补 `['0172','172.00']`、`['0065.50','65.50']`、`['0172.999','173.00']` 三行。
+- **计数核对**：静态清点五个测试文件的用例数 20、28、15、26、14，合计 103（修正前 20、25、12、25、12，合计 94；净增九条即上段所列）。
+- **实跑与来源**：`measurements.spec.ts` 过滤运行 12 项通过（2026-12-11，本机浏览器测试脚本、Edge 通道）；五个单元文件 103 项通过、两次变异核对（去掉迟到分支的失效调用后 2 条失败、去掉 422 行内赋值后 1 条失败，恢复后通过）、类型检查与生产构建通过，取自修复提交时的验证运行。本条目随其后的文档提交补记，补记时只做静态清点、未重跑测试；整库 Vitest、构建与全量浏览器测试按约定并入开发分支后统一补跑。
 
 ### [2026-12-12] 固定名称部署的 VM、VPS 与重启数据保留复测（deploy/compose）
 - **环境与版本**：Windows 11 宿主只负责编排和记录；Docker、MySQL 8.4 与 Compose v2 在同机 VM 执行，VPS 提供公网入口。首次启动检出 `f51ae137`，固定名称重建、镜像构建与重启复测检出 `f1406bc3`；`fc94a091` 相对它只改两份开发记录，不改变运行代码或编排。VM 保留既有 `.env`、`config.json`、`gym_db-data` 和 `gym_backend-logs`，没有输出配置或凭据。
@@ -88,6 +109,43 @@
 - **两种构建**：默认 `npm run build` 通过，`dist/index.html` 的资源引用全部为 `/assets/...` 且不含 `/gym/`；`VITE_BASE=/gym/ npm run build` 通过，脚本与样式引用全部带 `/gym/` 前缀、不存在 `src="/assets/` 或 `href="/assets/`（两种均用 Python 脚本断言核对）。
 - **静态核对（不启动容器）**：`compose.yml` 含 `api:`、`web:` 服务、`VITE_BASE: ${WEB_BASE:-/}` 构建参数与回环端口 `"${SITE_BIND:-127.0.0.1}:${SITE_PORT:-30022}:8080"`，不含 external `GATEWAY_NETWORK` 与旧服务名/旧上游（`backend-logs` 卷名按设计保留）；`frontend/Caddyfile` 上游为 `api:8000`；`.env.example` 的 `WEB_BASE=/`、`SITE_BIND=127.0.0.1`、`SITE_PORT=30022` 与 compose 默认一致。`docker compose config` 的真实校验在 PR 部署演练工作流与目标服务器上执行。
 - **未执行项**：本条目提交时未执行 Docker 构建与启动、真实 compose 演练、VM 部署与经网关 `/gym/` 的端到端验证；后续生产复测见 2026-12-12 条目。专用测试环境（真实 MySQL）未在本条目中运行，本轮不改 `deploy/bootstrap.py`、`src/` 与 `sql/`，依赖 MySQL 的测试所用模块闭包未变。
+
+### [2026-12-12] 统计接入收款与教练链头：合并核对与本地验证
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，集成用例只收集、未运行。
+- **合并提交**：`244b36ed`，两个父提交是本分支原头 `ff89494d` 与并入对象 `04c6b1a4`（收款回读分支的最终头，父 `671de4aa`，已包含教练请求编号分支的最终头 `d150b186` 与开发分支的销售路由单元；合并基 `824e1bd4`）。实际冲突是三份开发记录；后端合同与测试说明由 git 自动合并。三份记录以并入一侧的整份记录为底，放回统计分支新增与改过的条目（本分支相对合并基新增：开发日志 6 条、设计决策 2 条、测试笔记 6 条，改过正文的 0 条）。
+- **合并核对**：先克隆独立检出演练合并，再到本工作树用同一消息重放，两边合并树一致；核对脚本对两个父提交各自重放，不符 0 条，两侧条目先后都是合并结果的子序列，合并结果里没有重复标题；`git diff --check` 相对两个父提交无输出，相对两个父提交有变化的 66 个文件里行尾不是 LF 的 0 个，相对 `04c6b1a4` 的新增行里不该出现的词语命中 0 个。相对 `04c6b1a4` 的差异共 10 个文件、745 行新增（在合并头 `244b36ed` 上量得，其后新增的提交会使这个数字变大），全部是统计域内容（统计模型与服务、示例及其说明、12 条单元用例、合同 14.3、测试说明与三份开发记录）；功能清单不在差异中（无格子差异）。统计的模型、服务、示例与单元用例四个文件相对 `ff89494d` 无变化，`ff89494d` 一侧带入的其他差异只有收款链的后端合同与测试说明更新；对方的原始提交 `b2487295` 仍是合并头的祖先。
+- **本地结果**（合并头 `244b36ed` 上，克隆演练检出与真实工作树各跑一遍，数字相同）：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 12 项通过；`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出 17 行，去回车后与上一轮存下的期望输出逐字节相同；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 453 项通过（1 条警告）；`python -B -X utf8 -m pytest tests/integration --collect-only -q -p no:cacheprovider` 收集 325 条（本机无 MySQL，只收集、未运行）；`python -B -X utf8 -m src.cmd.test unit` 2763 项通过、325 项按入口 deselect（MySQL 标记）、201 条警告。
+- **全套结果的沿用核对**：被测提交 `461787db` 到本头，白名单目录之外有 35 个文件差异；依赖 MySQL 的测试与命令行入口的导入闭包从 156 个模块变为 158 个：只在被测的 0，只在本头的 2 个（`tests.integration.test_coach_request`、`tests.integration.test_waitlist`），内容不同的 25 个。闭包不同，`461787db` 的专用测试环境全套结果不能沿用到本头；最终链头在专用测试环境（真实 MySQL）上另跑全套，由后续统一安排，本条不预写结果。
+
+### [2026-12-11] 合同补百分比舍入口径与两条边界用例的验证
+- **单元**：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 12 项通过（新增 2 条：`test_equipment_statistics_rejects_duplicate_maintenance_ids` 输入两条相同编号的维修记录、夹具其余字段合法，断言抛 `InvalidInputError`；`test_equipment_statistics_rounds_non_divisible_percentage` 三台器械中两台报废，断言 `retired_rate_pct == Decimal("66.67")`）。
+- **非整除用例的选择**：审核建议的示例是 1/3=33.33，它在四舍五入与直接舍去两种模式下结果相同，区分不了舍入方式；本条有意改用 2/3（66.666…% 四舍五入到 66.67），把实现的舍入模式改成舍去时会得到 66.66、用例必须失败，变异核对证实了这一点。
+- **示例、合同与全量**：`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出 17 行、去回车后与期望逐字一致；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 332 项通过（1 条警告）；`python -B -X utf8 -m pytest tests/integration --collect-only -q -p no:cacheprovider` 收集 315 条（本机无 MySQL，只收集、未运行）；`python -B -X utf8 -m src.cmd.test unit` 2613 项通过、315 项未选中（MySQL 标记）、201 条警告。
+- **变异核对**（在提交一回填之后的头上导出的快照副本里做，真实工作树的生产代码未动；两组变异各自按字节还原，还原后服务文件的 sha256 与基线一致）：
+  - 把 `_rate` 的舍入模式从 `ROUND_HALF_UP` 改为 `ROUND_DOWN`（import 与使用处两处）：`test_equipment_statistics_rounds_non_divisible_percentage` 失败（断言 66.67 对 66.66），其余 11 项通过（1 failed / 11 passed）。
+  - 去掉 `_maintenance_records` 里的维修重复编号检查（条件与 raise 两行）：`test_equipment_statistics_rejects_duplicate_maintenance_ids` 失败，失败原因是未抛 `InvalidInputError`（`DID NOT RAISE`，不是夹具错误），其余 11 项通过（1 failed / 11 passed）。
+  - 还原后快照内重跑统计单测 12 项通过，demo 输出与期望逐字一致。
+
+### [2026-12-11] 统计分支并入当前开发分支：合并核对与本地验证
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，集成用例只收集、未运行。
+- **合并提交**：`894f33b3` 并入开发分支的 `824e1bd4`（合并基 `1d48acf4`）。实际冲突只有开发日志与测试笔记；设计决策由 git 自动合并。三份开发记录以并入一侧的整份记录为底，放回统计分支新增与修改的条目。
+- **合并核对**：在克隆里重现合并并对照真实合并树：两个父提交各自的重写结果与期望逐行相同（不符 0 条），克隆树与真实合并树只有冲突文件的对象号不同、内容一致；两侧的条目先后各是合并结果的子序列，合并结果里没有重复标题。`git diff --check` 相对 `824e1bd4` 无输出；相对两个父提交有变化的 70 个文件里行尾不是 LF 的 0 个；新增行里不该出现的词语命中 0 个。相对 `824e1bd4` 的差异共 10 个文件、694 行新增，功能清单不在差异中（无格子差异）。
+- **本地结果**（`894f33b3` 上）：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 10 项通过；`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出 17 行、去回车后与期望逐字一致；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 332 项通过（1 条警告）；`python -B -X utf8 -m pytest tests/integration --collect-only -q -p no:cacheprovider` 收集 315 条；`python -B -X utf8 -m src.cmd.test unit` 2611 项通过、315 项未选中（MySQL 标记）、201 条警告。
+- **全套结果的沿用核对**：被测提交 `461787db` 到当前头，依赖 MySQL 的测试与命令行入口的导入闭包从 156 个模块变为 157 个：只在当前头的 1 个（`tests.integration.test_waitlist`），内容不同的 14 个（候补等并入单元的改动）。闭包不同，`461787db` 的专用测试环境全套结果不能沿用到当前头；最终链头在专用测试环境（真实 MySQL）上另跑全套，本条不预写结果。
+
+### [2026-12-11] 器械统计结果补报废百分比之后的验证
+- **单元**：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 10 项通过（断言补在原有两条用例里，用例数不变）。
+- **示例**：`python -B -X utf8 -m examples.statistics_demo` 正常运行，器械统计里「已报废」一行是 `已报废：1（25.00%）`。
+- **变异核对**（在用完即弃的快照副本里把报废百分比的分子换成可用数量）：`test_equipment_statistics_counts_status_locations_and_repairs` 失败，其余 9 项通过。
+- **合同与接口**：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 284 项通过（1 条警告）；三份开发记录的格式检查无输出、退出码 0。
+
+### [2026-12-11] 统计函数分支并入开发分支：合并核对、本地结果与全套结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，全套在专用测试环境（真实 MySQL）上运行。
+- **合并提交**：`461787db` 并入开发分支的 `1d48acf4`，合并基 `87e63ef1`。冲突只有设计决策与开发日志；测试笔记由 git 自动合并后按同一条规则重写（本分支新增的 2 条按日期插回，内容不变）。三份开发记录以开发分支的整份记录为底，放回本分支新增的条目（开发日志 2 条、设计决策 1 条、测试笔记 2 条）。合并提交 `461787db` 相对开发分支 `1d48acf4` 的三份记录只有新增行（开发日志 13 行、设计决策 8 行、测试笔记 16 行）。
+- **合并核对**：按标题逐条对照合并结果与两个父提交。条目数（合并基 / 本分支 / 开发分支 / 合并结果，`grep -c '^### \[20'`）：开发日志 69 / 71 / 199 / 201，设计决策 60 / 61 / 129 / 130，测试笔记 56 / 58 / 198 / 200。两边同标题而原文不同的条目共 11 条（开发日志 4、设计决策 3、测试笔记 4；其中 6 条只差条目末尾的换行，5 条是本分支文件里沿用合并基旧写法的旧条目），合并结果里全部与开发分支的版本逐字相同。源码、示例、单元用例、合同与两份说明文件由 git 自动合并，没有手工改动。
+- **本地结果**（`461787db` 上）：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 284 项通过（1 条警告）；`python -B -X utf8 -m pytest tests/integration --collect-only -q -p no:cacheprovider` 收集 292 条；`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 10 项通过；`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出 17 行；`python -B -X utf8 -m src.cmd.test unit` 2329 项通过、292 项未选中（MySQL 标记）、201 条警告。
+- **专用测试环境结果**（真实 MySQL；命令在服务器检出被测提交后的仓库根目录执行）：被测提交 `461787db` 的全套 `python -B -X utf8 -m src.cmd.test all --config config.test.json`（`PYTEST_ADDOPTS` 未设置，没有筛选参数）收集 2621 条，2620 passed、1 failed、201 warnings（1311.23 秒）；没有 error。唯一失败的是 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，是 `AGENTS.md`「测试环境」写明的已知基线项（周期任务回调占位）；这条分支没有改动周期任务与命令行入口，不是本分支引入的，其余全部通过。服务器报告文件名 `20261210-163723-stat37-full-461787d-461787d.log`。
+- **结果的沿用**：本条所在的提交只改 `docs/` 下的文档；被测提交 `461787db` 之后没有改任何 Python 文件与测试，合同与接口测试在改后的内容上重跑，结果同上（9 项、284 项通过）；依赖 MySQL 的测试与命令行入口所用到的模块（闭包 156 个）与被测提交逐字相同，上面的全套结果沿用。
 
 ### [2026-12-11] 收款回读修正两次并入：合并核对、本地验证与带入清单勘误
 - **环境**：本地是 Windows 11，独立工作树（分支 `fix/payment-create-readback`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，专用测试环境上的全套未在这两个头上运行。
@@ -254,6 +312,29 @@
 - **专用测试环境结果**（真实 MySQL；命令在服务器检出被测提交后的仓库根目录执行）：被测提交 `dd8a14f2`。子集：`PYTEST_ADDOPTS="tests/integration/test_gym_entries.py -q -p no:cacheprovider" python -B -X utf8 -m src.cmd.test mysql --config config.test.json`，15 项通过（80.15 秒；报告文件名 `20261210-115706-entry-cr-sub-dd8a14f-subset.log`）。全套：`python -B -X utf8 -m src.cmd.test all --config config.test.json`（`PYTEST_ADDOPTS` 未设置，没有筛选参数）收集 2610 条，2609 passed、1 failed、201 warnings，1331.64 秒；唯一失败是 `AGENTS.md`「测试环境」写明的已知基线项 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，不是本分支引入的；`tests/integration/test_gym_entries.py` 的 15 条在其中全部通过。服务器报告文件名 `20261210-115836-entry-cr-full-dd8a14f.log`。本条回填时的头相对被测提交只多了 `tests/unit/test_product_cli.py` 的一条用例与文档类改动（补期限卡分支的卡名转义用例、合同与开发记录），依赖 MySQL 的测试与命令行入口所用到的模块（156 个）与被测提交逐字相同，这份结果沿用。
 - **变异核对**：(a) 专用测试环境上给登记的预约来源加上「课次必须已开课」的条件（以被测提交为父的临时提交对象，不入分支），只跑入场先提交的两条集成用例：`PYTEST_ADDOPTS="tests/integration/test_gym_entries.py::test_entry_committed_first_blocks_booking_cancellation tests/integration/test_gym_entries.py::test_entry_kept_when_session_cancelled_after_entry -q -p no:cacheprovider" python -B -X utf8 -m src.cmd.test mysql --config config.test.json`，2 failed，两条都抛 `BookingEntryNotEligible: 预约课次尚未开课`，15.63 秒；服务器报告文件名 `20261210-122622-entry-m3-2f0d0e0-subset.log`。(b) 本地快照里的变异，每次一组，做完按字节还原并核对 sha256：按请求核实改回「先判操作类型、再判操作者」时，`test_other_actor_other_operation_gets_not_found` 失败（服务用例文件 1 failed、49 passed）；「查询入场」次卡与期限卡两行各去掉一处转义时，对应的 `test_check_entry_escapes_control_characters_in_card_name` 与 `test_check_entry_escapes_control_characters_in_duration_card_name` 各自失败（产品命令行用例文件各 1 failed、64 passed，另一条仍通过）；锁定复核改回「先读取入场行、再核对」时，`test_locked_recheck_conflict_skips_winner_entry_lock` 失败（1 failed、49 passed）；预约来源改回「必须已开课」时，`test_booking_session_later_today_allowed` 失败（1 failed、49 passed）；把用例层的会话关闭断言改成恒真之后，再去掉提交未知路径上的会话关闭，用例层文件 17 项仍全部通过，恢复断言后 `test_outcome_unknown_carries_request_and_record_id` 失败（1 failed、16 passed）——这条断言是这个用例文件里唯一能抓住「提交未知时不关会话」的检查。
 - **全量单元**：最终头上 `python -B -X utf8 -m src.cmd.test unit` 2319 项通过、292 项未选中（MySQL 标记）。
+
+### [2026-12-11] 赠卡规则请求模型的合同一致性修正与全量验证
+- **环境**：Windows 11，独立工作树（分支 `feat/web-gift-rules`）；在修正后的头 `ae2832f1` 上做全量验证。合同测试与替身路由测试在工作树根目录用项目虚拟环境运行，不连接数据库；前端命令在 `frontend/` 目录运行，单元与浏览器测试固定在 UTC+8。
+- **修正**：`src/web/schemas.py` 删掉新定义的 `ProductStartPolicy` 与 `GiftRulePolicy`，五个字段改用合同数据类里已有的 `GymCardStartPolicy` 与 `GiftActivationPolicy`，取值不变。修正前 `pytest tests/contracts` 有 1 项失败（`test_public_fields_defaults_and_literals_match_design`，提示设计缺少 `ProductStartPolicy`）。
+- **为什么之前没发现**：这项测试解析后端合同里的代码块，要求源码里每个顶层字面量类型别名都登记在某个代码块里。分支单独的头上只跑过替身路由测试，合同测试到并入开发分支的头（合并提交 `6baa259d`）之后才跑；两轮独立审计都没有覆盖到这个类型别名。此后合同测试在并入开发分支之后都会重跑一遍。
+- **验证**（`ae2832f1`）：`pytest tests/contracts` 12 项通过；`pytest tests/api` 238 项通过。`frontend/` 下 `npx vitest run` 全量 43 个文件 589 项通过；`npm run build` 通过；`PLAYWRIGHT_CHANNEL=msedge npx playwright test --workers=1` 全量 139 项通过、0 失败（约 2.6 分钟；按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 50、`gift-rules.spec.ts` 12、`member-create.spec.ts` 9、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`products.spec.ts` 14、`schedule.spec.ts` 10、`shell.spec.ts` 7）。相对 12-10 条目的数字（单元 574 项、浏览器 138 项）多出的部分来自并入开发分支带进来的其他单元的用例，本单元自己的用例数不变。本条所在的提交只改文档，代码与测试逐字相同。
+- **遗留问题**：并入产品管理分支的后续提交之后再跑一遍全量；真实接口联调待执行。
+
+### [2026-12-10] 赠卡规则详情页迟到结果追加修正的用例与变异核对
+- **环境**：Windows 11，独立工作树（分支 `feat/web-gift-rules`），被测提交 `ed84583`。
+- **处理**：详情页两处修正——启停成功的迟到结果先写回发起那条规则的详情缓存并失效规则查询；核对的不一致读数与核对成功后的面板关闭挪进编号守卫。详情页单元测试补两条挂起 Promise 的用例。变异核对：把两处修正分别临时改回原样，各运行一次详情页测试文件——改回启停那处时，新用例失败在「详情缓存等于放行的结果」断言（缓存仍是请求前的启用状态）；改回核对守卫那处时，新用例失败在「启停按钮仍禁用」断言（迟到的读数把新规则在途动作的按钮提前解禁）；恢复修正版后 12 项全通过。
+- **验证**：在提交 `ed84583` 上：`frontend/` 目录 `npx vitest run tests/unit/gift-rule-detail-page.test.ts` 12 项通过（基线 10，新增 2）；全量 `npx vitest run` 43 个文件 574 项通过；`npm run build` 通过；工作树根目录 `pytest tests/api` 238 项通过；`npx playwright test`（Edge 通道）全量浏览器用例 138 项通过 / 0 失败（约 2.4 分钟），按文件 accounts 16、design-system 50、gift-rules 12、member-create 8、member-detail 6、member-edit 9、members-list 6、products 14、schedule 10、shell 7。
+
+### [2026-12-10] 赠卡规则页面第一轮审计修正的分层验证
+- **环境**：Windows 11，独立工作树（分支 `feat/web-gift-rules`），被测提交 `dda2c28`。
+- **处理**：修正八处（产品目录查询键独立、两页自动核对读取失败、替换页图例双文案与刷新失败保表单、详情页编号重置与迟到结果、列表页越界回第 1 页、路由文档字符串、设计系统强断言）并新增 8 项守护用例。用例写法：目录键守护用例先在产品列表页的分页键下预置分页对象，再挂载使用 `useProductDirectory` 的组件，断言目录仍发出自己的请求、按两类产品视图建映射且不改写列表页键的缓存；查询 data 经 Vue 响应式代理包装，内容断言用 `toEqual` 不用 `toBe`；每页条数用例选 100 而不是 20（20 是默认值，写地址栏时被省略）；迟到结果用例用延迟 resolve 的详情查询扣住核对在途的窗口。
+- **验证**：工作树根目录 `pytest tests/api` 238 项通过；`frontend/` 目录 `npx vitest run` 43 个文件 572 项通过；`npm run build` 通过；`npx playwright test`（Edge 通道）全量浏览器用例 138 项通过 / 0 失败（约 2.3 分钟），按文件 accounts 16、design-system 50、gift-rules 12、member-create 8、member-detail 6、member-edit 9、members-list 6、products 14、schedule 10、shell 7。赠卡表格 1024 宽改为断言面板内无横向溢出（`scrollWidth === clientWidth`）后直接通过，列宽未再调整。
+
+### [2026-12-10] 赠卡规则页面的分层测试与首跑两处失败定位
+- **环境**：Windows 11，独立工作树（分支 `feat/web-gift-rules`）。
+- **分层**：替身路由测试 `pytest tests/api` 238 项通过（基线 207，本单元新增 31）；Vitest 六个文件（api / validation / list-page / create-page / detail-page / replace-page）41 项；生产构建 `npm run build`；全量浏览器测试 138 项通过 / 0 失败（其中 `gift-rules.spec.ts` 12 条、`design-system.spec.ts` 追加赠卡规则三页核对 3 条）。数字在 `f2eb0f9` 上取得（代码与测试自 `7abaa02` 起没有变化）。
+- **发现与修复**：其一，浏览器首跑 1 项失败——设计系统核对断言赠卡表格面板在 1024 宽无横向溢出，而六列最小宽度合计 784px，超出 1024 视口扣除侧栏后的工作面；处理是把列宽收窄到合计 688px，并把断言改成与共享规则一致的正确不变量（页面级 `scrollWidth === clientWidth` 无横向滚动，超宽的表收在表格面板内横向滚动），不再断言面板恰好放下。其二，生产构建的类型检查报五处错误，页面实现提交时只跑了 Vitest 没跑构建（类型检查不在 Vitest 里）；其中数量帮助文案误把本地 computed 写成 `props.policyFixed`，运行时恒为 undefined、立即生效策略的提示一直显示普通文案，单元测试没断言这条文案所以没拦住，其余四处为纯类型收窄，运行时行为不变。
+- **用例写法**：写操作结果未知的三条路径各设用例——创建 503 无编号停在未核对面板、「返回修改」后再提交收 409，断言全程创建请求恰两次且均为用户显式动作；替换 503 带回填编号时自动按该编号读取核对，进「新版本已建立」面板并可跳转该版本；停用 503 `verify` 自动按编号核对，详情 GET 的应答用请求计数跟随提交后的状态（第一次返回启用、之后返回停用）。替换页回填基线的详情拦截按路径编号区分旧版本与新版本，否则回填成新版本条款后，同值判定会认为没有改动而不发提交。
 
 ### [2026-12-10] 收款回读的单元用例与两会话集成用例
 - **环境**：Windows 11，独立工作树（分支 `fix/payment-create-readback`，基于开发分支头 `c219a31f`），用主检出的虚拟环境解释器在工作树根目录运行；本机无 MySQL，集成用例只收集。
@@ -593,6 +674,42 @@
 - **变异核对**（临时改源码，每项跑完立刻还原，还原后本文件 27 项全过）：识别函数改成恒为真（不认目标）时，两条「两次都已确认」用例失败；去掉 `redirectedFrom` 那一半（只认直接目标）时，仅「守卫改向后失败」用例失败，说明该判断有效；`dirty` 改成只看姓名时，仅「只填联系方式」失败、「只填姓名」通过。
 - **验证**：`npx vitest run tests/unit/member-create-page.test.ts` 27 项通过（原 22 项）；全量 `npx vitest run` 443 项通过（29 个文件）；生产构建（含 `vue-tsc --noEmit`）通过；全量浏览器测试 107 项通过 / 0 失败（约 2.2 分钟，用例文件本次未改，按文件：accounts 16、design-system 44、member-create 9、member-detail 6、member-edit 9、members-list 6、schedule 10、shell 7）；`pytest tests/api` 本分支不改 `src`、`tests`、`sql`，与 dev 逐字相同，沿用 dev 的 162 项通过。
 
+### [2026-12-10] 前台课次链接与迟到结果修正的守护用例与反证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-booking`）；单元与构建命令在 `frontend/` 串行运行，浏览器测试 Edge 通道、`--workers=1`，开发服务器由测试脚本按工作树起停、运行前核对端口归属。
+- **处理**：独立审计发现的三处问题在代码提交 `7ba143b` 一并修正：前台预约办理页表格的课程名改为纯文本（课次详情页路由只允许会员进入）；选会员的资料查询在途时页面卸载后，迟到的返回经作用域销毁标志直接返回，不再 `router.replace` 改写地址栏；课次详情页的预约提交在途时换课次，换课次的监听把提示、按钮状态与确认对话框复位，迟到的续体只做待核实记录的缓存写入与查询失效，不写提示、不动按钮与对话框。
+- **守护用例与反证**：`front-bookings-page.test.ts` 新增两条——前台模式下课程名一格是纯文本不是链接；选会员的资料请求用手动控制的 Promise 挂起，卸载页面后再放行返回，断言 `router.replace` / `router.push` 未被调用、地址栏未被改写。`session-detail-page-book.test.ts` 新增一条——预约命令同样挂起，经路由参数换到另一个课次后放行返回，断言上一课次的缓存照常失效、新课次动作区没有「已预约」提示且「预约」按钮可用（挂载桩的 `getSession` 按编号返回两个课次的资料）。三条用例先在未修正的代码上运行确认失败（分别失败在课程名一格存在链接、`router.replace` 被调用一次、新课次动作区出现「已预约」提示条），恢复修正后通过。
+- **验证**：提交 `7ba143b` 上（`frontend/` 目录）`npx vitest run` 全量 516 项通过（39 个文件，基线 513 加三条守护用例）、`npm run build` 通过；开发过程中两次带过滤的 `npx playwright test`（`bookings.spec` 9 项、`design-system.spec -g "预约"` 15 项）全部通过；同提交上全量浏览器测试 129 项通过 / 0 失败（按文件：`accounts.spec.ts` 16、`bookings.spec.ts` 9、`design-system.spec.ts` 58、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7；Edge 通道，约 2.2 分钟），替身路由测试 `pytest tests/api` 289 项通过（工作树根目录）。
+
+### [2026-12-10] 预约页面视觉修正的断言与变异核对
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-booking`，基线 `5a7cff3`）；单元与构建命令在 `frontend/` 串行运行，浏览器测试 Edge 通道、`--workers=1`，开发服务器由测试脚本按工作树起停、运行前核对端口归属。
+- **新增断言**：`design-system.spec.ts` 预约两页布局用例的宽度循环从三档改为 1440 / 1024 / 390 / 375 四档，390 / 375 档对六项状态分段逐项量 `scrollWidth - clientWidth`，断言标签单行不被裁切（容差 1px）。另加三组用例：前台两栏的课程列在 1440 / 1366 / 1280 宽列宽不小于 80px、行高 48~72px（量 `tbody td.c-name` 与所在行，读数打进日志）；筛选条 1440 宽起止日期同一行（顶边差不大于 1px）、状态分段与查询按钮组同行、带筛选参数进入时表格位置不动（与不带筛选时比对 `.table-block` 顶边）；课次详情页预约主按钮 1440 宽小于面板宽、390 宽通栏（宽差不大于 1px）。单元用例新增两条：前台未选会员且列表为空的空态文案、会员签到待核实面板写明对象并说明不会重复签到（checkIn 503 `verify` 加 getBooking 404 场景）；前台签到相关断言随按钮文字改为「代签到」，另补必填图例断言。
+- **变异核对**：四条布局规则各临时撤一次、跑同一过滤的浏览器用例确认失败、恢复后重跑通过。撤窄屏分段两行三列规则组：前台预约办理页布局 390 / 375 两条失败——撤组连带撤掉了组内的 `min-width: 0`，分段的 78px 起步宽在窄屏生效，六项 468px 撑出横向滚动，失败点落在旧断言「无横向滚动」（scrollWidth 486px 对视口 390 / 375）而不是新断言本身，新断言所在的用例整体失败。定宽列恢复旧值 128 / 112 / 104 / 132：课程列用例失败，1366 宽课程列 57.64px 小于 80px（同一变异下 1440 宽课程列 103.375px，收窄后 187.375px）。撤课次详情页主按钮按内容宽规则：主按钮宽度用例失败，按钮 1128px 通栏、要求小于面板宽 1128px。撤日期限宽与分段起步宽：筛选条用例失败，起止日期顶边差 89px 大于 1px。
+- **验证**：提交 `99693d3` 上 `npx playwright test design-system.spec.ts -g "预约|课次详情"` 15 项通过（前台课程列读数：1440 宽 187.375px、1366 宽 141.641px、1280 宽 88.484px，行高均 48px）；提交 `86c8583` 上 `npx playwright test bookings.spec.ts` 9 项通过、`npx vitest run tests/unit/front-bookings-page.test.ts tests/unit/member-bookings-page.test.ts tests/unit/session-detail-page-book.test.ts` 32 项通过（3 个文件）、`npm run build` 通过。全量浏览器用例结果见后续回填。
+
+### [2026-12-10] 候补单元的验证：浏览器两轮、单元类型修复与路由注册顺序
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-waitlist`）；单元与构建命令在 `frontend/` 串行运行，浏览器测试 Edge 通道、`--workers=1`，开发服务器由测试脚本按工作树起停、运行前核对端口归属。
+- **替身路由测试**：提交 `3007ec1` 上 `pytest tests/api` 全量 355 项通过（基线 289，候补路由新增 66）：加入（请求体带请求编号）、按请求编号核实、列表（参数顺序 page、pageSize、status、memberId、sessionId）、详情、退出（无请求体）与人数汇总（无参数），以及权限、分页与错误分支。
+- **单元测试**：命令为 `frontend/` 下的 `npx vitest run`。提交 `d78831e` 上全量 555 项通过（43 个文件），覆盖三页交互、退出与加入两个结果未知路径（断言整个流程只发一次写请求、核实只发查询）、待核实记录跨页恢复与满员切换。`npm run build`（含 `vue-tsc --noEmit`）首跑暴露三个测试文件的类型错误（Vitest 不做类型检查，此前未被发现）：`pending-commands` 测试的本地规格表缺 `join_waitlist` 一项；`front-waitlist-page` 测试的错误工厂调用把 `errorType` 错放在 `action` 参数位（运行时行为等价：页面只对 `login`、`exit`、`verify` 有特殊分支）、表单存在性断言在 `get()` 的返回类型上调 `exists()`（应改 `find()`）；`book-dialog` 测试直接调 `wrapper.vm.switchMode`（`defineExpose` 成员不在包装器的静态类型上，改经类型断言的辅助函数调用）。修复后 Vitest 555 项与生产构建均通过（提交 `842fd1d`）。
+- **浏览器测试**：命令为 `frontend/` 下的 `npx playwright test --workers=1`（Edge 通道；开发服务器由测试配置自动起停）。提交 `842fd1d` 上两轮运行（运行集覆盖全部 spec 文件 142 项）。第一轮 140 项通过、2 项失败：其一，`bookings.spec.ts` 的满员用例仍在等待「确认预约该课次？」标题，而满员课次打开对话框即候补确认态，用例前提失效，改写为断言直入候补确认且不发预约请求；其二，`waitlist.spec.ts` 的待核实用例里候补创建请求被列表路由以 200 空页应答（多个 `page.route` 匹配同一 URL 时后注册的先匹配，列表的 `/\/api\/waitlist(\?|$)/` 也能匹配裸 POST 路径），2xx 非合同形状被页面按结果未知处理、写请求计数为 0——把列表 route 先注册、创建 route 最后注册。第二轮 142 项全部通过（约 3.4 分钟；按文件：`accounts` 16、`bookings` 9、`design-system` 62（含候补三页 9 项）、`member-create` 8、`member-detail` 6、`member-edit` 9、`members-list` 6、`schedule` 10、`shell` 7、`waitlist` 9）。
+- **教训**：列表与创建共用一个路径时，Playwright 的 route 注册顺序就是用例的一部分，注册顺序要写注释说明；单元测试通过不代表类型检查通过，`npm run build` 里的 `vue-tsc --noEmit` 是前端类型检查的正源，页面类改动合入前必须跑构建。
+
+### [2026-12-09] 预约分支并入 dev 后的并线核对与首轮独立审计修正的验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-booking`）；单元与构建命令在 `frontend/` 串行运行，浏览器测试 Edge 通道、`--workers=1`，开发服务器由测试脚本按工作树起停、运行前核对端口归属。
+- **并线核对**：预约分支并入 dev `84db674` 的合并提交 `2ae6f96` 上，全量浏览器测试 124 项通过 / 0 失败、全量 Vitest 502 项通过（39 个文件）、替身路由测试 `pytest tests/api` 289 项通过。
+- **首轮独立审计修正与新增用例**：并线后按独立审计报告完成首轮修正，代码与测试占三个提交（`1436b88`、`54ffd65`、`15a0a48`）：前台预约办理页左栏选中会员后，右栏记录列表自动带上这位会员的编号筛选并回到第 1 页（地址栏同步，清除选中时去掉筛选，浏览器用例改为断言地址栏与实际发出的列表请求）；预约与取消对话框在提交在途时 Esc 与遮罩点击不再关闭；取消请求在途时不接受第二次取消；前台预约办理页与我的预约页的代签到核实前先确认面板还是同一次操作，签到成功与现状提示带上预约编号；前台预约办理页的离开确认覆盖代签到待核实的面板，页脚写明时间按浏览器时区显示、日期筛选按门店营业时区计算；课次详情页换课次时清空上一课次的预约提示。新增单元用例 9 条：`front-bookings-page.test.ts` 6 条（记录列表跟随选中会员 3 条、代签到入口条件、代签到结果未知、结果未知后离开确认拦下），`book-dialog.test.ts` 与 `booking-cancel-dialog.test.ts` 各 1 条（提交在途时 Esc 与遮罩点击的关闭被拦住），`session-detail-page-book.test.ts` 1 条（预约成功后换课次清空提示）；另有 `navigation.test.ts` 补前台已实现入口的顺序断言、`member-bookings-page.test.ts` 的签到提示断言带上预约编号。
+- **验证**：修正过程中带 `bookings` 过滤的浏览器用例 9 项通过；本轮不改 Python，`pytest tests/api` 289 项通过。代码与测试的最终提交 `15a0a48` 上，全量浏览器测试 124 项通过 / 0 失败（按文件：`accounts.spec.ts` 16、`bookings.spec.ts` 9、`design-system.spec.ts` 53、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7；Edge 通道），全量 Vitest 511 项通过（39 个文件，并线基线 502 项加本轮新增 9 条），生产构建（`npm run build`，含 `vue-tsc --noEmit`）通过，`pytest tests/api` 289 项通过。
+
+### [2026-12-09] 预约流程浏览器用例的全量核对与课表旧断言改正
+
+- **环境**：Windows 11 本机，Edge 通道、`--workers=1`，全量 107 项约 2.2 分钟；开发服务器由测试脚本按工作树起停，运行前核对 5173 端口的监听进程归属。
+- **用例**：`bookings.spec.ts` 9 条（提交 `1316d41`），覆盖我的预约列表与状态筛选（「全部」不写 `status` 且命中缓存时不重发请求）、课次详情预约成功（请求体与请求编号、成功后缓存失效重取、余位变 0 后按钮消失）、满员与重复预约的拒绝说明显示在对话框内、取消预约确认与结果、预约结果未知待核实面板（自动核实一次、再查一次只发查询、查到后清除记录）、前台选会员后代预约与筛选、前台代取消与代签到、会员签到入口（未开课可取消、进行中可签到、已完成无动作）。`design-system.spec.ts` 同提交追加预约核对项：我的预约页与前台预约办理页在 1440 / 1024 / 390 宽的布局（按宽度循环展开共 6 项）、我的预约页主按钮（空库在空状态卡里、筛选无结果时是次按钮）、预约页对比度（浅色与深色主题下的正文、三种状态徽标、待核实面板与按钮配对）与课次详情页会员预约面板（面板在字段区之后、预约主按钮唯一且文字为「预约」）。
+- **发现与处理**：提交 `1316d41` 上全量浏览器测试 107 项里 106 通过，失败的一项是 `schedule.spec.ts` 的「从课表点行进入课次详情，按课次视图渲染并可返回」：该用例断言课次详情页没有可见的主按钮，这是课表功能当时的口径；预约功能在课次详情页给会员加了预约动作区（会员登录、课次已排且未开课时显示「预约」主按钮，满员也显示）后断言过期。只改这一处断言为「有且只有一个主按钮且文字为『预约』」（提交 `1b23881`），预约流程本身由 `bookings.spec.ts` 核对；改后在同一提交上重跑全量浏览器测试 107 项全部通过（按文件：`bookings.spec.ts` 9、`design-system.spec.ts` 52、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7），退出码 0。
+- **同提交其他验证**：提交 `1316d41` 上替身路由测试 `pytest tests/api` 218 项通过（11.36 秒），全量 Vitest 419 项通过（34 个文件），生产构建通过（2.61 秒）。
+
 ### [2026-12-09] 候补的 MySQL 集成用例与变异核对
 - **环境**：本地是 Windows 11，独立工作树（分支 `feat/waitlist`），本机没有 MySQL；集成用例在专用测试环境（真实 MySQL）上运行，命令在该环境检出被测提交后的仓库根目录执行。被测提交 `053acc2`（当时基于预约分支的 `18ec6dc`，尚未并入开发分支）。
 - **用例**：`tests/integration/test_waitlist.py` 22 条——17 条串行（入队条件与各类拒绝、退出各状态、列表详情与人数查询的可见范围、递补同事务与失败回滚、没有空位不写入、队首资格失效关闭、核对任务关闭残留候补与单课次失败后继续）与 5 条并发（同号异人并发入队、同会员并发入队、取消预约与普通预约抢空位、两个递补争同一空位、递补与退出并发）；种子数据按建表脚本逐列插入。
@@ -605,6 +722,26 @@
   - 同课次已有预约、容量与撞期三道检查一起去掉：`test_concurrent_promotes_single_seat` 失败（10.21 秒），第二个递补落到预约表同会员同课次的唯一约束上，以 `StorageError('候补递补失败')` 结束。
   - 递补写事务去掉锁到候补行后的状态判断与转正写入时的状态复核：`test_concurrent_promote_vs_leave_keeps_cancelled` 失败（4.90 秒），已退出的候补被改成 `promoted`。
 - **结论**：五条并发用例各自守护的判断点被去掉后都会失败；「两个递补争同一空位」由三道资格检查共同守护，去掉其中一两道时剩下的检查仍然挡住第二个递补，三道一起去掉才落到唯一约束上。
+
+### [2026-12-10] 入场登记两条补充用例的变异核对与验证
+- **环境**：Windows 11，同一独立工作树（分支 `feat/web-entry`）；前端命令在 `frontend/` 目录串行运行，全量浏览器用例在提交上统一复跑（Edge 通道）。
+- **处理**：提交 `bd54c65` 只改 `entry-register-page.test.ts`，新增两条用例：提交在途时更换会员后迟到的 409 不带进新会员的页面（待核实记录照常清除、表单恢复）；核实在途时更换会员后迟到的 409 不在新会员的页面提示编号被占用（待核实记录照常清除）。
+- **变异核对**：临时去掉页面提交分支的会员一致条件，单文件运行只有「提交在途时更换会员」那一条失败（26 条通过）；临时去掉核实分支的会员一致条件，只有「核实在途时更换会员」那一条失败；源码还原后 `git diff --stat -- frontend/src` 没有输出，单文件 27 条全部通过。
+- **验证**（均在 `bd54c65`）：工作树根目录 `pytest tests/api -q -rs -p no:cacheprovider` 243 项通过；`frontend/` 下 `npx vitest run` 40 个文件 550 项全部通过（`entry-register-page.test.ts` 27 条）；`npm run build` 通过；全量浏览器测试 121 项通过 / 0 失败（约 2.4 分钟，按文件与 `da173cf` 相同：`accounts.spec.ts` 16、`design-system.spec.ts` 46、`entitlements.spec.ts` 7、`entries.spec.ts` 6、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7）。
+
+### [2026-12-10] 入场登记在途换会员修正的验证
+- **环境**：Windows 11，同一独立工作树（分支 `feat/web-entry`，基线为首轮修正后的 `33ace2b`）；替身路由测试在工作树根目录用主检出的虚拟环境解释器运行，前端命令在 `frontend/` 目录串行运行，全量浏览器用例在修正提交上统一复跑（Edge 通道）。
+- **处理**：修正提交 `da173cf` 只改前端页面与单元测试（2 个文件，+75/−11）：`confirmed()` 多收命令参数，账号级动作与按会员展示的写入分成两层；`send()` 明确拒绝分支与 `verify()` 的 404、409 分支的表单提示加「页面仍显示这次命令所属会员」的条件。入场页单元用例 22 → 25 条（新增在途换会员三条，一条标题改为与断言一致）。
+- **变异核对**：临时去掉 `confirmed()` 的会员一致条件，单文件运行「提交在途时更换会员」失败在 `.entry-outcome` 不存在的断言上；去掉 `verify()` 404 分支的会员一致条件，「核实在途时更换会员」失败在 `.notice--err` 不存在的断言上；源码还原后单文件与全量都通过。
+- **验证**（均在 `da173cf`）：工作树根目录 `pytest tests/api -q -rs -p no:cacheprovider` 243 项通过；`frontend/` 下 `npx vitest run` 40 个文件 548 项全部通过（`entry-register-page.test.ts` 25 条）；`npm run build` 通过；全量浏览器测试 121 项通过 / 0 失败（约 2.2 分钟，按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 46、`entitlements.spec.ts` 7、`entries.spec.ts` 6、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7，没有新增或改动浏览器用例）。该提交不改 `src/`、`tests/`、`sql/`，依赖 MySQL 的专用测试环境全套沿用起点 `7e73e7f` 的结果。
+
+### [2026-12-10] 独立审计发现的两处前端缺陷修正与守护用例的失败核对
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-products`），提交 `00ba723`。
+- **处理**：其一，建档页 503 `verify` 带编号后的自动核对原先直接等待按编号读取详情、外面没有 `try`，读取失败（网络错误、5xx、响应形状不对）时异常从提交函数抛出，页面停在「正在查询…」的禁用态；改为回填编号后走本页已有的 `verify()`，失败落到面板已有的「暂时无法查询」说明。其二，列表页没有越界守卫，地址栏页码超出总页数时后端按偏移返回空页，页面显示「还没有产品」；照会员列表页的写法对查询数据加 `watch`（含 `immediate`），落定空结果且页码大于 1 时写回第 1 页。
+- **守护核对**：两条新用例先在未修正的源码上运行，均按缺陷现象失败（建档页面板停在未核实态且出现未处理的拒绝错误；列表页地址栏保持第 2 页），恢复修正后通过。
+- **验证**：该提交上 `npx vitest run` 全量 35 个文件 504 项通过（较修正前多两条守护用例；产品管理六个文件合计 72 项），`npm run build` 通过。浏览器用例本轮未运行。
+
 
 ### [2026-12-09] 共用离开确认与会员选择器的单元用例、两处修正与全量核对
 - **环境**：Windows 11，独立工作树（分支 `refactor/web-shared-components`，基线 dev `21db7a5`）；前端命令在 `frontend/` 目录串行运行。
@@ -670,13 +807,6 @@
 - **命令**：专用测试环境的 `mysql` 模式，子集经环境变量传给 pytest：`PYTEST_ADDOPTS="tests/integration/test_sales.py tests/integration/test_gift_rules.py -q -p no:cacheprovider" python -B -X utf8 -m src.cmd.test mysql --config <专用测试配置路径>`。测试入口只接受模式与配置路径、不接受用例路径。两个整文件一起运行。
 - **整文件**：35 passed（`tests/integration/test_sales.py` 16 条、`tests/integration/test_gift_rules.py` 19 条，含销售并发 4 条），173.02 秒，退出码 0；服务器报告文件名 `20261208-201552-sales-r1-8d9e1b0-subset.log`。
 - **全套结果的沿用**：最近一次全套是对 `e181238` 运行的（1785 通过、1 项已知基线失败，见 2026-12-08「销售事务的单元与 MySQL 集成用例」条目）；之后并入 dev 的赠卡规则合并提交，在 `4aaf034` 上复跑五个集成文件 70 项全部通过，`c559bce` 只多文档。本次修正相对 `c559bce`，依赖 MySQL 的测试与命令行入口所用到的模块里改了五个源码文件：`src/logic/sales_logic.py` 与 `src/services/sales_service.py` 由 `test_sales.py` 覆盖，`src/services/lesson_package_product_service.py` 由 `test_gift_rules.py` 覆盖；`src/models/contracts.py` 只新增常量 `MAX_GIFT_REWARD_QUANTITY`，`src/ui/cli/handlers/product.py` 只把赠卡规则两处输入提示的上限换成这个常量，由命令行单元用例覆盖，没有集成用例经过它。其余模块与 `c559bce` 逐字相同，建表语句与测试配置样例没有改。全套结果沿用，不重跑。
-
-### [2026-12-10] 独立审计发现的两处前端缺陷修正与守护用例的失败核对
-
-- **环境**：Windows 11，独立工作树（分支 `feat/web-products`），提交 `00ba723`。
-- **处理**：其一，建档页 503 `verify` 带编号后的自动核对原先直接等待按编号读取详情、外面没有 `try`，读取失败（网络错误、5xx、响应形状不对）时异常从提交函数抛出，页面停在「正在查询…」的禁用态；改为回填编号后走本页已有的 `verify()`，失败落到面板已有的「暂时无法查询」说明。其二，列表页没有越界守卫，地址栏页码超出总页数时后端按偏移返回空页，页面显示「还没有产品」；照会员列表页的写法对查询数据加 `watch`（含 `immediate`），落定空结果且页码大于 1 时写回第 1 页。
-- **守护核对**：两条新用例先在未修正的源码上运行，均按缺陷现象失败（建档页面板停在未核实态且出现未处理的拒绝错误；列表页地址栏保持第 2 页），恢复修正后通过。
-- **验证**：该提交上 `npx vitest run` 全量 35 个文件 504 项通过（较修正前多两条守护用例；产品管理六个文件合计 72 项），`npm run build` 通过。浏览器用例本轮未运行。
 
 ### [2026-12-09] 视觉评审修正的用例同步与新增列表行点击用例的首跑失败定位
 
@@ -769,6 +899,33 @@
 - **处理**：把请求编号、记录编号与异常自带的消息写进日志消息本身（见开发日志与设计决策同日条目）；HTTP 响应不变。
 - **验证**：`test_create_reports_unknown_outcome_with_identifiers` 给 `src.web.errors` 临时挂一个输出到内存流的 `StreamHandler`（不设格式器，输出与兜底处理器相同，只有消息），断言写出的文本恰是 `提交结果未知 request_id=<用例的请求编号> record_id=12 detail=提交结果未知` 加一个换行；仍用 `caplog` 断言恰有一条该日志器的 ERROR 记录。变异自查：把三个占位符参数去掉、消息改回固定文案「提交结果未知」，该文件只有这一条失败，失败在写出文本的断言；还原后通过。`pytest tests/contracts tests/api` 104 项通过，契约 `unittest` 9 项 OK。
 
+### [2026-12-08] 平板档对比板最小高度的回归断言与页脚显隐用例
+- **环境**：Windows 11，独立工作树（分支 `feat/web-measurements`）；Node 25.2.1，Vitest 4.1.12（jsdom，UTC+8），Playwright（Edge 通道，UTC+8）；重型命令（Vitest 全量、构建、浏览器过滤运行）串行执行。
+- **量测前后读数**：修复前 1023 宽下对比板 925×192、网格行 `161.25px 30.75px`、三格下方约 31px 空带（1440 / 1024 / 390 正常，桌面板高约 130.5）；修复后板高回到约 130.5 的单行，浏览器用例在 1440 / 1024 / 1023 三档断言整条高度小于 200 且计算样式 `min-height` 为 `96px`（取 `getComputedStyle` 序列化后的固定形式，比像素读数稳定）。
+- **新增断言**：体测布局用例宽度档从 1440 / 1024 / 390 扩到 1440 / 1024 / 1023 / 390；单元用例对会员页补页脚显隐断言——有列表的态断言「时间按浏览器时区显示。」渲染，空库 / 首次加载失败 / 数据级 403 / 无档案态断言 `.footnote` 不存在（教练页的原有断言不变）。
+- **运行结果**：`npm test` Vitest 399 项通过（25 个文件）；`npm run build`（`vue-tsc --noEmit` + `vite build`）通过；浏览器用例过滤运行（`design-system.spec.ts`、过滤器「体测」）第 1 次即 1 项通过 / 0 失败，退出码 0。
+
+### [2026-12-08] 体测页视觉评审修正轮验证
+- **环境**：同 2026-12-07 条目（独立工作树 `feat/web-measurements`）；本轮不拍截图，评审报告第 1～8 条的预期数字改用量测脚本取计算样式与几何（临时开发服务器 127.0.0.1:5198，`page.route` 拦截接口，Playwright Edge headless），结果记入量测与截图结果文件（工作树临时文件，不入库）。
+- **后端替身**：`npx pytest tests/api`，99 项通过（本轮未改 Python，与上一轮一致）。
+- **前端单元**：`npx vitest run`，24 个文件 262 项通过；新增断言：零条记录不渲染对比分节、一条照常渲染，教练数据级 403 撤录入表单与主按钮，入口态渲染成 `form` 元素且 `submit` 触发进入（jsdom 点击 submit 按钮不触发提交事件，单元里直接触发 `submit`，真实点击路径由浏览器用例覆盖），成功卡带会员编号，待核实时五个字段帮助位统一为冻结提示。`npm run build` 通过（串行执行）。
+- **量测与评审预期逐条对照**（评审报告编号）：
+  1. 390 卡片：身高 / 体重 / 体脂格 `::before` 为「身高 (cm) / 体重 (kg) / 体脂率 (%)」，13px、rgb(102,106,112)（`--text-3`）；「详情」按钮 78×44，与记录编号同一网格行（第一行末列；同行各格因 `align-items: center` 包围盒 y 不同，行归属看 computed `grid-row`）；教练页多「会员编号 」行且在数值行之前；三页横向滚动 0。
+  2. 表单网格：图例底→首字段标签 1440 为 16、390 为 24；字段间距 [32,32,32,32]（取「下一字段标签顶 − 上一字段输入框底」）；末输入框→按钮 32；按钮→页脚 32。
+  3. 教练 403：状态块顶 y=152、「返回首页」y=264（与评审预期一致）、可见主按钮 0、`form` 0、页脚 0。
+  4. 对比板桌面：1440 轨道 `16px / 348.66px×3`、板高 130.5 单行、每格内容宽 300.66；1024 轨道 `16px / 210px×3`、内容宽 162；斜纹轨 `::before` 宽 16。
+  5. 对比明细小字：rgb(142,146,152)（`--text-rail-dim`），板底按透明度合成后对比度 5.51:1（评审预期 5.51）。
+  6. 390 对比板：板高 229.5（= 三格 60.5 + 行距 2×8 + 上下内边距 32），标签行 12px 独占一行、数值行第二行；三格格宽 260 / 239.69 / 235.2，与评审者自己的量测数据（`measure.json` → `labelOwnLine` 的 cellBox）逐位一致——报告正文「三格都拉伸到内容宽 260、右缘对齐」与其原始数据不符，只有首格内容自然宽度到 260（深底连成一块，视觉无参差）。
+  7. 390 展开详情：`tr.expanded-row` 计算为 `display: block`，详情块宽 324（卡片盒宽 358 − 左右各 1px 边框 − 16px 内边距）、右缘 357 对齐卡片内容右缘；`.kv` 两列 `96px 140px`（kv 内容宽 260 = 324 − 展开卡内边距 64，再减列距 24 得 140）。报告正文的「96px 228px」是 324−96 的直接相减，未扣展开卡内边距与列距；评审者的当前态数据（286 宽 → 值列 102.03px）同样符合本公式。
+  8. 入口页（1440 / 390）页脚 0、无横向滚动；403 态页脚 0。
+- **浏览器用例（本机浏览器测试脚本，Edge 通道、`--workers=1`，过滤器 `measurements.spec.ts`）**：本单元该文件过滤运行共两次。第一次 10 过 2 挂（同行格 y 相等的错误断言，见下）；第二次 11 过 1 挂——挂的是会员页 390 展开详情断言的算式：`cardWidth − 32` 忘了卡片盒宽含左右各 1px 边框（358 − 2 − 32 = 324），页面值 324 与评审预期、量测脚本一致，属测试算式错误而非页面缺陷；断言改为从卡片计算样式推导内容宽后未再复跑，修正依据为量测数据。`design-system.spec.ts` 体测段本轮过滤运行一次（挂在间距公式错误上）；公式修正与窄屏标签断言（flex 子项 `display: inline` 块化为 `block`）的依据同样是量测数据，修正后未复跑，随整库回归确认。
+- **发现与修正（均为测试写法，非页面缺陷）**：
+  1. 断言同一行不能比包围盒 y：卡片行 `align-items: center` 使按钮（44px）与文本（23px）的 y 不同，行归属改看 computed `gridRowStart`，y 只用于跨行排序。
+  2. 字段间距公式首版取「下一输入框顶 − 上一输入框底」，量到 88.5（32 网格行距 + 下一字段的标签 21 + 帮助 20 与两处 8 间距），属公式错误；改为「下一字段标签顶 − 上一字段输入框底」后为 32。
+  3. design-system 窄屏标签断言 `display: inline` 不成立：`inline` 写进 CSS 但作为 flex 子项计算后块化为 `block`（评审者数据同样为 block），断言改为 `block`，独占一行由 `flex-basis: 100%` 保证。
+  4. 展开详情宽度断言 `cardWidth − 32` 漏掉卡片 1px 边框，改为按计算样式（边框 + 内边距）推导内容宽再相等。
+  5. 量测脚本的临时 vite 启动等待 stdout 的 `Local:` 字样，事件分块会漏掉导致永久挂起（挂 8 分钟无输出）；改为 spawn 即返回、fetch 轮询就绪，并加 150 秒看门狗。
+
 ### [2026-12-08] 创建教练请求编号幂等的验证（单元、集成子集、变异核对与并入后的全套）
 - **环境**：Windows 11 独立工作树（分支 `feat/coach-request-id`，基于合并提交 `9f5e9ac`）；解释器用主检出的虚拟环境；MySQL 集成用例在专用测试环境（真实 MySQL）上运行。
 - **单元**（在 `c716a62e` 上逐个文件运行）：`pytest tests/unit/test_coach_service.py` 34 项、`tests/unit/test_course_logic.py` 25 项、`tests/unit/test_course_catalog_cli.py` 30 项、`tests/unit/test_course_session_cli.py` 11 项、`tests/unit/test_menu_operations.py` 17 项，五个文件合计 117 项通过（此后 `9369bc0e` 给 `test_course_catalog_cli.py` 增到 31 项，五个文件合计 118 项）；契约 `tests/contracts/test_backend_contracts.py` 9 项、`tests/api` 52 项通过；全量 `src.cmd.test unit` 1312 项通过、170 项按入口 deselect（同在 `c716a62e` 上）。
@@ -846,6 +1003,7 @@
 - **环境**：Windows 11，独立工作树（分支 `feat/web-equipment`）；第二轮修正的四个提交在同一条链上（表单组 `dedf87a`、`253178a`，拣选自另一分支的核实组 `df69a02`、`4854c27`），文档对齐提交 `da770db` 只改 `docs/architecture/frontend.md` 一行，`frontend/`、`src/`、`tests/`、`sql/` 子树与 `4854c27` 相同（`git diff 4854c27 HEAD --stat -- frontend src tests sql` 无输出），全量结果沿用到 `da770db`。
 - **运行**：提交 `4854c27` 上全量浏览器测试 132 项通过，0 项不稳定 / 失败 / 跳过（按文件：`design-system.spec.ts` 54、`equipment.spec.ts` 32、`schedule.spec.ts` 10、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7；Edge 通道、`--workers=1`，约 3.3 分钟）；Vitest 全量 463 项通过（31 个文件）；生产构建 `npm run build`（含 `vue-tsc --noEmit`）通过；替身路由测试 `pytest tests/api` 150 项通过。
 - **数据库测试结果的沿用**：本轮改动只在 `frontend/` 与文档，无 Python 与 SQL 改动；集成测试与命令行入口导入的模块与被测提交 `2219eae` 逐个相同（两条导入闭包核对都通过），该提交的全套结果共 1689 项，1688 项通过、1 项已知基线失败（`test_mysql_cli_reaches_login_and_exits`，周期任务回调占位所致），结果沿用。两条核对命令输出的最后一行：「改动 Python 文件 4 个，闭包内 0 个；数据库输入 0 个；其他改动按目录：{'docs': 6, 'frontend/src': 17, 'frontend/tests': 11}」；「被测 2219eae 闭包 133 个模块，头 da770db 闭包 133 个模块；只在被测 0，只在头 0，内容不同 0」。
+
 ### [2026-12-11] 销售办理页第一轮独立审计后的用例补充与全量验证
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-sales-desk`）；在最终头 `7a290c5f` 上做全量验证。前端命令在 `frontend/` 目录运行，单元与浏览器测试固定在 UTC+8；合同测试与替身路由测试在工作树根目录用项目虚拟环境运行，不连接数据库。
@@ -995,12 +1153,74 @@
 - **结果**：定向单元 170 条通过；新增的 MySQL 并发用例 `test_gift_disable_view_reflects_concurrent_sale_toggle` 在专用测试环境（真实 MySQL）通过（对提交 `e7ea14b` 运行 `tests/integration/test_gift_rules.py -k gift_disable_view_reflects`，1 passed / 15 deselected，30.77 秒）；变异核对用临时提交把 `GymCardProductService._set_gift` 的视图根记录改回锁前的普通读（`return _to_view(locked_root, child)` 改成 `return _to_view(products.get(target_id), child)`），同一子集 1 failed / 15 deselected，30.09 秒，失败于 `tests/integration/test_gift_rules.py:797` 的 `assert disabled.is_sale_enabled is False`（实际值 `True`），并发用例抓住了变异，临时提交不入历史；对提交 `cfdce6f` 跑全套：1560 passed / 1 failed / 201 warnings，5099.41 秒，唯一失败是已知基线 `test_mysql_cli_reaches_login_and_exits`，其中 `tests/integration/test_gift_rules.py` 16 条全部通过；之后并入 dev 的登录页合并（只改前端与文档），`src` 与 `tests` 不变，沿用这次全套结果。
 
 
+### [2026-12-07] 体测记录验证（FE-MEASURE-01～03）
+- **环境**：Windows 11，独立工作树（分支 `feat/web-measurements`，基于 dev 的 `87e63ef`）；后端 pytest（替身数据库）与前端 Node 25.2.1、Vitest 4.1.12（jsdom，`TZ=Asia/Shanghai`）；`npm ci`、全量 vitest、`npm run build` 串行执行。
+- **后端替身**：`npx pytest tests/api`，99 项通过（基线 52 + 新增 47）。覆盖 camelCase 输出、Decimal 字符串转换、naive 时刻 422（无 `fields`）、数值格式 422 的 `fields` 不回显体测值、403 / 404 / 409、503 `verify` 的 `recordId`、`/compare` 先于 `/{id}` 匹配、非法路径编号。
+- **前端单元**：`npx vitest run`，24 个文件 262 项通过（基线 168；新增 `measurements-api` 20、`measurements-query` 25、`measurements-list-page` 12、`measurement-record-form` 25、`measurement-compare` 12，`navigation` 计数同步过渡入口）。覆盖守卫正反例、API 参数与取消信号、数值规范化与进位、地址栏分页、列表页两角色的渲染与错误态、录入表单状态机（校验、成功、422 行内、结果未知双分支）、对比选项排序与差值符号、直跳换会员的重置。
+- **构建**：`npm run build`（`vue-tsc --noEmit` + `vite build`）通过。
+- **未运行**：`measurements.spec.ts` 10 项与 `design-system.spec.ts` 体测布局 1 项已编写未执行（任务范围只写不跑）；真实 API 联调 0 项。
+- **发现与修正**：
+  1. FastAPI 0.150 里 `member_id: BusinessId = Query(alias="memberId")` 这种默认值写法会丢掉 Pydantic 的 Annotated 约束（`"abc"` 能穿过校验进路由），改为 `Annotated[BusinessId, Query(alias=...)]` 后 422 正常。界外发现：`members.py` 既有的可选参数联合形式 `Query(None)` 保留 pattern 但丢 `AfterValidator`，两种写法行为不同，值得后续核对。
+  2. 数值正则 `^\d{1,5}\.\d{2}$` 因回溯放过 `"0172.00"`（`\d{1,5}` 退回匹配 4 位），改为 `^(0|[1-9]\d{0,4})\.\d{2}$`；前端守卫同步。
+  3. 教练页的 403 专用错误态（带「返回首页」）原来嵌在 `v-else-if="data"` 模板内，数据级 403 没有数据、走不到这个分支，只显示无动作的通用错误；把该分支提到错误链顶层。
+  4. 对比区的 `pair` 计算属性对刚录入、还没进选项列表的记录编号做非空断言，列表重取前会抛错；改为缺失时返回 `null`（对比查询暂停），列表重取后自动发出。`selectRecord` 的分支方向与其文档说明相反（新记录晚于当前较早一条时却设置了较早框），修正后补用例覆盖两个方向。
+  5. 测试写法：普通对象里的 `ref` 不解包，`auth` 替身要用 `reactive` 包（照 `member-detail-page.test.ts` 先例）；假时钟下 `setValue` 必须 `await`，否则字段错误的 `watch` 在提交之后才跑、把错误删掉；jsdom 的 `datetime-local` 不接受带秒的值（`"2026-12-07T10:00:30"` 被清空），用分钟精度。
+  6. 审计修正：对比下拉与成功提示原直接截取 UTC 字符串，跨天时与浏览器时区差一天、与页面脚注自相矛盾，改用 `shared/format` 的格式化函数；e2e 只读断言用 `toBeDisabled` 语义错（该匹配器只认 `disabled` 属性，只读输入真跑必超时），改 `toBeEditable({ editable: false })`；前端守卫 `TWO_DECIMALS` 收紧到与后端同一条正则并补前导零用例（第 2 条的「前端守卫同步」至此落实）；同一路由直跳换会员（手改地址栏）时组件不重挂载，待核实面板的冻结输入与对比下拉选中值原样残留，重新提交会把请求发给旧会员——改为表单整体重置、对比查询键内嵌响应式会员编号（原一次性求值导致换会员后不重取）并清掉不在新选项里的旧选中值。迟到结果的守卫先只拦了成功分支，复审后补全到全部分支：引入提交代号（开始提交、重置、卸载时自增），`send` / `verify` 在每个 `await` 之后先核对代号，不一致的失败与结果未知直接丢弃、成功只失效查询缓存；共补单元测试 8 项与浏览器用例 1 项（提交在途时经地址栏换会员），重跑全量通过。
+
+### [2026-12-07] 课程管理页创建结果按模板编号核实与写操作在途防护（审计修正）
+- **环境**：同前两段（独立工作树 `feat/web-courses`，基线 `f339105`）；Vitest、`npm run build` 与过滤浏览器用例在工作树 `frontend/` 经本机浏览器测试脚本（Edge 通道，`--workers=1`）运行，后端路由测试用主检出虚拟环境、替身 Logic。
+- **现象与改法**（独立审计逐条裁定后采纳的修正）：
+  1. 创建在提交阶段失败时结果未知：后端提交已发起后抛出的 `OutcomeUnknownError` 带 `record_id`，Web 层 503 `verify` 错误体回填 `recordId`。新建面板拿到编号后自己按编号查询详情（独立核实键，禁用缓存与重试），与提交内容（名称、说明、默认时长）比对：一致按成功处理，写入详情缓存并进入详情面板；按编号查不到（404）或不一致停在待核实，前者提示「提交大概率没有生效」并保留重新提交；没有编号的（服务返回前失败、网络错误、超时）保留原做法，把列表按提交名称筛选由管理员人工核对。`tests/api` 新增带编号的 503 映射用例，Vitest 与浏览器用例各补带编号分支。
+  2. 写操作在途时面板不可关闭或切换：新建面板提交中或核实中时关闭与离开确认返回「不允许」；详情面板暴露写操作在途标志（保存、归档、恢复或核实在途为真），页面点行与「新建模板」时据此拦下。
+  3. 标签分区的待核实状态随分区卸载清除：进编辑态时分区被卸载、收不到完成通知，编辑入口直接重置；在途请求完成时分区已卸载则不再向页面发出状态变更。
+  4. 删两处走不到的目标模板监听（页面换目标是整块重建面板，监听收不到变化）与对应单元用例。
+  5. 其余小修正：修改遇 404 切回查看态再重新拉详情；待核实分支的「收起」在写操作在途时禁用；移除按钮的可访问名称带上标签名；表格名称格加 `title` 提示完整名称；删新建面板没有调用方的关闭接口。
+  6. 文档与清单：`src/web` 课程路由的模块说明删掉指向尚未存在的标签路由文件一句（随标签路由分支加回）；功能清单 FE-COURSE-04 / 05 / 06 删掉复制来的标签进度句与浏览器用例运行数字，FE-TAG-01 / 02 / 03 各写各功能并改「开发中」，改后用逐格核对脚本对照基线提交确认七行各只有状态与备注两格变化；前端合同补课程页用例计数句。
+- **实际运行**：`pytest tests/api -q` 112 项通过（基线 111，新增 1 项）；`npm test` 全量 250 项通过、零未处理错误（26 个文件；课程页 7 个文件 82 项——此数对应 `07a23654` 之后的运行时点，本轮随后三个提交又新增用例 4 项，轮末为全量 254 项、课程页 86 项；新增/改写见上文各条）；过滤浏览器用例 `courses.spec.ts` 20 项全部通过、`design-system.spec.ts` 课程页 10 项全部通过（各第一遍 19/20 与 9/10，唯一失败同因：移除按钮可访问名称变化后用例定位没跟上，更新定位后通过）；`npm run build` 通过。
+- **未运行**：全量浏览器用例待在最终提交上重跑；真实 API 联调 0 项。
+
+### [2026-12-07] 课程管理页浏览器用例第一遍运行与修正
+- **环境**：独立工作树（分支 `feat/web-courses`，提交 `a802156`），经本机浏览器测试脚本单 worker 全量运行（Edge 通道），随后用同一脚本带过滤器运行课程页用例修正。
+- **第一遍结果**：全量 50 通过、22 失败。逐条对照运行日志归因，分项合计 22：18 条是用例写错（`openCourses()` 没先登录，表格等不到行 7 条；`FormField` 把必填星号放在 `<label>` 里，`getByLabel` 精确匹配取不到必填字段 7 条，改按控件角色取，不改共享组件；列表失败拦截 `route.abort()` 后继续 `fulfill` 报「Route is already handled」1 条；「清除筛选」「无权访问」严格模式命中多个元素 2 条；待核实标题断言用 `heading` 角色而提示条标题实为 `p` 元素 1 条），1 条对比度配对取错背景元素（分区本身只有分隔线没有底色，透明被量测当黑色，改取真正带底色的所在面板），3 条是页面缺陷（1024 宽横向溢出，`scrollWidth` 1186 对视口 1024）。
+- **页面修正与量测**：1024 下六列全禁折行的表格最小内容宽 906 超过主区可用 744（长名称格 452 是主因），页面被撑出横向滚动。中窄屏（720-1279）给课程名称列限宽 280px 省略（行高保持表格统一的 48px，1024 下名称列不窄于 120px），720-1023 侧栏收抽屉后内边距占比更大再收到 240px。一次性脚本量测：1440/1280/1024/720/719/390 六档 `scrollWidth === clientWidth`，≥720 行高 48、表头 40，≤719 沿用折行规则。
+- **修正后的深层用例错误**（登录修好后页面真正渲染才暴露）：列表加载失败用例的「后台刷新失败」分支写的是切分段，但切分段是换查询键，占位数据下失败只走替换式分支，改走真实触发路径（详情面板开着时点「新建模板」让列表缓存失效重新验证）；修改模板的详情替身没有按 PUT 分流、也没模拟服务端持久化，面板回读拿到旧资料；标签分区换目标的行选择没限定课程表格（面板里的标签表格也有 `tbody`）；添加结果待核实用例的 POST 拦截无条件回 503，「重新提交」也拿到 503，按提交次数分流。
+- **过滤运行结果**：`courses.spec.ts` 19 项，三次运行 14→16→18 通过，最后一次的 1 项失败是刚修的提交分流（两次 503、重新提交 409），对照页面代码路径修正后未再单独验证；`design-system.spec.ts` 课程页 10 项全部通过（含三档布局、对比度）。Vitest 全量 242 项通过、`npm run build` 通过（每轮修正后都重跑）。
+- **未运行**：全量浏览器用例待在最终提交上重跑；真实 API 联调 0 项。
+
+### [2026-12-07] 课程标签分区验证（第二段）
+- **环境**：同第一段（独立工作树 `feat/web-courses`，Vitest jsdom 与 `npm run build` 在工作树 `frontend/` 运行，不连 MySQL、不占用 5173）。
+- **准备**：`course-tag-section.test.ts` 直接挂载分区组件，`provide` 四个标签方法（`listCourseTags`、`addCourseTag`、`removeCourseTag`、`listAllCourseTags`）的 `vi.fn()` 对象；对话框打桩沿用第一段写法。结果未知用例通过让全量列表返回「含 / 不含目标标签」控制比对结论，2000 条上限用恰好 2000 个标签的数组验证。
+- **前端单元**：`npm test`（Vitest）全量 242 项通过、零未处理错误（第一段基线 224，新增 18 项）。
+- **前端构建**：`npm run build` 通过。
+- **浏览器用例（已写；当日第一遍全量运行，50 通过、22 失败，见上文「课程管理页浏览器用例第一遍运行与修正」）**：`courses.spec.ts` 追加 5 项（标签分区翻页与换目标回第 1 页、添加格式校验与成功、409 重复提示、移除确认与 `removed: false` 与 403 保留、添加结果待核实按全量比对与 409 退出），共 19 项；`design-system.spec.ts` 追加标签分区布局（三宽度触控与表格行高、分区标题是唯一 h3）与标签分区对比度（浅色与深色）2 项，课程页共 10 项。
+- **发现与修正**：
+  1. `resubmit` 遇 409（重复添加，说明上一次已生效）没有退出待核实，错误提示条被待核实警告条遮住：409 分支补 `setPending(null)`，并用单元测试固定「重新提交遇 409 → 退出待核实」。
+  2. 「刷新失败保留表格」的单元用例先写成换每页条数（查询键变化走挂起态而非刷新），改用 `refetchQueries` 让同一条查询真的失败一次。
+  3. `npm run build` 类型检查抓出 3 处：`FormField` 的 `error` 属性不接受 `null`（改 `?? undefined`）、两个浏览器用例的 `new Response(409)` 构造参数错误（改 `new Response(null, { status })`）。
+- **未运行**：浏览器用例累计 29 项（14 + 8 + 5 + 2；两段任务都只写不跑，当日已开始运行，见上文）；真实 API 联调 0 项。
+
 ### [2026-12-07] 容器部署演练（issue #27）
 
 - **环境**：GitHub Actions 一次性 ubuntu runner（自带 Docker 与 Compose v2），`.github/workflows/deploy-rehearsal.yml`；用只含占位值的 `.env`（演练里显式把 `SEED_DEMO_DATA` 改为 1，模板默认关闭）与容器版 `config.json` 模拟干净机器部署。对提交 `f82cbf7`（其后的提交只改本笔记）以 `workflow_dispatch` 手动触发（当时 PR #50 与 dev 在三份开发记录上有合并冲突，GitHub 在 PR 有合并冲突时不运行 `pull_request` 事件的工作流，所以推送分支不会自动触发演练；手动触发不影响验证内容）；运行 47759953881，全部通过，总耗时约 77 秒。
 - **各项结论**：`docker compose config` 校验、`docker compose build`、`docker compose up -d` 通过；启动后轮询 `POST /api/auth/login` 第 3 次探测成功（站点就绪，`up -d` 已按健康检查等到 MySQL 就绪）；`GET /login` 返回 200 且含应用挂载点（Caddy 托管页面）；未登录 `GET /api/members` 返回 401；直接刷新 `GET /profile` 返回 200 且为 `index.html` 回退；演示账号 `demo_member` 登录返回 `accessToken`；`docker compose restart` 后第 3 次探测仍可登录（数据卷保留）；`docker compose down -v` 后重新 `up -d`，第 3 次探测登录成功（引导脚本重新建表与生成演示数据）。
 - **发现与修复（三次失败，均在演练工作流上定位）**：第一次（运行 47751357714，44 秒失败）backend 容器 `exec: "/app/deploy/entrypoint.sh": permission denied`——Windows 检出不保留 git 可执行位，脚本以 0644 进入镜像，Dockerfile 增加 `chmod +x`。第二次（47751658781，取 compose 日志产物定位）backend 循环重启、每轮输出 `数据库错误：无法读取数据库初始化脚本`——Dockerfile 的 `COPY main.py sql/ ./` 对目录只复制内容，初始化脚本被铺到 `/app` 根而 `db init` 在 `/app/sql/` 下找不到，改为 `COPY main.py ./` 与 `COPY sql/ ./sql/` 两行。第三次（47756486935，51 秒失败）frontend 容器 `unable to find user caddy`——`caddy:2-alpine` 官方镜像默认以 root 运行、没有创建 caddy 用户，容器启动时 Docker 在镜像 `/etc/passwd` 里解析 `USER caddy` 失败，改为按数值 `USER 1000:1000` 运行（不依赖镜像用户表；`/srv` 产物与 Caddyfile 只读即可，数据目录已在 `/tmp`）。
 - **覆盖范围**：演练只验证独立运行方式（compose 直接发布站点端口、纯 HTTP）；接入既有 Caddy 网关（外部网络、网关侧站点片段、TLS 证书签发）与真实服务器部署未在目标环境执行。后续经网关发布与真实服务器部署的实测见 2026-12-12 的「固定名称部署的 VM、VPS 与重启数据保留复测（deploy/compose）」条目；TLS 证书签发未覆盖。
+
+### [2026-12-07] 课程模板路由族与课程管理页验证（第一段）
+- **环境**：Windows 11，独立工作树（分支 `feat/web-courses`，基线 `3402b40`）；后端解释器用主检出虚拟环境，路由测试用替身 Logic、不连 MySQL；前端 Vitest（jsdom）与 `npm run build` 在工作树 `frontend/` 运行。
+- **准备**：替身路由测试用 `FakeCourseLogic` 按脚本返回 View/Page 或抛业务异常，断言路由方法、路径参数、查询参数与状态码映射；页面单元测试 `provide` 功能域 API 的 `vi.fn()` 对象与应用上下文替身，挂载用 `createMemoryHistory`；浏览器用例用 `page.route()` 拦截五类地址（列表与创建共用一个正则、按请求方法区分；详情、状态动作、标签、移除标签各自独立），结果待核实的中间态用未 resolve 的 Promise 扣住请求。
+- **后端**：`pytest tests/api -q` 111 项通过（基线 52，新增 59 项：四种角色读接口与可见范围、创建 / 编辑 / 状态动作的参数校验与权限、异常到状态码的映射）。
+- **前端单元**：`npx vitest run` 224 项通过、零未处理错误（基线 168，新增 56 项）。`courses-api` 12 项（请求方法、路径、查询参数、取消信号、`isCourseView` 形状校验）；`course-list-query` 6 项（地址栏读写、非法值静默回落、越界守卫）；`course-validation` 5 项（名称与说明按码点计长、时长区间与规范化）；`course-create-panel` 8 项（校验不通过不发请求、422 行内与表单级、待核实的刷新核对与重新提交）；`course-detail-panel` 17 项（渲染、修改、归档恢复、结果未知各分支）；`course-list-page` 8 项（空库主按钮、越界回跳提示、面板切换与缓存失效）。
+- **前端构建**：`npm run build` 通过。
+- **浏览器用例（已写；当日第一遍全量运行，50 通过、22 失败，见上文「课程管理页浏览器用例第一遍运行与修正」）**：`courses.spec.ts` 14 项（列表渲染与导航高亮、筛选地址栏与刷新还原、越界回第 1 页、失败替换式与后台保留、空库与筛选无结果、创建成功、创建 422、创建结果待核实、详情打开收起与焦点归还、归档、恢复、修改、归档结果待核实、非管理员无权访问）；`design-system.spec.ts` 追加 8 项（列表 / 新建 / 详情三个布局、一页一个主按钮、表格行焦点环、浅色与深色对比度、390 宽长名称折行与动作按钮）。
+- **发现与修正**：
+  1. 单元测试替换注入的 API 对象时，对 `appContext.provides` 记录直接赋值写不到注入对象上：VTU 的 `global.provide` 落在应用上下文，组件实例的 `provides` 是其原型链子对象；要按注入键取出 api 对象本身再覆盖它的方法（临时探针测试定位）。
+  2. 详情面板的核实查询最初复用详情缓存键：查不到（404）把错误写进同一条缓存，正在观察详情的 `useQuery` 被连带打成错误态、整个面板被替换，停不到待核实；改用独立的核实键（`['course', owner, courseId, 'verify']`）。
+  3. 新建面板结果未知分支的守卫用 `busy`（恒真）使「重新提交」永远被拦、按钮文案被替换；改用提交中的标志判断，并补「取消」按钮。
+  4. jsdom 没有实现 `scrollIntoView`，相关用例先在 `Element.prototype` 打桩；焦点断言要 `attachTo: document.body`。
+  5. 列表越界空页的提示条在占位期间闪没：空态改按「取回结果自己的页码」判定而不是地址栏页码，占位期间不显示空态。
+  6. `npm run build` 类型检查抓出 4 处：对话框不存在的 `cancelLabel` 绑定、`aria-pressed` 的类型不重叠、`DOMWrapper.get` 没有 `exists`、`vue` import 重复。
+- **未运行**：浏览器用例 22 项（本段任务只写不跑，不占用 5173 端口；当日已开始运行，见上文）；真实 API 联调 0 项。
 
 ### [2026-12-07] 课程标签 Web 路由验证（TAG-01～03）
 
@@ -1015,6 +1235,34 @@
 - **合并与复核**：预演与实际一致，冲突 11 个文件：代码文件取并集（导入与路由注册按字母序并入，前端装配与导航期望沿用文件既有顺序、并用单元测试核对与应用里导航的实际渲染顺序一致），`styles.css` dev 的课表分节在前、通知分节追加在后（`.btn` 基类保留本分支的透明底色修正、并入 dev 新增属性），`frontend/tests/README.md` 以 dev 版为底补回通知相关段落，三份开发记录两侧条目都保留，两份架构分册的状态句按两侧最新事实合成。逐文件与两个父提交做字符级比对复核：相对 dev 父提交的差异只含本单元内容，相对分支父提交的差异只含 dev 带来的内容，无段落错位与丢失。
 - **运行**：`pytest tests/api` 113 项通过（约 5 秒；dev 91 + 本单元 22）；单元测试 1361 项通过、155 项按 MySQL 标记排除（dev 1339 + 22）；Vitest 全量 377 项通过（27 个文件；dev 349 + 28）；生产构建（含 `vue-tsc --noEmit`）通过；全量浏览器测试 100 项通过 / 0 失败（dev 89 + 本单元 11；按文件：`design-system.spec.ts` 45、`notifications.spec.ts` 9、`schedule.spec.ts` 10、`member-create.spec.ts` 8、`member-edit.spec.ts` 9、`member-detail.spec.ts` 6、`members-list.spec.ts` 6、`shell.spec.ts` 7），Edge 通道、`--workers=1`、约 2.4 分钟。合并后没有出现需要修代码或用例的失败。
 - **集成结果沿用**：本分支相对 dev 只新增 Web 通知路由、路由测试与前端页面——导入闭包核对报「改动 Python 文件 4 个，闭包内 0 个；数据库输入 0 个；其他改动按目录：{'docs': 6, 'frontend/src': 9, 'frontend/tests': 8}」，逐模块内容比对报「被测 2219eae 闭包 133 个模块，头 4d443ca 闭包 133 个模块；只在被测 0，只在头 0，内容不同 0」，两条核对都通过（退出码 0），即集成测试与命令行入口导入的模块与被测提交 `2219eae` 逐个相同；该提交的全套结果 1688 项通过、1 项已知基线失败 `test_mysql_cli_reaches_login_and_exits`（周期任务回调占位），沿用，没有另跑。
+
+### [2026-12-11] 名单页视觉修正的用例守护与验证（分支 `feat/web-attendance`）
+
+- **用例更新**：`booking-actions.test.ts` 补一条用例，对消课与标记缺席两条确认框正文整句相等（`.toBe`，13 项变 14 项）；`session-roster-page.test.ts` 更新断言（仍 20 项）：表头 `toEqual` 钉住「课包编号」，消课与缺席的正文整句相等，未达成句改为「名单上这条预约仍是已预约……点「再查一次」只会重新读取名单，不会重复提交上次的操作。」，达成态标题「已核对服务端记录」并 `not.toContain('操作结果待核实')`；`attendance.spec.ts` 补两条浏览器用例（14 条变 16 条）：「1024 宽下名单表不超出面板，行内动作按钮不被裁切」断言表格滚动宽不超面板宽与动作按钮右缘在面板内，「390 宽下名单卡片的课包与两个时间字段带列名」断言三个 `data-label` 列名 `::before` 的 content；既有浏览器用例的消课与缺席补正文 `toContainText`。
+- **变异核对**：去掉核实提示常量后 `booking-actions.test.ts` 5 项失败、达成态标题回退后 1 项失败，恢复后用例通过。
+- **守护依赖**：去掉名单表样式修正后「1024 宽」用例的两条断言都会失败；去掉 390 卡片列名规则后三个列名的 `::before` content 为 `none`、用例失败；表头「课包编号」由单元用例的 `toEqual` 钉住。
+- **验证**：浏览器用例 67 项全部通过（`attendance.spec.ts` 16 条、`design-system.spec.ts` 51 项，Edge 通道，实跑）。单元用例数字为静态计数（含参数化展开）：到课域五个文件 61 项（`attendance-api` 7、`attendance-list-query` 10、`attendance-session-list-page` 10、`session-roster-page` 20、`booking-actions` 14），全量 Vitest 410 项（29 个文件）；本轮未重跑 Vitest 全量与构建。
+
+### [2026-12-11] 到课单元整单元审查的结论与修正后的验证（分支 `feat/web-attendance`）
+
+- **审计结论**：阻塞 0、应修 3、建议 5、界外 3、待确认 1；核心实现（五条路由、动作显隐、结果未知后的核实流程）没有发现功能错误；以往 6 条应修在对象头 `cd458369` 上全部已关闭。
+- **应修全部采纳**：浏览器用例文件头注释里没有定义的内部代号删掉；三处文档数字或措辞改正（测试笔记分项数字改为「适配器 7 项、地址栏解析 10 项」；合同「到课域 Vitest 408 项」改为「全量 Vitest 408 项」；「四个写动作」改为「四个写接口对应的五个动作」）；补一条名单页用例「课次头已有数据后刷新失败：保留课次头与名单，重试成功后撤掉提示」。
+- **建议采纳 3 条、只记录 2 条**：替身路由的错误映射参数化补到场更正路由（`POST /api/bookings/{id}/attendance`）；到课列表页用例提供登录身份的形状改成解包形状，与名单页用例一致；前端测试说明对浏览器用例覆盖面的措辞收窄为「教练从我的课表进入学员名单」。「换课次重置与迟到提交结果丢弃两条分支没有用例守护」与「核实只在名单当前页里找目标预约」两条记录在案，不补用例：前者只有经浏览器历史在两条名单地址之间切换才可达，后者需要单个课次的预约超过一页，私教课容量固定为 1、当前不可达。待确认 1（课表域用例文件 `session-list-page.test.ts` 的两处改动）已追认，保留。
+- **验证**：`pytest tests/api/test_attendance.py` 54 项通过（补参数化前 50 项）；到课域五个单元测试文件 60 项通过（`attendance-api` 7、`attendance-list-query` 10、`attendance-session-list-page` 10、`session-roster-page` 20、`booking-actions` 13）；`npx vue-tsc --noEmit` 与 `npm run build` 通过。浏览器用例文件只改了一行头注释，浏览器用例没有单独重跑，并入开发分支后在合并结果上重跑。
+- **变异核对**：对名单页 `SessionRosterPage.vue` 做了两处变异，新用例都要失败：课次头刷新失败的提示条件加上「没有数据」时，1 项失败、19 项通过；重试改绑到名单查询上时，1 项失败、19 项通过。恢复后文件哈希与变异前相同，该文件 20 项通过。
+
+### [2026-12-09] 签到与消课单元独立审计结论的复核与修正（分支 `feat/web-attendance`）
+- **审计结论**：阻塞 0、应修 6、建议 8、界外 2；核心实现（五条路由与两条硬要求在页面、单元与浏览器用例三层的落实）核对无误。
+- **应修全部采纳**：①`attendance.spec.ts` 签到闭环与③管理员代签两条用例补 `check-in` 写接口替身拦截（原用例确认后写请求会真实发往开发服务器，页面按结果未知进核实面板，成功提示断言无法通过）；②消课用例替身响应体补齐合同形状（补 `id` 与 `lessonsUsed`、去掉合同外的 `sessionId`，形状不过校验会进核实面板而非成功提示）；④`design-system.spec.ts` 到课列表页与学员名单页的「无口号式引言」断言豁免 `.footnote` 脚注（两页的脚注段落是 `.page` 直接子元素，原计数断言必失败，共 8 项宽度实例）；⑤测试笔记上一条目的环境句删去本机工具名，改「命令在本机串行执行」；⑥`SessionRosterPage.vue` 补 `watch(sessionId)`：同一路由记录只换课次编号时组件实例复用，重置提示条、核实面板、在途动作与名单页码，提交序号自增使在途提交的迟到响应不写新课次状态（沿会员修改页显式重置的既有口径，不用 `:key` 重建组件）。
+- **建议采纳 7 条、不改 1 条**：建议 1 提交在途时全表按钮禁用（`BookingActions` 增 `anyBusy`，确认入口同步守卫），替代「确认后被静默丢弃」；建议 2 核实面板更正、消课、缺席三个已确认分支补句尾「结果以服务端记录为准。」；建议 3 缺席用例课次头改为初始已约 1、重取后 0，名单替身与写动作联动返回缺席行，「1 变 0」与徽标更换才证明失效重取发生；建议 4 结果未知用例在名单拦截里真计数（初始加载与提交后自动核实共 2 次、再查一次恰好多 1 次、写请求保持 1 次），删掉未使用的占位变量；建议 5 功能清单 FE-ATT-01 备注补「会员本人签到与前台代签到的页面入口待预约页面接入」；建议 7 课次头起止时间提为 `sessionTime` computed，模板只读一次；建议 8 `frontend.md` §7 到课段补「名单分页保存在页面内，不进地址栏」。建议 6 不改：备注「HTTP 路由与页面经替身响应的单元与浏览器用例验证」在本轮浏览器用例实际通过后已与事实一致。
+- **运行新发现**：越角色用例断言的「禁止访问」在页面上不存在——无权访问状态页是外壳顶栏 h1 与状态卡 h2 同名「无权访问」，正文为「当前账号无法进入此页面，请从菜单选择可用功能。」；用例改为按层级断言 h1 与正文句（中间一版按名字断言命中两个同名标题，触发 strict mode 失败）。与应修 1～4 同类：用例编写后未运行，断言与实际行为的出入只有运行才暴露。
+- **验证**：`pytest tests/api` 141 项通过；Vitest 全量 408 项通过（29 个文件；`booking-actions.test.ts` 补 `anyBusy` 一项后 13 项）；生产构建通过；浏览器用例 `attendance.spec.ts` 14 条与 `design-system.spec.ts` 51 项（含到课页核对 8 项实例）全部通过（Edge 通道）。浏览器用例共运行三次：前两次各 65 项中 64 通过、1 失败（同一用例先后暴露两处断言缺陷：文案与选择器歧义），第三次全部通过。
+
+### [2026-12-08] 签到与消课单元的 Vitest 与构建验证（分支 `feat/web-attendance`）
+- **环境**：Windows 11 独立工作树（分支 `feat/web-attendance`，基线 dev `21db7a5`）；命令在本机串行执行；不连后端、不跑 Playwright。
+- **新增用例**：`tests/api/test_attendance.py` 50 项（名单查询与四个写操作的路由替身，含形状校验、状态机拒绝与权限）；前端五个 Vitest 文件——`attendance-api.test.ts` 7 项（适配器路径与请求体、守卫坏形状、状态表）、`attendance-list-query.test.ts` 10 项（地址栏解析与写回、`9999-12-31` 拒绝、参数转换）、`attendance-session-list-page.test.ts` 10 项（默认「全部」、分段、日期窗口、空态两版、越界回写、两种错误态、坏形状、管理员态）、`session-roster-page.test.ts` 19 项（渲染、404、空态、显隐矩阵、确认对话框、409 / 403、未知结果面板与再查一次、核实三结论、busy、翻页、代签）、`booking-actions.test.ts` 12 项（组件级矩阵、对话框文案、busy、核实面板文案全表）。
+- **验证**：后端 `pytest tests/api` 141 项通过（基线 91 + 新增 50）；前端 Vitest 全量 407 项通过（29 个文件，含课表域回归）；`npm run build`（`vue-tsc --noEmit` + vite build）通过。浏览器用例（`attendance.spec.ts` 14 条、design-system 追加 8 项实例）当时只编写未运行，运行结果见 2026-12-09 复核条目。
+- **发现并修正**：①页面 `invalidateQueries` 的键里传了 computed ref，vue-query 不解包失效键，失效从未命中——名单不重取、面板停在「正在核对」；改传 `sessionId.value`。②名单重取结果与上次深相等时结构共享让 `data` 引用不变，只监听 `data` 的核实 watch 不触发；补 `dataUpdatedAt` 进监听源。③确认对话框渲染在 `.roster-actions` 容器内部，选择器数到对话框按钮；移出为兄弟节点。④ Pinia store 实例上的 `actor` 是解包后的值，页面误加 `.value`（类型报错暴露），测试提供方同步改为解包形状。⑤「到课列表响应体形状不对」的文案沿用课表域校验的「课次数据格式不正确」，测试期望随之修正。
 
 ### [2026-12-08] 课表页 PR #59 第一轮自动审计四条意见的处理
 - **环境**：Windows 11，独立工作树（分支 `feat/web-schedule`）；四条审计意见先逐条用现有代码复现，再按复现结果修正。
@@ -1106,6 +1354,62 @@
 - **结果**：全部通过，无跳过。发现并修正三处：① `isCourseSessionPage` 初版对 `page` 的 1.5 没有拒绝（只查了非负），改用 `Number.isSafeInteger` 且 `page`、`pageSize` ≥ 1；② `SessionFilters.vue` 的教练标签移除按钮引用了未定义的 `removeCoach` 函数，emit 走 `remove-coach` 需要一个桥接函数；③ 设计稿对「翻页失败保留表格」的描述在 TanStack Query 下不成立（error 态 `data` 为 `undefined`，没有占位数据），翻页失败按替换式「加载失败」处理，与会员列表页基线行为一致，Vitest 与 Playwright 用例按实际行为断言。
 - **遗留**：Playwright 用例（`schedule.spec.ts` 8 条、`members-list.spec.ts` 与 `shell.spec.ts` 的两处改写、`design-system.spec.ts` 追加 6 条声明）已写未跑，随后在 `53a131d` 上全量运行通过：64 项通过 / 0 失败（本机浏览器测试脚本、Edge 通道、`--workers=1`，约 1.1 分钟，含后续修正轮新增用例）；`pytest tests/api` 同提交上 91 项通过（基线 52，课表路由新增 39）。真实路由联调待测试环境。
 
+### [2026-12-12] 场地详情换目标竞态修正的守护用例与变异核对
+
+- **环境**：Windows 11，独立工作树（分支 `pre/fe19-venues`，代码版本 `6f5fb3bb`）；单测 `npx vitest run`（jsdom）。
+- **发现**：换目标竞态由整单元审计的探针实证（审计期间用临时探针文件复现，跑完即删）：停用 13 号返回结果未知后换到 7 号，迟到的核实结论会把 13 号的档案写进 7 号的详情缓存，之后在面板上的启停与保存全部以 7 号的编号发给服务端、内容却是 13 号的；迟到的结果未知会把旧命令挂到新目标上，「重新提交」把旧输入发给新编号。单元用例此前没有一条覆盖「在途时换目标」。
+- **修复后结果**：`room-detail-panel.test.ts` 新增三条守护用例（用受控 Promise 扣住请求落定时机，`setProps` 换目标后放行）：迟到的核实结论不写新目标的缓存、面板仍显示新目标且不挂提示；迟到的结果未知不在新目标上挂待核实，也没有「重新提交」入口；迟到的成功不挂提示、不动新目标的界面与缓存、不发 refresh-list。该文件 14 项通过、`room-list-page.test.ts` 14 项通过（均为第 1 次运行，退出码 0）。
+- **变异核对**：删掉六处目标守卫（保存、启停、核实各自的 try 与 catch）后重跑，三条新用例全部失败（3 failed / 11 passed，失败断言都是新目标上出现了旧场地的提示或待核实）；恢复守卫后 14 项通过。全量 Vitest、构建与浏览器用例并入后统一验证。
+- **教训**：同一个组件实例就地换编号的写法（挂载点不带 `:key`），所有在途异步都要在 await 之后核对发起时的目标；只靠换目标的监听清界面状态拦不住已经越过 await 的迟到结果。守护这类竞态的用例要能扣住请求的落定时机，否则换目标的操作会先于结果到达、测不出污染。
+
+### [2026-12-08] 场地页不可用按钮改 aria 标注后的单元用例与全量数字回填
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-venues`，代码版本 `8925519`、文档版本 `70b62e8`）；浏览器用例经本机浏览器测试脚本（Edge 通道，`--workers=1`，自起开发服务器）运行，单测 `npx vitest run`。
+- **用例**：单元补两条——详情面板查询中的「重新确认」带 `aria-disabled="true"` 与 `aria-busy="true"`、不带 `disabled`，查询在途再点不发第二次核实请求；新建面板不一致结论下点「重新提交」不发第二次建档请求（按钮带 `aria-disabled="true"`，点击被入口守卫挡住）。既有层级断言同步：新建面板不一致与详情面板查不到两处由断言原生 `disabled` 存在改为断言 `aria-disabled` 存在、`disabled` 不存在并核对 `title` 说明。实现侧两处入口守卫补上与按钮标注同一条件的判断：aria 标注不再挡点击，入口守卫接手原生 `disabled` 原先挡住的并发与不安全重发。
+- **命令与结果**：`npx vitest run` 361 项（26 个文件）全过；`npm run build` 通过（版本 `8925519`）；全量浏览器测试 93 项通过 0 失败（`design-system.spec.ts` 36、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7、`venues.spec.ts` 21），Edge 通道、`--workers=1`，约 1.6 分钟（版本 `70b62e8`）；`pytest tests/api` 107 项（本轮不改 Python）。聚焦视觉复核的结论：应修 2 条、建议 7 条——应修 1（详情面板查询中键盘焦点掉回 body）与建议 1（两处「重新提交」原生 disabled）已落在 `8925519`；应修 2（390 面板与表格落点离顶栏底 7px）来自待核实分节 ≤719 的留白覆盖行，外壳顶栏窄屏高度修正合入 dev 后由本分支最终并线时删除；建议 2～7 留作跨页面统一处理。
+
+### [2026-12-08] 场地页对齐共享网格规则后的类名断言与收起面板量测
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-venues`）；浏览器用例经本机浏览器测试脚本（Edge 通道，`--workers=1`，自起开发服务器）运行，单测 `npx vitest run`。
+- **用例**：单元侧新建面板补两条——查询中的「重新确认」用 `aria-disabled` / `aria-busy` 标注、不带 `disabled` 且保持可聚焦（焦点不回 body，查询在途再点不发第二次请求），键盘流焦点在「创建场地」上提交、停在待核实后焦点在「重新确认」（jsdom 不实现回车在提交按钮上的默认提交，用焦点放按钮上再触发 `submit` 事件代表键盘流；挂载宿主补 `attachTo: document.body`，不附到 document 时 `focus()` 不会改 `document.activeElement`，焦点断言会失败）；详情面板按钮类名断言改按两档口径（页面红字次按钮、对话框实色红）。浏览器侧 `venues.spec.ts` 补收起面板量测用例：待核实时点「取消」再点「仍然离开」、点「到列表核对」、普通「取消」三条收起路径 × 1440 / 1024 / 390 三档，断言收起后 `.room-table` 获得焦点且表头上沿 ≥ 顶栏下沿（390 视口量第一张卡；按提交的名称区分待核实应答，「仍然离开」对话框只在未核对时出现、「到列表核对」按钮只在结论不一致时出现）；另补 390 抽屉打开期间弹出离开确认对话框时 Esc 只关对话框、再按一次才关抽屉的用例（照外壳用例口径）。列表用例补行手形光标断言，停用与恢复用例补按钮类名断言。
+- **命令与结果**：`npx vitest run` 359 项（26 个文件）全过；`venues.spec.ts` 21 项全过（第 1 次，退出码 0）；`npm run build` 通过（✓ built in 2.22s）。全量浏览器测试的最终数字在最终提交上另跑回填。
+
+### [2026-12-08] 场地页第五修正轮：按钮主次跟结论走的用例与量测
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-venues`）；浏览器用例经本机浏览器测试脚本（Edge 通道，`--workers=1`，自起开发服务器）运行，单测 `npx vitest run`。
+- **现象与改法**：首轮按结论生成按钮清单用 `v-for` 渲染，单测暴露 1 失败——待核实提示条里点「重新提交」没有反应，控制台报 `resubmit2 is not a function`：computed 里声明的局部常量 `resubmit`（按钮对象）遮蔽了同名的 `async function resubmit()`，对象字面量里 `run: () => void resubmit()` 捕获的是正在初始化的这个常量自己，点击时调用的是对象不是函数；此前的用例只断言提示条仍在、没断言请求真的发出，坏绑定一直没暴露。改法按评审意见落定：按钮 DOM 顺序固定（「重新确认」「重新提交」恒在，第三个按钮按结论出现）、主次只切换类名（`primaryKind`），不再按结论重建元素，遮蔽随之消失；结论落定后主动把焦点放回「重新确认」。改名「重新确认」同步 9 个文件（两个面板组件、列表页注释、合同与四个测试文件），开发记录历史条目不改写。
+- **用例**：新建面板补三种结论的按钮层级断言（没有结论 → 主「重新确认」；查不到 → 主「重新提交」；不一致 → 主「到列表核对」且「重新提交」禁用）与「点『到列表核对』：先发 verify 让列表按名称筛选再收起、不弹确认」用例；详情面板在既有用例的三个结论段各补一条层级断言；`venues.spec.ts` 19 项全过（第 1 次，退出码 0，「带编号不一致后重新提交」场景改为「查不到 → 主按钮重新提交 → 核实一致进详情」，不一致收起场景改点「到列表核对」）；`design-system.spec.ts` 场地 9 项全过（第 1 次，退出码 0，新增纵排用例：1440 / 1024 / 390 三档 `.notice__actions` 上沿 ≥ `.notice__text` 下沿、页面无横向滚动，量测数字 `console.log` 打进日志）；`npx vitest run` 220 项（25 个文件）；`pytest tests/api` 107 项（本轮不改 Python）；`npm run build` 通过。
+- **量测**（1440 / 1024 / 390，浅色；三档按钮行上沿与正文下沿的间隔都是 24px，按钮行高 44px）：新建面板待核实正文列宽 563 / 506 / 248；详情面板待核实正文列宽 994 / 578 / 232。
+- **教训**：同名函数与局部常量在同一个作用域里，对象字面量内引用的名字解析到最近的绑定——遮蔽错误在运行时才暴露，而且能被断言弱的用例长期掩盖；「点击后断言请求真的发出」比「断言界面还在」更能抓住这类坏绑定。结论驱动的按钮组不要按结论重建元素：焦点保持与 DOM 稳定都靠元素固定，主次用类名表达就够。
+
+### [2026-12-08] 场地页第四修正轮：离开守卫里的地址栏改写会把跳转取消掉
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-venues`）；浏览器用例经本机浏览器测试脚本（Edge 通道，`--workers=1`，自起开发服务器）运行，单测 `npx vitest run`。
+- **发现**：第三轮代码复核时定位：待核实未核对时点侧栏离开本页，点「仍然离开」后管理员并不离开。链路是面板的 `confirmLeave` 复用了关闭路径——确认通过后先发出 `verify` 让页面 `router.replace` 把地址栏关键词改成提交的名称；离开守卫还在等待确认期间，这个 `replace` 另起一次导航，vue-router 在离开守卫之后检查「挂起的导航是否还是当前这次」，不是就把原来的跳转按「已取消」丢掉。`「仍然离开」` 此前在浏览器用例里零命中，单测也没有覆盖离开路径，问题从第三轮的取消口径改动起就存在。修法是把离开确认与面板关闭分开：离开的确认只决定是否离开，确认后不改地址栏、不收起面板（页面随路由卸载），守卫等待期间没有任何地址栏改写，跳转正常完成。
+- **修复后结果**：`venues.spec.ts` 19 项全过（第 1 次，退出码 0，新用例点侧栏「排课管理」→「仍然离开」→ 地址栏是 `/admin/sessions`，回到场地页没有残留的名称筛选）；单元两条经 `RouterView` 的守卫用例（仍然离开：`currentRoute` 是目标路由、`verify` 没有发出、`query` 为空；留在此页：停在 `/admin/rooms`、面板还在）；`npx vitest run` 218 项（25 个文件）；`pytest tests/api` 107 项；`npm run build` 通过。全量运行：70 通过 / 0 失败 @ 8506d13（Edge 通道，`--workers=1`，约 1.1 分钟；基线 43，新增 27：`venues.spec.ts` 19、`design-system.spec.ts` 8）。
+- **教训**：路由离开守卫的确认流程里，等待期间不能做任何会触发导航的副作用（写地址栏的 `router.replace` 也算）——vue-router 完成守卫后会核对挂起导航的身份，期间另起的导航会把原跳转静默取消。「同一个确认函数服务两条路径」看起来是复用，实际把收起的副作用（筛选列表）带进了离开路径；两种去向的确认要分开写，各自的确认只做各自去向需要的事。测试上，守卫分支的行为差异（跳不跳、地址栏变不变）要各给一条用例，只测「弹不弹对话框」抓不到这类副作用。
+
+### [2026-12-08] 场地页第三修正轮：停用后焦点丢失的浏览器定位与列宽量测
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-venues`）；浏览器用例经本机浏览器测试脚本（Edge 通道，`--workers=1`，自起开发服务器）运行，单测 `npx vitest run`，取证脚本自起开发服务器，用后关闭。
+- **发现**：`venues.spec.ts` 首跑 17 通过 1 失败，失败的「停用成功后焦点在恢复按钮」断言 `locator(':focus')` 无匹配——`document.activeElement` 是 `body`。根因不在实现的原有焦点逻辑，而在浏览器行为：确认对话框关闭时原生 `dialog.close()` 会把焦点还给打开前的按钮，但按钮此刻已因请求在途被设为 `disabled`（Vue 异步渲染让禁用生效在焦点归还之后），Chromium 在聚焦元素被禁用的瞬间把焦点交回 `body`，响应返回解除禁用后焦点不会自动恢复。jsdom 不复现「禁用踢焦点」，单测一直是过的，这类问题只有真实浏览器抓得到。修复是把启停成功后的焦点主动放回状态按钮（停用与恢复是同一个 `<button>` 元素，只换文案与类名，放回它语义不变）；单测删掉手动 `focus()` 桩、断言验证实现主动放回。
+- **修复后结果**：`venues.spec.ts` 18 项全过（第 2 次，退出码 0，停用后焦点落在「恢复场地」按钮上）；`design-system.spec.ts` 场地 8 项全过（第 1 次，退出码 0，上一轮剩余三条未重跑的用例一并闭环）；`pytest tests/api` 107 项（新增建档带编号的错误体回显用例 1 项，不改 Python）；`npx vitest run` 216 项（25 个文件，场地六个文件 48 项）；`npm run build` 通过。720～1151 名称列上限 240 的量测：760px 名称 240.00 / 位置 177.97、1024px 名称 240.00 / 位置 161.97（上一轮 280 上限时此档只剩约 122，两行截断放不下几个字）、1151px 名称 240.00 / 位置 288.97，三档表格 `scrollWidth === clientWidth` 无横向滚动。
+- **教训**：「同一按钮元素保住焦点」的假设在真实浏览器不成立——禁用聚焦中的元素是浏览器主动转移焦点的触发器，解除禁用不恢复；涉及禁用态切换的焦点断言必须放回真实浏览器验证，jsdom 单测测不出。量测类断言在 `console.log` 输出实测数字（名称列、位置列、`scrollWidth`），比只断言上限多留一份证据。
+
+### [2026-12-08] 场地管理页视觉评审修正轮的验证与取证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-venues`）；浏览器用例经本机浏览器测试脚本（Edge 通道，`--workers=1`，自起开发服务器）运行，单测 `npx vitest run`，取证脚本自起开发服务器，用后关闭。
+- **发现**：`venues.spec.ts` 首跑 13 通过 3 失败，全部是测试夹具与断言口径错、不是实现错：① 两条按编号核实用例的应答档案用 `ROOMS[0]` 展开（位置「3 层东侧」），用例只填名称、提交位置为 `null`，`matchesSubmitted` 比位置永远不一致，面板永远进不了详情——应答改用位置为 `null` 的 `ROOMS[1]` 展开；② 收起行的断言写 `toHaveAttribute('aria-expanded', 'false')`，而实现是收起后整个移除属性（aria 布尔属性写 `"false"` 会被读作「可展开但收着」，与详情面板矛盾）——断言改 `getAttribute(...) === null`。单测夹具当时用 `location: null`，按文件过滤的运行 `npx vitest run tests/unit/room-create-panel.test.ts tests/unit/room-detail-panel.test.ts tests/unit/room-list-page.test.ts` 30 项全过（这条过滤器里三个文件的替身都是短文本，合同上限文本只在浏览器夹具里），浏览器夹具没对齐同一口径。
+- **修复后结果**：`venues.spec.ts` 16 项全过（第 2 次，退出码 0）；`design-system.spec.ts` 场地 8 项全过（第 1 次）；`pytest tests/api` 106 项（不改 Python）；`npx vitest run` 212 项；`npm run build` 通过。取证 20 张截图与量测结果，验收数字全部达标：1440/1024 行高 48（长名称行也是 48，`text-overflow: ellipsis` 生效、单元格 scrollWidth 1432 但列宽 280）；位置列 1440 宽 537.97、1024 宽 121.97；1024 整页与表格 `scrollWidth === clientWidth`（712=712、710=710，共享规则引起的横向溢出不再出现）；390 位置两行 42px、行高 254.5 无溢出；详情面板 y=88 < 表格 y=473；当前行 `box-shadow: inset 3px 0 0 0 rgb(198,240,0)`；越界提示 1 行；提交中帮助行 2/2；待核实正文 1440 宽 563 / 390 宽 248 六行；浅深 10 对 MD5 全不同。
+- **教训**：组件比对「提交的输入」时，浏览器夹具与单元夹具必须按同一规则构造（本例位置省略= `null`）；断言 DOM 状态先确认实现的语义（属性移除 vs 置 `"false"`），别按印象写期望值。另发现：`fetchQuery` 默认 `networkMode: 'online'` 在离线时挂起不调 `queryFn`，用 `onlineManager.setOnline(false)` 加拒收 mock 的单元用例可以在没有真实网络的情况下验证「不挂起、直接落失败提示」。
+
+### [2026-12-07] 场地管理页浏览器用例首次运行与修正
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-venues`，并线后 HEAD `e5a9ba5`，合并了 dev `5ef462a`）；浏览器用例经本机浏览器测试脚本执行（Edge 通道，`--workers=1`，自起开发服务器），单测 `npx vitest run` 25 个文件 208 项。
+- **发现**：`venues.spec.ts` 首跑 8 通过 5 失败，`design-system.spec.ts` 场地分节首跑 3 通过 5 失败。两处是实现缺陷：① 对比度用例的详情拦截 GET 分支固定返回第一个场地，点瑜伽室行详情仍显示操房 A——改为按编号从列表数据取应答；② 新建面板标题 `h2` 缺 `ref="heading"`，`focusPanel` 只滚不聚焦，浏览器用例「面板打开后焦点在标题」抓到（jsdom 单测没覆盖这条链路，补了单元断言：打开新建面板后 `document.activeElement` 是面板标题）。三处是测试口径与竞态：③ 布局用例共用含 40 字名称场地的数据，长文本把表格最小宽度撑到 1240（1024 宽横向溢出）、把位置列挤到折行（行高 64 与 1260.5）——布局断言改用不含长文本行的短文本子集（设计 9.4 的「位置用短文本，行高恰为 48」本就是布局用例的前提）；④ 新建面板布局在「待核实提示条」段仍断言主按钮是「创建场地」，而组件此时正确地进入待核实态、主按钮让位给「刷新核对」——断言按两态区分；⑤ 两处「列表重新请求」断言把计数基准取在动作完成之后，invalidate 触发的重取在等提示条断言期间往往已完成，`> before` 永远不成立——基准提前到点按钮之前。另有建档成功 mock 返回旧名称与「无权访问」标题选择器不唯一两处小修。
+- **修复后结果**：`venues.spec.ts` 13 项通过（Playwright 退出码 0）；`design-system.spec.ts` 场地分节两次运行机会用完时 5 通过 3 失败，剩余三条（新建面板布局、浅色与深色对比度）的修复（待核实态断言、补 422 拦截）已落地但未重跑。
+- **教训**：从未运行过的浏览器用例首跑失败率极高（本例 21 项里 10 项失败），写完就跑一次能省掉成串的返工；mock 应答必须与断言同一来源推导（详情按编号应答、建档按提交内容应答），「固定返回第一个」的捷径会同时骗过组件和用例。
+
 ### [2026-12-08] 教练建档带请求编号一轮的独立复核与全量运行记录
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-coaches`）；Node 25.2.1，Vitest 4.1.12（jsdom，UTC+8），Playwright 1.57.0（Edge 通道，UTC+8）。重型命令串行执行。
@@ -1123,6 +1427,29 @@
 ### [2026-12-08] 后端合同补充的文档提交
 
 - **说明**：本条对应纯文档提交（后端合同 §17.5 补教练域写操作的核实口径、§13.2.1 补 `InvalidState` 异常说明），没有运行测试；上一轮的全量结果见上一条。
+
+### [2026-12-08] 窄屏聚焦落点与提示条按钮焦点保持修正的验证
+- **环境**：同前（独立工作树 `feat/web-courses`，本轮起点 `a253eba`）；Vitest、`npm run build` 与过滤浏览器用例在工作树 `frontend/` 经本机浏览器测试脚本（Edge 通道，`--workers=1`）串行运行，后端路由测试用主检出虚拟环境、替身 Logic。
+- **现象与改法**：390 宽从已滚动的列表进入编辑态，聚焦的名称输入框停在实际 113px 的两行吸顶顶栏下面——浏览器的聚焦滚动只看目标元素在不在视口内，`scroll-margin-top` 只加在表单容器上，聚焦的输入框上没有，被顶栏盖住时不会滚。新增共享的 `revealThenFocus(container, target)`（先把带 `scroll-margin-top` 的容器滚到顶栏下方，再 `focus({ preventScroll: true })`），进入编辑态与详情、新建面板打开聚焦标题都改为同一写法。详情面板待核实提示条四个按钮与标签分区「重新提交」在查询或提交在途时从 `disabled` 改 `aria-disabled` 加 `aria-busy`、点击由守卫拦住（详情面板的 `close()` 补守卫），查不到结论下的「重新提交」保留禁用外观并附 `title`。
+- **单元测试写法**：详情面板两条既有用例改写——在途用例断言三个在场按钮（收起在查不到结论下才出现在提示条里）的 `aria-disabled`、`aria-busy` 与无 `disabled` 属性，点「重新确认」后焦点仍在该按钮（在途时按钮文字是「正在查询…」，按别名精确匹配；`mountPanel` 需 `attachTo: document.body`，焦点断言才成立），解析恢复后 aria 属性移除；查不到用例断言「重新提交」的 `aria-disabled="true"`、`title` 等于说明文案、无 `disabled` 属性。标签分区补 1 条「提交在途时『重新提交』置 aria 属性且焦点保持在按钮上」（第二次 `addCourseTag` 用 `mockImplementationOnce` 返回不 resolve 的 Promise 挂起）。浏览器用例补 1 条：390 宽先滚动列表再进入编辑态，断言焦点在名称输入框、输入框与「课程名称」标签的中心 `elementFromPoint` 命中自身、输入框顶边不小于吸顶顶栏底边（jsdom 没有 `scrollIntoView`，单元里用空实现打桩，量测只在浏览器用例做）。
+- **过滤运行**：390 编辑态聚焦落点 1 项通过；面板打开路径（「新建模板」、点行打开详情、390 编辑态）3 项通过——面板打开改为先滚到顶栏下方，点行与「新建模板」的既有用例补跑确认交互不受影响；「待核实」组 5 项通过（含归档结果待核实，直接走详情面板提示条按钮）。`npm run build` 第 1 次失败是浏览器用例命中测试函数的参数类型（`Element` 收不进 `HTMLElement` 参数），放宽为 `Element` 后通过。
+- **实际运行**：Vitest 全量 396 项通过（27 个文件；详情面板改写两条不增数，dev 基线 305 + 本分支 90 + 标签分区新增 1 = 396）；`pytest tests/api -q` 112 项通过（沿用上一轮，本轮未改 Python）。全量浏览器用例在 `8f847f7` 上以 Edge 通道单 worker 运行，98 项全部通过（按文件：`courses.spec.ts` 24、`design-system.spec.ts` 38、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 7）。
+- **未运行**：真实 API 联调 0 项。
+
+### [2026-12-08] 课程管理页第五轮修正的验证
+- **环境**：同前（独立工作树 `feat/web-courses`，本轮起点 `d02784e`）；Vitest、`npm run build` 与过滤浏览器用例在工作树 `frontend/` 经本机浏览器测试脚本（Edge 通道，`--workers=1`）运行，后端路由测试用主检出虚拟环境、替身 Logic。
+- **现象与改法**（聚焦复核两项应修与采纳建议）：校验失败滚动从滚到出错字段改为滚到 `.field` 整块并 `block: 'center'`（jsdom 没有布局，滚动行为只在浏览器用例里量：1440 与 390 宽下断言第一个出错输入框中心 `document.elementFromPoint` 命中输入框本身、第一条错误说明顶边不小于吸顶顶栏底边）；关闭确认拆「面板内收起」与「离开本页」两种口径，单元经 `RouterView` 与 `onBeforeRouteLeave` 各补一条（「仍然离开」跳到目标页且不发 `verify` / `close`、「留在此页」停在原地），浏览器用例补点侧栏离开的对话框文案与返回后的地址栏断言；「放弃修改」后焦点交还面板标题（jsdom 断言 `document.activeElement`）；长标签撑破面板改样式解决（719 以下标签列折行、「操作」列固定 120px），设计系统用例补四个宽度档的量测断言。
+- **第二轮追加暴露的两个用例缺陷**：其一，`courses.spec.ts` 的不一致用例仍点「重新提交」，而该结论下这个按钮已按新规则禁用，用例失败一次后改写为「去列表核对」收起筛选、清除筛选后重新打开面板再提交（顺带覆盖新出路与「重新确认」次按钮的层级断言）；其二，提示条纵向排布断言的容差写错——量到正文列与提示条整体宽差 68px，起初按 16px 内边距写的 40px 上限，实际 `.notice` 左右内边距是 `--s-4`（32px）加 4px 边条，修正上限为 72px，这不是页面缺陷。
+- **过滤运行**：`courses.spec.ts` 21 项通过（追加后两次过滤运行：第 1 次 20 通过 1 失败即上述不一致用例，第 2 次全过）；`design-system.spec.ts` 课程页 11 项通过（追加后两次：第 1 次 10 通过 1 失败即上述容差，第 2 次全过）。待核实提示条的正文列宽在 1440 / 1024 / 390 三档由用例量出并存测试附件，数字见 development-log 同日条目。
+- **实际运行**：课程页 7 个文件单元 89 项通过（本轮只改写断言不新增用例数；上一批 +2 后的实数，前两轮文档写 83 / 85 项有误，基线用例数实为 87）；`npm test` 全量 257 项通过（26 个文件）；`npm run build` 通过（第 1 次类型错误是上一批用例里对 `get('dialog')` 返回值调 `.exists()`——该类型已 Omit 掉 `exists`，`get` 本身找不到就抛错，断言多余，删除后通过）；`pytest tests/api -q` 112 项通过（本轮未改 Python）。
+- **未运行**：全量浏览器用例待在最终提交上重跑；真实 API 联调 0 项。
+
+### [2026-12-08] 课程管理页独立视觉评审修正的验证
+- **环境**：同前（独立工作树 `feat/web-courses`，本轮起点 `24c524b`）；Vitest、`npm run build` 与过滤浏览器用例在工作树 `frontend/` 经本机浏览器测试脚本（Edge 通道，`--workers=1`）运行，后端路由测试用主检出虚拟环境、替身 Logic。
+- **现象与改法**：视觉评审裁定后修详情面板标题（查看态显示模板名、编辑态标题可见）、说明与标签表限宽、列表脚注与编号号牌、720-1151 档名称列收窄到 240、新建面板待核实动作移进提示条、取消收起面板先按提交名称筛选、面板收起后焦点交还「新建模板」、类型字段改只读输入框、前端校验失败滚到第一个出错字段。单元新增 1 项（新建面板收起后焦点交还筛选条的「新建模板」）；校验失败滚到出错字段不补单元用例——jsdom 没有布局，`scrollIntoView` 只有调用与否可断言。
+- **过滤运行暴露的用例遗漏**：详情标题改模板名后，`courses.spec.ts` 有四处「创建成功进入详情」的标题断言（`heading 课程模板详情`）没跟上，第一轮 16 通过、4 失败，逐处改为断言对应模板名；第二轮再暴露一处待核实提示旧文案断言（19 通过、1 失败），改为新文案；第三轮 20 项全部通过。
+- **实际运行**：`pytest tests/api -q` 112 项通过（本轮未改 Python）；`npm test` 全量 255 项通过（26 个文件，课程页 7 个文件 83 项）；`courses.spec.ts` 20 项通过（三次过滤运行）；`design-system.spec.ts` 课程页过滤运行通过（本轮有注释措辞更新需实跑验证）；`npm run build` 通过。
+- **未运行**：全量浏览器用例待在最终提交上重跑；真实 API 联调 0 项。
 
 ### [2026-12-08] 并入共享页面网格分支与 dev 后的全量用例运行记录
 
@@ -1468,7 +1795,6 @@
 - **结果**：labs 第四轮（`ad5d130`）`-k equipment` 当时 16 条全部通过（服务器报告文件名 `<时间戳>-<审计标签>-subset.log`，标签为运行时指定的名称）；第五轮对补 CHECK 负向用例后的提交重跑，17 条全部通过。已知基线失败 `test_mysql_cli_reaches_login_and_exits` 不在该子集内。功能清单 EQ-01～07 更新为待验收。
 
 
-
 ### [2026-12-08] 教练管理页第七轮修正的验证：待核实主次、提示条布局与收焦滚动
 
 - **环境**：同第三轮（独立工作树，分支 `feat/web-coaches`，本轮基于 `f32979b`）。
@@ -1544,6 +1870,15 @@
 - **变异核对**：逐处还原修正前写法后对应用例均以断言失败的方式失败——创建回 `raise` 不带编号 → `record_id None != 9`；三服务同状态回读 `get()` → 返回旧快照名称；窗口按墙上时间比较 → 跨 fold 合法窗口被 `InvalidInputError` 打断；CLI 还原整窗换算与无保护的次日加法 → 三项日期用例因 `OverflowError` 失败；单元固定时刻改到 `FUTURE` 之后（等效变异，证明测试时钟而非真实时间驱动断言）→ 会员可见分支抛 `NotFoundError`。还原修正后全部通过。
 - **专用测试环境结果**：全套 `all` 模式在提交 `773ca83` 上 1171 项中 1170 项通过、1 项失败（已知基线 `test_mysql_cli_reaches_login_and_exits`，周期任务回调占位），用时 787 秒，报告 `20261206-184824-course-r1-773ca83.log`。其中 `tests/integration/test_course_catalog.py` 两条改时钟的用例（`counts_occupied`、`member_scope`）通过：会员可见性断言（99 可见、100 不可见、详情可见）由固定时刻驱动，与运行日期无关。
 
+
+### [2026-12-07] 场地管理页验证（FE-COURSE-07/08/09/11 Web 部分）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-venues`，基线 `3402b40`）；后端用主检出虚拟环境，前端依赖经 `npm ci` 安装（220 包）。
+- **后端替身路由测试**：新建 `tests/api/test_rooms.py`，`FakeCourseLogic` 记录入参并按预设返回或抛异常，`FakeRuntime` 包成 `SimpleNamespace(courses=…)`，client 夹具把路由换成 `rooms_router`。`pytest tests/api` 106 项通过（基线 52 + 新增 54，参数化展开），覆盖查询参数映射与 camelCase、默认分页、四角色读、401 / 403 / 404 / 409 映射、六种非法路径编号 × 三条路由（`fields == ["room_id"]` 且替身未触达）、请求体形状（`fields` 只列字段名、响应体不回显输入值）、`2**53+1` 大整数往返、`set_active` 旗标透传、503 `verify` 的 `recordId`（建档 null、修改与启停为编号）、`StorageError` 503 `exit`、服务层 422 无 `fields`、naive 时间按 UTC 序列化。
+- **前端单元**：`npx vitest run` 208 项通过（基线 168 + 场地 40，6 个新文件）。新增用例覆盖场地 API 五方法（路径、方法、`location` 留空显式发 `null`、`isActive` 只在筛选时出现在查询串）、`isRoomView` 形状判定、地址栏解析回落与默认值省略、码点计长校验（含代理对字符）、列表页地址栏同步 / 越界守卫 / 空库与筛选无结果两态 / 面板互斥与焦点归还 / 新建面板打开后焦点在标题、建档面板校验与三种结果未知不自动重发、详情面板六字段渲染 / 换编号重查（查询键 `computed`）/ 换目标时旧编号缓存失效 / 停用恢复确认 / 409 不发第二次请求 / 结果未知按编号核实并比对目标。
+- **类型检查与构建**：`npm run build` 通过。首跑发现 `RoomListPage` 调用了 `RoomCreatePanel` 未 `defineExpose` 的 `hasVerified()`（TS2339），在面板 expose 里补上后通过——教训：跨组件调用的 expose 方法要和引用方一起过类型检查，页面与面板拆开写完不自查就会漏。
+- **浏览器用例**：`venues.spec.ts` 13 项与 `design-system.spec.ts` 追加 8 项已写，首次真实运行的经过与修正见上方「场地管理页浏览器用例首次运行与修正」条目，覆盖列表与地址栏同步、加载失败重试、空库入口、建档校验与成功进入详情、建档结果待核实、详情打开与焦点归还、停用与恢复确认、未结束课次拒绝停用、修改资料、详情不存在、非管理员直接访问；设计系统核对三个断点的布局、主按钮唯一性、焦点环与浅深两主题对比度。
+- **待真实联调**：权限（非管理员 403 / 404）、停用 409 的课次约束、503 `verify` 的编号回填都由替身模拟；接入真实 API 后按功能清单备注重新执行验收。
 
 
 ### [2026-12-07] 教练、课程模板与场地管理及课次查询验证
@@ -1643,6 +1978,13 @@
 - **发现与修正**：仓储替身的行工厂补了状态与归档时刻参数（归档用例要预置 archived 行）；logic 替身补 `set_member_status` 记录调用；测试里生成归档时刻的断言改用「提交前后区间」而不是替身时钟（服务层 datetime 为方法内局部导入，patch 模块属性打不中）；预置课次的 INSERT 漏了 `course_sessions.capacity`（非空无默认列），首次 labs 运行触发 MySQL 1364 使关联数据保留用例失败，补 `capacity=1` 后通过——教训：本机跑不了 MySQL 时，seed 的每条 INSERT 要逐列对照建表语句里的非空无默认列。
 
 
+### [2026-12-03] 合并统计实现与示例后的验证
+
+- **环境**：Windows，Python 3.10.20，pytest 8.4.2，SQLAlchemy 2.0.58，tzdata 2026.6；隔离依赖目录运行，不连接数据库。
+- **范围**：PR #32 的统计模型、服务、测试和文档，合并 PR #35 的示例整理；最终只保留 `examples/statistics_demo.py`，删除不含骨架的单文件重复实现。
+- **结果**：`python -m pytest tests/unit/test_equipment_measurement_statistics.py -q` 为 10 项通过；后端合同检查 9 项通过；`python -B -X utf8 -m examples.statistics_demo` 输出与固定数据预期一致；`git diff --check` 通过。
+- **未运行**：labs 真实 MySQL 全套测试尚未执行。当前环境没有项目发起人提供的 labs 地址和凭据；数据库测试结果应在推送前补入本文件，文件路径与提交号以最终推送版本为准。
+
 ### [2026-12-01] 会员资料修改页第四轮审计修正的验证（PR #31）
 - **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在第五轮及其复核补充的 `5b64145` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道；浏览器测试照旧先起 `npm run dev`、跑完按 PID 停掉并确认 5173 端口释放。
 - **准备**：核实期间让页面自己的详情查询后台刷新（`queryClient.refetchQueries`，刷新前等 5 毫秒）并把指定的值写进缓存，核实 `GET` 用 `deferred` 扣住、稍后放行另一个读数，造出“缓存与核实读数不同”；未得出结论的用例把 `getMember` 替身之后的重新取数扣住不返回——确认离开时的失效发生在跳转之前，页面自己的详情查询有订阅者，重新取数一返回失效标记就被清掉。
@@ -1684,6 +2026,15 @@
   2. `owns` 只判 `attempt === current` 的变异一开始没被抓到：卸载用例都经侧栏去列表，`memberId` 消失时路由重置本来就清掉了 `attempt`；补“经‘返回详情’离开”的用例后抓到。
 - **未运行**：真实 API 联调 0 项；Chromium 通道未验证。
 
+
+### [2026-11-30] 器械与体测统计纯计算验证
+
+- **环境**：Windows，Python 3.10.20，pytest 8.4.2。项目声明的完整虚拟环境依赖未在当前机器安装，单元测试使用隔离的依赖目录运行。
+- **准备数据**：4 台器械覆盖可用、维修中和报废状态，分布在“力量区”和“有氧区”；2 条维修记录各覆盖未完成和已完成；4 条体测记录覆盖 2 名会员、乱序输入、缺体脂和单条记录。
+- **执行与期望**：器械总数为 4，可用 2 台，维修中 1 台，报废 1 台，可用率 50.00%，维修解决率 50.00%，位置分组稳定；会员 7 按时间排序后体重从 80.00 kg 变为 75.00 kg，首末任一体脂为空时变化为 `None`；会员 8 只有一条记录，身高和体重变化为 `None`。
+- **结果**：`python -m pytest tests/unit/test_equipment_measurement_statistics.py -q`，10 项通过；`python -B -X utf8 -m examples.statistics_demo` 输出与上述结果一致。
+- **边界与失败**：空器械列表返回零值和未定义百分比；空体测列表返回零记录和空会员元组；重复器械、重复体测、维修指向范围外器械、非法器械状态、维修完成字段不成对和体测时刻缺时区均抛 `InvalidInputError`；体脂首末均存在时计算差值；UTC 20:00 的测量时刻按上海门店时区显示为次日 04:00。
+- **未运行**：未连接 MySQL，未验证真实器械查询和体测授权数据接入；未运行项目完整 pytest 套件，因为当前机器缺少项目声明的完整测试环境。
 
 ### [2026-11-30] 会员资料修改页审计修正的验证（PR #31）
 - **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-edit`，基于 dev 的 `01369c5`，在 `a49585b` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；浏览器测试先起 `npm run dev`（等到 `Local:` 就绪行），跑完按 PID 停掉并确认 `netstat -ano | grep :5173` 没有 `LISTENING`。
@@ -2308,6 +2659,20 @@
 - **导入闭包**：本轮只改前端与文档，被测提交 `c80bfd3` 的后端闭包不变。
 
 
+### [2026-12-09] 会员权益单元并入 dev 后的核对与首轮独立审计修正的验证
+- **环境**：Windows 11，同一独立工作树（分支 `feat/web-entitlements`）；前端命令在 `frontend/` 目录串行运行，浏览器用例串行运行（Edge 通道、`--workers=1`）。
+- **并入后的核对**：分支并入 dev `84db674` 后，在合并提交 `c4d41dd` 上全量浏览器测试 114 项通过 / 0 失败（按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 45、`entitlements.spec.ts` 7、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7），同提交上 Vitest 499 项通过（37 个文件）、生产构建通过，替身路由测试 `pytest tests/api` 213 项通过。
+- **首轮独立审计修正的验证**：修正分三个提交——作废提示与在途标记（详情页提示条挪出详情状态分支、结果未知按当前详情状态计算、作废在途时按钮禁用）、筛选分段与员工文案（分段点击只带地址栏已生效的日期、员工视角状态文案去掉「我的」、资格摘要改用带无障碍名称的 section）、补用例（列表页后台刷新失败保留表格、详情页作废成功后的缓存失效范围、替身路由拒绝路径）。代码与测试的最终提交 `65216ca` 上：`pytest tests/api` 220 项通过（新增 7 个用例函数：健身卡详情教练 403、作废 409 与 404，课包列表未登录 401 与教练 403、详情教练 403 与 404、作废 404）；全量 Vitest 512 项通过（37 个文件，新增 13 项——健身卡详情 3、课包详情 2、健身卡列表 4、课包列表 4）；`npm run build`（`vue-tsc --noEmit` 与生产构建）通过；全量浏览器测试 114 项通过 / 0 失败（文件分布同上，Edge 通道约 2.5 分钟，运行记录保存在工作树本地日志）。
+- **过滤词再次撞车**：本轮本想带 `entitlements member-detail` 过滤只跑两个文件，实际又执行了全量 114 项（全部通过）：与首次交付时同一现象，工作树目录名含「entitlements」，命令行文件过滤按绝对路径做正则匹配时命中仓库里所有文件；结果按全量记录，没有为跑子集重试。
+
+### [2026-12-09] 会员权益单元的验证：替身路由、单元、浏览器用例与过滤词撞车
+- **环境**：Windows 11，独立工作树（分支 `feat/web-entitlements`，基线为共用组件分支并入后的 `28bd7b5`）；前端命令在 `frontend/` 目录串行运行，浏览器用例串行运行（Edge 通道、`--workers=1`）。
+- **替身路由测试**：`pytest tests/api` 142 项全部通过（新增 `tests/api/test_entitlements.py` 覆盖卡与课包的列表筛选参数、角色门槛、详情 404 口径、作废成功返回当前 View 与 409 原因；`test_members.py` 补资格摘要路由）。后端行为自 `a0eb9b1` 起未变，之后只有注释调整，本单元后续前端提交沿用这一结果。
+- **单元测试**：全量 `npx vitest run` 416 项通过（32 个文件）。本单元新增六个文件——`entitlements-api.test.ts`（HTTP 参数序列化、类型守卫拒绝残缺响应）、`entitlements-list-query.test.ts`（地址栏解析与回写的回落规则）、`gym-card-list-page.test.ts` 与 `package-list-page.test.ts`（员工定位会员、分段与日期筛选、占位数据不当成空库、越界页码回第 1 页、首次失败替换式错误态与后台刷新失败保留表格）、`gym-card-detail-page.test.ts` 与 `package-detail-page.test.ts`（判别联合分派、来源明细、作废确认正文、409 原句、作废后失效列表与资格缓存、结果未知重读核实）；另扩充 `member-detail-page.test.ts`（资格摘要块、权益链接带 `memberId`）与 `member-edit-page.test.ts`。
+- **浏览器用例**：`entitlements.spec.ts` 七条——列表筛选写地址栏与接口请求、次卡剩余次数与课包余额三分类、卡详情购买与赠送两形、管理员经确认对话框作废成功、课包被占用作废 409 显示服务原句、教练被路由门槛拦下不发权益请求、会员详情资格摘要与按会员定位进入列表；`design-system.spec.ts` 追加权益页面的触控尺寸、行高、一页一个主按钮与黄金比例分栏核对。
+- **过滤词撞车**：第一轮本想带 `entitlements design-system` 过滤只跑两个文件，实际跑了全量 97 项。原因是 Playwright 的命令行文件过滤按绝对路径做正则匹配，本工作树目录名含「entitlements」，过滤词命中仓库里所有文件。这次撞车提前给出了全量基线：97 项里 93 项通过、4 项失败，失败的全是 `member-detail.spec.ts`——该文件自己的 `DETAIL_URL` 正则没有 `$` 锚定，把会员详情页新增的资格请求 `/api/members/{id}/gym-membership` 吞进详情拦截，导致请求计数与断言错位；「关联业务都不是链接」的断言也因详情页新增权益链接而过时。修正：详情正则加 `$` 锚定、新增资格摘要的拦截与替身、六处断言同步改写。第二轮在同一脚本加 `--last-failed` 只重跑这 4 项，全部通过；最终提交（`41ff421`）上的全量运行 97 项全部通过（退出码 0）。给后续分支的提示：过滤词不要与工作树目录名撞车，撞车时过滤等效全量。
+- **其余验证**：`npm run build`（`vue-tsc --noEmit` 加生产构建）通过；`import_closure.py check 28bd7b5` 退出 0（改动 Python 文件 6 个、数据库输入 0、其余为 docs 与 frontend 改动）。
+
 ### [2026-12-10] 课程标签无时区时间戳序列化用例的修正
 
 - **环境**：本机虚拟环境（无 MySQL，路由替身测试）；独立工作树、分支 `feat/api-course-tags`。
@@ -2316,6 +2681,15 @@
 - **本地结果**：`tests/api/test_course_tags.py` 30 项通过；`tests/api` 全目录 196 项通过。
 - **变异核对**：临时把 `CourseTagResponse.from_view` 里的 `to_utc(view.created_at)` 改为直接使用 `view.created_at`，该用例失败，`createdAt` 实际输出 `2026-10-19T02:00:00`（无 Z 后缀）；按字节还原后复跑通过。
 - **范围**：本轮只改测试文件与测试笔记，后端导入闭包不变；专用测试环境的结果沿用本分支并入开发分支之后的头上的全套。
+
+### [2026-12-10] 权益页面视觉评审修正的验证与变异核对
+- **环境**：Windows 11，同一独立工作树（分支 `feat/web-entitlements`，基线 `7e73e7f`）；前端命令在 `frontend/` 目录串行运行，浏览器用例串行运行（Edge 通道、`--workers=1`），后端替身路由测试在工作树根目录用主检出的虚拟环境解释器执行。
+- **处理与分提交验证**：修正分五个代码提交，前两个在各提交上实跑验证，后三个按用例增减静态推算并由当前头全量实跑兜底。`eac98a3`（列表与布局）上：`pytest tests/api` 220 项通过（本修正无 Python 改动，与基线一致）、全量 `npx vitest run` 513 项通过（37 个文件，较基线 512 新增课包列表选人面板一条）、`npm run build` 通过、`npx playwright test design-system.spec.ts -g "权益"` 5 项通过（新增多宽度无横向滚动、选人按钮可见可命中、390 卡片列名、详情纵向相邻左缘对齐四条，原权益触控尺寸一条保留）。`4ee2150`（详情页与文案）上：`pytest tests/api` 220 项通过、全量 `npx vitest run` 516 项通过（37 个文件，较上一提交新增顶栏标题按角色取词、健身卡「重新核实」只读、课包员工返回入口三条）、`npm run build` 通过、`npx playwright test entitlements.spec` 8 项通过（新增员工视角标题与卡详情返回一条，会员详情定位进入的既有用例断言同步改为员工标题）。`7ee2c0b`（作废口径提成 `voidOutcome.ts` 两页共用）上：新增课包详情「重新核实」单元用例一条（静态推算 Vitest 517 项），提交时对修正前代码跑失败完成区分力核对（提交说明记录）；课包详情补齐入口无浏览器用例增减。`c1ab10d`（课包表两列放开折行）上：无用例增减（Vitest 517 项不变），`design-system.spec.ts` 权益多宽度用例 1440 档「表格面板无横向溢出」断言自本提交起依赖两列折行才成立，断言注释更新钉住该依赖。`7d5644`（持卡人显示姓名与编号）上：两个详情页各新增单元用例四条（员工视角查到会员详情显示「姓名（编号）」、403 回落只显示编号且链接不变、会员视角不另查、作废正文带姓名，静态推算 Vitest 525 项），浏览器用例无增减，两条既有断言改写（作废确认正文与员工卡详情持卡人一栏带姓名）。
+- **当前头的全量验证**：2026-12-11 在五个提交落地的 `7d5644` 上统一实跑：全量 `npx vitest run` 525 项通过（37 个文件，其中权益六个单元文件 69 项：`entitlements-api` 5、`entitlements-list-query` 7、`gym-card-list-page` 15、`gym-card-detail-page` 17、`package-list-page` 11、`package-detail-page` 14），`npm run build` 通过，全量浏览器测试 119 项通过 / 0 失败（按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 49、`entitlements.spec.ts` 8、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7；Edge 通道、`--workers=1`，约 2.0 分钟），替身路由测试 `pytest tests/api` 220 项通过。静态推算链（512 → 513 → 516 → 517 → 517 → 525）与实跑 525 一致。
+- **浏览器用例的一次返工**：`entitlements.spec` 首次运行 7 项通过、新用例失败——用例从 `?memberId=1043` 进入但 mock 卡数据的持卡会员是 12，返回链接按详情数据里的会员编号计算，落到了 `?memberId=12`；统一 mock 数据与进入路径的会员编号后单独重跑该用例通过。
+- **变异核对**：对第 1 项（右栏列定义）与第 3 项（详情纸面单列定义）各删一次列定义验证用例区分力。删右栏列定义单独运行时 1440 / 1024 两档没有失败——去掉操作列加余额折行后课包表的最小内容宽已低于 1440 的右栏宽，1024 又已折单列，该列定义在这两个场景不再是唯一防线；为此给多宽度用例补 1280 档断言（右栏约 564px 窄于表格最小宽约 632px，无列定义时 auto 轨道撑出页面级横向滚动）。两个变异合并在一次运行里（分别影响列表页与详情页，互不接触）：1280 档的页面级横向滚动断言（scrollWidth 1374 > 1280）与详情的左缘对齐断言（偏差 958px）各自失败，恢复列定义后全绿。变异核对合计三次运行，加上两次正常验证共五次，比计划多一次（变异 1 的单独运行未给出区分、用例返工重跑一次），均已如实记录。
+- **文档提交的自查**：权益六个单元文件的条数按 `grep -c` 静态核对（合计 69，与分项实跑一致），浏览器分项数字从运行日志统计；功能清单本轮未改（五个提交为视觉与文案修正，不改变功能级备注与状态）；开发记录无 CR 行尾；新增行敏感词扫描无命中。
+
 
 ### [2026-12-12] 教练建档操作名登记补齐的验证
 
@@ -2353,6 +2727,48 @@
 - **前端沿用**：`frontend` 与 `src/web` 两个目录的树与 `c77c42e7` 相同，全量 Vitest、生产构建与浏览器用例按树相同沿用 `d95469aa` 的结果（855 项 / 54 个文件、构建通过、226 项 / 0 失败）。
 - **MySQL 沿用核对**：真实 MySQL 全套不在本分支重跑，按白名单目录外无差异、后端导入闭包相同沿用开发分支被测提交 `04c6b1a4` 的结果。两条命令复核：排除前端、文档、Web 适配层与替身测试目录后的差异比对对 `04c6b1a4` 与 `4a950433` 均退出 0；导入闭包比对退出 0（两侧各 158 个模块逐模块相同）。
 
+### [2026-12-12] 候补分支并入开发分支与销售订单链头后的合并修正、清欠与收尾验证
+
+- **环境**：Windows 11，独立工作树、分支 `feat/web-waitlist`；合并提交 `e9c487e0`（父 `3cf64c33` 与 dev `4a950433`）与 `b952e4ce`（父 `e9c487e0` 与销售订单分支头 `a1b4e54e`，含 dev `bf8c0709`、教练管理页与销售订单页）。dev 其后又前进到 `ba85852c`，按吸收任务的范围不再追加并入。后端命令在工作树根目录执行，前端的构建与单元测试依次运行，浏览器用例本轮不跑。
+- **并入前头的全量数字（引用）**：`3cf64c33` 上 `python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 12 项通过；`pytest tests/api`（同参数）356 项通过；`frontend/` 下 `npx vitest run` 全量 586 项通过（43 个文件）；`npm run build`（含 vue-tsc 类型检查）通过；全量浏览器用例 148 项通过（Edge 通道、`npx playwright test --workers=1`；按文件 accounts 16、bookings 9、design-system 67、member-create 9、member-detail 6、member-edit 9、members-list 6、schedule 10、shell 7、waitlist 9）。首轮独立审核修正（`d02f0066`、`77ebcf13`、`3cf64c33`）的定向验证与变异核对随各提交完成。
+- **合并修正一（`23ce62ae`）**：`b952e4ce` 上 `npx playwright test --list`（只收集用例，不启动浏览器）对 9 个被触及的浏览器用例文件做语法核对，design-system 文件报 Unexpected end of file。逐提交回查：上游 `9b973bb9` 把销售订单用例插入该文件时，订单列表与订单详情两个用例的结尾闭合行没有跟过来（对照 `7342193d` 的销售段原文，110 行只插入了 107 行），错误在并入前就存在。在合并结果上按原文补回 4 行，修正后 9 个文件全部收集成功，共 210 个用例。
+- **合并修正二（`73f145d3`）**：定向跑候补相关八个单元文件时 `shell.test.ts` 两条挂整个外壳的横幅用例失败。其一为装配缺失：并入的顶栏未读数轮询要求查询库与通知 API 已装配，两条用例照同文件既有写法补插件与替身（替身的列表调用返回一页空结果）。其二为行为退化：横幅过滤改用逐条判定的 `isHandledOnRoute` 后只保留了建档与报修分支，本分支的预约、取消预约与加入候补三个操作的处理页接管没有跟过来；按同一结构补回两条分支（我的预约页接管 book 与 cancel_booking，我的候补页接管 join_waitlist）。修正后八个文件合计 93 项通过（waitlist-api 10、member-waitlist-page 12、coach-waitlist-page 6、front-waitlist-page 13、book-dialog 10、front-bookings-page 23、session-detail-page-book 11、shell 8）。
+- **合并修正三（`6d551b56`）**：收尾全量 Vitest 首跑 999 项中 1 项失败——navigation 的「只有声明了页面的入口算已实现」用例，前台已实现入口的实际值比断言多一个 `/equipment`。改写该断言时漏了开发分支已实现的器械与报修页（管理员与会员两条断言数组原本就含它）；按侧栏渲染顺序补到前台数组末尾，定向复跑 7 项通过后全量复跑 999 项通过。
+- **清欠（一个只改文档的提交）**：后端分册 17.2 / 17.4 / 17.5 按路由与服务实现补全候补的角色、查询参数与失败清单（见设计决策同日条目）；12-10 候补条目的来源短号 `d78831d` 更正为 `d78831e`（`d78831d` 在仓库里不存在），并补全量单元测试与浏览器测试的命令行；前端测试说明登记候补的四个新增单元文件（合计 41 项）与三个既有文件的补充用例。
+- **收尾四项（合并与修正之后的树上）**：`pytest tests/contracts` 18 项通过；`pytest tests/api` 689 项通过；`frontend/` 下 `npx vitest run` 全量 999 项通过（69 个文件）；`npm run build` 通过（4.01 秒）。
+- **独立审核建议不采纳（测试写法与提交历史类）**：S15——中间两个提交（`9e50ce3`、`d78831e`）的测试文件带类型错误，修正落在 `842fd1d`，逐提交检出不能独立过构建；历史不改写，教训（提交前先跑构建）已记在 12-10 候补条目。S16——候补浏览器用例的列表与创建两条拦截规则都匹配同一地址，靠注册顺序区分（后注册先匹配）；其中一处已写注释说明顺序（12-10 条目记录过第一轮因此失败），改为按请求方法分派或收紧匹配会改动已通过的用例，保留顺序写法，后续新增用例沿用同一约定并写注释。
+
+### [2026-12-12] 到课单元并入销售检查点头后的验证
+
+- **环境**：Windows 11、独立工作树、分支 `feat/web-attendance`；合并提交 `292be6a1`（父 `76deb2f5` 与 `1382cf4c`），其后为文档回填提交。本机虚拟环境跑后端（路由替身）；重型命令串行运行，前端单元测试限 4 个工作进程。
+- **双父核对**：相对 `1382cf4c` 差异 39 个文件，全部属于到课域新文件、被触及的共享文件与文档；删除行逐条可解释（进度句合并版、路由总表名单路径修正、记录条目重排的 diff 呈现、占位路由删除、浏览器段与导航清单替换）。相对 `76deb2f5` 的删除行为销售检查点侧的措辞修正（共享样式重排、README 与 import 单行化、设计记录孤立标题删除）。backend.md 相对 `1382cf4c` 的 58 行删除逐条核对，无到课内容丢失（到课路由族段完整保留）。双向 `git diff --check` 干净；`package.json` 与锁文件无变化，无需安装。
+- **后端**（合并头实跑）：`pytest tests/contracts` 18 项通过（1.38 秒）；`pytest tests/api` 549 项通过（50.85 秒，1 条 Starlette/httpx 弃用警告，与既往相同），数字为销售检查点 495 项加到课域 54 项。
+- **前端单元**：全量 Vitest 974 项通过（64 个文件，36.88 秒），数字为销售检查点 913 项加到课域 61 项（`attendance-api` 8、`attendance-list-query` 10、`attendance-session-list-page` 9、`session-roster-page` 20、`booking-actions` 14）；`navigation.test.ts` 定向 7 项通过（管理员已实现清单并集断言）。
+- **生产构建**：通过（5.00 秒，含类型检查）。
+- **浏览器用例**：不启动浏览器；被合并触及的 11 个用例文件 `--list` 收集 214 条无语法错误，全量浏览器运行留待后续检查点统一执行。
+
+### [2026-12-12] 体测、课程、场地与预约候补检查点的五项全量验证
+
+- **环境**：Windows 11，独立工作树；检查点合并提交 `f585f0a2`（父为链上清理提交 `f29de703` 与开发分支头 `1ed51f35`）。后端命令在工作树根目录执行，前端的构建、单元测试与浏览器用例依次运行，浏览器用例经 Edge 通道单 worker 运行。
+- **命令与结果**：在 `f585f0a2` 上：`python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 33 项通过；`pytest tests/api`（同参数）851 项通过（约 1 分 34 秒）；`frontend/` 下 `npx vitest run --maxWorkers=4` 全量 1287 项通过（89 个文件，43.69 秒）；`npm run build`（含 vue-tsc 类型检查）通过（5.92 秒）；全量浏览器用例 357 项通过 / 0 失败（Edge 通道、`--workers=1`，约 8.2 分钟；按文件：design-system 117、equipment 43、courses 24、coaches 21、venues 21、accounts 16、products 14、measurements 12、schedule 10、shell 7、sales 5、sale-orders 4、bookings 9、waitlist 9、notifications 9、member-create 9、member-edit 9、members-list 6、member-detail 6、member-archive 6）。分组核对与各单元记录一致：体测 5 个文件 103 项、课程 7 个文件 93 项、场地 6 个文件 59 项、教练 6 个文件 66 项。
+- **数据库测试**：本分支未重跑真实 MySQL 全套；链分支相对开发分支只有 `frontend/`、`docs/`、`src/web/` 与前端测试目录的差异，`frontend/` 与 `src/web` 的树与并入前相同，按既定口径沿用开发分支被测提交的全套结果。
+- **记录口径**：2026-12-08 有一条标题带单元名后缀的旧条目「并入共享页面网格分支与 dev 后的全量用例运行记录」未在本链保留：它的数字与开发日志同日的体测并入条目（合并提交 `adca727` 那次全量运行）相同，运行记录由那条承载，不另留一份。
+
+### [2026-12-10] 入场登记单元的验证
+
+- **环境**：Windows 11、独立工作树、分支 `feat/web-entry`、起点 `7e73e7f`；前端命令在本机串行执行。
+- **后端**：`pytest tests/api` 243 项通过（起点 220，入场路由新增 23）。首跑 5 失败均为用例问题：三分支各需显式设置替身返回的视图；422 的 fields 实际带判别键值（如 `source.visit_gym_card.gymCardId`），按实际行为修订期望后全过。
+- **单元**：全量 Vitest 536 项通过（40 个文件；起点 512/37）。新增 `entries-api.test.ts` 6 项、`entry-register-page.test.ts` 13 项、`pending-register-entry.test.ts` 4 项，并扩充 `pending-commands.test.ts`（规格登记补入场项，类型检查覆盖该文件）与 `shell.test.ts`（入场横幅用例）。页面用例首跑暴露两处实现问题：`invalidateQueries` 的键不解包响应式引用（改传当前值）、离开确认对话框需要打桩 `showModal` / `close`。
+- **构建**：`npm run build` 通过；类型检查拦下两处（`owner` 以响应式引用传给 `string` 参数、守卫测试把 `authorization: null` 写进 `Partial` 覆盖）。
+- **浏览器**：按单元过滤器运行 `npx playwright test`（入场与设计系统两个文件）。`entries.spec` 首跑 4/6，两处失败一为断言与实现不一致（结果卡来源未带卡名，页面补 `sourceNameFor` 后显示「次卡 30 次卡（编号 32）」）、一为核实编号是页面新生成的随机 UUID（断言改按 UUID 形状），第二跑 6/6；`design-system.spec` 46/46（含新增入场页布局核对 1 项）。
+- **已知项**：全量浏览器测试 121 项通过 / 0 失败，在首轮独立审计修正后的 `b44aadb` 上运行（见下方修正条目）；`test_mysql_cli_reaches_login_and_exits` 仍为仓库基线已知失败项。
+
+### [2026-12-10] 入场登记单元首轮独立审计修正的验证
+- **环境**：Windows 11，同一独立工作树（分支 `feat/web-entry`）；前端命令在本机串行运行。
+- **处理**：独立审计发现两条阻塞与若干应修：结果未知且自动核实也失败时页面落回登记表单、换会员后显示上一位会员的结果卡、带记录进入时地址栏与待核实内容脱节、卡详情缓存不失效、会员加载失败状态未实现、多处失败分支无用例。修正集中在页面状态机（核实先进面板再核实、换会员重置、地址栏对准后再核实、定论与拒绝后的缓存失效、会员详情错误态），配套单元用例新增九条、改写一条；浏览器用例「横幅跳转处理页」改写末尾断言。
+- **验证**：`5cf35da` 上 `pytest tests/api` 243 项通过、`frontend/` 目录 `npx vitest run` 全量 545 项通过（40 个文件，入场页文件 22 项）、`npm run build` 通过、`npx playwright test` 按单元过滤器运行入场 6 项与设计系统入场布局 1 项通过；`b44aadb`（结果卡说明对三种来源成立）上入场页测试文件 22 项通过，并在此提交上复跑全量：`pytest tests/api` 243 项通过、全量 Vitest 545 项通过（40 个文件）、`npm run build` 通过、全量浏览器测试 121 项通过 / 0 失败（Edge 通道，约 2.2 分钟；按文件：`accounts.spec.ts` 16、`design-system.spec.ts` 46、`entitlements.spec.ts` 7、`entries.spec.ts` 6、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`schedule.spec.ts` 10、`shell.spec.ts` 7）。
+- **导入闭包**：本轮只改前端、测试与文档；`b44aadb` 上依赖 MySQL 的测试所导入的模块与起点 `7e73e7f` 相同（各 136 个模块），数据库测试沿用起点口径，本轮未重跑。
+
 ### [2026-12-12] 容器部署说明的闭合复核与修正
 
 - **环境**：Windows 宿主，独立工作树，只改文档；核对对象是并入开发分支头 `ba85852c` 之后的合并提交 `8673b1fc`。本轮不启动容器、不连接 MySQL。
@@ -2362,3 +2778,21 @@
 - **记录口径**：部署分支自己的 2026-12-11 条目里，「这些外部验证」写明所指为真实 compose 演练、VM 部署与网关链路；「本机没有 Docker」改为「Windows 宿主不直接运行 Docker（Docker、MySQL 与 Compose 在同机 VM 上执行）」，小标题改为「静态核对（不启动容器）」；2026-12-07 的部署演练条目补指向 2026-12-12 的「固定名称部署的 VM、VPS 与重启数据保留复测（deploy/compose）」条目，并注明 TLS 证书签发未覆盖。开发分支带入条目里的同类表述与内部用语不在这次修正范围内。
 - **关闭确认**：修正后由另一名评审复核，应修 1 确认关闭（提示文案与代码生成结果逐码点相同；`f51ae137` 的建表脚本确实不含 `create_coach`，生产数据卷升级准确落在「操作约束过期」）。复核指出记录里两处陈述不实：登记修正 `a8f6106a` 不是随开发分支头 `ba85852c` 带入的，而是经本分支的合并提交 `0d44dbbd` 进入；「没有重跑测试」与实际跑过合同测试不符。两处已改正，建议项（沿用写成条件句、升级提示、第二类与第三类处置统一、指向写明条目标题）一并处理。
 - **验证**：只改文档，前端测试与 MySQL 集成用例没有重跑；改后在 Windows 宿主运行 `pytest tests/contracts -q`，27 项通过，`git diff --check` 无输出。被测提交 `0d44dbbd` 的真实 MySQL 全套在专用测试环境运行中；该全套通过后，这次只改 `docs/` 与 `frontend/` 下文档的提交按两条命令沿用其结果：后端导入闭包逐模块相同（两侧各 158 个模块）、前端 / 文档 / Web 适配层 / 替身测试目录之外无差异。
+
+### [2026-12-12] 体测、课程、场地与预约候补并入开发分支新头后的五项复验
+
+- **环境**：Windows 宿主，独立工作树；实跑头 `87e46033`（并入开发分支头 `ea3c0f26` 的合并提交 `f1ed46a5` 之后只改文档的提交，代码与合并提交相同）。后端命令在工作树根目录执行，前端的构建、单元测试与浏览器用例依次运行，浏览器用例经 Edge 通道单 worker 运行。
+- **命令与结果**：`python -B -X utf8 -m pytest tests/contracts tests/api -q -rs -p no:cacheprovider` 893 项通过（96.57 秒；开发分支新增 `test_compose_contracts.py` 8 项、既有的 `test_backend_contracts.py` 补 1 项，比上一检查点的 884 项多 9 项）；`pytest tests/contracts/test_feature_list.py` 单独运行 15 项通过；`frontend/` 下 `npx vitest run --maxWorkers=4` 全量 1289 项通过（89 个文件）；`npm run build`（含 vue-tsc 类型检查）通过（5.88 秒）；全量浏览器用例 357 项通过 / 0 失败（Edge 通道、`--workers=1`，约 7.6 分钟；用例文件与上一检查点相同）。
+- **数据库测试**：未在本头重跑真实 MySQL 全套；按「白名单目录外无差异、后端导入闭包相同」沿用被测提交 `0d44dbbd` 在专用测试环境的全套结果（3111 项通过）。
+
+### [2026-12-12] 到课、入场、权益与赠卡规则这一批检查点的五项全量验证
+
+- **环境**：Windows 宿主，独立工作树，不连数据库。全量浏览器用例在头 `efafdc73` 上运行；其余四项在并入开发分支头 `2e7d860f` 之后的合并提交 `dc029843` 上运行，并入前后 `frontend/` 与 `src/web` 的树相同。后端命令在工作树根目录执行，前端命令在 `frontend/` 下执行；浏览器用例经 Edge 通道单 worker 运行。
+- **命令与结果**：`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 1060 项通过（85.41 秒）；`npx vitest run --maxWorkers=2` 全量 1512 项通过（109 个文件，90.96 秒）；`npm run build`（含 vue-tsc 类型检查）通过（5.00 秒）；`npx playwright test --list` 列出 24 个文件 416 条；全量浏览器用例 416 项通过 / 0 失败（约 5.1 分钟；按文件：design-system 134、equipment 43、courses 24、coaches 21、venues 21、accounts 16、attendance 16、products 14、gift-rules 12、measurements 12、schedule 10、bookings 9、member-create 9、member-edit 9、notifications 9、waitlist 9、entitlements 8、shell 7、entries 6、member-archive 6、member-detail 6、members-list 6、sales 5、sale-orders 4）。分组核对与各自记录一致：到课 16 项、入场 6 项、权益 8 项、赠卡规则 12 项。
+- **数据库测试**：未在本头重跑真实 MySQL 全套；按「允许差异的目录之外无差异、后端导入闭包相同」沿用被测提交 `0d44dbbd` 在专用测试环境的全套结果（3111 项通过）。
+
+### [2026-12-12] 到课这一批修正后在最终头上重跑的五项全量
+
+- **环境**：Windows 宿主，独立工作树，不连数据库。本轮修正两项：删除并入入场登记页时带回的重复会员选择器样式分节，补回两份说明里并入时丢失的浏览器用例登记与接口拦截概览句。五项全部在修正后的头 `3686c5fd` 上串行运行。
+- **命令与结果**：`python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 43 项通过（1.35 秒）；同参数 `pytest tests/api` 1017 项通过（114.71 秒），两项合计 1060 项，与检查点合计相同；`frontend/` 下 `npx vitest run --maxWorkers=2` 全量 1512 项通过（109 个文件，93.66 秒）；`npm run build`（含 vue-tsc 类型检查）通过（5.62 秒）；`npx playwright test --list` 列出 24 个文件 416 条；全量浏览器用例 416 项通过 / 0 失败（Edge 通道、单工作进程，约 7.3 分钟）。
+- **数据库测试**：本轮未连接数据库；修正后的头与被测提交 `0d44dbbd` 之间允许差异的目录之外无差异、后端导入闭包相同（两侧各 158 个模块），其专用测试环境全套结果（3111 项通过）继续适用。
