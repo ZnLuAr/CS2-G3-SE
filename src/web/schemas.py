@@ -26,7 +26,6 @@ from src.models.contracts import (
     EquipmentStatus,
     EquipmentView,
     GiftedGymCardOriginView,
-    GymCardOriginView,
     GymCardProductView,
     GymCardStartPolicy,
     GymCardStatus,
@@ -666,46 +665,6 @@ class CourseSessionResponse(ApiModel):
 CourseSessionPageResponse = PageResponse[CourseSessionResponse]
 
 
-class EntitlementPurchasedOriginResponse(ApiModel):
-    """购买来源的健身卡；`kind` 是 HTTP 层补的判别键（View 联合没有它）。"""
-
-    kind: Literal["purchase"]
-    sale_order_id: BusinessId
-    sale_item_id: BusinessId
-
-
-class EntitlementGiftedOriginResponse(ApiModel):
-    """赠送来源的健身卡；赠卡编号、触发订单明细与命中的规则版本。"""
-
-    kind: Literal["gift"]
-    gift_grant_id: BusinessId
-    trigger_sale_order_id: BusinessId
-    trigger_sale_item_id: BusinessId
-    gift_rule_id: BusinessId
-
-
-EntitlementGymCardOrigin = Annotated[
-    EntitlementPurchasedOriginResponse | EntitlementGiftedOriginResponse, Field(discriminator="kind")
-]
-
-
-def _gym_card_origin_from_view(origin: GymCardOriginView) -> EntitlementGymCardOrigin:
-    """购买与赠送两个来源形按 View 类型分派，并补上判别键 `kind`。"""
-    if isinstance(origin, GiftedGymCardOriginView):
-        return EntitlementGiftedOriginResponse(
-            kind="gift",
-            gift_grant_id=str(origin.gift_grant_id),
-            trigger_sale_order_id=str(origin.trigger_sale_order_id),
-            trigger_sale_item_id=str(origin.trigger_sale_item_id),
-            gift_rule_id=str(origin.gift_rule_id),
-        )
-    return EntitlementPurchasedOriginResponse(
-        kind="purchase",
-        sale_order_id=str(origin.sale_order_id),
-        sale_item_id=str(origin.sale_item_id),
-    )
-
-
 class EntitlementDurationGymCardResponse(ApiModel):
     """期限卡形：按 `validFrom`～`validUntil` 的日历窗口生效。"""
 
@@ -719,7 +678,7 @@ class EntitlementDurationGymCardResponse(ApiModel):
     valid_from: date
     valid_until: date
     status: GymCardStatus
-    origin: EntitlementGymCardOrigin
+    origin: GymCardOriginResponse
     created_at: datetime
     updated_at: datetime
 
@@ -736,7 +695,7 @@ class EntitlementDurationGymCardResponse(ApiModel):
             valid_from=view.valid_from,
             valid_until=view.valid_until,
             status=view.status,
-            origin=_gym_card_origin_from_view(view.origin),
+            origin=_origin_from_view(view.origin),
             created_at=to_utc(view.created_at),
             updated_at=to_utc(view.updated_at),
         )
@@ -753,7 +712,7 @@ class EntitlementVisitGymCardResponse(ApiModel):
     total_entries: int
     remaining_entries: int
     status: GymCardStatus
-    origin: EntitlementPurchasedOriginResponse
+    origin: PurchasedGymCardOriginResponse
     created_at: datetime
     updated_at: datetime
 
@@ -768,7 +727,7 @@ class EntitlementVisitGymCardResponse(ApiModel):
             total_entries=view.total_entries,
             remaining_entries=view.remaining_entries,
             status=view.status,
-            origin=_gym_card_origin_from_view(view.origin),
+            origin=_origin_from_view(view.origin),
             created_at=to_utc(view.created_at),
             updated_at=to_utc(view.updated_at),
         )

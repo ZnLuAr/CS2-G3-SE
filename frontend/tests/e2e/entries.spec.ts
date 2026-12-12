@@ -10,12 +10,12 @@ const NO_MEMBERSHIP = { memberId: '12', businessDate: '2026-12-10', isMember: fa
 const DURATION_CARD = {
   kind: 'duration', id: '31', memberId: '12', productId: '5', name: '标准年卡',
   validDays: 365, startPolicy: 'immediate', validFrom: '2026-11-01', validUntil: '2027-10-31', status: 'active',
-  origin: { kind: 'purchase', saleOrderId: '88', saleItemId: '101' }, createdAt: STAMP, updatedAt: STAMP,
+  origin: { originKind: 'purchase', saleOrderId: '88', saleItemId: '101' }, createdAt: STAMP, updatedAt: STAMP,
 }
 const VISIT_CARD = {
   kind: 'visit', id: '32', memberId: '12', productId: '6', name: '30 次卡',
   totalEntries: 30, remainingEntries: 27, status: 'active',
-  origin: { kind: 'purchase', saleOrderId: '89', saleItemId: '102' }, createdAt: STAMP, updatedAt: STAMP,
+  origin: { originKind: 'purchase', saleOrderId: '89', saleItemId: '102' }, createdAt: STAMP, updatedAt: STAMP,
 }
 const CARDS = { items: [DURATION_CARD, VISIT_CARD], total: 2, page: 1, pageSize: 100 }
 
