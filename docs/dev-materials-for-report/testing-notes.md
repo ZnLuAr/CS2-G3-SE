@@ -11,16 +11,17 @@
 ### [2026-12-12] 根说明与后端测试说明的收口变更（docs/wrap-up）
 
 - **环境与版本**：Windows 11 宿主上的独立工作树（分支 `docs/wrap-up`，基于开发分支头 `ea3c0f26`）；本地检查用主检出的虚拟环境解释器在工作树根目录运行，不连数据库。数据库全套在专用测试环境（同机虚拟机上的真实 MySQL 8.4）运行。
-- **改动范围**：`README.md` 的「当前状态」与 `tests/README.md` 的两处登记，都在允许差异的目录之外，所以推送前在覆盖它们的提交上另取专用测试环境的全套结果。
-- **本地结果**（本提交）：`python -B -X utf8 -m pytest tests/contracts -q -p no:cacheprovider` 42 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p "test_*.py"` 33 项 OK；`git diff --check` 无输出。
+- **改动范围**：`README.md` 的「当前状态」（含按审核意见补全的命令行入口清单）与 `tests/README.md` 的两处登记，都在允许差异的目录之外，所以推送前在覆盖它们的提交上另取专用测试环境的全套结果。
+- **本地结果**（Windows 宿主，不连数据库，在本条目所在的分支头上运行）：`python -B -X utf8 -m pytest tests/contracts -q -p no:cacheprovider` 42 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p "test_*.py"` 33 项 OK；`git diff --check` 无输出。
 - **换行符处置的验证**：在一次性临时仓库里复制本仓库的 `.gitattributes`，`core.autocrlf` 为 `true` 时功能清单文件检出为 CRLF；删除该文件后执行 `git -c core.autocrlf=input checkout -- docs/feature-list.csv` 得到 LF，仓库级配置保持不变，`git status` 没有改动。
 - **专用测试环境的第一次尝试**：被测提交是这批变更的早期版本，受宿主机内存不足拖累，开始后约每分钟 4 条，运行约一刻钟后主动结束，结果作废，不作为任何提交的验证依据。
+- **专用测试环境的第二次尝试**：被测提交已含换行符处置的验证结果，进行到约两成时，因审核意见要求补全根说明里的命令行入口清单，被测提交不再是最终要推送的头，主动结束，结果作废。
 
 
 ### [2026-12-12] 生产环境按全新数据库升级到开发头（VM）
 
 - **环境与版本**：VM（生产环境，同机虚拟机上的 Docker 与 Compose）的部署目录检出开发分支头 `ea3c0f26`；`.env` 保持 `WEB_BASE=/gym/`、`SITE_BIND=127.0.0.1`、`SITE_PORT=30022` 与演示数据开关；访问经前置网关的 `/gym/` 前缀。
-- **升级步骤**：旧数据库由早期脚本初始化，启动检查会拒绝，所以按全新数据库升级。`docker compose config --quiet` 通过后执行 `docker compose down -v` 删除容器与数据卷，再先构建 api、后构建 web（各约 2 分钟），最后 `docker compose up -d`。
+- **升级步骤**：旧数据库由早期脚本初始化，启动检查会拒绝，所以按全新数据库升级。`docker compose config --quiet` 通过后执行 `docker compose down -v` 删除容器与数据卷，再先构建 api、后构建 web（api 镜像 43 秒：依赖层沿用构建缓存，日志里只重建了复制源码之后的几层；web 镜像 2 分 16 秒），最后 `docker compose up -d`。
 - **冷初始化耗时**：`up -d` 从执行到三个容器都运行 3 分 34 秒，其中数据库容器首次初始化到通过健康检查 3 分 13 秒，接口容器与站点容器随后启动；三个容器的重启次数均为 0。
 - **接口日志**：依次为「目标数据库为空，开始初始化结构」「成功创建 35 张表」「数据库版本：4」「已生成演示数据：4 个账号、1 个会员档案、1 个教练档案」，随后 Uvicorn 开始监听。
 - **验收**：经网关验收 `/gym` 返回 308 且跳转到 `/gym/`、首页返回 200 并引用 25 个带前缀的静态资源、`/login` 与 `/profile` 回退到首页、匿名访问 `/api/members` 返回 401、演示会员登录后 `/api/auth/me` 返回会员身份。演示密码只在验收脚本进程内读取，输出按该值过滤。
