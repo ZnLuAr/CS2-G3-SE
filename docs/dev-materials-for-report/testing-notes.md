@@ -13,7 +13,7 @@
 - **环境**：GitHub Actions（PR #48 / #49 / #51，分支 `ci/frontend-e2e` 与临时分支 `ci/e2e-red-check`、`ci/e2e-skip-check`）；浏览器测试作业固定 `ubuntu-24.04`、Node 22、Playwright 1.57 安装的 Chromium，用例本身不改。
 - **绿路径**：https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47750224126 ——「前端变更检测」命中（改动含 `frontend/`），浏览器测试作业 1 分 14 秒通过；现有 backend / frontend / mysql 三作业同时通过（mysql 2 分 43 秒，与新作业并行，不互相阻塞）。
 - **红路径**：https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47750707347 ——临时分支把 `shell.spec.ts` 登录页标题断言的期望文案改错，作业 1 分 07 秒失败；用例先失败、自动重试 1 次仍失败（配置的 `retries: process.env.CI ? 1 : 0` 在 CI 生效）。`gh run download -n playwright-failure` 取回产物，含 `playwright-report/index.html`（可直接打开）与 `test-results/<用例>/trace.zip`（含 retry1 目录，可用 `npx playwright show-trace` 回放）。
-- **跳过路径**：临时 PR #51（分支只含一个空提交，不含任何 `frontend/` 改动）触发的运行 https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47751840225 里，「前端变更检测」与「前端（Playwright 浏览器测试）」都不出现在作业列表（被跳过的作业不进入运行页），其余三作业照常通过。注意 PR 事件的路径过滤看的是 PR 的累计差异：PR #48 追加只改 `docs/` 的提交后浏览器测试仍会运行（https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47751323482 ，51 秒再次通过），这符合预期。
+- **跳过路径**：临时 PR #51（分支基于当时的 dev 头 `df0d61ae`，只多一个空提交，不含任何 `frontend/` 改动）触发的运行 https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47751840225 里只有现有三个作业，照常通过。PR 事件运行的是合并引用上的工作流，这个分支的工作流取自 dev、没有新增的两个作业，所以这次运行没有检验到跳过行为；跳过路径要等工作流改动合入后，由不含前端改动的推送或 PR 检验。PR 事件的路径过滤看的是 PR 的累计差异：PR #48 追加只改 `docs/` 的提交后浏览器测试仍会运行（https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47751323482 ，51 秒再次通过），这符合预期。
 - **踩坑**：第一版作业用 `ubuntu-latest`，该标签已指向 26.04，Playwright 1.57 的 `install --with-deps` 不支持给 ubuntu26.04 装系统依赖，作业 13 秒即失败（https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47749690158）；作业固定到 `ubuntu-24.04` 后通过。
 
 

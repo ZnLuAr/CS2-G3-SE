@@ -58,4 +58,6 @@
 
 待核实记录存储与会员建档的刷新恢复、核实、重试已随建档页测试覆盖，会员修改资料的三方比较、离开确认与保存后的一次性提示已随修改页测试覆盖（全部用模拟响应）；通知页与未读轮询已随通知页测试覆盖（全部用模拟响应）；日志浏览页已用模拟响应覆盖单元测试并执行 `logs.spec.ts` 浏览器用例（该单元检查点 `73778717` 上全量 52 项通过），真实联调待执行；其他领域的命令表单与自然幂等操作随领域页面增加对应测试并独立记录联调结果；登录、会员列表、详情、建档、修改资料、通知、销售订单与销售办理、体测、课程与课表、场地、预约与候补、日志浏览的真实联调需要真实后端与数据库，待执行。
 
-持续集成（`.github/workflows/ci.yml`）每次 PR 与 `dev` / `main` 推送都运行 Vitest、类型检查构建和两个后端作业；Playwright 由独立作业「前端（Playwright 浏览器测试）」在 Linux Chromium 上执行全部 `e2e/` 用例，CI 环境下失败自动重试 1 次，只在改动涉及 `frontend/**` 或该工作流文件时运行（PR 与推送同一条件，跳过时作业显示为 Skipped），本地用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）覆盖另一内核。作业失败时把 `playwright-report/` 与 `test-results/` 打包为 artifact `playwright-failure`，保留 7 天；在 GitHub Actions 运行页下载解压后，浏览器打开 `playwright-report/index.html` 看整体结果，或在 `frontend/` 执行 `npx playwright show-trace <解压路径>/test-results/<用例目录>/trace.zip` 逐步回放。Node 版本口径：CI 用 22 LTS，`package.json` 的 engines 允许 20.19+ / 22.12+ / 24+，本地 25 也满足；建议本地用 22 与 CI 一致。
+## 持续集成
+
+`.github/workflows/ci.yml` 在每个 PR 与 `dev` / `main` 推送上运行 Vitest、类型检查构建和两个后端作业；浏览器测试由独立作业「前端（Playwright 浏览器测试）」在 Linux Chromium 上执行 `e2e/` 下的全部用例，失败自动重试 1 次，只在改动涉及 `frontend/**` 或该工作流文件时运行，PR 与推送用同一条件。作业失败时把 `playwright-report/` 与 `test-results/` 打包为产物 `playwright-failure`，保留 7 天：在运行页下载并解压后，用浏览器打开 `playwright-report/index.html` 看整体结果，或在 `frontend/` 执行 `npx playwright show-trace <解压路径>/test-results/<用例目录>/trace.zip` 逐步回放。CI 使用 Node.js 22；本地按 `package.json` 的 `engines` 用 20.19、22.12 或 24 以上版本都可以，与 CI 一致用 22 最稳妥。本地在 Windows 上通过 Edge 通道运行，Edge 与 CI 的 Chromium 同属 Chromium 内核。
