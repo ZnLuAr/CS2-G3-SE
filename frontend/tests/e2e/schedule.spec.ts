@@ -247,7 +247,7 @@ test('mock：课次详情 404 显示没有找到这个课次，非法编号不�
 
   await page.goto('/sessions/abc')
   await expect(alert.getByRole('heading', { name: '没有找到这个课次' })).toBeVisible()
-  await expect(alert).toContainText('课次编号应是不以 0 开头的正整数，请从课程安排重新进入。')
+  await expect(alert).toContainText('课次编号应是不以 0 开头的正整数，请从课表或课程安排重新进入。')
   expect(detailRequests).toBe(1)
 })
 

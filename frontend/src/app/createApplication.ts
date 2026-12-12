@@ -10,14 +10,17 @@ import { createApiClient } from '../shared/api/client'
 import { createPendingCommandsStore } from '../shared/pendingCommands'
 import { createAuthApi } from '../features/auth/api'
 import { createAuthStore, type AuthStore } from '../features/auth/store'
+import { createLogsApi, logsApiKey } from '../features/operation-logs/api'
 import { createCoachApi, coachApiKey } from '../features/courses/coaches/api'
 import { createMemberApi, memberApiKey } from '../features/members/api'
+import { createReviewApi, reviewApiKey } from '../features/reviews/api'
 import { createEquipmentApi, equipmentApiKey } from '../features/equipment/api'
 import { courseSessionApiKey, createCourseSessionApi } from '../features/courses/sessions/api'
 import { attendanceApiKey, createAttendanceApi } from '../features/attendance/api'
 import { courseApiKey, createCourseApi } from '../features/courses/templates/api'
 import { createMeasurementApi, measurementApiKey } from '../features/measurements/api'
 import { createRoomApi, roomApiKey } from '../features/courses/venues/api'
+import { createSchedulingApi, schedulingApiKey } from '../features/courses/scheduling/api'
 import { createSalesApi, salesApiKey } from '../features/sales/api'
 import { accountApiKey, createAccountApi } from '../features/accounts/api'
 import { createEntitlementApi, entitlementApiKey } from '../features/products/entitlements/api'
@@ -25,6 +28,8 @@ import { createEntryApi, entryApiKey } from '../features/sales/entries/api'
 import { createNotificationApi, notificationApiKey } from '../features/notifications/api'
 import { createProductsApi, productsApiKey } from '../features/products/api'
 import { createGiftRulesApi, giftRulesApiKey } from '../features/products/gift-rules/api'
+import { createRecommendationApi, recommendationApiKey } from '../features/recommendations/api'
+import { createReportsApi, reportsApiKey } from '../features/reports/api'
 import { createReservationsApi, reservationApiKey } from '../features/reservations/api'
 import { createWaitlistApi, waitlistApiKey } from '../features/reservations/waitlist/api'
 
@@ -70,6 +75,8 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.use(router)
   app.provide(appContextKey, { auth, fatalMessage, pendingCommands, pendingSpecs })
   app.provide(memberApiKey, createMemberApi(client))
+  app.provide(logsApiKey, createLogsApi(client))
+  app.provide(reviewApiKey, createReviewApi(client))
   app.provide(coachApiKey, createCoachApi(client))
   app.provide(equipmentApiKey, createEquipmentApi(client))
   app.provide(courseSessionApiKey, createCourseSessionApi(client))
@@ -77,6 +84,7 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.provide(courseApiKey, createCourseApi(client))
   app.provide(measurementApiKey, createMeasurementApi(client))
   app.provide(roomApiKey, createRoomApi(client))
+  app.provide(schedulingApiKey, createSchedulingApi(client))
   app.provide(salesApiKey, createSalesApi(client))
   app.provide(accountApiKey, createAccountApi(client))
   app.provide(entitlementApiKey, createEntitlementApi(client))
@@ -84,6 +92,8 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.provide(notificationApiKey, createNotificationApi(client))
   app.provide(productsApiKey, createProductsApi(client))
   app.provide(giftRulesApiKey, createGiftRulesApi(client))
+  app.provide(recommendationApiKey, createRecommendationApi(client))
+  app.provide(reportsApiKey, createReportsApi(client))
   app.provide(reservationApiKey, createReservationsApi(client))
   app.provide(waitlistApiKey, createWaitlistApi(client))
   return { app, auth, router, queryClient, client, fatalMessage, pendingCommands }

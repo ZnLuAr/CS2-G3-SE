@@ -606,4 +606,114 @@ describe('会员归档与恢复（模拟响应）', () => {
     expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(ARCHIVED_ALICE)
     expect(wrapper.get('.member-card .badge').text()).toBe('已归档')
   })
+
+  it('确认对话框开着时详情刷新显示状态已变：对话框关闭不提交，重新点按钮按新状态确认', async () => {
+    // 防的是对话框内容随刷新漂移：开着时一次后台刷新带回别的管理员的归档结果，对话框不经用户操作
+    // 从「归档」变成「恢复」，确认发出与用户本意相反的目标。
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ARCHIVED_ALICE)
+    const setMemberStatus = vi.fn().mockResolvedValue(ARCHIVED_ALICE)
+    const { wrapper, queryClient } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await wrapper.get('.member-detail-actions button').trigger('click')
+    expect(wrapper.get('.dialog__title').text()).toBe('归档档案？')
+    // 模拟对话框开着时一次后台刷新带回了别的管理员的归档结果：对话框自己关掉，不提交。
+    await queryClient.refetchQueries({ queryKey: ['member', '4', '1043'] })
+    await flushPromises()
+    expect(wrapper.get('dialog').attributes('open')).toBeUndefined()
+    expect(setMemberStatus).not.toHaveBeenCalled()
+    // 刷新后按钮换方向：重新点开，按已归档的状态确认恢复。
+    const restore = wrapper.get('.member-detail-actions button')
+    expect(restore.text()).toBe('恢复档案')
+    await restore.trigger('click')
+    expect(wrapper.get('.dialog__title').text()).toBe('恢复档案？')
+    expect(wrapper.get('.dialog__message').text()).toContain('将恢复会员 林晓棠（编号 1043）')
+    await wrapper.get('.dialog__actions .btn-secondary').trigger('click')
+    await flushPromises()
+    expect(setMemberStatus).toHaveBeenCalledTimes(1)
+    expect(setMemberStatus).toHaveBeenCalledWith('1043', 'active')
+  })
+
+  it('归档请求在途期间详情缓存被后台刷新写过：不用返回的档案覆盖，详情缓存失效后重取到最新档案', async () => {
+    // 防的是迟到响应覆盖在途写入：归档已在服务端提交、响应还在途时，别的操作者改了联系方式，
+    // 后台刷新已经把新号码写进缓存，迟到的归档响应再把旧号码写回去（修改资料页共用这个缓存）。
+    const post = deferred<MemberView>()
+    const latest = { ...ARCHIVED_ALICE, phone: '13800000000' }
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce({ ...ALICE, phone: '13800000000' })
+      .mockResolvedValueOnce(latest)
+    const setMemberStatus = vi.fn().mockReturnValue(post.promise)
+    const { wrapper, queryClient } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    await flushPromises()
+    expect(setMemberStatus).toHaveBeenCalledTimes(1)
+    // 命令在途时的后台刷新：别人改了联系方式（状态仍有效），写进缓存并显示。
+    await queryClient.refetchQueries({ queryKey: ['member', '4', '1043'] })
+    await flushPromises()
+    expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual({ ...ALICE, phone: '13800000000' })
+    // 命令返回的是提交时的档案（联系方式是旧的）：不覆盖，只失效重取到最新档案。
+    post.resolve(ARCHIVED_ALICE)
+    await flushPromises()
+    expect(getMember).toHaveBeenCalledTimes(3)
+    expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(latest)
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
+    expect(wrapper.get('.member-card .badge').text()).toBe('已归档')
+  })
+
+  it('核实读取在途期间详情缓存被写过：同样只失效重取，不覆盖', async () => {
+    // 核实路径的同一件事：自动核实的读取挂起时别的查询写了缓存，查到目标状态后同样不覆盖那份。
+    const setMemberStatus = vi.fn().mockRejectedValue(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+    const verify = deferred<MemberView>()
+    const latest = { ...ARCHIVED_ALICE, phone: '13800000000' }
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockReturnValueOnce(verify.promise)
+      .mockResolvedValueOnce(latest)
+    const { wrapper, queryClient } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    await flushPromises()
+    expect(wrapper.get('.member-status-pending').text()).toContain('正在查询操作结果…')
+    // 核实读取在途时别的查询写了缓存（别人改了联系方式）。
+    queryClient.setQueryData(['member', '4', '1043'], { ...ALICE, phone: '13800000000' })
+    await flushPromises()
+    verify.resolve(ARCHIVED_ALICE)
+    await flushPromises()
+    expect(getMember).toHaveBeenCalledTimes(3)
+    expect(queryClient.getQueryData(['member', '4', '1043'])).toEqual(latest)
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
+  })
+
+  it('重新提交被明确拒绝后刷新核对：仍无法确认时错误提示保留，查到目标状态后换成成功提示', async () => {
+    // 防的是错误提示滞留：上一轮「重新归档」被明确拒绝（403）后，刷新核对仍无法确认时错误提示保留
+    // （说明被拒的原因），查到目标状态得出成功结论时随之一并清掉，不再压在成功提示上方。
+    const getMember = vi.fn()
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ALICE)
+      .mockResolvedValueOnce(ARCHIVED_ALICE)
+    const setMemberStatus = vi.fn()
+      .mockRejectedValueOnce(failure(503, '提交结果未知，请核实', 'OutcomeUnknownError', 'verify', '1043'))
+      .mockRejectedValueOnce(failure(403, '当前角色不能归档或恢复会员', 'PermissionDenied'))
+    const { wrapper } = await mountDetail('/front/members/1043', ADMIN, getMember, setMemberStatus)
+    await confirmDialog(wrapper, '.btn-danger')
+    expect(wrapper.get('.member-status-pending').text()).toContain('暂时无法确认这次归档是否成功')
+    // 重新归档被明确拒绝：错误说明与待核实提示条同时在。
+    await wrapper.get('.notice__actions').findAll('button')[1]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--err').text()).toContain('当前角色不能归档或恢复会员')
+    expect(wrapper.find('.member-status-pending').exists()).toBe(true)
+    // 刷新核对仍是原状态：错误提示保留。
+    await wrapper.get('.notice__actions').findAll('button')[0]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.notice--err').exists()).toBe(true)
+    expect(wrapper.find('.member-status-pending').exists()).toBe(true)
+    // 再次刷新核对查到目标状态：换成成功提示，错误提示与待核实提示条都消失。
+    await wrapper.get('.notice__actions').findAll('button')[0]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.notice--ok').text()).toContain('已归档 林晓棠。')
+    expect(wrapper.find('.notice--err').exists()).toBe(false)
+    expect(wrapper.find('.member-status-pending').exists()).toBe(false)
+  })
 })
