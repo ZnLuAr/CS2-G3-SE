@@ -3514,7 +3514,7 @@ test('推荐页对比度：浅色与深色主题下正文、已满徽标、查�
 })
 
 test('课次详情页（前台角色）：返回链接指向课程推荐且触控尺寸达标', async ({ page }) => {
-  // /sessions/:sessionId 对前台与管理员放开（本单元按验收放开员工角色）：返回链接按角色指向课程推荐页。
+  // /sessions/:sessionId 对前台与管理员放开（本单元按验收放开员工角色）：返回链接按角色区分，前台与管理员回课程推荐页、会员回课程安排页、教练回我的课表。
   await signIn(page, RECEPTIONIST)
   await page.route(SESSION_DETAIL_URL, route => route.fulfill({ json: sessionRecord() }))
   await page.goto('/sessions/9001')
