@@ -1734,3 +1734,9 @@
 - **背景**：这一批页面的链再次并入开发分支头 `ea3c0f26`（合并提交 `f1ed46a5`），三份开发记录冲突；整理时确认一条 2026-12-08 的旧标题运行记录（标题带单元名后缀）记的数字在开发日志同日的体测并入条目里已有承载；分册与测试说明里另有三处容易与内部用语混淆的业务词。
 - **决定**：记录合并沿用既定方式，以开发分支一侧为底、两边条目都保留；旧标题运行记录不再保留，不保留的口径写进测试笔记的检查点条目，运行记录由开发日志同日的体测并入条目承载。三处业务词按实际含义改成平实说法：课次表与候补人数表表示占用的列名改为「已约人数与容量」，`visibilitychange` 的动作词改为「触发」，含义不变。
 - **影响**：`docs/dev-materials-for-report/` 三份记录、`docs/architecture/frontend.md`、`frontend/tests/README.md`。
+
+### [2026-12-12] 检查点数字按所在提交记录与本批用例登记口径
+
+- **背景**：最后一组页面的检查点上，两个 pytest 项在段头 `4828f326` 运行；其后一条注释修正产生追加提交 `d3f35013`，三项前端全量在该提交上重跑。两份说明另需登记本批新到位的四个浏览器用例文件与整库分布。
+- **决定**：验证数字按实际运行的提交分别记录，两个 pytest 项不挪到修正提交（它只改 `frontend/` 下一个文件的一行注释，`tests/` 与后端 `src/` 无变化），依据写进架构分册的检查点句；浏览器用例登记按 `--list` 实测计数回填（`reviews.spec.ts` 12、`recommendations.spec.ts` 9、`reports.spec.ts` 10、`scheduling.spec.ts` 6），整库分布取自同一份实测清单而不是静态计数（for 循环展开会让静态计数偏小）。
+- **影响**：`docs/architecture/frontend.md`、`frontend/README.md`、`frontend/tests/README.md`、`docs/dev-materials-for-report/` 三份记录、`docs/feature-list.csv`。
