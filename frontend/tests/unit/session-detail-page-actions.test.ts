@@ -7,6 +7,8 @@ import SessionDetailPage from '../../src/features/courses/sessions/pages/Session
 import { appContextKey } from '../../src/app/context'
 import { courseSessionApiKey, type CourseSessionApi, type CourseSessionView } from '../../src/features/courses/sessions/api'
 import { schedulingApiKey, type SchedulingApi } from '../../src/features/courses/scheduling/api'
+import { reservationApiKey, type ReservationsApi } from '../../src/features/reservations/api'
+import { waitlistApiKey, type WaitlistApi } from '../../src/features/reservations/waitlist/api'
 import { COMPLETE_LEAVE } from '../../src/features/courses/scheduling/sessionActions'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
@@ -109,6 +111,9 @@ async function mountDetail(options: MountOptions = {}): Promise<Harness> {
       provide: {
         [courseSessionApiKey as symbol]: { listSessions: vi.fn(), getSession } as unknown as CourseSessionApi,
         [schedulingApiKey as symbol]: { completeSession, getSession: recheckGet } as unknown as SchedulingApi,
+        // 页面在装配时就取预约与候补接口（会员的预约动作区）；动作区用例不触发它们，给空桩即可。
+        [reservationApiKey as symbol]: { book: vi.fn() } as unknown as ReservationsApi,
+        [waitlistApiKey as symbol]: { joinWaitlist: vi.fn(), getWaitlistByRequest: vi.fn() } as unknown as WaitlistApi,
         [appContextKey as symbol]: { auth: reactive({ actor: options.actor ?? MEMBER }), fatalMessage: ref<string | null>(null) },
       },
     },

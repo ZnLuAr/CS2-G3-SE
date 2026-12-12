@@ -56,7 +56,7 @@ frontend/
 | 公共登录 | `/login` | `[]`，`meta.public=true` | 登录、身份失效后的重新认证 |
 | 会员资料与订单 | `/profile`、`/orders`、`/orders/:orderId` | `['member']` | 本人会员资料、订单列表及付款、权益和赠送详情；从权益来源进入订单 |
 | 会员课次与预约 | `/sessions`、`/bookings`、`/waitlist` | `['member']` | 浏览未来课次、本人预约与候补、选择课包；在本人预约中签到或取消 |
-| 课次详情 | `/sessions/:sessionId` | `['member', 'receptionist', 'admin', 'coach']` | 按编号查看课次详情；前台与管理员从课程推荐页的课次链接进入，返回链接指向课程推荐页；动作区只对本课教练显示，提供学员名单与结束课次（管理员在排课管理页的所选课次卡上操作同一组动作） |
+| 课次详情 | `/sessions/:sessionId` | `['member', 'receptionist', 'admin', 'coach']` | 按编号查看课次详情；前台与管理员从课程推荐页的课次链接进入，返回链接指向课程推荐页，会员与教练的返回链接分别指向课程安排与自己的课表；动作区只对本课教练显示，提供学员名单与结束课次（管理员在排课管理页的所选课次卡上操作同一组动作） |
 | 会员通知与推荐 | `/notifications`、`/recommendations` | `['member']` | 本人通知、已读和推荐课程入口 |
 | 会员权益 | `/entitlements/cards`、`/entitlements/packages` | `['member']` | 本人卡与课包列表、详情和余额 |
 | 会员体测与评价 | `/measurements`、`/reviews` | `['member']` | 本人体测历史与对比、已完成预约评价与本人评价历史 |

@@ -157,12 +157,12 @@ const { auth, pendingCommands } = useAppContext()
 // 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页并清空缓存，所以账号只在 setup 读一次。
 const owner = auth.actor?.accountId ?? 'anonymous'
 
-/** 返回链接按进入路径区分：会员从课程安排进入，前台与管理员从课程推荐进入。 */
+/** 返回链接按角色区分：前台与管理员从课程推荐页下钻进入、回到课程推荐页，会员回课程安排，教练回自己的课表。 */
 const backLink = computed(() => {
   const role = auth.actor?.role
-  return role === 'receptionist' || role === 'admin'
-    ? { to: '/front/recommendations', label: '返回课程推荐' }
-    : { to: '/sessions', label: '返回课程安排' }
+  if (role === 'receptionist' || role === 'admin')
+    return { to: '/front/recommendations', label: '返回课程推荐' }
+  return { to: sessionsPathFor(role), label: '返回课程安排' }
 })
 
 /** 要查询的课次编号：从路由参数取，不是规范编号时不发请求。 */
