@@ -25,6 +25,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { AccountView } from '../api'
+import { focusBelowTopbar } from '../../../shared/focus'
 import { roleLabel } from '../validation'
 import AccountStatusBadge from './AccountStatusBadge.vue'
 
@@ -33,9 +34,9 @@ const emit = defineEmits<{ open: [accountId: string, row: HTMLElement | null] }>
 
 const table = ref<HTMLTableElement | null>(null)
 
-/** 收起详情面板后的焦点兜底：触发行不在文档里时由列表页调用。 */
+/** 收起详情面板后的焦点兜底：触发行不在文档里时由列表页调用，表格上沿留在吸顶顶栏下方。 */
 function focusTable(): void {
-  table.value?.focus()
+  if (table.value) focusBelowTopbar(table.value)
 }
 defineExpose({ focusTable })
 
