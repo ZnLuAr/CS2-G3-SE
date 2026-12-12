@@ -1180,7 +1180,7 @@
 ### [2026-12-08] 顶栏小修正的独立审计结论与修正后的复核读数
 - **审计结论与处理**：独立审计对顶栏窄屏小修正给出四条意见（阻塞 0、应修 2、建议 2、界外 1）：应修 1——开发记录把纯文档提交写成最后一次改前端代码与用例的提交，在 `9bbf160` 更正；应修 2——前端合同第 8 节段首「当前……Edge Playwright 63 项通过」现状句不改，该句是各页面分支共用的同一段、各分支只追加计数句，最终数字等所有分支并完后统一改；建议 1（顶栏第二行三项补左缘断言）与建议 2（高度断言改为精确值）在 `9f904c5` 落地；界外 1——教练、场地、课程三个分支各有一行 `calc(var(--topbar-h) + var(--s-6))` 的窄屏留白覆盖，并入本分支后会偏大 32px，由它们并线时删除。
 - **复核读数**（在 `9f904c5` 上逐项核对截图与量测；全量浏览器测试 67 项通过 / 0 失败，Edge 通道、`--workers=1`，约 1.2 分钟，按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 11）：320 宽 19 位账号 × 前台角色——顶栏高 113、徽章 44×24 单行、账号省略号截断（可见 106px）、退出按钮 106×44 完整、右缘距顶栏右边 16；360 宽管理员角色——徽章 57×24 单行、账号截断、按钮完整；390 宽——顶栏 113、第二行三项都在盒内、无溢出，「跳转到内容」后主区顶边与顶栏下沿差 0、焦点环 2px 实线；1280 宽——顶栏 72 单行、跳转后差 0；719 宽折成两行高 113、720 宽单行 72，断点两侧静止态与上一轮截图逐像素一致。
-- **再并入与验证**：把 dev `2a5e9a8`（共享页面网格合入后）并入本分支，合并提交 `fcfc16f`（父 `e34d647` + `2a5e9a8`），冲突在架构分册第 8 节、`frontend/tests/README.md` 与两份开发记录，两边内容都保留；在 `fcfc16f` 上 Vitest 305 项通过（20 个文件）、生产构建通过；负责人在合并提交上跑全量浏览器测试 67 项通过 / 0 失败（Edge 通道、`--workers=1`，约 1.1 分钟，按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 11）；Python 子树无变化。本轮回填数字，未改代码。
+- **再并入与验证**：把 dev `2a5e9a8`（共享页面网格合入后）并入本分支，合并提交 `fcfc16f`（父 `e34d647` + `2a5e9a8`），冲突在架构分册第 8 节、`frontend/tests/README.md` 与两份开发记录，两边内容都保留；在 `fcfc16f` 上 Vitest 305 项通过（20 个文件）、生产构建通过；在合并提交上全量浏览器测试 67 项通过 / 0 失败（Edge 通道、`--workers=1`，约 1.1 分钟，按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 11）；Python 子树无变化。本轮回填数字，未改代码。
 
 ### [2026-12-08] 窄屏顶栏高度与「跳转到内容」落点的量测
 
@@ -1921,15 +1921,15 @@
 
 ### [2026-12-08] 日志页全量回归（FE-LOG-04 修正收尾）
 
-- **环境与提交**：Windows 11，独立工作树（分支 `feat/web-logs` @ `43da723`，日志页全部修正提交后），由负责人统一运行全量用例集并回填数字。
-- **命令与结果**：`pytest tests/api` 77 项通过（后端未改，项数不变）；`npm test`（Vitest，jsdom，`TZ=Asia/Shanghai`）190 项通过（21 个文件，日志功能域新增 22 项）；浏览器用例（Playwright，模拟响应）52 项通过、0 失败（基线 43，日志功能域新增 9：`logs.spec.ts` 8 项、`design-system.spec.ts` 日志页布局 1 项），耗时约 57 秒。运行日志在工作树 `tmp/` 下（不进仓库）。
+- **环境与提交**：Windows 11，独立工作树（分支 `feat/web-logs` @ `43da723`，日志页全部修正提交后），全量用例集统一运行后回填数字。
+- **命令与结果**：`pytest tests/api` 77 项通过（后端未改，项数不变）；`npm test`（Vitest，jsdom，`TZ=Asia/Shanghai`）190 项通过（21 个文件，日志功能域新增 22 项）；浏览器用例（Playwright，模拟响应）52 项通过、0 失败（基线 43，日志功能域新增 9：`logs.spec.ts` 8 项、`design-system.spec.ts` 日志页布局 1 项），耗时约 57 秒。
 
 ### [2026-12-07] 日志页视觉修正的量测取证与过滤运行（FE-LOG-04 修正轮）
 
 - **环境**：Windows 11，独立工作树（分支 `feat/web-logs` @ `f3a9dfd`）。临时开发服务器固定端口 5207（`node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5207 --strictPort`，用完 `taskkill` 并 `netstat` 确认释放）；量测与截图脚本（Edge 通道，`page.route()` 拦截快照与条目接口，深色主题在导航之后经 `page.evaluate` 设置并等 400ms——`addInitScript` 里设置对首屏不生效）。
-- **取证方式**：本轮验收以量测数字为准，截图只存档、不作为验收依据：三个宽度 × 两个主题，量测输出与截图存档于工作树 `tmp/` 下（不进仓库），覆盖状态一（展开长调用帧条目：整页与表格的 `scrollWidth` / `clientWidth`、帧右缘与展开块内容盒右缘、帧高与行数）、状态二（快照键值栅格的计算列宽、三个值的高与 `getClientRects().length`、标签左缘）、状态三（键盘：`outline-style` / `outline-offset` / `:focus-visible`、回车与空格后的 `aria-expanded`、`scrollY` 不变）。
+- **取证方式**：本轮验收以量测数字为准，截图只存档、不作为验收依据：三个宽度 × 两个主题，覆盖状态一（展开长调用帧条目：整页与表格的 `scrollWidth` / `clientWidth`、帧右缘与展开块内容盒右缘、帧高与行数）、状态二（快照键值栅格的计算列宽、三个值的高与 `getClientRects().length`、标签左缘）、状态三（键盘：`outline-style` / `outline-offset` / `:focus-visible`、回车与空格后的 `aria-expanded`、`scrollY` 不变）。
 - **量测结果（要点）**：390 宽展开后表格 356/356、帧右缘 293 = 展开块内容盒右缘（修正前 381/409 对 356，溢出被裁）；1440 / 1024 帧高 22.5 单行（1024 第二帧 45，路径超值列宽折两行）；1440 / 1024 快照键值 `96px 812px` / `96px 396px`、值高 24 各一行（96px 标签列在 1024 不引起折行，按裁定保留）；390 快照键值单列、值高 24 各一行、标签左缘一致；键盘聚焦 `solid / -2px / :focus-visible=true`，回车展开、空格收起，`scrollY` 前后不变。
-- **过滤运行**：经统一入口（抢 e2e 锁与重型闸、固定 5173）跑 `tests/e2e/logs.spec.ts` 8 项通过、`design-system.spec.ts -g 日志` 1 项通过（Playwright 退出码 0，运行日志在工作树 `tmp/` 下，不进仓库）；Vitest 190 项通过（21 个文件，`logs-page` 补键盘展开 1 项）；`npm run build` 通过；`pytest tests/api` 77 项通过（不改 Python，项数不变）。全量用例集未随本轮运行。
+- **过滤运行**：起固定 5173 端口跑 `tests/e2e/logs.spec.ts` 8 项通过、`design-system.spec.ts -g 日志` 1 项通过（Playwright 退出码 0）；Vitest 190 项通过（21 个文件，`logs-page` 补键盘展开 1 项）；`npm run build` 通过；`pytest tests/api` 77 项通过（不改 Python，项数不变）。全量用例集未随本轮运行。
 - **发现与修正**：量测脚本的初版把深色主题放在量测之后设置，截图文件名与实际主题不符，重写为先设深色再量；`getClientRects().length` 对块级元素恒为 1，调用帧是否折行改以高度判断（22.5 单行 / 45 两行）。
 
 ### [2026-12-07] 管理员日志浏览验证（FE-LOG-04）

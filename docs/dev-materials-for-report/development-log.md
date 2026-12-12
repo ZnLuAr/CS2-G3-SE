@@ -895,7 +895,7 @@
 - **变更内容**：独立审计对顶栏窄屏小修正给出四条意见（阻塞 0、应修 2、建议 2、界外 1），逐条处理并同步开发记录：应修 1——开发记录把纯文档提交写成了最后一次改前端代码与用例的提交，已在 `9bbf160` 更正表述，本轮随 `9f904c5` 落地把四处版本表述更新为运行版本与最后一次代码提交同为 `9f904c5`；应修 2——前端合同第 8 节段首「当前……Edge Playwright 63 项通过」现状句不改，该句是各页面分支共用的同一段、各分支只追加计数句，最终数字等所有分支并完后统一改；建议 1（顶栏第二行三项补左缘断言）与建议 2（高度断言改为精确值）在 `9f904c5` 落地；界外 1——教练、场地、课程三个分支各有一行 `calc(var(--topbar-h) + var(--s-6))` 的窄屏留白覆盖，并入本分支后窄屏留白会偏大 32px，由它们并线时删除。
 - **原因**：审计意见逐条核实成立后按上述处置；「现状句由最后一轮并线后统一改」是各分支共用的既定约定，避免多个分支改同一段落反复冲突。
 - **测试**：在 `9f904c5` 上全量浏览器测试 67 项通过 / 0 失败（Edge 通道、`--workers=1`，约 1.2 分钟；按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 11）；修正后的逐项复核读数记在测试笔记同日条目。本轮纯文档，未跑其他测试。
-- **再并入与验证**：把 dev `2a5e9a8`（共享页面网格合入后）并入本分支，合并提交 `fcfc16f`（父 `e34d647` + `2a5e9a8`），冲突在架构分册第 8 节、`frontend/tests/README.md` 与两份开发记录，两边内容都保留；在 `fcfc16f` 上 Vitest 305 项通过（20 个文件）、生产构建通过；负责人在合并提交上跑全量浏览器测试 67 项通过 / 0 失败（Edge 通道、`--workers=1`，约 1.1 分钟，按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 11）；Python 子树无变化。本轮回填数字，未改代码。
+- **再并入与验证**：把 dev `2a5e9a8`（共享页面网格合入后）并入本分支，合并提交 `fcfc16f`（父 `e34d647` + `2a5e9a8`），冲突在架构分册第 8 节、`frontend/tests/README.md` 与两份开发记录，两边内容都保留；在 `fcfc16f` 上 Vitest 305 项通过（20 个文件）、生产构建通过；在合并提交上全量浏览器测试 67 项通过 / 0 失败（Edge 通道、`--workers=1`，约 1.1 分钟，按文件：`design-system.spec.ts` 27、`member-create.spec.ts` 8、`member-detail.spec.ts` 6、`member-edit.spec.ts` 9、`members-list.spec.ts` 6、`shell.spec.ts` 11）；Python 子树无变化。本轮回填数字，未改代码。
 
 ### [2026-12-08] 角色徽章文字不折行，长账号下的宽度差由账号省略吸收
 - **变更内容**：`.who .role` 加 `white-space: nowrap`，徽章文字保持单行；第二行 `.who` 加 `min-width: 0`，让徽章不折行后仍能收缩到顶栏内容宽；`shell.spec.ts` 的顶栏用例补徽章单行断言（按 Range 行盒顶边计数），320 宽用例放宽到 360 再量一次，另加 360 宽管理员角色用例；架构分册外壳段与开发记录同步。
@@ -1129,7 +1129,7 @@
 
 - **变更内容**：`styles.css` 的 `.log-detail__frame` 从 `white-space: nowrap` 改为 `normal` 加 `overflow-wrap: anywhere`（390 宽下调用帧超出展开块的部分此前被 `.sheet` 圆角裁掉且无法滚动；每帧仍是块级、从新的一行开始）；`.log-snapshot .kv` 标签列从 `auto` 统一到展开行的 96px 一档（间隙 24px），≤719px 改单列上下排布（390 宽下「快照时间」的值此前只剩 60px 列宽、折成两行且日期断在连字符处）；`LogTable.vue` 的数据行加 `tabindex="0"` 与 `:aria-expanded`，回车与空格（都 `.prevent`）切换展开，表格加 `log-table` 类、行焦点环偏移改向内 2px（外层 `.sheet` 裁切溢出会裁掉环的左右两侧）。行可聚焦、回车 / 空格触发、焦点环画在内侧的写法与课程表一致；课程表打开详情面板，这里在行下展开详情行。
 - **原因**：视觉评审的量测数据显示 390 宽展开行表格 `scrollWidth` 381 / 409 对 `clientWidth` 356，长调用帧信息在页面上看不到；表格行只有 `@click`，键盘用户到不了详情。
-- **测试**：`logs-page.test.ts` 补行可聚焦与键盘切换 1 项（Vitest 合计 190 项通过）；`logs.spec.ts` 补窄屏长调用帧折行与键盘展开 2 项（该文件共 8 项，经统一入口过滤运行 8 项通过）；`design-system.spec.ts` 日志页用例在 390 档补快照键值上下排布断言（过滤运行通过）；`pytest tests/api` 77 项、`npm run build` 通过。取证以量测数字为准，截图只存档、不作为验收依据：390 宽展开两条长调用帧后表格 `scrollWidth` 356 = `clientWidth`，帧右缘 293 不超出展开块内容盒右缘 293；1440 / 1024 下帧高 22.5（1024 第二帧 45，路径超值列宽折两行）；1440 / 1024 的快照键值两值列宽 812 / 396、三个值高 24 各一行（96px 标签列在 1024 不引起折行，保留）；键盘聚焦 `:focus-visible` 为真、`outline-offset` -2px，回车后 `aria-expanded=true`、空格后 `false`，`scrollY` 不变；量测输出与截图存档于工作树 `tmp/` 下（不进仓库）。
+- **测试**：`logs-page.test.ts` 补行可聚焦与键盘切换 1 项（Vitest 合计 190 项通过）；`logs.spec.ts` 补窄屏长调用帧折行与键盘展开 2 项（该文件共 8 项，过滤运行 8 项通过）；`design-system.spec.ts` 日志页用例在 390 档补快照键值上下排布断言（过滤运行通过）；`pytest tests/api` 77 项、`npm run build` 通过。取证以量测数字为准，截图只存档、不作为验收依据：390 宽展开两条长调用帧后表格 `scrollWidth` 356 = `clientWidth`，帧右缘 293 不超出展开块内容盒右缘 293；1440 / 1024 下帧高 22.5（1024 第二帧 45，路径超值列宽折两行）；1440 / 1024 的快照键值两值列宽 812 / 396、三个值高 24 各一行（96px 标签列在 1024 不引起折行，保留）；键盘聚焦 `:focus-visible` 为真、`outline-offset` -2px，回车后 `aria-expanded=true`、空格后 `false`，`scrollY` 不变。
 - **文档**：`docs/architecture/frontend.md` 第 159 行补「或在行上按回车 / 空格展开」与行键盘聚焦、展开状态；第 8 节追加句补用例数；`frontend/tests/README.md` 同步。
 - **遗留问题**：评审的界外发现（共享 `.filters` 折行、`.btn-quiet` 32px 高度、失效态记分牌骨架条在炭黑底上几乎不可见、侧栏最底一项深色下偏暗）不在本页文件范围内，未处理。
 
@@ -1139,7 +1139,7 @@
 - **原因**：FE-LOG-04 的纵向切片交付；按后端合同 17.6「管理员按固定快照查询日志」实现，快照语义（同一标识翻页、10 分钟过期、刷新替换）由后端进程内保存处与前端「三时刻创建快照」共同保证。
 - **测试**：`pytest tests/api` 77 项通过（基线 52，新增 25）；Vitest 189 项通过（基线 168，新增 21）；`npm run build` 通过。快照创建用例的替身快照 `captured_at` 必须用真实当前时刻动态生成——保存处按真实时钟判有效期，固定时刻的替身快照会被判过期返回 409。
 - **文档**：`docs/architecture/backend.md` 17.1 / 17.2 / 17.4 / 17.6 同步日志路由族的实现状态与合同细节；`docs/architecture/frontend.md` 第 1 / 7 / 8 节补日志页行为合同与测试计数（第 8 节既有总数句保留，另起追加句）；`frontend/tests/README.md` 补覆盖清单；功能清单 FE-LOG-04 置「开发中」并备注模拟响应验证、待真实联调。
-- **遗留问题**：浏览器测试与真实联调未执行（需开发服务器与真实后端）；`.gitignore` 的 `logs/` 会误伤 `frontend/src/features/logs/`，已按 git 规则「目录被排除后其下文件无法再包含」的限制在文件末尾追加否定规则重新包含；`docs/architecture/backend.md` 第 11 章的「日志查询路由待 Web/API 负责人接入」一句不在本单元文档范围内，未改动，待负责人同步。
+- **遗留问题**：浏览器测试与真实联调未执行（需开发服务器与真实后端）；`.gitignore` 的 `logs/` 会误伤 `frontend/src/features/logs/`，已按 git 规则「目录被排除后其下文件无法再包含」的限制在文件末尾追加否定规则重新包含；`docs/architecture/backend.md` 第 11 章关于日志查询路由接入的说明不在本单元文档范围内，未改动，留待后续同步。
 
 ### [2026-12-07] 器械页面第二轮视觉评审修正（中窄宽度滚动与同宽）
 
