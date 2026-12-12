@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { ref } from 'vue'
 import { isMemberInput } from '../../src/features/members/validation'
 import { isFaultReportInput } from '../../src/features/equipment/validation'
+import { isEntryInput } from '../../src/features/sales/entries/validation'
 import { isGymCardSaleInput, isLessonPackageSaleInput } from '../../src/features/sales/validation'
 import { isBookingCancelInput, isBookingInput } from '../../src/features/reservations/validation'
 import {
@@ -12,6 +13,7 @@ import {
 // 记录读写用 jsdom 的 sessionStorage；每个用例开始前清空。销售、预约与候补各项只用到形状校验，说明字段留空。
 const SPECS: OperationSpecs = {
   create_member: { validate: isMemberInput, label: '建档结果待核实', describe: () => '', path: '/front/members/new' },
+  register_entry: { validate: isEntryInput, label: '入场登记结果待核实', describe: () => '', path: '/front/entries' },
   report_fault: { validate: isFaultReportInput, label: '报修结果待核实', describe: () => '', path: '/equipment/:equipmentId/fault-report' },
   sell_gym_card: { validate: isGymCardSaleInput, label: '售卡结果待核实', describe: () => '', path: '/front/sales' },
   sell_lesson_package: { validate: isLessonPackageSaleInput, label: '售课包结果待核实', describe: () => '', path: '/front/sales' },
@@ -59,7 +61,7 @@ describe('待核实记录的键名', () => {
   it.each([
     'gym.session.3',
     'gym.pending.03.create_member.' + ID_A,
-    'gym.pending.3.register_entry.' + ID_A,
+    'gym.pending.3.void_gym_card.' + ID_A,
     'gym.pending.3.create_member.' + ID_A.toUpperCase(),
     'gym.pending.3.create_member.{' + ID_A + '}',
     'gym.pending.3.create_member.' + ID_A + '.extra',

@@ -14,13 +14,17 @@ import { createCoachApi, coachApiKey } from '../features/courses/coaches/api'
 import { createMemberApi, memberApiKey } from '../features/members/api'
 import { createEquipmentApi, equipmentApiKey } from '../features/equipment/api'
 import { courseSessionApiKey, createCourseSessionApi } from '../features/courses/sessions/api'
+import { attendanceApiKey, createAttendanceApi } from '../features/attendance/api'
 import { courseApiKey, createCourseApi } from '../features/courses/templates/api'
 import { createMeasurementApi, measurementApiKey } from '../features/measurements/api'
 import { createRoomApi, roomApiKey } from '../features/courses/venues/api'
 import { createSalesApi, salesApiKey } from '../features/sales/api'
 import { accountApiKey, createAccountApi } from '../features/accounts/api'
+import { createEntitlementApi, entitlementApiKey } from '../features/products/entitlements/api'
+import { createEntryApi, entryApiKey } from '../features/sales/entries/api'
 import { createNotificationApi, notificationApiKey } from '../features/notifications/api'
 import { createProductsApi, productsApiKey } from '../features/products/api'
+import { createGiftRulesApi, giftRulesApiKey } from '../features/products/gift-rules/api'
 import { createReservationsApi, reservationApiKey } from '../features/reservations/api'
 import { createWaitlistApi, waitlistApiKey } from '../features/reservations/waitlist/api'
 
@@ -69,13 +73,17 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.provide(coachApiKey, createCoachApi(client))
   app.provide(equipmentApiKey, createEquipmentApi(client))
   app.provide(courseSessionApiKey, createCourseSessionApi(client))
+  app.provide(attendanceApiKey, createAttendanceApi(client))
   app.provide(courseApiKey, createCourseApi(client))
   app.provide(measurementApiKey, createMeasurementApi(client))
   app.provide(roomApiKey, createRoomApi(client))
   app.provide(salesApiKey, createSalesApi(client))
   app.provide(accountApiKey, createAccountApi(client))
+  app.provide(entitlementApiKey, createEntitlementApi(client))
+  app.provide(entryApiKey, createEntryApi(client))
   app.provide(notificationApiKey, createNotificationApi(client))
   app.provide(productsApiKey, createProductsApi(client))
+  app.provide(giftRulesApiKey, createGiftRulesApi(client))
   app.provide(reservationApiKey, createReservationsApi(client))
   app.provide(waitlistApiKey, createWaitlistApi(client))
   return { app, auth, router, queryClient, client, fatalMessage, pendingCommands }

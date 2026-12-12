@@ -837,6 +837,23 @@ svg { display: block; }
   .room-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
 }
 
+/* ---------- 到课名单：名单行动作单元格的按钮排布 ---------- */
+/* 签到、补签、更正、消课、缺席至多两个按钮，排不下一行时折行；动作单元格不用 nowrap（.data td 默认） */
+.roster-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.data td:has(> .roster-actions) { white-space: normal; }
+/* 720 宽以上单元格的横向内边距收到 8px（与课表同一取值）：七列共收 112px，1024 宽下表格放得进面板，
+   行内的动作按钮不再被面板右缘裁切。限定 720 以上，是因为 719 以下的卡片态单元格不带内边距。 */
+@media (min-width: 720px) {
+  .data.roster-table th, .data.roster-table td { padding: 0 var(--s-1); }
+}
+/* 长姓名在单元格内折行，不把表格撑出面板 */
+.data.roster-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 719px) {
+  /* 卡片态：动作单元格通栏占一行，按钮折行排布 */
+  .data td:has(> .roster-actions) { grid-column: 1 / -1; grid-row: auto; }
+  /* 卡片态的通栏字段（课包编号、签到时间、结算 / 关闭时间）的值本身不说明是什么，前面带列名（与课表卡片同一写法） */
+  .roster-table td.c-phone::before, .roster-table td.c-created::before { content: attr(data-label) " "; color: var(--text-3); }
+}
 /* ---------- 销售与订单：订单查询的筛选条与订单表格的列 ---------- */
 /* 筛选条里带标签的日期字段与无标签的编号输入、种类分段底对齐；日期输入限宽 176px */
 .order-filters { align-items: end; }
@@ -1000,6 +1017,87 @@ svg { display: block; }
   .account-link__picker .search { flex-wrap: wrap; }
 }
 
+/* ---------- 权益与入场 ---------- */
+/* 权益列表页：左窄列筛选面板与右宽列列表取黄金比例（0.618 : 1）；1200 以下折成单列（筛选面板在上、列表在下） */
+.entitlements-layout { display: grid; grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); gap: var(--s-3); align-items: start; }
+/* 右栏自身也是嵌套网格，补上同样的列定义：表格的最小内容宽不再撑开页面，超宽的表格收进纸面里横向滚动 */
+.entitlements-main { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); align-content: start; }
+/* 筛选面板做成工作面：分段条件与日期字段纵向排布 */
+.entitlement-filters { position: static; display: grid; gap: var(--s-2); padding: var(--s-3); background: var(--bg-surface); border: 1px solid var(--line); border-radius: var(--r-m); }
+/* 分段连体：按钮之间不留缝、各占一等分（与共享分段在窄屏下的连体写法一致），读起来是一组互斥选项 */
+.entitlement-filters__seg { display: flex; flex-wrap: wrap; }
+.entitlement-filters__seg button { flex: 1; min-width: 0; }
+.entitlement-filters .btns { margin-left: 0; }
+/* 选人面板：外层不套纸面，MemberPicker 自带的表单纸是唯一一层，这里只管标题、说明与表单的网格间距 */
+.entitlements-picker { display: grid; gap: var(--s-2); }
+.entitlements-picker__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entitlements-picker__hint { margin: 0; font-size: 14px; color: var(--text-2); }
+/* 员工视角的会员上下文条：定位对象在左，更换入口在右 */
+.entitlements-context { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s-2); min-height: var(--ctl-h); padding: var(--s-1) var(--s-3); }
+/* 课包余额三分类各占一段，数字与说明同行；三段之间可折行，超宽的单元格不撑开整张表 */
+.entitlement-balance { display: inline-flex; align-items: baseline; gap: var(--s-1); margin-right: var(--s-2); }
+/* 课包表的两列内容长：余额三分类与「起，无截止日期」放得下时单行放下，放不下时随单元格折行（.data td 默认不折行） */
+.entitlement-table td.c-balance, .entitlement-table td.c-validity { white-space: normal; }
+/* 详情纸面单列：键值表、作废按钮与已作废说明从上到下纵向排列 */
+.sheet.detail--entitlement { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); padding: var(--s-3); }
+.sheet.detail--entitlement .btn-danger { justify-self: start; }
+/* 会员详情页的资格摘要条：一行数据摘要，失败时降级为小字提示；与下方列表的间距交给分组的网格 */
+.entitlement-summary { padding: var(--s-2) var(--s-3); }
+.entitlement-summary p { margin: 0; font-size: 14px; }
+/* 状态词只强调到 500 字重：摘要行里它是数据的一部分，不与页面小节标题同级 */
+.entitlement-summary strong { font-weight: 500; }
+/* 「关联业务」行的右侧入口：已实现的权益行是链接，未实现的仍是占位说明 */
+.related__link { font-size: 14px; }
+/* 选人态的左栏给足最小宽：搜索结果表宽 358 加纸面内边距与边框约 408，比例仍取黄金比；只在两栏档生效，单列档不受影响 */
+@media (min-width: 1200px) {
+  .entitlements-layout:has(.entitlements-picker) { grid-template-columns: minmax(408px, 0.618fr) minmax(0, 1fr); }
+}
+@media (max-width: 1199px) {
+  .entitlements-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 719px) {
+  .entitlement-balance { display: flex; }
+  /* 卡片里有效期 / 剩余次数与课包的余额、有效期独占一行（与会员表折卡片的处理一致），第一列宽度只由名称决定 */
+  .entitlement-table td.c-validity, .entitlement-table td.c-balance { grid-column: 1 / -1; grid-row: auto; }
+  /* 课包卡片的总课节与余额格前面带列名（data-label 已写在模板里），右上角不再是裸数字 */
+  .entitlement-table td.c-lessons::before, .entitlement-table td.c-balance::before { content: attr(data-label) " "; color: var(--text-3); }
+}
+
+/* ---------- 入场登记 ---------- */
+/* 左「会员与资格」: 右「来源与登记」取黄金比例（0.618 : 1）；复用权益页的双栏栅格 */
+.entry-side { display: grid; gap: var(--s-2); padding: var(--s-3); align-content: start; }
+.entry-side__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entry-side__summary { margin: 0; font-size: 14px; }
+.entry-side__link { font-size: 14px; justify-self: start; }
+.entry-main { min-width: 0; display: grid; gap: var(--s-3); align-content: start; }
+/* 候选来源的分组与单选行：触控高度 44，名称与说明同行 */
+.entry-source { display: grid; gap: var(--s-2); margin: 0; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg-surface); }
+.entry-source__legend { padding: 0; font-size: 14px; font-weight: 700; }
+.entry-source__group { display: grid; gap: var(--s-1); }
+.entry-source__label { margin: 0; font-size: 13px; color: var(--text-2); }
+.entry-source__option { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); min-height: 44px; padding: var(--s-1) var(--s-2); border: 1px solid var(--line); border-radius: var(--r-s); cursor: pointer; }
+.entry-source__option:has(.entry-source__radio:checked) { border-color: var(--line-control); background: var(--bg); }
+.entry-source__radio { width: 18px; height: 18px; margin: 0; align-self: center; }
+.entry-source__name { font-weight: 600; }
+.entry-source__detail { font-size: 13px; color: var(--text-2); }
+.entry-source__note { font-size: 13px; color: var(--text-3); }
+/* 预约来源占位说明：单独一行小字 */
+.entry-bookings__hint { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 结果待核实面板：标题、说明与核实按钮；核实失败沿用全局错误条 */
+.entry-pending { display: grid; gap: var(--s-2); padding: var(--s-3); }
+.entry-pending__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entry-pending__message { margin: 0; font-size: 14px; }
+.entry-pending__verify { justify-self: start; }
+/* 提交「登记入场」：主按钮，靠左与候选列表对齐 */
+.entry-submit__btn { justify-self: start; }
+/* 入场结果卡：标题与键值表 */
+.entry-outcome { display: grid; gap: var(--s-2); padding: var(--s-3); }
+.entry-outcome__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entry-outcome__hint { margin: 0; font-size: 13px; color: var(--text-2); }
+@media (max-width: 719px) {
+  .entry-source__option { min-height: var(--ctl-h); }
+}
+
 /* ---------- 会员详情页动作容器与归档 / 恢复待核实提示条：按钮文案在 4 字（归档档案）与 5 字（正在归档…）之间切换 ---------- */
 .member-detail-actions { display: grid; gap: var(--s-2); justify-items: start; }
 /* 按钮给足最宽状态（5 字文案）的最小宽度，空闲 / 提交中 / 核实中三态切换不改动作列与提示条按钮组的宽度 */
@@ -1147,3 +1245,63 @@ svg { display: block; }
 
 /* ---------- 候补办理：页首平实说明（不写口号，交代这一页做什么） ---------- */
 .waitlist-intro { margin: 0; font-size: 13px; color: var(--text-2); }
+/* ---------- 赠卡规则：列表筛选、详情双栏、条款字段组与候选选择器 ---------- */
+/* 规则筛选行：两个编号搜索框限宽，与状态筛选、按钮组沿 .filters 排布 */
+.gift-filters .search { flex: 0 1 220px; }
+/* 编号草稿不合法时的提示行：对齐筛选行下方，红字带警示图标（图标在组件里） */
+.gift-filter-error { margin: calc(-1 * var(--s-1)) 0 0; }
+/* 规则列表的列宽：两个产品名列可折行，奖励条款给足空间；六列合计约 688px，1024 宽工作面内放下 */
+.data.gift-table th, .data.gift-table td { padding: 0 var(--s-2); }
+.gift-table .c-trigger, .gift-table .c-reward { min-width: 136px; }
+.gift-table td.c-trigger, .gift-table td.c-reward { white-space: normal; overflow-wrap: anywhere; }
+.gift-table .c-terms { width: 176px; }
+.gift-table .c-version { width: 64px; }
+.gift-table .c-active { width: 88px; }
+.gift-table .c-actions { width: 88px; }
+/* 规则详情页：左条款纸面与右动作面板按黄金比例分栏（1200 起，窄屏折单栏，与产品详情同档） */
+.detail-grid.gift-detail-grid { grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); column-gap: var(--s-6); }
+@media (max-width: 1199px) { .detail-grid.gift-detail-grid { grid-template-columns: minmax(0, 1fr); } }
+.gift-actions-panel { display: grid; gap: var(--s-3); }
+.gift-actions { display: grid; gap: var(--s-3); }
+.gift-actions .btn { justify-self: start; }
+.gift-actions-note { margin: 0; }
+/* 历史版本区：标题与主详情区留出一档间距，当前版本行左侧画高亮条 */
+.gift-history { margin-top: var(--s-3); }
+.gift-history__title { margin: 0 0 var(--s-2); font-size: 16px; font-weight: 600; }
+.gift-history__current td { background: var(--bg); }
+.gift-history__here { font-size: 14px; color: var(--text-2); }
+/* 条款字段组：数量与激活策略在同一行按黄金比例分栏，窄屏折单列 */
+.gift-terms { display: grid; gap: var(--s-3); }
+.gift-terms__pair { display: grid; grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); gap: var(--s-3); align-items: start; }
+@media (max-width: 719px) { .gift-terms__pair { grid-template-columns: minmax(0, 1fr); } }
+.gift-readonly { margin: 0; padding: 0 var(--s-1); min-height: var(--ctl-h); display: flex; align-items: center; background: var(--bg); border-radius: var(--r-s); overflow-wrap: anywhere; }
+/* 激活策略单选：两个选项横向排列，说明文字是次级灰字 */
+.gift-policy { display: flex; flex-wrap: wrap; gap: var(--s-3); }
+.gift-policy__option { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; column-gap: var(--s-1); align-items: center; min-height: var(--ctl-h); cursor: pointer; }
+.gift-policy__option input { width: 18px; height: 18px; margin: 0; }
+.gift-policy__option span:first-of-type { font-weight: 600; }
+.gift-policy__note { grid-column: 2; font-size: 13px; color: var(--text-2); }
+/* 候选选择器：已选摘要、提示行与结果列表纵向排列；列表限高滚动，行是 44px 的单选热区 */
+.gift-picker { display: grid; gap: var(--s-2); }
+.gift-picker__search { display: flex; }
+.gift-picker__picked, .gift-picker__note { margin: 0; font-size: 14px; color: var(--text-2); }
+.gift-picker__list { display: grid; border: 1px solid var(--line); border-radius: var(--r-s); overflow: hidden; max-height: 320px; overflow-y: auto; }
+.gift-picker__row { display: flex; align-items: center; gap: var(--s-2); min-height: var(--ctl-h); padding: 0 var(--s-2); border-bottom: 1px solid var(--line); cursor: pointer; }
+.gift-picker__row:last-child { border-bottom: 0; }
+.gift-picker__row input { width: 18px; height: 18px; margin: 0; flex: 0 0 auto; }
+.gift-picker__row--selected { background: var(--ok-bg); }
+.gift-picker__row--disabled { color: var(--text-3); cursor: not-allowed; }
+.gift-picker__name { font-weight: 600; overflow-wrap: anywhere; }
+.gift-picker__id { flex: 0 0 auto; color: var(--text-2); }
+.gift-picker__terms { flex: 1 1 auto; min-width: 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.gift-picker__badges { flex: 0 0 auto; display: flex; gap: var(--s-1); }
+@media (max-width: 719px) {
+  .gift-filters .search { flex: 1 1 auto; width: 100%; }
+  .gift-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 窄屏表格行：第一行触发产品 + 状态；奖励产品、奖励、版本通栏作灰色小字，前面带列名 */
+  .gift-table td.c-trigger, .gift-table td.c-active, .gift-table td.c-actions { grid-row: 1; }
+  .gift-table td.c-reward, .gift-table td.c-terms, .gift-table td.c-version { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .gift-table td.c-reward::before, .gift-table td.c-terms::before, .gift-table td.c-version::before { content: attr(data-label) " "; color: var(--text-3); }
+  .gift-table .c-trigger, .gift-table .c-reward, .gift-table .c-terms, .gift-table .c-version, .gift-table .c-active, .gift-table .c-actions { width: auto; }
+  .data.gift-table th, .data.gift-table td { padding: 0; }
+}

@@ -12,12 +12,16 @@ from src.app import App
 from src.config import AppSettings, load_config
 from src.web.errors import register_error_handlers
 from src.web.routers.accounts import router as accounts_router
+from src.web.routers.attendance import router as attendance_router
 from src.web.routers.auth import router as auth_router
 from src.web.routers.bookings import router as bookings_router
 from src.web.routers.coaches import router as coaches_router
 from src.web.routers.course_tags import router as course_tags_router
 from src.web.routers.courses import router as courses_router
+from src.web.routers.entitlements import gym_cards_router, lesson_packages_router
+from src.web.routers.entries import router as entries_router
 from src.web.routers.equipment import router as equipment_router
+from src.web.routers.gift_rules import router as gift_rules_router
 from src.web.routers.measurements import router as measurements_router
 from src.web.routers.members import router as members_router
 from src.web.routers.notifications import router as notifications_router
@@ -71,13 +75,18 @@ def create_app(settings: AppSettings) -> FastAPI:
     application.include_router(equipment_router)
     application.include_router(measurements_router)
     application.include_router(sessions_router)
+    application.include_router(attendance_router)
     application.include_router(notifications_router)
     application.include_router(accounts_router)
     application.include_router(rooms_router)
+    application.include_router(gym_cards_router)
+    application.include_router(lesson_packages_router)
     application.include_router(products_router)
+    application.include_router(gift_rules_router)
     application.include_router(sales_router)
     application.include_router(bookings_router)
     application.include_router(waitlist_router)
+    application.include_router(entries_router)
     register_error_handlers(application)
     return application
 

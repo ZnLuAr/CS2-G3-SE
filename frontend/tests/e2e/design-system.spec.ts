@@ -2756,6 +2756,359 @@ test('课程标签分区对比度：浅色与深色主题下帮助文字与信�
   await page.emulateMedia({ reducedMotion: 'reduce' })
   for (const theme of ['浅色', '深色']) await runTagContrastStages(page, theme)
 })
+// ============================================================================
+// 到课页（到课记录 / 学员名单）的核对项（签到与消课单元新增）。
+// ============================================================================
+// 名单页的动作显隐按「课次状态 + 当前时刻相对起止时间」计算：布局核对需要在页面打开的
+// 瞬间就有动作按钮可量，所以课次时间用相对当前时刻的窗口（120 分钟前开始、60 分钟前结束，
+// 已下课的已签到行给出「消课 / 更正为未到场」两个动作），不随钟表日期漂移。
+const ATTENDANCE_NOW_START = new Date(Date.now() - 120 * 60_000).toISOString()
+const ATTENDANCE_NOW_END = new Date(Date.now() - 60 * 60_000).toISOString()
+
+/** 一条到课课次，形状按合同 SessionView；字段可覆盖。 */
+function attendanceSession(overrides: Record<string, unknown> = {}) {
+  return {
+    id: '9001',
+    course: { id: '21', name: '体态评估体验课', description: null, kind: 'private', durationMinutes: 60, isActive: true, createdAt: CREATED, updatedAt: CREATED },
+    coach: { id: '13', name: '李教练', isActive: true, createdAt: CREATED, updatedAt: CREATED },
+    room: { id: '4', name: '私教室 B', location: '2 层东区', isActive: true, createdAt: CREATED, updatedAt: CREATED },
+    courseName: '体态评估体验课',
+    kind: 'private',
+    durationMinutes: 60,
+    startsAt: ATTENDANCE_NOW_START,
+    endsAt: ATTENDANCE_NOW_END,
+    capacity: 1,
+    occupiedCount: 1,
+    availableCount: 0,
+    status: 'scheduled',
+    createdAt: CREATED,
+    updatedAt: CREATED,
+    ...overrides,
+  }
+}
+
+/** 一条名单预约，形状按合同 BookingView；已签到行给出课后动作按钮组。 */
+function attendanceBooking(overrides: Record<string, unknown> = {}) {
+  return {
+    id: '8001',
+    memberId: '12',
+    memberName: '测试会员',
+    lessonPackageId: '55',
+    session: attendanceSession(),
+    status: 'checked_in',
+    bookedAt: CREATED,
+    checkedInAt: ATTENDANCE_NOW_START,
+    closedAt: null,
+    ...overrides,
+  }
+}
+
+/** 教练到课记录页：拦截课次列表接口后进入页面并等表格出现。 */
+async function openAttendanceList(page: Page): Promise<void> {
+  await signIn(page, COACH)
+  await page.route(SESSION_LIST_URL, route => route.fulfill({ json: { items: [attendanceSession()], total: 1, page: 1, pageSize: 20 } }))
+  await page.goto('/coach/attendance')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+}
+
+/** 教练学员名单页：拦截课次详情与名单接口后进入页面并等表格出现。 */
+async function openRoster(page: Page): Promise<void> {
+  await signIn(page, COACH)
+  await page.route(SESSION_DETAIL_URL, route => route.fulfill({ json: attendanceSession() }))
+  await page.route(/\/api\/sessions\/\d+\/bookings/, route => route.fulfill({ json: { items: [attendanceBooking()], total: 1, page: 1, pageSize: 20 } }))
+  await page.goto('/coach/sessions/9001/attendees')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+}
+
+// 到课列表页布局核对在 4 个宽度下循环；900 落在 720～1023 的平板档。页面不写口号式引言：
+// h1 之后直接是记分牌，教练态的段落只有可见范围说明（.session-scope，与我的课表同一文案位），
+// 另有数据说明脚注（.footnote）；两者都不算引言，断言豁免。
+for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]] as const) {
+  test(`到课列表页（教练）布局 ${width} 宽：无横向滚动、一页一个 h1、无口号式引言、行高与触控尺寸`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openAttendanceList(page)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.page > p:not(.footnote):not(.session-scope)')).toHaveCount(0)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+
+    const rows = await heights(page, 'tbody tr')
+    for (const row of rows) expect(row, `${width} 宽行高`).toBeGreaterThanOrEqual(48)
+    // 状态分段与名单链接按钮达到触控尺寸；教练态操作列是链接（<a>），量内边距后的外框高。
+    for (const value of await heights(page, '.seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    for (const value of await heights(page, '.btn-quiet, tbody .data a')) expect(value, `${width} 宽`).toBeGreaterThanOrEqual(44)
+    if (width < 720) {
+      await expect(page.locator('thead')).toBeHidden()
+      for (const name of ['时间', '课程', '场地', '名额', '状态']) {
+        await expect(page.getByRole('columnheader', { name })).toHaveCount(1)
+      }
+    }
+  })
+}
+
+// 学员名单页：布局与名单特有结构一起核对。课次头沿用课次详情的两栏（0.618 : 1，≥1024；
+// <1024 单列且标识区在上）；动作按钮单元格里只放动作按钮组与弱提示，其他单元格不出现。
+for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]] as const) {
+  test(`学员名单页布局 ${width} 宽：无横向滚动、一页一个 h1、课次头两栏 0.618 : 1、行高 ≥48、动作按钮 ≥44、.num 覆盖编号与时间`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openRoster(page)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 页面尾部的数据说明脚注（.footnote）不算引言，断言豁免。
+    await expect(page.locator('.page > p:not(.footnote)')).toHaveCount(0)
+
+    // 课次头两栏：与课次详情页同一排布规则（1440 另量列宽比，容差约 1%）。
+    const [identityBox, kvBox] = await page.locator('.session-identity, dl.kv').evaluateAll(elements =>
+      elements.map(element => (element as HTMLElement).getBoundingClientRect()))
+    if (width >= 1024) {
+      expect(Math.abs(identityBox.top - kvBox.top), `${width} 宽两栏并排`).toBeLessThan(1)
+      if (width === 1440) {
+        expect(identityBox.width / kvBox.width, '课次头标识区与字段区的列宽比').toBeCloseTo(0.618, 2)
+      }
+    } else {
+      expect(identityBox.bottom, `${width} 宽标识区在字段表上方`).toBeLessThanOrEqual(kvBox.top)
+    }
+
+    const rows = await heights(page, 'tbody tr')
+    for (const row of rows) expect(row, `${width} 宽行高`).toBeGreaterThanOrEqual(48)
+    // 名单动作按钮（红字次按钮）达到 44px 触控尺寸；课后已签到行给出「消课 / 更正为未到场」。
+    const actions = page.locator('.roster-actions > button')
+    await expect(actions).toHaveCount(2)
+    for (const value of await heights(page, '.roster-actions > button')) expect(value, `${width} 宽动作按钮`).toBeGreaterThanOrEqual(44)
+    // 时间与编号数字用 .num（等宽字体）：每行编号、课包、签到时间、结算时间四个单元格。
+    expect(await page.locator('tbody td.num').count()).toBeGreaterThanOrEqual(4)
+    // .roster-actions 只在名单动作单元格：全部实例都在 tbody 的 td 内，每行一个。
+    const actionCells = await page.locator('.roster-actions').evaluateAll(elements =>
+      elements.map(element => ({ tag: element.parentElement!.tagName, inBody: element.closest('tbody') !== null })))
+    for (const cell of actionCells) {
+      expect(cell.tag.toLowerCase()).toBe('td')
+      expect(cell.inBody).toBe(true)
+    }
+    expect(await page.locator('tbody .roster-actions').count()).toBe(await page.locator('tbody tr').count())
+  })
+}
+
+// —— 权益页面（我的健身卡 / 我的课包）——
+// 会员视角查本人；20 条正好一页，行高才有统一的核对对象。
+const ENT_MEMBER = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+const ENT_STAMP = '2026-10-19T02:00:00Z'
+const ENT_DURATION_CARD = {
+  kind: 'duration', id: '31', memberId: '12', productId: '3', name: '季卡',
+  validDays: 90, startPolicy: 'immediate', validFrom: '2026-11-01', validUntil: '2027-01-30', status: 'active',
+  origin: { originKind: 'purchase', saleOrderId: '88', saleItemId: '101' }, createdAt: ENT_STAMP, updatedAt: ENT_STAMP,
+}
+const ENT_CARD_ROWS = Array.from({ length: 20 }, (_, index) => ({ ...ENT_DURATION_CARD, id: String(9001 + index), name: `卡${index}` }))
+const ENT_CARDS_LIST_URL = /\/api\/gym-cards(\?|$)/
+const ENT_CARD_DETAIL_URL = /\/api\/gym-cards\/\d+$/
+
+test('权益页面：触控尺寸、行高、一页一个主按钮与黄金比例分栏', async ({ page }) => {
+  await signIn(page, ENT_MEMBER)
+  await page.route(ENT_CARDS_LIST_URL, route => route.fulfill({ json: { items: ENT_CARD_ROWS, total: 20, page: 1, pageSize: 20 } }))
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/entitlements/cards')
+    await expect(page.locator('tbody tr')).toHaveCount(20)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽无横向滚动`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 筛选面板的「查询」是本页唯一的主按钮。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    const rows = await heights(page, 'tbody tr')
+    expect(rows).toHaveLength(20)
+    if (width >= 720) expect(rows).toEqual(rows.map(() => 48))
+    else for (const row of rows) expect(row, `${width} 宽行高`).toBeGreaterThanOrEqual(48)
+    // 触控目标：按钮、输入框、分页按钮、导航项 44px；分段项 42px。
+    for (const selector of ['.btn:not(.btn-quiet)', '.input', '.pages button', '#app-sidebar nav a']) {
+      for (const value of await heights(page, selector)) expect(value, `${width} 宽 ${selector}`).toBeGreaterThanOrEqual(44)
+    }
+    for (const value of await heights(page, '.seg button')) expect(value, `${width} 宽分段项`).toBeGreaterThanOrEqual(42)
+    // 桌面档筛选侧栏与主栏按黄金比例分栏（0.618 : 1）。
+    if (width >= 1024) {
+      const [side, main] = await page.evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+        return [box('.entitlements-side').width, box('.entitlements-main').width]
+      })
+      expect(side / main, `${width} 宽分栏比例`).toBeCloseTo(0.618, 1)
+    }
+  }
+
+  // 详情页（会员视角）：没有主按钮，键值面板不溢出纸面。视口停在循环留下的 390 宽。
+  await page.route(ENT_CARD_DETAIL_URL, route => route.fulfill({ json: ENT_DURATION_CARD }))
+  await page.goto('/entitlements/cards/31')
+  await expect(page.locator('dl.kv')).toBeVisible()
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+  const [sheetScroll, sheetClient] = await overflowPair(page, '.sheet')
+  expect(sheetScroll).toBe(sheetClient)
+  const sheetBox = (await page.locator('.sheet').first().boundingBox())!
+  for (const box of await page.locator('.kv dd').evaluateAll(elements =>
+    elements.map(element => (element as HTMLElement).getBoundingClientRect()))) {
+    expect(box.right, '键值不超出纸面右边界').toBeLessThanOrEqual(sheetBox.x + sheetBox.width)
+  }
+})
+
+// —— 入场登记页（员工视角）——
+// 会员 12 有期限卡与次卡各一张，今日尚无入场记录；核对来源单选与两栏布局。
+const ENTRY_RECEPTIONIST = { accountId: '3', role: 'receptionist', memberId: null, coachId: null }
+const ENTRY_STAMP = '2026-12-10T01:30:00Z'
+const ENTRY_MEMBER = { id: '12', name: '顾清言', phone: '13800000001', status: 'active', archivedAt: null, createdAt: ENTRY_STAMP, updatedAt: ENTRY_STAMP }
+const ENTRY_MEMBERSHIP = { memberId: '12', businessDate: '2026-12-10', isMember: true, eligibleCardIds: ['31', '32'] }
+const ENTRY_CARDS = {
+  items: [
+    {
+      kind: 'duration', id: '31', memberId: '12', productId: '5', name: '标准年卡',
+      validDays: 365, startPolicy: 'immediate', validFrom: '2026-11-01', validUntil: '2027-10-31', status: 'active',
+      origin: { originKind: 'purchase', saleOrderId: '88', saleItemId: '101' }, createdAt: ENTRY_STAMP, updatedAt: ENTRY_STAMP,
+    },
+    {
+      kind: 'visit', id: '32', memberId: '12', productId: '6', name: '30 次卡',
+      totalEntries: 30, remainingEntries: 27, status: 'active',
+      origin: { originKind: 'purchase', saleOrderId: '89', saleItemId: '102' }, createdAt: ENTRY_STAMP, updatedAt: ENTRY_STAMP,
+    },
+  ],
+  total: 2, page: 1, pageSize: 100,
+}
+const ENTRY_MEMBER_URL = /\/api\/members\/\d+$/
+const ENTRY_MEMBERSHIP_URL = /\/api\/members\/\d+\/gym-membership$/
+const ENTRY_CARDS_URL = /\/api\/gym-cards(\?|$)/
+const ENTRY_TODAY_URL = /\/api\/entries\/today/
+
+test('入场登记页布局 1440 / 390 宽：无横向滚动、一页一个 h1 与主按钮、来源单选行 ≥ 44px、左栏与主栏 0.618 : 1', async ({ page }) => {
+  await signIn(page, ENTRY_RECEPTIONIST)
+  await page.route(ENTRY_MEMBER_URL, route => route.fulfill({ json: ENTRY_MEMBER }))
+  await page.route(ENTRY_MEMBERSHIP_URL, route => route.fulfill({ json: ENTRY_MEMBERSHIP }))
+  await page.route(ENTRY_CARDS_URL, route => route.fulfill({ json: ENTRY_CARDS }))
+  await page.route(ENTRY_TODAY_URL, route => route.fulfill({
+    status: 404,
+    json: { message: '该会员今日尚无入场记录', action: 'continue', errorType: 'NotFoundError', requestId: null, recordId: null },
+  }))
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/front/entries?memberId=12')
+    await expect(page.locator('input[name="entry-source"]')).toHaveCount(2)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽无横向滚动`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 未选来源时「登记入场」禁用，但仍是本页唯一可见的主按钮。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    // 来源单选行是触控目标，桌面与手机都不低于 44px。
+    for (const value of await heights(page, '.entry-source__option')) expect(value, `${width} 宽来源单选行`).toBeGreaterThanOrEqual(44)
+    // 桌面档左「会员与资格」与主栏按黄金比例分栏。
+    if (width >= 1024) {
+      const [side, main] = await page.evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+        return [box('.entry-side').width, box('.entry-main').width]
+      })
+      expect(side / main, `${width} 宽分栏比例`).toBeCloseTo(0.618, 1)
+    }
+  }
+})
+
+
+// 课包行与选人候选：形状按合同 LessonPackageView 与 MemberView；20 条正好一页。
+const ENT_PACKAGE = {
+  id: '41', memberId: '12', productId: '7', saleOrderId: '91', saleItemId: '104', name: '私教 10 节',
+  totalLessons: 10, remainingLessons: 8, reservedLessons: 2, availableLessons: 6,
+  validFrom: '2026-11-01', validUntil: null, status: 'active', createdAt: ENT_STAMP, updatedAt: ENT_STAMP,
+}
+const ENT_PACKAGE_ROWS = Array.from({ length: 20 }, (_, index) => ({ ...ENT_PACKAGE, id: String(8001 + index), name: `私教 10 节 ${index}` }))
+const ENT_PACKAGES_LIST_URL = /\/api\/lesson-packages(\?|$)/
+const ENT_PICKER_MEMBERS_URL = /\/api\/members\?/
+const ENT_PICKER_MEMBERS = ['棠', '梨', '榆'].map((character, index) => ({
+  id: String(1043 + index), name: `林晓${character}`, phone: '13800000000', status: 'active', archivedAt: null, createdAt: ENT_STAMP, updatedAt: ENT_STAMP,
+}))
+
+test('权益列表（会员）1440 / 1280 / 1024 宽：页面无横向滚动，1440 面板内放得下，1024 折成单列', async ({ page }) => {
+  await signIn(page, ENT_MEMBER)
+  await page.route(ENT_CARDS_LIST_URL, route => route.fulfill({ json: { items: ENT_CARD_ROWS, total: 20, page: 1, pageSize: 20 } }))
+  await page.route(ENT_PACKAGES_LIST_URL, route => route.fulfill({ json: { items: ENT_PACKAGE_ROWS, total: 20, page: 1, pageSize: 20 } }))
+  for (const path of ['/entitlements/cards', '/entitlements/packages']) {
+    for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768]] as const) {
+      await page.setViewportSize({ width, height })
+      await page.goto(path)
+      await expect(page.locator('tbody tr')).toHaveCount(20)
+      const [scrollWidth, clientWidth] = await page.evaluate(() =>
+        [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+      // 三档宽度下页面级都不横向滚动。课包表的最小内容宽在 1280 / 1200 档超出右栏内容宽，超宽部分收进纸面里滚动；
+      // 去掉 .entitlements-main 的右栏列定义后，auto 轨道会按表格最小内容宽撑开，1280 档页面横向滚动——本断言钉住该列定义。
+      expect(scrollWidth, `${path} ${width} 宽无页面级横向滚动`).toBe(clientWidth)
+      if (width === 1440) {
+        // 1440 下列都放得下：余额与有效期两列允许折行后，表格面板内不需要横向滚动。
+        const [sheetScroll, sheetClient] = await overflowPair(page, '.table-block .sheet')
+        expect(sheetScroll, `${path} 1440 宽表格面板无横向溢出`).toBe(sheetClient)
+      } else if (width === 1024) {
+        // 1024 折成单列：筛选面板在上、列表在下。
+        const [sideBottom, mainTop] = await page.evaluate(() => {
+          const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+          return [box('.entitlements-side').bottom, box('.table-block').top]
+        })
+        expect(sideBottom, `${path} 1024 宽单列：筛选面板的底边不高于表格面板的顶边`).toBeLessThanOrEqual(mainTop)
+      }
+    }
+  }
+})
+
+test('权益选人面板（前台）1280 / 1024 宽：按姓名搜索后每行的「选择」按钮完整可见且可命中', async ({ page }) => {
+  await signIn(page, RECEPTIONIST)
+  await page.route(ENT_PICKER_MEMBERS_URL, route => route.fulfill({ json: { items: ENT_PICKER_MEMBERS, total: 3, page: 1, pageSize: 10 } }))
+  for (const [width, height] of [[1280, 800], [1024, 768]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/entitlements/cards')
+    await page.getByLabel('姓名关键字').fill('林')
+    await page.getByRole('button', { name: '搜索会员' }).click()
+    const buttons = page.locator('.member-picker__results tbody button')
+    await expect(buttons).toHaveCount(3)
+    for (const button of await buttons.all()) {
+      const box = (await button.boundingBox())!
+      expect(box.x, `${width} 宽选择按钮左端在视口内`).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width, `${width} 宽选择按钮右端在视口内`).toBeLessThanOrEqual(width)
+      // 按钮中心点上命中的就是它自己：没有被容器裁掉，也没有被别的层盖住。
+      const hit = await button.evaluate((element, [x, y]) => {
+        const found = document.elementFromPoint(x, y)
+        return found ? found === element || Boolean(found.contains(element) || element.contains(found)) : false
+      }, [box.x + box.width / 2, box.y + box.height / 2] as [number, number])
+      expect(hit, `${width} 宽选择按钮中心点可命中`).toBe(true)
+    }
+  }
+})
+
+test('权益课包卡片 390 宽：总课节与余额格显示列名，页面无横向滚动', async ({ page }) => {
+  await signIn(page, ENT_MEMBER)
+  await page.route(ENT_PACKAGES_LIST_URL, route => route.fulfill({ json: { items: ENT_PACKAGE_ROWS, total: 20, page: 1, pageSize: 20 } }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/entitlements/packages')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+  const row = page.locator('tbody tr').first()
+  // 卡片里总课节与余额格用共享的 ::before 写法带列名，右上角不再是裸数字。
+  const lessonsLabel = await row.locator('td.c-lessons').evaluate(element => getComputedStyle(element, '::before').content)
+  expect(lessonsLabel).toBe('"总课节 "')
+  const balanceLabel = await row.locator('td.c-balance').evaluate(element => getComputedStyle(element, '::before').content)
+  expect(balanceLabel).toBe('"余额 "')
+  const [scrollWidth, clientWidth] = await page.evaluate(() =>
+    [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+  expect(scrollWidth).toBe(clientWidth)
+})
+
+test('权益详情（管理员，已作废卡）1440 宽：作废按钮与已作废说明纵向相邻且左缘对齐', async ({ page }) => {
+  await signIn(page, ADMIN)
+  await page.route(ENT_CARD_DETAIL_URL, route => route.fulfill({ json: { ...ENT_DURATION_CARD, status: 'void' } }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/entitlements/cards/31')
+  await expect(page.getByText('这张卡已作废，不能再作废。')).toBeVisible()
+  const [buttonBox, noteBox] = await page.evaluate(() => {
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+    return [box('.sheet.detail--entitlement .btn-danger'), box('.sheet.detail--entitlement .footnote')] as const
+  })
+  // 说明紧跟在按钮下方（顶边不低于按钮底边），且两者左缘对齐，读起来是同一组动作与解释。
+  expect(noteBox.y, '已作废说明的顶边不低于按钮的底边').toBeGreaterThanOrEqual(buttonBox.y + buttonBox.height - 1)
+  expect(Math.abs(noteBox.x - buttonBox.x), '已作废说明与按钮左缘对齐').toBeLessThanOrEqual(1)
+})
 
 // ---------- 销售订单：列表与详情页（订单查询 /front/orders 与详情） ----------
 
@@ -2970,6 +3323,157 @@ test('产品建档页：主按钮唯一，必填标记与行内错误可读，�
   expect(await contrast(page, '#product-name-error', '.sheet')).toBeGreaterThanOrEqual(4.5)
   expect(await contrast(page, '.form__legend', '.sheet')).toBeGreaterThanOrEqual(4.5)
   expect(await contrast(page, '#product-price-error', '.sheet')).toBeGreaterThanOrEqual(4.5)
+})
+
+// ── 赠卡规则（列表 / 详情 / 新建）：页面渲染在真实样式上的核对。数据仍是拦截返回的固定形状。──
+const GIFT_STAMP = '2026-12-01T02:00:00Z'
+const GIFT_DURATION = {
+  kind: 'duration', id: '12', name: '30 天期限卡', price: '399.00', validDays: 30,
+  startPolicy: 'immediate', isSaleEnabled: true, isGiftEnabled: true, createdAt: GIFT_STAMP, updatedAt: GIFT_STAMP,
+}
+const GIFT_PACKAGE = {
+  id: '21', name: '10 节私教课包', price: '2999.00', lessonCredits: 10, validDays: null,
+  isSaleEnabled: true, createdAt: GIFT_STAMP, updatedAt: GIFT_STAMP,
+}
+const GIFT_RULES_LIST_URL = /\/api\/gift-rules(\?|$)/
+const GIFT_RULE_DETAIL_URL = /\/api\/gift-rules\/\d+$/
+
+/** 拦截两类产品列表（名称聚合与候选选择共用），一页内返回全部。 */
+async function routeGiftDirectory(page: Page): Promise<void> {
+  await page.route(/\/api\/gym-card-products(\?|$)/, route =>
+    route.fulfill({ json: { items: [GIFT_DURATION], total: 1, page: 1, pageSize: 100 } }))
+  await page.route(/\/api\/lesson-package-products(\?|$)/, route =>
+    route.fulfill({ json: { items: [GIFT_PACKAGE], total: 1, page: 1, pageSize: 100 } }))
+}
+
+test('赠卡规则列表页：一个 h1 与一个主按钮，筛选控件与分页按钮 44px，表头与徽标对比度浅深两主题达标', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, ADMIN)
+  // 25 条两页，让分页条出现；第一条停用，让两种状态徽标都在表格里。
+  const first = { id: '31', triggerProductId: '21', rewardGymCardProductId: '12', rewardQuantity: 1, activationPolicy: 'immediate', version: 2, isActive: true, createdAt: GIFT_STAMP, updatedAt: GIFT_STAMP }
+  const second = { ...first, id: '30', version: 1, isActive: false }
+  const items = Array.from({ length: 20 }, (_, index) => (index === 0 ? first : index === 1 ? second : { ...first, id: String(50 + index), version: index } ))
+  await page.route(GIFT_RULES_LIST_URL, route => route.fulfill({ json: { items, total: 25, page: 1, pageSize: 20 } }))
+  await routeGiftDirectory(page)
+  await page.goto('/admin/gift-rules')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  await expect(page.locator('.gift-filters .btn-primary')).toHaveText('新建规则')
+  const controls = [
+    ...await heights(page, '.gift-filters .input'),
+    ...await heights(page, '.gift-filters .select'),
+    ...await heights(page, '.gift-filters .btn:not(.btn-quiet)'),
+    ...await heights(page, '.pager button'),
+    ...await heights(page, '.pager .select'),
+  ]
+  for (const [index, height] of controls.entries()) {
+    expect(height, `控件 ${index} 高度 ${height}`).toBeGreaterThanOrEqual(44)
+  }
+
+  // 1024 宽表格不超出工作面：表格面板内没有横向溢出，最后一列不被裁。
+  await page.setViewportSize({ width: 1024, height: 900 })
+  const [sheetScroll, sheetClient] = await page.locator('.table-block .sheet').evaluate(element =>
+    [element.scrollWidth, element.clientWidth] as [number, number])
+  expect(sheetScroll, '1024 宽表格面板无横向溢出').toBe(sheetClient)
+
+  const pairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['thead th', '.sheet'],
+    ['tbody td', '.sheet'],
+    ['tbody .badge-ok', '.sheet'],
+    ['tbody .badge-off', '.sheet'],
+    ['.footnote', 'body'],
+  ]
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `规则列表浅色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `规则列表深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('赠卡规则详情页：停用为红字次按钮，编号与版本用数字窄体，两栏 0.618 : 1（1440）且窄屏单列，对比度浅深两主题达标', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, ADMIN)
+  const rule = { id: '31', triggerProductId: '21', rewardGymCardProductId: '12', rewardQuantity: 1, activationPolicy: 'immediate', version: 2, isActive: true, createdAt: GIFT_STAMP, updatedAt: GIFT_STAMP }
+  await page.route(GIFT_RULE_DETAIL_URL, route => route.fulfill({ json: rule }))
+  await page.route(GIFT_RULES_LIST_URL, route => route.fulfill({ json: { items: [rule, { ...rule, id: '30', version: 1, isActive: false }], total: 2, page: 1, pageSize: 20 } }))
+  await routeGiftDirectory(page)
+  await page.goto('/admin/gift-rules/31')
+  await expect(page.locator('dl.kv')).toBeVisible()
+
+  // 停用是红字次按钮（实色红只在确认对话框）；正常态「替换出新版本」是本页唯一的主按钮。
+  const stopButton = page.locator('.gift-actions button', { hasText: '停用' })
+  await expect(stopButton).toHaveClass(/btn-danger/)
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+  await expect(page.locator('.btn-primary:visible')).toHaveText('替换出新版本')
+
+  // 编号与版本用随包分发的窄体数字字体。
+  const idFont = await page.locator('.product-identity__id .num').first().evaluate(element => getComputedStyle(element).fontFamily)
+  expect(idFont).toContain('Barlow Condensed')
+
+  for (const width of [1440, 900]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽无横向滚动`).toBe(clientWidth)
+    const [left, right] = await page.locator('.gift-detail-grid > .sheet').evaluateAll(elements =>
+      elements.map(element => (element as HTMLElement).getBoundingClientRect().width))
+    if (width === 1440) {
+      // 条款纸面与操作面板按 0.618 : 1 分栏，容差约 1%。
+      expect(left / right, '1440 宽两栏比例').toBeCloseTo(0.618, 2)
+    } else {
+      // 1200 以下折成单列：操作面板在条款纸面下方。
+      const [leftBottom, rightTop] = await page.locator('.gift-detail-grid > .sheet').evaluateAll(elements =>
+        elements.map(element => (element as HTMLElement).getBoundingClientRect().bottom))
+      expect(leftBottom, '900 宽单列且操作面板在下方').toBeLessThanOrEqual(rightTop)
+    }
+  }
+
+  const pairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['.product-identity__name', '.sheet'],
+    ['.product-identity__meta .badge-ok', '.sheet'],
+    ['.product-identity__id', '.sheet'],
+    ['dl.kv dt', '.sheet'],
+    ['dl.kv dd', '.sheet'],
+    ['.gift-actions .product-action__label', '.sheet'],
+    ['.gift-history__title', 'body'],
+    ['.gift-history__here', '.sheet'],
+    ['.footnote', 'body'],
+  ]
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `规则详情浅色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `规则详情深色 ${foreground}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('赠卡规则新建页：主按钮唯一，必填标记与行内错误可读，候选行与策略项 44px', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, ADMIN)
+  await page.route(GIFT_RULES_LIST_URL, route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }))
+  await routeGiftDirectory(page)
+  await page.goto('/admin/gift-rules/new')
+  await expect(page.getByRole('heading', { level: 1, name: '新建赠卡规则' })).toBeVisible()
+
+  await expect(page.locator('h1')).toHaveCount(1)
+  await expect(page.locator('.btn-primary')).toHaveCount(1)
+  // 候选行与激活策略选项都是可点控件：不低于 44px。
+  for (const value of await heights(page, '.gift-picker__row')) expect(value, '候选行').toBeGreaterThanOrEqual(44)
+  for (const value of await heights(page, '.gift-policy__option')) expect(value, '策略选项').toBeGreaterThanOrEqual(44)
+  for (const value of await heights(page, '.gift-picker__search .input')) expect(value, '候选搜索框').toBeGreaterThanOrEqual(44)
+
+  // 空表单提交出行内错误：两个选择器的错误行与必填说明对表单纸面可读。
+  await page.getByRole('button', { name: '创建规则' }).click()
+  await expect(page.locator('#gift-trigger-error')).toBeVisible()
+  await expect(page.locator('#gift-reward-error')).toBeVisible()
+  for (const selector of ['#gift-trigger-error', '#gift-reward-error', '.form__legend']) {
+    expect(await contrast(page, selector, '.sheet'), `${selector} 对表单纸面`).toBeGreaterThanOrEqual(4.5)
+  }
 })
 
 // ===== 教练管理页（/admin/coaches，只对管理员开放） =====
