@@ -994,6 +994,32 @@ svg { display: block; }
   .sales-aside { position: static; }
 }
 
+
+/* ---------- 课程推荐 ---------- */
+/* 摘要行与显示数量分段的横向排布；窄屏标签不折行，分段占满剩余宽度 */
+.rec { position: relative; display: grid; gap: var(--s-3); }
+.rec-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+.rec-summary__control { display: inline-flex; align-items: center; gap: var(--s-2); }
+.rec-summary__label { font-size: 14px; color: var(--text-2); }
+.rec-summary__total { margin: 0; font-size: 14px; color: var(--text-2); }
+/* 推荐卡纵向堆叠：卡片间距 8 的倍数 */
+.rec-list { position: relative; display: grid; gap: var(--s-3); }
+/* 单张推荐卡：头部两端对齐（课程名左、推荐分数右），理由行独立成段 */
+.rec-card { display: grid; gap: var(--s-2); padding: var(--s-3); }
+.rec-card__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-1) var(--s-3); }
+.rec-card__name { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+.rec-card__score { margin: 0; font-size: 14px; color: var(--text-2); }
+.rec-card__reason { margin: 0; font-size: 14px; color: var(--text); max-width: 40em; overflow-wrap: anywhere; }
+/* 卡内课次小表沿用 .data 列样式；时间列两行与课表一致 */
+.rec-card__sessions td.rec-card__time { line-height: 1.25; }
+.rec-card__sessions td.rec-card__time small { display: block; font-size: 13px; color: var(--text-2); }
+/* 「查看课次」链接补足 44px 触控目标：负外边距抵掉单元格内边距，可见位置不变 */
+.rec-card__view { display: inline-flex; align-items: center; margin: 0 -4px; padding: 2px 4px; min-height: var(--ctl-h); font-size: 14px; font-weight: 500; color: var(--text); }
+.rec-card__view:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.rec-card__view:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.rec-card__none { margin: 0; font-size: 14px; color: var(--text-2); }
+/* 前台页选中会员后的上下文标签行：编号与「更换会员」按钮同一行 */
+.rec-member { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; font-size: 14px; color: var(--text-2); }
 /* ---------- 共用会员选择器 ---------- */
 /* 选会员：表单工作面在上，搜索状态与候选表在下，两者间距 24 */
 .member-picker { display: grid; gap: var(--s-3); }
@@ -1005,6 +1031,20 @@ svg { display: block; }
   .member-picker__btns .btn { flex: 1 1 auto; }
   /* 卡片式下编号、姓名、状态在第一行，「选择」独占第二行并靠右 */
   .data td.member-picker__action { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
+  .rec-summary__control { flex: 1 1 auto; width: 100%; justify-content: space-between; }
+  .rec-summary__label { flex: none; white-space: nowrap; }
+  .rec-summary__control .seg { flex: 1 1 0; width: auto; min-width: 0; }
+  .rec-summary__control .seg button { flex: 1; min-width: 0; }
+  /* 推荐卡内的课次小表折成卡片式：表头视觉隐藏，各单元格带列名独占一行 */
+  .rec-card__sessions thead th { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .rec-card__sessions tbody, .rec-card__sessions tr, .rec-card__sessions td { display: block; width: 100%; }
+  .rec-card__sessions tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-1) var(--s-2); padding: var(--s-2); border-bottom: 1px solid var(--line); }
+  .rec-card__sessions tbody tr:last-child { border-bottom: 0; }
+  .rec-card__sessions td { height: auto; padding: 0; border: 0; }
+  .rec-card__sessions td.rec-card__time { grid-column: 1; grid-row: 1; }
+  .rec-card__sessions td.rec-card__action { grid-column: 2; grid-row: 1; justify-self: end; }
+  .rec-card__sessions td[data-label="教练"], .rec-card__sessions td.rec-card__room, .rec-card__sessions td.rec-card__seats { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .rec-card__sessions td[data-label="教练"]::before, .rec-card__sessions td.rec-card__room::before, .rec-card__sessions td.rec-card__seats::before { content: attr(data-label) " "; color: var(--text-3); }
 }
 
 /* ---------- 通知列表：卡片式条目（标题 / 正文 / 时间 / 徽标 / 未读标记 / 关联入口） ---------- */

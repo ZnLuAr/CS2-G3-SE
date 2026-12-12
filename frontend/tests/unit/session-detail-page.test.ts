@@ -13,6 +13,7 @@ import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 
 const MEMBER: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+const RECEPTIONIST: Actor = { accountId: '1', role: 'receptionist', memberId: null, coachId: null }
 
 function session(overrides: Partial<CourseSessionView> = {}): CourseSessionView {
   return {
@@ -38,6 +39,7 @@ function session(overrides: Partial<CourseSessionView> = {}): CourseSessionView 
 async function mountDetail(
   sessionId: string,
   getSession = vi.fn().mockResolvedValue(session()),
+  actor: Actor = MEMBER,
 ): Promise<{ wrapper: VueWrapper; router: ReturnType<typeof createRouter>; queryClient: QueryClient; getSession: typeof getSession }> {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -58,7 +60,7 @@ async function mountDetail(
         [reservationApiKey as symbol]: { book: vi.fn() } as unknown as ReservationsApi,
         [waitlistApiKey as symbol]: { joinWaitlist: vi.fn(), getWaitlistByRequest: vi.fn() } as unknown as WaitlistApi,
         [appContextKey as symbol]: {
-          auth: reactive({ actor: MEMBER }), fatalMessage: ref<string | null>(null), pendingCommands,
+          auth: reactive({ actor }), fatalMessage: ref<string | null>(null), pendingCommands,
         },
       },
     },
@@ -131,6 +133,14 @@ describe('课次详情页（模拟响应）', () => {
     expect(alert.text()).toContain('没有找到这个课次')
     expect(alert.text()).toContain('课次编号应是不以 0 开头的正整数，请从课程安排重新进入。')
     expect(alert.get('a[href="/sessions"]').text()).toBe('返回课程安排')
+  })
+
+  it('前台角色编号非法的提示指向课程推荐页', async () => {
+    const { wrapper, getSession } = await mountDetail('0abc', vi.fn().mockResolvedValue(session()), RECEPTIONIST)
+    expect(getSession).not.toHaveBeenCalled()
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('课次编号应是不以 0 开头的正整数，请从课程推荐重新进入。')
+    expect(alert.get('a[href="/front/recommendations"]').text()).toBe('返回课程推荐')
   })
 
   it('首次加载失败显示替换式错误，重试后恢复', async () => {

@@ -1,11 +1,11 @@
 <template>
   <div class="page">
     <!-- 「没有找到这个课次」时状态卡自己带返回动作，顶部链接让位，避免同一页面出现两个同名链接 -->
-    <RouterLink v-if="!notFound" class="back" to="/sessions">返回课程安排</RouterLink>
+    <RouterLink v-if="!notFound" class="back" :to="backLink.to">{{ backLink.label }}</RouterLink>
 
     <ErrorState v-if="notFound" title="没有找到这个课次" :message="notFoundMessage">
       <template #actions>
-        <RouterLink class="btn btn-secondary" to="/sessions">返回课程安排</RouterLink>
+        <RouterLink class="btn btn-secondary" :to="backLink.to">{{ backLink.label }}</RouterLink>
       </template>
     </ErrorState>
     <LoadingState v-else-if="isPending" message="正在加载课次详情…" />
@@ -125,6 +125,14 @@ const { auth, pendingCommands } = useAppContext()
 // 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页并清空缓存，所以账号只在 setup 读一次。
 const owner = auth.actor?.accountId ?? 'anonymous'
 
+/** 返回链接按进入路径区分：会员从课程安排进入，前台与管理员从课程推荐进入。 */
+const backLink = computed(() => {
+  const role = auth.actor?.role
+  return role === 'receptionist' || role === 'admin'
+    ? { to: '/front/recommendations', label: '返回课程推荐' }
+    : { to: '/sessions', label: '返回课程安排' }
+})
+
 /** 要查询的课次编号：从路由参数取，不是规范编号时不发请求。 */
 const sessionId = computed<EntityId | undefined>(() => {
   const param = route.params.sessionId
@@ -150,9 +158,13 @@ const { data, isPending, isError, error, refetch } = useQuery({
 const notFound = computed(() => sessionId.value === undefined
   || (isError.value && error.value instanceof ApiError && error.value.status === 404))
 
+// 编号非法的提示按角色指向来路：会员从课程安排进入，前台与管理员从课程推荐进入（与 backLink 同一判定）。
 const notFoundMessage = computed(() => {
   if (sessionId.value !== undefined) return '这个课次不存在，或当前账号无法查看。'
-  return '课次编号应是不以 0 开头的正整数，请从课程安排重新进入。'
+  const fromRecommendations = backLink.value.to === '/front/recommendations'
+  return fromRecommendations
+    ? '课次编号应是不以 0 开头的正整数，请从课程推荐重新进入。'
+    : '课次编号应是不以 0 开头的正整数，请从课程安排重新进入。'
 })
 
 // ===== 会员预约（预约动作与确认对话框） =====

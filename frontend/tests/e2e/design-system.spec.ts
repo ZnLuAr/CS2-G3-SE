@@ -2985,6 +2985,200 @@ for (const [width, height] of [[1440, 900], [1024, 768], [900, 700], [390, 844]]
   })
 }
 
+// ---------- 课程推荐 ----------
+
+const RECO_URL = /\/api\/recommendations(\?|$)/
+
+const RECO_STAMP = '2026-11-21T06:30:00Z'
+/** 推荐接口行内的课次对象（合同形状 CourseSessionView）；两条课次里一条已满，供已满徽标与折卡断言用。 */
+function recoSession(overrides: Record<string, unknown> = {}) {
+  return {
+    id: '9001',
+    course: { id: '21', name: '体态评估体验课', description: null, kind: 'private', durationMinutes: 60, isActive: true, createdAt: RECO_STAMP, updatedAt: RECO_STAMP },
+    coach: { id: '13', name: '李教练', isActive: true, createdAt: RECO_STAMP, updatedAt: RECO_STAMP },
+    room: { id: '4', name: '私教室 B', location: '2 层东区', isActive: true, createdAt: RECO_STAMP, updatedAt: RECO_STAMP },
+    courseName: '体态评估体验课',
+    kind: 'private',
+    durationMinutes: 60,
+    startsAt: '2099-01-05T02:00:00Z',
+    endsAt: '2099-01-05T03:00:00Z',
+    capacity: 1,
+    occupiedCount: 0,
+    availableCount: 1,
+    status: 'scheduled',
+    createdAt: RECO_STAMP,
+    updatedAt: RECO_STAMP,
+    ...overrides,
+  }
+}
+/** 推荐接口的一行响应（合同形状 RecommendedCourseResponse），带两条课次。 */
+const RECO_ROW = {
+  courseId: '21',
+  courseName: '体态评估体验课',
+  score: 0.8734,
+  reason: '与您上过的课程相似',
+  upcomingSessions: [
+    recoSession(),
+    recoSession({ id: '9002', availableCount: 0, startsAt: '2099-01-06T02:00:00Z', endsAt: '2099-01-06T03:00:00Z' }),
+  ],
+}
+
+/** 推荐页（会员）：拦截推荐接口后进入页面并等第一张卡出现。 */
+async function openRecommendations(page: Page, path = '/recommendations'): Promise<void> {
+  await signIn(page, MEMBER)
+  await page.route(RECO_URL, route => route.fulfill({ json: { items: [RECO_ROW], total: 1, page: 1, pageSize: 3 } }))
+  await page.goto(path)
+  await expect(page.locator('.rec-card')).toHaveCount(1)
+}
+
+// 推荐页（会员）在 1440 / 1024 / 390 三个宽度下循环；390 落在窄屏折卡档。
+for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
+  test(`推荐页（会员）布局 ${width} 宽：无横向滚动、一页一个 h1、无主按钮、行高与触控尺寸`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openRecommendations(page)
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    // 卡片自身不横向溢出：长课程名与长理由在卡内折行而不是撑破卡片。
+    const [cardScroll, cardClient] = await overflowPair(page, '.rec-card')
+    expect(cardScroll).toBe(cardClient)
+    await expect(page.locator('h1')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+    // 显示数量分段项 ≥ 42px（含 1px 外框，与教练课表分段同口径）。
+    for (const value of await heights(page, '.seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    if (width >= 720) {
+      // 桌面档课次小表是表格：短名称行恰好 48px。
+      expect(await heights(page, '.rec-card__sessions tbody tr')).toEqual([48, 48])
+    } else {
+      // 窄屏折成卡片式：表头视觉隐藏但仍能按列名读到，折卡后的行高只设下限。
+      await expect(page.locator('.rec-card__sessions thead')).toBeHidden()
+      for (const col of ['时间', '教练', '场地', '余位', '操作']) {
+        await expect(page.getByRole('columnheader', { name: col, exact: true })).toHaveCount(1)
+      }
+      for (const value of await heights(page, '.rec-card__sessions tbody tr')) expect(value).toBeGreaterThanOrEqual(44)
+      // 摘要行「显示」标签一行放下：竖排成两行时标签盒高度会翻倍到 40 以上。
+      const label = (await page.locator('.rec-summary__label').boundingBox())!
+      expect(label.height).toBeLessThan(24)
+    }
+    // 「查看课次」链接补足了 44px 触控目标。
+    for (const value of await heights(page, '.rec-card__view')) expect(value).toBeGreaterThanOrEqual(44)
+    await expect(page.locator('.rec .footnote')).toBeVisible()
+  })
+}
+
+// 前台推荐页在 1440 / 390 两个宽度下核对：未选会员时查询推荐是唯一主按钮，选中后没有主按钮。
+for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+  test(`前台推荐页布局 ${width} 宽：未选会员时查询推荐是唯一主按钮，选中后无主按钮；搜索结果表行 48px`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await signIn(page, RECEPTIONIST)
+    // 关键字搜索回一名会员；选中后的推荐接口回一行。
+    await page.route(LIST_URL, route => route.fulfill({ json: { items: [{ id: '12', name: '张小', phone: null, status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: CREATED }], total: 1, page: 1, pageSize: 10 } }))
+    await page.route(RECO_URL, route => route.fulfill({ json: { items: [RECO_ROW], total: 1, page: 1, pageSize: 3 } }))
+    await page.goto('/front/recommendations')
+    await expect(page.getByRole('heading', { level: 1, name: '会员课程推荐' })).toBeVisible()
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.scrollingElement!.scrollWidth, document.scrollingElement!.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 未选会员：查询推荐是唯一主按钮，面板按钮达到触控尺寸。
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(1)
+    await expect(page.locator('.btn-primary:visible')).toHaveText('查询推荐')
+    for (const value of await heights(page, '.member-picker__btns .btn')) expect(value).toBeGreaterThanOrEqual(44)
+    // 表单工作面最宽 640，与既有表单规格一致（390 档受视口限制必然更窄）。
+    const form = (await page.locator('.member-picker form').boundingBox())!
+    expect(form.width).toBeLessThanOrEqual(640)
+
+    // 搜索结果行：桌面档恰好 48px，窄屏折卡后只设下限（通用 .data 折表规则）。
+    await page.getByLabel('姓名关键字').fill('张')
+    await page.getByRole('button', { name: '搜索会员' }).click()
+    await expect(page.locator('.member-picker__results tbody tr')).toHaveCount(1)
+    for (const value of await heights(page, '.member-picker__results tbody tr')) {
+      if (width >= 720) expect(value).toBe(48)
+      else expect(value).toBeGreaterThanOrEqual(48)
+    }
+    if (width < 720) {
+      // 窄屏卡片式：「选择」独占第二行并靠右，右缘贴表格右缘（差不超过单元格内边距），不随编号列宽度偏移。
+      const table = (await page.locator('.member-picker__results').boundingBox())!
+      const btn = (await page.locator('.member-picker__results td.member-picker__action .btn').first().boundingBox())!
+      const idCell = (await page.locator('.member-picker__results td.c-id').first().boundingBox())!
+      expect(btn.y).toBeGreaterThan(idCell.y)
+      expect(table.x + table.width - (btn.x + btn.width)).toBeLessThanOrEqual(20)
+    }
+
+    // 选中会员后：面板 v-show 收起，结果区没有主按钮，「更换会员」达到触控尺寸。
+    await page.locator('.member-picker__results tbody tr').getByRole('button', { name: '选择' }).click()
+    await expect(page).toHaveURL(/memberId=12$/)
+    await expect(page.locator('.member-picker')).not.toBeVisible()
+    await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+    await expect(page.locator('.rec-card')).toHaveCount(1)
+    for (const value of await heights(page, '.rec-member .btn')) expect(value).toBeGreaterThanOrEqual(44)
+  })
+}
+
+test('推荐卡：课程名与分数两端对齐，课次小表在 390 宽折成卡片式且能找到列标题', async ({ page }) => {
+  // 桌面档：头行是两端对齐的弹性排布——课程名贴头行左缘，推荐分数贴头行右缘。
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openRecommendations(page)
+  const head = (await page.locator('.rec-card__head').boundingBox())!
+  const name = (await page.locator('.rec-card__name').boundingBox())!
+  const score = (await page.locator('.rec-card__score').boundingBox())!
+  expect(name.x - head.x).toBeLessThan(2)
+  expect(head.x + head.width - (score.x + score.width)).toBeLessThan(2)
+
+  // 窄屏：课次小表折成卡片式——表头视觉隐藏但读屏仍按列名读到，教练与余位单元格带列名前缀。
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('.rec-card__sessions thead')).toBeHidden()
+  for (const col of ['时间', '教练', '场地', '余位', '操作']) {
+    await expect(page.getByRole('columnheader', { name: col, exact: true })).toHaveCount(1)
+  }
+  const coachBefore = await page.locator('.rec-card__sessions td[data-label="教练"]').first()
+    .evaluate(element => getComputedStyle(element, '::before').content)
+  expect(coachBefore).toContain('教练')
+  const roomBefore = await page.locator('.rec-card__sessions td.rec-card__room').first()
+    .evaluate(element => getComputedStyle(element, '::before').content)
+  expect(roomBefore).toContain('场地')
+  const seatsBefore = await page.locator('.rec-card__seats').first()
+    .evaluate(element => getComputedStyle(element, '::before').content)
+  expect(seatsBefore).toContain('余位')
+})
+
+test('推荐页对比度：浅色与深色主题下正文、已满徽标、查看课次链接与次按钮配对达到 4.5:1', async ({ page }) => {
+  // 涉及 .btn* 的配对先固定减少动效（test.use 在 Playwright 1.57 + Edge 通道下不生效，改用 emulateMedia，
+  // 与「对比度：破坏性动作」用例同一写法）。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await openRecommendations(page)
+  // 正文与摘要行、脚注对各自底色；已满徽标与查看课次链接对卡片纸面；次按钮对它自己的底色。
+  const pairs: ReadonlyArray<[foreground: string, background: string]> = [
+    ['.rec-card__name', '.rec-card'], ['.rec-card__reason', '.rec-card'], ['.rec-card__score', '.rec-card'],
+    ['.rec-summary__total', 'body'], ['.footnote', 'body'],
+    ['.rec-card__seats .badge-muted', '.rec-card'],
+    ['.rec-card__view', '.rec-card'],
+    ['.btn-secondary', '.btn-secondary'],
+  ]
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `浅色 ${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `深色 ${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('课次详情页（前台角色）：返回链接指向课程推荐且触控尺寸达标', async ({ page }) => {
+  // /sessions/:sessionId 对前台与管理员放开（本单元按验收放开员工角色）：返回链接按角色指向课程推荐页。
+  await signIn(page, RECEPTIONIST)
+  await page.route(SESSION_DETAIL_URL, route => route.fulfill({ json: sessionRecord() }))
+  await page.goto('/sessions/9001')
+  await expect(page.locator('dl.kv')).toBeVisible()
+  const back = page.getByRole('link', { name: '返回课程推荐' })
+  await expect(back).toBeVisible()
+  await expect(back).toHaveAttribute('href', '/front/recommendations')
+  // 窄屏返回链接补足 44px 触控尺寸，与会员角色的返回链接同口径。
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect((await heights(page, '.back'))[0]).toBeGreaterThanOrEqual(44)
+  await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+})
+
 // ---------- 销售订单：列表与详情页（订单查询 /front/orders 与详情） ----------
 
 // 形状按合同的 SaleOrder 与 SaleOrderDetail；20 条正好一页。

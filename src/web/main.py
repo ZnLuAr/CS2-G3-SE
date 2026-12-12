@@ -27,6 +27,7 @@ from src.web.routers.reviews import router as reviews_router
 from src.web.routers.rooms import router as rooms_router
 from src.web.routers.sales import router as sales_router
 from src.web.routers.sessions import router as sessions_router
+from src.web.routers.recommendations import router as recommendations_router
 from src.web.routers.waitlist import router as waitlist_router
 from src.web.security import TokenManager
 
@@ -82,6 +83,7 @@ def create_app(settings: AppSettings) -> FastAPI:
     application.include_router(sales_router)
     application.include_router(bookings_router)
     application.include_router(waitlist_router)
+    application.include_router(recommendations_router)
     register_error_handlers(application)
     return application
 
