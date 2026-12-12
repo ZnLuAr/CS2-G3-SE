@@ -222,6 +222,35 @@ describe('场地列表页（模拟响应）', () => {
     expect(row.attributes('aria-controls')).toBeUndefined()
   })
 
+  it('新建面板收起时没有触发行：表格滚回吸顶顶栏下方，焦点落在表格容器上', async () => {
+    // 页面外层的吸顶顶栏下沿在 72px，表格上沿在 30px，即被顶栏盖住。这种「在视口内但被顶栏盖住」的元素
+    // 浏览器自己的聚焦滚动不一定滚动，持续集成的 Chromium 上滚动后也不留 scroll-margin-top，所以由页面显式滚动。
+    const topbar = document.createElement('header')
+    topbar.className = 'topbar'
+    topbar.getBoundingClientRect = () => ({ top: 0, bottom: 72 } as DOMRect)
+    document.body.appendChild(topbar)
+    try {
+      const { page } = await mountList()
+      const table = page.get('table.room-table').element
+      table.getBoundingClientRect = () => ({ top: 30, bottom: 430 } as DOMRect)
+      const scrollIntoView = vi.spyOn(table, 'scrollIntoView')
+
+      await createButton(page).trigger('click')
+      await flushPromises()
+      expect(page.findComponent(RoomCreatePanel).exists()).toBe(true)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+
+      // 点「取消」收起表单：面板不是从表格行打开的，没有触发行，焦点退回表格容器。
+      await page.find('form.room-create').findAll('button').find(button => button.text() === '取消')!.trigger('click')
+      await flushPromises()
+      expect(page.findComponent(RoomCreatePanel).exists()).toBe(false)
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+      expect(document.activeElement).toBe(table)
+    } finally {
+      document.body.removeChild(topbar)
+    }
+  })
+
   it('详情面板发出 refresh-list 时列表重新请求', async () => {
     const { page, listRooms } = await mountList()
     await page.findAll('tbody tr')[0]!.trigger('click')

@@ -8,3 +8,17 @@ export function revealThenFocus(container: HTMLElement, target: HTMLElement): vo
   container.scrollIntoView({ block: 'start' })
   target.focus({ preventScroll: true })
 }
+
+/**
+ * 把焦点交给带 scroll-margin-top 的列表容器（表格），并让它的上沿露在吸顶顶栏下方：
+ * 容器上沿高于顶栏下沿、或整个容器还在视口外时，先按 scroll-margin-top 把它滚回顶栏下方，再不滚动地聚焦；
+ * 上沿已经在顶栏下方时不动滚动位置。
+ * 不交给浏览器自己的聚焦滚动：上沿被吸顶顶栏盖住的元素仍在视口内，浏览器不滚；持续集成的 Linux Chromium 上
+ * 聚焦滚动又不按 scroll-margin-top 留间距，表格上沿贴到视口顶端、被顶栏盖住。
+ */
+export function focusBelowTopbar(container: HTMLElement): void {
+  const topbar = document.querySelector('.topbar')?.getBoundingClientRect()
+  const top = container.getBoundingClientRect().top
+  if ((topbar && top < topbar.bottom) || top >= window.innerHeight) container.scrollIntoView({ block: 'start' })
+  container.focus({ preventScroll: true })
+}
