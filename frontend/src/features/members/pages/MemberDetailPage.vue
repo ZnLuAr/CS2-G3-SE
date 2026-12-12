@@ -128,7 +128,7 @@ import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../shared/
 import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { formatDateTime } from '../../../shared/format'
 import { frontRoles, roleHome } from '../../../shared/navigation'
-import { isGymMembershipView, useEntitlementApi } from '../../products/entitlements/api'
+import { invalidEntitlementResponse, isGymMembershipView, useEntitlementApi } from '../../products/entitlements/api'
 import { isMemberView, malformedMemberView, useMemberApi, type MemberStatus, type MemberView } from '../api'
 import MemberCard from '../components/MemberCard.vue'
 import { memberDetailPath } from '../listQuery'
@@ -207,7 +207,8 @@ const { isPending: membershipPending, isError: membershipError, data: membership
   queryKey: ['gym-membership', owner, memberId, 'today'],
   queryFn: async ({ signal }) => {
     const view = await entitlementApi.getGymMembership(memberId.value as EntityId, undefined, signal)
-    return isGymMembershipView(view) ? view : null
+    if (!isGymMembershipView(view)) throw invalidEntitlementResponse()
+    return view
   },
   enabled: computed(() => canSeeEntitlements && memberId.value !== undefined),
 })
