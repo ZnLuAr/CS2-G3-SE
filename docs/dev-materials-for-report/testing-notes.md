@@ -32,14 +32,22 @@
 - **清单与架构勘误**：在 `140d8904` 的工作树中更正 55 条开发备注。相对 `0bdf25f7` 逐格比对，共 56 行、57 格变化：56 条开发备注及 `FE-BOOK-04` 的状态。清单含表头 224 行、12 列，UTF-8 BOM 与 LF 保留。核对前端 10 个待核实操作名、变更中的相对文件链接和两份记录的标题顺序。按上面的 Windows 命令复跑合同 43 项、`unittest` 33 项通过，`git diff --check` 无输出。
 - **接口核对**：Windows 宿主在同一工作树执行 `python -B -X utf8 -m pytest <测试文件> -q -p no:cacheprovider --disable-warnings`。第一组为 `tests/api/` 下的 `test_auth.py`、`test_accounts.py`、`test_members.py`、`test_coaches.py` 和 `tests/unit/` 下的 `test_auth_logic.py`、`test_auth_service.py`，251 项通过、72 条警告。第二组为 `tests/api/` 下的 `test_products.py`、`test_equipment.py`、`test_notifications.py`、`test_attendance.py`、`test_logs.py`、`test_recommendations.py`、`test_reviews.py`，另加 `--maxfail=1`，273 项通过、1 条警告。第三组为 `tests/api/` 下的 `test_gift_rules.py`、`test_sales.py`、`test_bookings.py`，178 项通过、1 条警告。API 测试用替身验证 HTTP 路由与数据转换，不连接生产数据库。
 
+### [2026-12-12] 保留生产数据库更新 API 和网页（VM）
+
+- **环境与版本**：VM 生产环境由 `ea3c0f26` 升级到 `0bdf25f7`，站点仍绑定回环端口 30022，以 `/gym/` 为网关路径前缀。PR #88 的分支头 `ecd940d8` 与合并提交的文件树相同。
+- **部署演练**：PR #88 的干净机器部署演练通过，耗时 1 分 29 秒。一次性环境使用 `WEB_BASE=/`、`SITE_PORT=8080`，完成配置校验、镜像构建、启动、登录页、匿名 401、`/profile` 回退和演示登录检查。重启服务后、销毁卷并重新初始化后，演示账号均可登录；没有用额外业务记录检查重启后的数据保留情况。
+- **生产升级**：`docker compose config --quiet` 通过。`docker compose build api` 用时 9 秒，`docker compose build web` 用时 82 秒，`docker compose up -d --no-deps --no-build api web` 用时 8 秒。两个运行容器均使用新构建的镜像。数据库容器标识、启动时间、重启次数和 `gym_db-data` 挂载不变，状态为 healthy。API 挂载 `gym_backend-logs`，启动日志显示核对已有数据库、结构版本 4、演示数据已存在并跳过生成、应用启动完成。三个容器的重启次数均为 0。
+- **VM 回环网关验收**：`/gym` 返回 308，跳转到 `/gym/`。首页返回 200，带前缀的静态资源请求 48 次均成功。登录页、个人资料页、评价、推荐、管理员日志、报表和排课共 7 个路径直接访问均返回应用首页。匿名访问会员接口返回 401，演示会员登录与 `/gym/api/auth/me` 返回 200，身份一致。该会员查询 `/gym/api/reviews` 与 `/gym/api/recommendations` 均返回 200，核对了列表、页码和总数的响应结构。
+- **验证范围**：未复测 VPS 公网入口。管理员页面只检查路由回退，未验证业务操作；会员只读查询未覆盖提交评价或跨角色业务流程。
+
 ### [2026-12-12] 生产环境按全新数据库升级到开发头（VM）
 
 - **环境与版本**：VM（生产环境，同机虚拟机上的 Docker 与 Compose）的部署目录检出开发分支头 `ea3c0f26`；`.env` 保持 `WEB_BASE=/gym/`、`SITE_BIND=127.0.0.1`、`SITE_PORT=30022` 与演示数据开关；访问经前置网关的 `/gym/` 前缀。
 - **升级步骤**：旧数据库由早期脚本初始化，启动检查会拒绝，所以按全新数据库升级。`docker compose config --quiet` 通过后执行 `docker compose down -v` 删除容器与数据卷，再先构建 api、后构建 web（api 镜像 43 秒：依赖层沿用构建缓存，日志里只重建了复制源码之后的几层；web 镜像 2 分 16 秒），最后 `docker compose up -d`。
 - **冷初始化耗时**：`up -d` 从执行到三个容器都运行 3 分 34 秒，其中数据库容器首次初始化到通过健康检查 3 分 13 秒，接口容器与站点容器随后启动；三个容器的重启次数均为 0。
 - **接口日志**：依次为「目标数据库为空，开始初始化结构」「成功创建 35 张表」「数据库版本：4」「已生成演示数据：4 个账号、1 个会员档案、1 个教练档案」，随后 Uvicorn 开始监听。
-- **验收**：经网关验收 `/gym` 返回 308 且跳转到 `/gym/`、首页返回 200 并引用 25 个带前缀的静态资源、`/login` 与 `/profile` 回退到首页、匿名访问 `/api/members` 返回 401、演示会员登录后 `/api/auth/me` 返回会员身份。演示密码只在验收脚本进程内读取，输出按该值过滤。
-- **部署演练**：当前编排的「部署演练」工作流在 PR #50 的分支头 `6627a4b0` 上通过（`WEB_BASE=/`、显式 `SITE_PORT=8080`），一次性 runner 上完成编排配置校验、镜像构建、启动并等待演示账号可登录、登录页、未登录 401、`/profile` 回退、演示账号登录、重启后数据保留、销毁数据卷后重新初始化。
+- **验收**：经网关验收 `/gym` 返回 308 且跳转到 `/gym/`、首页返回 200 并引用 25 个带前缀的静态资源、`/gym/login` 与 `/gym/profile` 回退到首页、匿名访问 `/gym/api/members` 返回 401、演示会员登录后 `/gym/api/auth/me` 返回会员身份。演示密码只在验收脚本进程内读取，输出按该值过滤。
+- **部署演练**：当前编排的「部署演练」工作流在 PR #50 的分支头 `6627a4b0` 上通过（`WEB_BASE=/`、显式 `SITE_PORT=8080`），一次性 runner 上完成编排配置校验、镜像构建、启动并等待演示账号可登录、登录页、未登录 401、`/profile` 回退和演示账号登录检查。重启服务后以及销毁数据卷、重新初始化后，演示账号均可登录。
 
 
 ### [2026-12-12] 容器部署分支并入开发分支头后的全套结果与最终头核对（deploy/compose）

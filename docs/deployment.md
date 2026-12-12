@@ -204,7 +204,7 @@ curl -s -X POST http://<网关地址>/gym/api/auth/login \
   -d '{"username":"demo_member","password":"<DEMO_PASSWORD>"}'              # 预期返回 accessToken
 curl -s -o /dev/null -w '%{http_code}\n' http://<网关地址>/gym/profile      # 预期 200，回退 index.html
 
-# 7. 重启后复测（数据保留）
+# 7. 重启后复测演示账号登录
 docker compose restart
 #    重复第 6 步的登录探测
 ```
@@ -213,12 +213,13 @@ docker compose restart
 
 ## 命令的验证状态
 
-- 已验证（历史提交 `f82cbf7b`）：`GitHub Actions` 的「部署演练」工作流在一次性 runner 上完成了早期编排的占位配置、`docker compose build`、`up -d`、登录页与未登录 401、`/profile` 回退、演示账号登录、`restart` 后数据保留、`down -v` 后重新初始化；运行结果记录在[测试笔记](./dev-materials-for-report/testing-notes.md)。该运行早于本次服务配置调整与 `WEB_BASE` 引入，不作为当前编排的验证结果。
-- 已在目标服务器验证（VM，运行代码与编排 `f1406bc3`）：静态配置校验、api/web 顺序构建、固定容器名重建与 `up -d` 成功；`gym-db` healthy，`gym-api` 与 `gym-web` 运行，web 只发布回环 30022，`gym_db-data` 与 `gym_backend-logs` 保留。经前置网关的 `/gym/` 链路通过 308、首页、22 个带前缀静态资源、history 回退、匿名 401、演示会员登录与 `/auth/me` 身份检查；`docker compose restart` 后再次通过相同检查。
+- 已验证（历史提交 `f82cbf7b`）：`GitHub Actions` 的「部署演练」工作流在一次性 runner 上完成了早期编排的占位配置、`docker compose build`、`up -d`、登录页与未登录 401、`/profile` 回退、演示账号登录、`restart` 后再次登录、`down -v` 后重新初始化并登录；运行结果记录在[测试笔记](./dev-materials-for-report/testing-notes.md)。该运行早于本次服务配置调整与 `WEB_BASE` 引入，不作为当前编排的验证结果。
+- 已在目标服务器验证（VM，运行代码与编排 `f1406bc3`）：静态配置校验、api/web 顺序构建、固定容器名重建与 `up -d` 成功；`gym-db` healthy，`gym-api` 与 `gym-web` 运行，web 只发布回环 30022，`gym_db-data` 与 `gym_backend-logs` 保留。经前置网关的 `/gym/` 链路通过 308、首页、22 个带前缀静态资源、history 回退、匿名 401、演示会员登录与 `/gym/api/auth/me` 身份检查；`docker compose restart` 后再次通过相同检查。
 - 已在公网入口验证（VPS）：使用与 VM 相同的验收项目，固定名重建后和容器重启后均通过；公网地址与真实凭据不写入文档。
-- 已在目标服务器完成升级（VM，`ea3c0f26`）：按「在目标服务器上部署」的步骤换全新数据库升级。`docker compose down -v` 后先构建 api 再构建 web（api 镜像 43 秒，依赖层沿用构建缓存；web 镜像 2 分 16 秒）；`up -d` 到三个容器都运行 3 分 34 秒，其中数据库首次初始化到健康检查通过 3 分 13 秒。接口按全新库创建 35 张表、结构版本 4 并生成演示数据；经网关的 `/gym/` 验收（308、首页与 25 个带前缀资源、history 回退、匿名 401、演示会员登录与 `/auth/me`）通过。
-- 已在 PR 部署演练工作流验证（`6627a4b0`，`WEB_BASE=/`、显式 `SITE_PORT=8080`）：一次性 runner 上完成编排配置校验、镜像构建、启动并等待演示账号可登录、登录页、未登录 401、`/profile` 回退、演示账号登录、重启后数据保留、销毁数据卷后按文档重新初始化；运行结果记录在测试笔记。
-- 尚未验证：在保留既有数据卷的旧结构数据库上升级时，启动检查拒绝启动的提示与处置没有在生产环境实际触发（本次按全新数据库升级）；生产数据的备份与恢复不在本说明范围。
+- 已在目标服务器完成升级（VM，`ea3c0f26`）：按「在目标服务器上部署」的步骤换全新数据库升级。`docker compose down -v` 后先构建 api 再构建 web（api 镜像 43 秒，依赖层沿用构建缓存；web 镜像 2 分 16 秒）；`up -d` 到三个容器都运行 3 分 34 秒，其中数据库首次初始化到健康检查通过 3 分 13 秒。接口按全新库创建 35 张表、结构版本 4 并生成演示数据；经网关的 `/gym/` 验收（308、首页与 25 个带前缀资源、history 回退、匿名 401、演示会员登录与 `/gym/api/auth/me`）通过。
+- 已在目标服务器保留数据卷升级（VM，`ea3c0f26` → `0bdf25f7`）：确认数据库结构、初始化脚本和编排未变后，依次执行 `docker compose build api`、`docker compose build web` 和 `docker compose up -d --no-deps --no-build api web`。数据库容器未重启，保留原数据卷。API 核对结构版本 4 后跳过演示数据生成。经 VM 回环网关验证 `/gym/` 首页、静态资源、路由回退、匿名访问受保护接口返回 401、演示会员登录、当前身份、评价列表和课程推荐查询。此次未复测 VPS 公网入口。
+- 已在 PR 部署演练工作流验证（`6627a4b0`、`ecd940d8`，`WEB_BASE=/`、显式 `SITE_PORT=8080`）：一次性 runner 上完成编排配置校验、镜像构建、启动并等待演示账号可登录、登录页、未登录 401、`/profile` 回退和演示账号登录检查。重启服务后以及销毁数据卷、重新初始化后，演示账号均可登录；运行结果记录在[测试笔记](./dev-materials-for-report/testing-notes.md)。
+- 尚未验证：保留旧结构数据库升级时，启动检查拒绝启动的提示与处置没有在生产环境实际触发。生产数据的备份与恢复不在本说明范围。
 
 ## 常见失败
 
