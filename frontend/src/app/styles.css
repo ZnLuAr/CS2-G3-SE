@@ -469,6 +469,8 @@ svg { display: block; }
   .data tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-1) var(--s-2); padding: var(--s-2); border-bottom: 1px solid var(--line); }
   .data tbody tr:last-child { border-bottom: 0; }
   .data td { height: auto; padding: 0; border: 0; }
+  /* 日志展开行只有一个单元格：显式占满卡片网格的三列，不靠栅格项对百分比宽度的隐式解析 */
+  .log-detail td { grid-column: 1 / -1; }
   .data td.c-id, .data td.c-name, .data td.c-status { grid-row: 1; }
   .data td.c-phone, .data td.c-created { grid-column: 1 / -1; grid-row: auto; }
   .data .c-id, .data .c-phone, .data .c-status, .data .c-created { width: auto; }
@@ -590,6 +592,29 @@ svg { display: block; }
   }
 }
 
+/* ---------- 日志页：筛选标签、快照信息条、条目详情展开行与级别徽标语义色 ----------
+   追加自「面板与表格」「状态徽章」分节；只服务 /admin/logs。 */
+.filters .field-id > span { font-size: 13px; color: var(--text-2); }
+.log-snapshot { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); padding: var(--s-3) var(--s-4); align-items: start; }
+/* 标签列与展开行的 96px 一档，间隙同样用 24；窄屏改键值上下排布，值不再挤在窄列里折行 */
+.log-snapshot .kv { grid-template-columns: 96px minmax(0, 1fr); column-gap: var(--s-3); }
+@media (max-width: 719px) {
+  .log-snapshot .kv { grid-template-columns: minmax(0, 1fr); }
+}
+/* 详情展开行：浅底强调块、上下边线由 td 边框承担；点击展开行不再触发行的切换 */
+.log-detail td { height: auto; padding: var(--s-3) var(--s-4); background: var(--bg); cursor: default; white-space: normal; }
+.log-detail dl { display: grid; gap: var(--s-2); margin: 0; }
+.log-detail__row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-2) var(--s-3); align-items: baseline; font-size: 14px; }
+.log-detail__row dt { font-size: 13px; color: var(--text-2); }
+.log-detail__row dd { margin: 0; overflow-wrap: anywhere; }
+/* 调用帧允许折行：每帧仍是块级、从新的一行开始，路径放不下时在任意点折行；
+   之前是 nowrap，390 宽下超出展开块的部分被卡片圆角裁掉且无法滚动 */
+.log-detail__frame { display: block; white-space: normal; overflow-wrap: anywhere; }
+/* 行的焦点环画向内侧 2px：外层 .sheet 裁切溢出会裁掉环的左右两侧，所以画在行内侧；每行仍按文档顺序绘制，展开后上下相邻的行不会压住环 */
+.log-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
+/* 结果徽标的错误色变体：圆点式与 .badge-ok 同构，深色随 --err 令牌自动适配；警告与未知结论沿用共享的 .badge-warn（空心环，见器械与维修分节） */
+.badge-err { color: var(--err); }
+.badge-err::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 /* ===== 教练管理 ===== */
 /* 教练表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
 .coach-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }

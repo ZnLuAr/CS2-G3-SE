@@ -130,7 +130,7 @@ Logic 持有会话工厂，每次调用创建独立 Session，并在成功或失
 
 后端合同集中维护在本分册，总览入口为 `docs/architecture.md`，参与步骤维护在 `docs/README.md`，工程规范维护在 `docs/project-standards.md`。开发进度、设计决策和测试发现分别记录到 `docs/dev-materials-for-report/development-log.md`、`design-decisions.md` 和 `testing-notes.md`。
 
-日志公共名称由 `src/logging/__init__.py` 导出。生命周期接口在 `lifecycle.py`，操作枚举、脱敏事件与日志失败提示在 `events.py`，固定快照读取和查询在 `snapshots.py`。密码工具由 `src/security/passwords.py` 提供。日志生命周期、操作事件和日志快照已按第 11 章合同实现，CLI 与账号用例已接入；Web 入口的结构化错误日志和日志查询路由待 Web/API 负责人接入。
+日志公共名称由 `src/logging/__init__.py` 导出。生命周期接口在 `lifecycle.py`，操作枚举、脱敏事件与日志失败提示在 `events.py`，固定快照读取和查询在 `snapshots.py`。密码工具由 `src/security/passwords.py` 提供。日志生命周期、操作事件和日志快照已按第 11 章合同实现，CLI 与账号用例已接入；Web 入口的结构化错误日志待 Web/API 负责人接入。
 
 ## 4. 公共接口约定
 
@@ -5559,6 +5559,7 @@ src/web/
 ├── security.py      # 签发和校验访问令牌
 ├── schemas.py       # HTTP 字段别名、Input/View/Page 类型适配
 ├── errors.py        # 项目异常与请求校验错误的 HTTP 映射
+├── log_snapshots.py # 进程内日志快照保存处与请求依赖
 └── routers/         # 按功能域连接路由与 Logic 方法
 
 src/tasks/worker.py  # 单线程周期调度与关停
@@ -5568,7 +5569,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 部署配置增加 Web 监听地址、允许的跨域来源、令牌签发者、受众、有效时长和签名密钥环境变量名。密钥从环境变量读取；配置文件只保存环境变量名。默认 CLI 使用 `requirements/core.txt`；Web API 的 FastAPI、Pydantic 2、Uvicorn 和 PyJWT 依赖由 `requirements/web.txt` 提供，并与核心依赖一起通过 `requirements/all.txt` 安装。测试工具由 `requirements/dev.txt` 安装。
 
-本地运行 API 时，先在仓库根目录安装 `requirements/all.txt`，或依次安装 `requirements/core.txt` 和 `requirements/web.txt`，准备包含 v4 结构的 MySQL 配置，并设置至少 32 字节的随机签名密钥，再执行 `python -m src.web.main`。启动成功后，Uvicorn 按 `web.host` 和 `web.port` 监听，API 文档位于 `/docs`。依赖缺失时安装 `requirements/all.txt`；签名密钥缺失或过短时设置 `web.jwt_secret_env_var` 指定的环境变量；数据库连接或结构检查失败时，先检查 `config.json` 和 v4 初始化结果。登录和当前身份路由调用 `AuthLogic`，退出路由校验令牌并返回客户端会话结束确认。`AuthLogic.login`、`AuthLogic.get_current_actor`、账号维护和日志查询已实现；账号路由族 `/api/accounts` 已接入；Web 路径的结构化错误日志与日志查询路由仍由 Web/API 负责人接入。
+本地运行 API 时，先在仓库根目录安装 `requirements/all.txt`，或依次安装 `requirements/core.txt` 和 `requirements/web.txt`，准备包含 v4 结构的 MySQL 配置，并设置至少 32 字节的随机签名密钥，再执行 `python -m src.web.main`。启动成功后，Uvicorn 按 `web.host` 和 `web.port` 监听，API 文档位于 `/docs`。依赖缺失时安装 `requirements/all.txt`；签名密钥缺失或过短时设置 `web.jwt_secret_env_var` 指定的环境变量；数据库连接或结构检查失败时，先检查 `config.json` 和 v4 初始化结果。登录和当前身份路由调用 `AuthLogic`，退出路由校验令牌并返回客户端会话结束确认。`AuthLogic.login`、`AuthLogic.get_current_actor`、账号维护和日志查询已实现；账号路由族 `/api/accounts` 已接入；日志快照路由族（17.6）已实现并用替身路由测试覆盖，应用生命周期在启动时创建日志快照保存处；Web 路径的结构化错误日志仍由 Web/API 负责人接入。
 
 浏览器生产资源由静态服务器托管在站点根路径，`/api/` 请求反向代理到 API 并保留路径前缀；页面地址由静态服务器回退到 `index.html`。跨域直连时，`web.allowed_origins` 填写浏览器的准确来源，跨域配置允许 `Authorization` 和 `Content-Type` 请求头。静态服务、代理前提及待部署验证的 Nginx 示例见[前端参与说明](../../frontend/README.md#生产部署)。
 
@@ -5588,7 +5589,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、课次写路由（`POST /api/sessions`、`GET /api/sessions/by-request/{requestId}`、`POST /api/sessions/{id}/cancel`、`POST /api/sessions/{id}/complete`）、到课路由（`GET /api/sessions/{id}/bookings` 与 `POST /api/bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show`）、销售办理与订单查询路由（`POST /api/sales/gym-cards`、`POST /api/sales/lesson-packages`、`GET /api/sales/gym-cards/by-request/{requestId}`、`GET /api/sales/lesson-packages/by-request/{requestId}`、`GET /api/sale-orders`、`GET /api/sale-orders/{id}`）、账号路由族 `/api/accounts`、预约路由族 `/api/bookings`（`POST /api/bookings`、`GET /api/bookings`、`GET /api/bookings/by-request/{requestId}`、`GET /api/bookings/{id}`、`POST /api/bookings/{id}/cancel`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。会员通知路由族已接入 `NotificationLogic` 并只用替身测试验证，真实联调待执行；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；预约路由族 `/api/bookings` 已按 17.4 路由表接入 `ReservationLogic`（创建、列表、详情、按请求编号核实、取消，替身路由测试覆盖）；候补路由族 `/api/waitlist` 与课次候补人数汇总 `GET /api/sessions/{id}/waitlist-summary` 已按 17.4 路由表接入 `ReservationLogic`（加入、按请求编号核实、列表、详情、退出与人数汇总；服务层实现见 16.3，路由行为由替身路由测试覆盖，真实联调待执行）；课程标签路由族（`/api/courses/{course_id}/tags`）与课程模板路由族 `/api/courses`（列表、创建、详情、编辑与状态动作，接入 `CourseLogic`，替身测试见 `tests/api/test_courses.py`）已按本节路由表接入对应 Logic；教练路由族 `/api/coaches` 已接入 `CourseLogic`（列表、建档带请求编号、详情、编辑与启停，替身路由测试覆盖）；场地路由族 `/api/rooms` 已接入 `CourseLogic`（列表、创建、详情、编辑与状态动作，替身测试见 `tests/api/test_rooms.py`）；日志查询通过 CLI 交付；会员资料路由族 `/api/members` 已按 17.4 路由表接入 Logic（列表、建档、详情、编辑与归档恢复，替身路由测试覆盖），各业务域的 Web 路由接入进度见 17.4 的路由接入状态。产品路由族（健身房卡产品与私教课包产品的列表、创建、详情、编辑与启停）已接入 `ProductLogic`，产品编辑与启停不记录请求编号，提交结果未知时由调用方按产品编号重读核实。除上述已提供的路由族外，其余业务路由按本节路由表逐项接入 Logic。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、课次写路由（`POST /api/sessions`、`GET /api/sessions/by-request/{requestId}`、`POST /api/sessions/{id}/cancel`、`POST /api/sessions/{id}/complete`）、到课路由（`GET /api/sessions/{id}/bookings` 与 `POST /api/bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show`）、销售办理与订单查询路由（`POST /api/sales/gym-cards`、`POST /api/sales/lesson-packages`、`GET /api/sales/gym-cards/by-request/{requestId}`、`GET /api/sales/lesson-packages/by-request/{requestId}`、`GET /api/sale-orders`、`GET /api/sale-orders/{id}`）、账号路由族 `/api/accounts`、预约路由族 `/api/bookings`（`POST /api/bookings`、`GET /api/bookings`、`GET /api/bookings/by-request/{requestId}`、`GET /api/bookings/{id}`、`POST /api/bookings/{id}/cancel`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。会员通知路由族已接入 `NotificationLogic` 并只用替身测试验证，真实联调待执行；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；预约路由族 `/api/bookings` 已按 17.4 路由表接入 `ReservationLogic`（创建、列表、详情、按请求编号核实、取消，替身路由测试覆盖）；候补路由族 `/api/waitlist` 与课次候补人数汇总 `GET /api/sessions/{id}/waitlist-summary` 已按 17.4 路由表接入 `ReservationLogic`（加入、按请求编号核实、列表、详情、退出与人数汇总；服务层实现见 16.3，路由行为由替身路由测试覆盖，真实联调待执行）；课程标签路由族（`/api/courses/{course_id}/tags`）与课程模板路由族 `/api/courses`（列表、创建、详情、编辑与状态动作，接入 `CourseLogic`，替身测试见 `tests/api/test_courses.py`）已按本节路由表接入对应 Logic；教练路由族 `/api/coaches` 已接入 `CourseLogic`（列表、建档带请求编号、详情、编辑与启停，替身路由测试覆盖）；场地路由族 `/api/rooms` 已接入 `CourseLogic`（列表、创建、详情、编辑与状态动作，替身测试见 `tests/api/test_rooms.py`）；日志查询路由族（`/api/log-snapshots`）已按 17.6 实现并通过替身测试；会员资料路由族 `/api/members` 已按 17.4 路由表接入 Logic（列表、建档、详情、编辑与归档恢复，替身路由测试覆盖），各业务域的 Web 路由接入进度见 17.4 的路由接入状态。产品路由族（健身房卡产品与私教课包产品的列表、创建、详情、编辑与启停）已接入 `ProductLogic`，产品编辑与启停不记录请求编号，提交结果未知时由调用方按产品编号重读核实。除上述已提供的路由族外，其余业务路由按本节路由表逐项接入 Logic。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5758,6 +5759,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 ### 17.6 日志快照与通知轮询
 
-日志浏览先取得管理员专属的快照标识，后续分页持相同标识和筛选条件。API 在进程内保存快照所有者、固定条目和创建时刻；快照有效期为 10 分钟，每个账号最多保存一个快照，刷新替换旧快照。失效标识返回 `409` 并提示重新创建，其他账号访问返回 `404`。快照内容沿用现有脱敏和大小上限规则，进程关闭时释放快照。
+日志浏览先取得管理员专属的快照标识，后续分页持相同标识和筛选条件。API 在进程内保存快照所有者、固定条目和创建时刻；快照有效期为 10 分钟，每个账号最多保存一个快照，刷新替换旧快照。失效标识返回 `409` 并提示重新创建，其他账号访问返回 `404`。快照内容沿用现有脱敏和大小上限规则，进程关闭时释放快照。快照响应带 `operations`：快照内条目操作名的去重升序列表，供前端操作下拉使用。
+
+快照路由族已实现：保存处 `log_snapshots.py` 的 `LogSnapshotStore` 在应用启动时创建，`snapshotId` 为 32 位十六进制句柄；条目查询的时间窗口须成对提供，单边窗口返回 `422`。
 
 通知未读数使用 `GET /api/notifications?unreadOnly=true&page=1&pageSize=1` 的 `total`。成员身份切换时清除原通知查询缓存；定时刷新由前端管理，后端保存通知与已读状态。通知永久保留。

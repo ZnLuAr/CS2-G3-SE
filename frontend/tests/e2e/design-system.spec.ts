@@ -1149,6 +1149,99 @@ test('窄屏抽屉打开后放大到桌面布局：抽屉收起，主区恢复�
   await expect(page.locator('input[aria-label="姓名"]')).toBeFocused()
 })
 
+test('日志页布局 1440 / 390 宽：无横向滚动、一个 h1、行高与触控尺寸、详情展开行与级别徽标对比度达标', async ({ page }) => {
+  const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }
+  const CAPTURED = '2026-12-06T02:00:00Z'
+  const SNAPSHOT = {
+    snapshotId: 'a'.repeat(32), capturedAt: CAPTURED, totalCount: 3, skippedLines: 3,
+    operations: ['attendance.check_in', 'member.create'],
+  }
+  const ROWS = [
+    {
+      timestamp: '2026-12-06T01:30:00Z', level: 'ERROR', operation: 'attendance.check_in', outcome: 'failed',
+      actorId: '7', requestId: '550e8400-e29b-41d4-a716-446655440000', resultId: null,
+      errorType: 'ScheduleConflict', errorMessage: '该时段已被预约', attendanceChange: null,
+      frames: [{ filename: 'src/web/routers/logs.py', lineNumber: 42, functionName: 'list_entries' }], truncated: true,
+    },
+    {
+      timestamp: '2026-12-06T01:00:00Z', level: 'INFO', operation: 'member.create', outcome: 'success',
+      actorId: '1', requestId: null, resultId: null, errorType: null, errorMessage: null,
+      attendanceChange: null, frames: [], truncated: false,
+    },
+    {
+      timestamp: '2026-12-06T00:30:00Z', level: 'WARNING', operation: 'attendance.check_in', outcome: 'rejected',
+      actorId: '9', requestId: null, resultId: null, errorType: 'ScheduleConflict', errorMessage: '该时段已被预约',
+      attendanceChange: null, frames: [], truncated: false,
+    },
+  ]
+  await signIn(page, ADMIN)
+  await page.route(/\/api\/log-snapshots$/, route => route.fulfill({ json: SNAPSHOT }))
+  await page.route(/\/api\/log-snapshots\/[0-9a-f]{32}\/entries/, route =>
+    route.fulfill({ json: { items: ROWS, total: 3, page: 1, pageSize: 20 } }))
+  await page.goto('/admin/logs')
+  await expect(page.locator('tbody tr:not(.log-detail)')).toHaveCount(3)
+
+  const checkLayout = async (width: number) => {
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 日志页没有主按钮：唯一性约束按「数量为 0」核对。
+    await expect(page.locator('.btn-primary')).toHaveCount(0)
+    if (width >= 720) {
+      expect(await heights(page, 'tbody tr:not(.log-detail)')).toEqual([48, 48, 48])
+    } else {
+      for (const value of await heights(page, 'tbody tr:not(.log-detail)')) expect(value).toBeGreaterThanOrEqual(48)
+      await expect(page.locator('thead')).toBeHidden()
+      await expect(page.getByRole('columnheader', { name: '时间' })).toHaveCount(1)
+      // 快照信息条的键值在窄屏上下排布：单列栅格，值各占一行，标签左缘对齐。
+      const snapshotMetrics = await page.evaluate(() => {
+        const kv = document.querySelector('.log-snapshot .kv')!
+        const columns = getComputedStyle(kv).gridTemplateColumns.split(' ').length
+        const labels = [...kv.querySelectorAll('dt')].map(dt => dt.getBoundingClientRect().left)
+        const values = [...kv.querySelectorAll('dd')].map(dd => dd.getBoundingClientRect().height)
+        return { columns, labels, values } as const
+      })
+      expect(snapshotMetrics.columns, '390 下快照键值应为单列').toBe(1)
+      for (const height of snapshotMetrics.values) {
+        // dd 是块级元素，折行与否看高度：一行 24px，折成两行是 48px，会被阈值检出。
+        expect(height, '值应与宽屏同样约一行高').toBeLessThan(40)
+      }
+      expect(new Set(snapshotMetrics.labels).size, '标签左缘对齐').toBe(1)
+    }
+    for (const selector of ['.btn:not(.btn-quiet)', '.input', '.select', '.pages button']) {
+      for (const value of await heights(page, selector)) expect(value, selector).toBeGreaterThanOrEqual(44)
+    }
+    // 跳过行数提示条与快照信息卡都在，详情展开后各行可读；checkLayout 会跑两次，已展开时不再点击（再点同一位是收起）。
+    await expect(page.locator('.log-snapshot')).toBeVisible()
+    await expect(page.locator('.notice--info')).toContainText('有 3 行日志无法解析')
+    if (await page.locator('.log-detail').count() === 0) await page.locator('tbody tr').first().click()
+    await expect(page.locator('.log-detail')).toBeVisible()
+  }
+
+  // 展开行的底色在 .log-detail td 上，.log-detail 行自身背景透明，量测配对取单元格做背景。
+  const pairs: ReadonlyArray<[string, string]> = [
+    ['tbody tr td', '.sheet'], ['.badge-err', '.sheet'], ['.badge-warn', '.sheet'],
+    ['.log-detail td', '.log-detail td'], ['.log-detail__row dt', '.log-detail td'], ['.log-detail__row .num', '.log-detail td'], ['.footnote', 'body'],
+  ]
+  const setTheme = (theme: 'light' | 'dark') => page.evaluate(value => {
+    if (value === 'dark') document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+  }, theme)
+
+  await checkLayout(1440)
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `浅色：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await checkLayout(390)
+  await setTheme('dark')
+  for (const [foreground, background] of pairs) {
+    expect(await contrast(page, foreground, background), `深色：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+  }
+  await setTheme('light')
+})
+
 // 通知页：卡片式条目列表（会员域之外的第二个列表形态），形状按合同 NotificationView。
 const NOTIFICATIONS = Array.from({ length: 20 }, (_, index) => ({
   id: String(50 + index), memberId: '7', sessionId: index % 2 === 0 ? '31' : null,

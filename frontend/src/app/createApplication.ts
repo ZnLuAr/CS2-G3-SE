@@ -10,6 +10,7 @@ import { createApiClient } from '../shared/api/client'
 import { createPendingCommandsStore } from '../shared/pendingCommands'
 import { createAuthApi } from '../features/auth/api'
 import { createAuthStore, type AuthStore } from '../features/auth/store'
+import { createLogsApi, logsApiKey } from '../features/operation-logs/api'
 import { createCoachApi, coachApiKey } from '../features/courses/coaches/api'
 import { createMemberApi, memberApiKey } from '../features/members/api'
 import { createEquipmentApi, equipmentApiKey } from '../features/equipment/api'
@@ -65,6 +66,7 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.use(router)
   app.provide(appContextKey, { auth, fatalMessage, pendingCommands, pendingSpecs })
   app.provide(memberApiKey, createMemberApi(client))
+  app.provide(logsApiKey, createLogsApi(client))
   app.provide(coachApiKey, createCoachApi(client))
   app.provide(equipmentApiKey, createEquipmentApi(client))
   app.provide(courseSessionApiKey, createCourseSessionApi(client))

@@ -20,6 +20,10 @@
 - **清欠**：外壳用例 `shell.spec.ts` 里第二行几何断言的视口宽从 `window.innerWidth` 改为 `document.documentElement.clientWidth`，与量测同源；只改断言与注释，不起浏览器，`npx playwright test --list tests/e2e/shell.spec.ts` 列出 11 条用例（与本文件 11 条的登记一致）。
 - **MySQL 沿用核对**：真实 MySQL 全套不在本分支重跑，按两条核对沿用开发分支被测提交 `04c6b1a4` 的结果：白名单目录外差异比对与后端导入闭包比对均退出 0（本条回填时实测）。
 
+### [2026-12-12] 日志单元并入后的验证与清欠用例核对
+- **环境**：Windows 11 独立工作树（分支 `feat/web-logs`，基于 `73778717`，并入 `1382cf4c` 后合并头 `87eb5bd3`，清欠提交 `01903a70`）。三份开发记录的合并核对（条目并集缺 0 多 0、同名条目取并入一侧）与记录结构检查（重复标题 0）退出 0。
+- **命令与结果**（各项检查串行运行）：合并头 `87eb5bd3` 上工作树根目录 `python -B -X utf8 -m pytest tests/contracts tests/api -q -rs -p no:cacheprovider` 538 项通过（1 条 httpx 弃用警告）；`frontend/` 下 `npm run build` 通过、`npx vitest run tests/unit/logs-api.test.ts tests/unit/logs-page.test.ts tests/unit/navigation.test.ts --maxWorkers=4` 29 项通过（3 个文件）。清欠提交 `01903a70` 上 `npx playwright test --list tests/e2e/logs.spec.ts` 8 项、`tests/e2e/design-system.spec.ts` 74 项（只列用例不起浏览器）。最终头的全量 Vitest、构建与两条沿用核对见并入完成后的补记。
+- **测试发现**：清欠建议 8 落地时核对了断言语义——表格自身 `scrollWidth <= clientWidth` 在面板滚动场景对表格内容恒成立，不能单独当溢出核对，改为页面级 `scrollWidth === clientWidth` 加面板内容不超出面板，与器械列表页既有写法一致。
 ### [2026-12-12] 销售订单与销售办理检查点的全量验证
 - **环境**：Windows 11 独立工作树（分支 `feat/web-sale-orders`）。被测提交 `8a23ee81`：销售订单与销售办理经合并头 `9b973bb9`、`b9f5183f` 合入同一条链（链上另有修正 `116fc7b4` 与 `a1b4e54e`），其后并入开发分支 `4a950433`、`ba85852c`（合并头 `3e0d664e`、`b1d9c445`）；开发分支头核对时仍为 `ba85852c`，`frontend` 与 `src/web` 两个目录的树与并入时相同；Windows 宿主上不运行数据库全套，结果按两条核对沿用开发分支被测提交的全套结果。
 - **命令与结果**（各项检查串行运行）：工作树根目录 `python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 18 项通过；`python -B -X utf8 -m pytest tests/api -q -rs -p no:cacheprovider` 495 项通过（1 条 httpx 弃用警告）。`frontend/` 下 `npx vitest run` 59 个文件 913 项通过、`npm run build` 通过。全量浏览器测试 238 项通过 / 0 失败（Edge 通道、`--workers=1`，约 4.8 分钟；按文件：`design-system.spec.ts` 73、`equipment.spec.ts` 43、`coaches.spec.ts` 21、`accounts.spec.ts` 16、`products.spec.ts` 14、`schedule.spec.ts` 10、`notifications.spec.ts` 9、`member-edit.spec.ts` 9、`member-create.spec.ts` 9、`shell.spec.ts` 7、`members-list.spec.ts` 6、`member-detail.spec.ts` 6、`member-archive.spec.ts` 6、`sales.spec.ts` 5、`sale-orders.spec.ts` 4）。
@@ -1914,6 +1918,34 @@
   1. 浏览器测试第一版三处失败都是用例写法：提示条 `toHaveText` 要的是整块文字（含“载入最新值”按钮），改对着 `.notice__body` 断言；布局核对把提示条写在上下文行下方，实际它在表单最上方，改断言方向；离开确认用例在历史记录只有一条时调 `page.goBack()` 不会导航，拆成“页面链接”与“浏览器后退（从详情进入）”两条。
   2. 修改页对 `PUT` 与核实 `GET` 的 2xx 响应体没有校验（PR #30 给建档页补同类修正时顺带核对发现）：空响应体会被写进详情缓存并当作已保存跳回详情页，核实返回形状不对的值会被拿去比较、写缓存或回填。补 `isMemberView` 校验与 2 项单测。
 - **未运行**：真实 API 联调 0 项；Chromium 通道未验证。
+
+### [2026-12-08] 日志页全量回归（FE-LOG-04 修正收尾）
+
+- **环境与提交**：Windows 11，独立工作树（分支 `feat/web-logs` @ `43da723`，日志页全部修正提交后），由负责人统一运行全量用例集并回填数字。
+- **命令与结果**：`pytest tests/api` 77 项通过（后端未改，项数不变）；`npm test`（Vitest，jsdom，`TZ=Asia/Shanghai`）190 项通过（21 个文件，日志功能域新增 22 项）；浏览器用例（Playwright，模拟响应）52 项通过、0 失败（基线 43，日志功能域新增 9：`logs.spec.ts` 8 项、`design-system.spec.ts` 日志页布局 1 项），耗时约 57 秒。运行日志在工作树 `tmp/` 下（不进仓库）。
+
+### [2026-12-07] 日志页视觉修正的量测取证与过滤运行（FE-LOG-04 修正轮）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-logs` @ `f3a9dfd`）。临时开发服务器固定端口 5207（`node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5207 --strictPort`，用完 `taskkill` 并 `netstat` 确认释放）；量测与截图脚本（Edge 通道，`page.route()` 拦截快照与条目接口，深色主题在导航之后经 `page.evaluate` 设置并等 400ms——`addInitScript` 里设置对首屏不生效）。
+- **取证方式**：本轮验收以量测数字为准，截图只存档、不作为验收依据：三个宽度 × 两个主题，量测输出与截图存档于工作树 `tmp/` 下（不进仓库），覆盖状态一（展开长调用帧条目：整页与表格的 `scrollWidth` / `clientWidth`、帧右缘与展开块内容盒右缘、帧高与行数）、状态二（快照键值栅格的计算列宽、三个值的高与 `getClientRects().length`、标签左缘）、状态三（键盘：`outline-style` / `outline-offset` / `:focus-visible`、回车与空格后的 `aria-expanded`、`scrollY` 不变）。
+- **量测结果（要点）**：390 宽展开后表格 356/356、帧右缘 293 = 展开块内容盒右缘（修正前 381/409 对 356，溢出被裁）；1440 / 1024 帧高 22.5 单行（1024 第二帧 45，路径超值列宽折两行）；1440 / 1024 快照键值 `96px 812px` / `96px 396px`、值高 24 各一行（96px 标签列在 1024 不引起折行，按裁定保留）；390 快照键值单列、值高 24 各一行、标签左缘一致；键盘聚焦 `solid / -2px / :focus-visible=true`，回车展开、空格收起，`scrollY` 前后不变。
+- **过滤运行**：经统一入口（抢 e2e 锁与重型闸、固定 5173）跑 `tests/e2e/logs.spec.ts` 8 项通过、`design-system.spec.ts -g 日志` 1 项通过（Playwright 退出码 0，运行日志在工作树 `tmp/` 下，不进仓库）；Vitest 190 项通过（21 个文件，`logs-page` 补键盘展开 1 项）；`npm run build` 通过；`pytest tests/api` 77 项通过（不改 Python，项数不变）。全量用例集未随本轮运行。
+- **发现与修正**：量测脚本的初版把深色主题放在量测之后设置，截图文件名与实际主题不符，重写为先设深色再量；`getClientRects().length` 对块级元素恒为 1，调用帧是否折行改以高度判断（22.5 单行 / 45 两行）。
+
+### [2026-12-07] 管理员日志浏览验证（FE-LOG-04）
+
+- **环境**：Windows 11，独立工作树（分支 `feat/web-logs`，基于 dev 的 `87e63ef`）。后端 Python + pytest（`tests/api` 替身路由测试）；前端 Node 25、Vitest 4（jsdom，`TZ=Asia/Shanghai` 固定）；浏览器用例只编写未执行（需先起开发服务器，按本笔记 2026-11-30 条目的教训不随本轮跑）。
+- **后端（替身路由测试）**：`pytest tests/api` 77 项通过（基线 52，新增 `test_logs.py` 25 项）。替身 `FakeAuthLogic` 替换 `LogicBundle.auth`，按请求方法区分 POST / GET 断言 Logic 收到的参数（分页、窗口、级别、编号）。覆盖：200 响应的 camelCase 字段与 UTC 时间、401 无令牌、403 非管理员（快照创建直接被替身拒绝；条目查询预置本人快照让请求穿过保存处到替身抛 `PermissionDenied`，验证 403 映射而非 404）、404（旧标识被替换、他人快照、不存在的标识）、409（有效期设为 0 的保存处判过期且只删本人条目）、422 字段与单边时间窗口、503 `ResourceError`、两个应用实例的保存处互相隔离。
+- **前端单元**：Vitest 21 个文件 189 项通过（基线 168；新增 `logs-api` 7、`logs-page` 14）。页面用例与建档页同一套挂载写法（memory router + `provide` 假 API + 应用上下文替身），覆盖自动建快照、详情展开、operations 下拉、级别 / 操作立即生效、文本筛选提交、窗口校验不发请求、空快照与筛选无结果区分、页码越界、翻页写地址栏、刷新快照（第二次 POST、失效操作回落）、聚焦 / 重连 / online 不重建而重新挂载重建、409 与 404 失效恢复、其他错误替换式与保留表格、快照创建失败与形状不对。
+- **前端构建**：`npm run build`（`vue-tsc --noEmit` 加 `vite build`）通过，日志页是独立的懒加载块。
+- **发现与修正**：
+  1. 后端替身快照 `captured_at` 用固定时刻（2026-12-06 02:00 UTC）时，第一轮 7 项失败全部返回 409：保存处按真实时钟判 10 分钟有效期，替身时刻早于真实时钟被判过期。改为 `make_snapshot()` 每次用 `datetime.now(timezone.utc)` 动态生成，`capturedAt` 断言从替身实例现算。
+  2. 后端 403 用例先返回 404：快照 ID 格式不合法会被路由 422 挡住、合法但未保存则落到保存处的 404，到不了替身。预置 `store.save(他人账号)` 让请求路径完整穿过保存处。
+  3. 前端替身快照同样改为动态 `capturedAt`（同一坑）；`outcome` 断言「已拒绝」实际是「失败」（`outcome='failed'` 的标签）；页码默认值 1 不进地址栏（`toLogLocationQuery` 过滤默认值），翻页用例改用 total=128 让第二页存在。
+  4. 「刷新快照」的写回竞态：先 `refetch` 快照再写回第 1 页时，旧条目查询的 data 还是第 2 页，旧页码被写回地址栏。`writeQuery` 改为 `await router.replace(...)` 落地后返回，刷新流程先 `await writeQuery({ page: 1 })` 再 `refetch`。
+  5. `useQuery` 的 error 泛型默认是 `Error`，直接取 `.status` / `.payload` 报类型错误：条目查询显式标注 `useQuery<Page<LogEntryView>, ApiError>` 后收窄。
+  6. `.gitignore` 的 `logs/`（运行时日志目录）误伤 `frontend/src/features/logs/`。直接在 `logs/` 之后写 `!frontend/src/features/logs/` 不生效——git 规则是目录被排除后其下文件无法再重新包含，否定规则必须放在文件末尾才能作用于路径匹配。加规则后用 `git check-ignore -v` 核实。
+- **未运行**：浏览器测试 0 项（`logs.spec.ts` 6 项与 `design-system.spec.ts` 日志页核对项只编写未执行，需先起开发服务器）；真实 API 联调 0 项；MySQL 集成测试未随本单元运行（`tests/api` 为替身测试，不需要数据库）。
 
 ### [2026-11-30] 会员建档页验证（FE-MEM-01）
 

@@ -13,6 +13,7 @@ from src.errors.base import ErrorAction
 from src.models.contracts import (
     AccountView,
     Actor,
+    AttendanceChange,
     BookingStatus,
     BookingView,
     CoachView,
@@ -28,6 +29,9 @@ from src.models.contracts import (
     GymCardStartPolicy,
     GymCardProductView,
     LessonPackageProductView,
+    LogEntry,
+    LogFrame,
+    LogSnapshot,
     MeasurementComparison,
     MeasurementView,
     MemberStatus,
@@ -153,6 +157,98 @@ class MemberResponse(ApiModel):
 
 
 MemberPageResponse = PageResponse[MemberResponse]
+
+
+class LogSnapshotResponse(ApiModel):
+    """日志快照信息；`snapshotId` 是前端原样放回路径的句柄。"""
+
+    snapshot_id: str
+    captured_at: datetime
+    total_count: int = Field(ge=0)
+    skipped_lines: int = Field(ge=0)
+    operations: list[str]
+
+    @classmethod
+    def from_snapshot(cls, snapshot: LogSnapshot, snapshot_id: str) -> LogSnapshotResponse:
+        return cls(
+            snapshot_id=snapshot_id,
+            captured_at=to_utc(snapshot.captured_at),
+            total_count=len(snapshot.entries),
+            skipped_lines=snapshot.skipped_lines,
+            operations=sorted({entry.operation for entry in snapshot.entries}),
+        )
+
+
+class LogFrameResponse(ApiModel):
+    """日志堆栈帧的 HTTP 表示。"""
+
+    filename: str
+    line_number: int = Field(ge=1)
+    function_name: str
+
+
+class AttendanceChangeResponse(ApiModel):
+    """签到状态更正的 HTTP 表示；时刻均为 UTC。"""
+
+    before: Literal["reserved", "checked_in"]
+    after: Literal["reserved", "checked_in"]
+    before_checked_in_at: datetime | None
+    after_checked_in_at: datetime | None
+    corrected_at: datetime | None
+
+    @classmethod
+    def from_change(cls, change: AttendanceChange) -> AttendanceChangeResponse:
+        return cls(
+            before=change.before,
+            after=change.after,
+            before_checked_in_at=None if change.before_checked_in_at is None else to_utc(change.before_checked_in_at),
+            after_checked_in_at=None if change.after_checked_in_at is None else to_utc(change.after_checked_in_at),
+            corrected_at=None if change.corrected_at is None else to_utc(change.corrected_at),
+        )
+
+
+class LogEntryResponse(ApiModel):
+    """`LogEntry` 的 HTTP 表示；可空字段输出 `null`，堆栈帧输出数组。"""
+
+    timestamp: datetime
+    level: str
+    operation: str
+    outcome: str
+    actor_id: BusinessId | None
+    request_id: str | None
+    result_id: BusinessId | None
+    error_type: str | None
+    error_message: str | None
+    attendance_change: AttendanceChangeResponse | None
+    frames: list[LogFrameResponse]
+    truncated: bool
+
+    @classmethod
+    def from_entry(cls, entry: LogEntry) -> LogEntryResponse:
+        return cls(
+            timestamp=to_utc(entry.timestamp),
+            level=entry.level,
+            operation=entry.operation,
+            outcome=entry.outcome,
+            actor_id=None if entry.actor_id is None else str(entry.actor_id),
+            request_id=entry.request_id,
+            result_id=None if entry.result_id is None else str(entry.result_id),
+            error_type=entry.error_type,
+            error_message=entry.error_message,
+            attendance_change=None if entry.attendance_change is None else AttendanceChangeResponse.from_change(entry.attendance_change),
+            frames=[
+                LogFrameResponse(
+                    filename=frame.filename,
+                    line_number=frame.line_number,
+                    function_name=frame.function_name,
+                )
+                for frame in entry.frames
+            ],
+            truncated=entry.truncated,
+        )
+
+
+LogEntryPageResponse = PageResponse[LogEntryResponse]
 
 
 MeasurementDecimal = Annotated[str, StringConstraints(strict=True, pattern=r"^(0|[1-9]\d{0,4})\.\d{2}$")]
