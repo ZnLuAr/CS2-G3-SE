@@ -1,11 +1,11 @@
 <template>
   <div class="page">
     <!-- 「没有找到这个课次」时状态卡自己带返回动作，顶部链接让位，避免同一页面出现两个同名链接 -->
-    <RouterLink v-if="!notFound" class="back" to="/sessions">返回课程安排</RouterLink>
+    <RouterLink v-if="!notFound" class="back" :to="backLink.to">{{ backLink.label }}</RouterLink>
 
     <ErrorState v-if="notFound" title="没有找到这个课次" :message="notFoundMessage">
       <template #actions>
-        <RouterLink class="btn btn-secondary" to="/sessions">返回课程安排</RouterLink>
+        <RouterLink class="btn btn-secondary" :to="backLink.to">{{ backLink.label }}</RouterLink>
       </template>
     </ErrorState>
     <LoadingState v-else-if="isPending" message="正在加载课次详情…" />
@@ -77,6 +77,22 @@
           </NoticeBar>
           <button v-else type="button" class="btn btn-primary" :disabled="bookPending" @click="openBookingDialog">预约</button>
         </section>
+        <!-- 动作区（本课教练）：学员名单、结束课次；会员的预约动作不在这一段。管理员的同一组动作在排课管理页 -->
+        <section v-if="canManage" class="detail-block scheduling-action-area" aria-label="课次操作">
+          <div class="scheduling-actions">
+            <RouterLink class="btn btn-secondary" :to="rosterPathFor(role, data.id)">学员名单</RouterLink>
+            <button
+              v-if="data.status === 'scheduled'"
+              type="button"
+              class="btn btn-secondary"
+              :disabled="ending || !canEnd"
+              :aria-describedby="canEnd ? undefined : 'session-end-hint'"
+              @click="completing = true"
+            >结束课次</button>
+          </div>
+          <p v-if="data.status === 'scheduled' && !canEnd" id="session-end-hint" class="scheduling-note">下课后才能结束课次。</p>
+          <SessionCompleteDialog :key="data.id" ref="completeDialog" v-model:open="completing" :session="data" @browse="goBack" />
+        </section>
         <p class="footnote">时间按浏览器时区显示。</p>
       </section>
 
@@ -93,16 +109,30 @@
         @confirm="confirmBooking"
       />
     </template>
+
+    <!-- 离开确认：结束课次的请求在途或结果待核实时，站内离开与路由参数更新先弹确认 -->
+    <ConfirmDialog
+      v-if="confirming"
+      v-model:open="confirming"
+      title="离开课次详情？"
+      :message="COMPLETE_LEAVE"
+      confirm-label="离开"
+      cancel-label="留在这页"
+      danger
+      @confirm="resolveLeave(true)"
+    />
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../../app/context'
 import ErrorState from '../../../../shared/components/ErrorState.vue'
 import LoadingState from '../../../../shared/components/LoadingState.vue'
 import NoticeBar from '../../../../shared/components/NoticeBar.vue'
+import ConfirmDialog from '../../../../shared/components/ConfirmDialog.vue'
+import { useLeaveGuard } from '../../../../shared/leaveGuard'
 import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../../shared/api/types'
 import { formatDateTime } from '../../../../shared/format'
@@ -115,6 +145,8 @@ import {
 import { invalidCourseSessionResponse, isCourseSessionView, useCourseSessionApi } from '../api'
 import { sessionTimeParts } from '../sessionFormat'
 import SessionStatusBadge from '../components/SessionStatusBadge.vue'
+import SessionCompleteDialog from '../../scheduling/components/SessionCompleteDialog.vue'
+import { canCompleteSession, COMPLETE_LEAVE, rosterPathFor, sessionsPathFor } from '../../scheduling/sessionActions'
 
 const api = useCourseSessionApi()
 const reservations = useReservationsApi()
@@ -124,6 +156,14 @@ const route = useRoute()
 const { auth, pendingCommands } = useAppContext()
 // 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页并清空缓存，所以账号只在 setup 读一次。
 const owner = auth.actor?.accountId ?? 'anonymous'
+
+/** 返回链接按角色区分：前台与管理员从课程推荐页下钻进入、回到课程推荐页，会员回课程安排，教练回自己的课表。 */
+const backLink = computed(() => {
+  const role = auth.actor?.role
+  if (role === 'receptionist' || role === 'admin')
+    return { to: '/front/recommendations', label: '返回课程推荐' }
+  return { to: sessionsPathFor(role), label: '返回课程安排' }
+})
 
 /** 要查询的课次编号：从路由参数取，不是规范编号时不发请求。 */
 const sessionId = computed<EntityId | undefined>(() => {
@@ -150,9 +190,13 @@ const { data, isPending, isError, error, refetch } = useQuery({
 const notFound = computed(() => sessionId.value === undefined
   || (isError.value && error.value instanceof ApiError && error.value.status === 404))
 
+// 编号非法的提示按角色指向来路：会员从课程安排进入，前台与管理员从课程推荐进入（与 backLink 同一判定）。
 const notFoundMessage = computed(() => {
   if (sessionId.value !== undefined) return '这个课次不存在，或当前账号无法查看。'
-  return '课次编号应是不以 0 开头的正整数，请从课程安排重新进入。'
+  const fromRecommendations = backLink.value.to === '/front/recommendations'
+  return fromRecommendations
+    ? '课次编号应是不以 0 开头的正整数，请从课程推荐重新进入。'
+    : '课次编号应是不以 0 开头的正整数，请从课程安排重新进入。'
 })
 
 // ===== 会员预约（预约动作与确认对话框） =====
@@ -343,4 +387,76 @@ function invalidateForBooking(sessionIdValue: EntityId, bookingId: EntityId): vo
   void queryClient.invalidateQueries({ queryKey: ['booking', owner, bookingId] })
   void queryClient.invalidateQueries({ queryKey: ['sessionBookings'] })
 }
+
+// ---------- 本课教练的操作：学员名单、结束课次 ----------
+
+const router = useRouter()
+// 角色与教练编号只在 setup 读一次：切换账号会卸载本页。
+const role = auth.actor?.role
+const coachId = auth.actor?.coachId
+
+/** 结束课次后「去列表查看」的目标：教练回我的课表。头部返回链接按进入路径区分，见 backLink。 */
+const backTarget = computed(() => sessionsPathFor(role))
+
+/** 动作区只对这节课的教练显示（会员看不到）；管理员的同一组动作在排课管理页的所选课次卡上。 */
+const canManage = computed(() => {
+  if (data.value === undefined) return false
+  return role === 'coach' && coachId === data.value.coach.id
+})
+
+/** 现在能不能结束课次：已排课且已经下课。最终以后端的判断为准，这里只提前拦住明显不可用的情况。 */
+const canEnd = computed(() => data.value !== undefined && canCompleteSession(data.value))
+
+const completing = ref(false)
+const completeDialog = ref<InstanceType<typeof SessionCompleteDialog> | null>(null)
+
+/** 结束课次的请求在途或结果待核实：结束入口暂停，结果未确认前不重发。 */
+const ending = computed(() => completeDialog.value?.submitting === true
+  || (completeDialog.value?.pending ?? null) !== null)
+
+// ---------- 离开确认 ----------
+
+/** 用户已确认离开（如待核实面板的「去列表查看」）：这次导航结束之前，站内离开守卫不再拦。 */
+const departing = ref(false)
+
+/** 结束课次的请求在途或结果待核实、又不是已确认的离开时，站内离开要先确认。 */
+const needsGuard = computed(() => ending.value && !departing.value)
+
+const { confirming, resolveLeave } = useLeaveGuard(needsGuard, COMPLETE_LEAVE)
+
+/** 刷新或关闭标签页（beforeunload）要不要拦：结束课次的请求在途或结果待核实时要拦，离开会丢掉拿到结果的机会。 */
+function needsUnloadGuard(): boolean {
+  return ending.value
+}
+
+/** beforeunload 的监听：需要拦时取消事件并给 returnValue 赋值，确认框由浏览器自己显示，页面不加自定义文案。 */
+function handleBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!needsUnloadGuard()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+/** 待核实面板的「去列表查看」：回到当前角色的课次列表，课次状态以列表为准。 */
+function goBack(): void {
+  departing.value = true
+  // 全局 staleTime 是 30 秒，不失效的话回到列表看到的仍是操作前的状态；结束课次结果未知或核实失败时
+  // 不会经由别的路径失效，所以在这里让课次列表与这节课次的详情都重新读取。
+  void queryClient.invalidateQueries({ queryKey: ['courseSessions'] })
+  const requested = sessionId.value
+  if (requested !== undefined) {
+    void queryClient.invalidateQueries({ queryKey: ['courseSession', owner, requested] })
+  }
+  void router.push(backTarget.value)
+}
+
+// 已确认的离开以失败收场而页面还在时复位 departing，之后的离开确认恢复原判定；导航成功则页面卸载。
+const removeAfterEach = router.afterEach(() => { departing.value = false })
+const removeOnError = router.onError(() => { departing.value = false })
+
+onMounted(() => window.addEventListener('beforeunload', handleBeforeUnload))
+onBeforeUnmount(() => {
+  removeAfterEach()
+  removeOnError()
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+})
 </script>

@@ -5591,7 +5591,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 退出响应确认客户端可以结束当前会话；访问令牌按有效期校验，业务调用继续按账号状态复核。身份失效统一返回 `401` 与 `action="login"`。
 
-当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、课次写路由（`POST /api/sessions`、`GET /api/sessions/by-request/{requestId}`、`POST /api/sessions/{id}/cancel`、`POST /api/sessions/{id}/complete`）、到课路由（`GET /api/sessions/{id}/bookings` 与 `POST /api/bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show`）、销售办理与订单查询路由（`POST /api/sales/gym-cards`、`POST /api/sales/lesson-packages`、`GET /api/sales/gym-cards/by-request/{requestId}`、`GET /api/sales/lesson-packages/by-request/{requestId}`、`GET /api/sale-orders`、`GET /api/sale-orders/{id}`）、账号路由族 `/api/accounts`、预约路由族 `/api/bookings`（`POST /api/bookings`、`GET /api/bookings`、`GET /api/bookings/by-request/{requestId}`、`GET /api/bookings/{id}`、`POST /api/bookings/{id}/cancel`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。会员通知路由族已接入 `NotificationLogic` 并只用替身测试验证，真实联调待执行；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；预约路由族 `/api/bookings` 已按 17.4 路由表接入 `ReservationLogic`（创建、列表、详情、按请求编号核实、取消，替身路由测试覆盖）；候补路由族 `/api/waitlist` 与课次候补人数汇总 `GET /api/sessions/{id}/waitlist-summary` 已按 17.4 路由表接入 `ReservationLogic`（加入、按请求编号核实、列表、详情、退出与人数汇总；服务层实现见 16.3，路由行为由替身路由测试覆盖，真实联调待执行）；课程标签路由族（`/api/courses/{course_id}/tags`）与课程模板路由族 `/api/courses`（列表、创建、详情、编辑与状态动作，接入 `CourseLogic`，替身测试见 `tests/api/test_courses.py`）已按本节路由表接入对应 Logic；教练路由族 `/api/coaches` 已接入 `CourseLogic`（列表、建档带请求编号、详情、编辑与启停，替身路由测试覆盖）；场地路由族 `/api/rooms` 已接入 `CourseLogic`（列表、创建、详情、编辑与状态动作，替身测试见 `tests/api/test_rooms.py`）；日志查询路由族（`/api/log-snapshots`）已按 17.6 实现并通过替身测试；会员资料路由族 `/api/members` 已按 17.4 路由表接入 Logic（列表、建档、详情、编辑与归档恢复，替身路由测试覆盖），各业务域的 Web 路由接入进度见 17.4 的路由接入状态。产品路由族（健身房卡产品与私教课包产品的列表、创建、详情、编辑与启停）已接入 `ProductLogic`，产品编辑与启停不记录请求编号，提交结果未知时由调用方按产品编号重读核实。赠卡规则路由族（列表、创建版本、详情、替换与启停）已接入 `ProductLogic` 的五个赠卡方法，替身路由测试覆盖，写操作不记录请求编号，结果未知由调用方按规则编号或触发产品重读核实。除上述已提供的路由族外，其余业务路由按本节路由表逐项接入 Logic。
+当前代码提供这三个认证路由、课次查询路由（`GET /api/sessions`、`GET /api/sessions/{id}`、`GET /api/coaches/{id}/sessions`）、推荐查询路由（`GET /api/recommendations`）、课次写路由（`POST /api/sessions`、`GET /api/sessions/by-request/{requestId}`、`POST /api/sessions/{id}/cancel`、`POST /api/sessions/{id}/complete`）、到课路由（`GET /api/sessions/{id}/bookings` 与 `POST /api/bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show`）、销售办理与订单查询路由（`POST /api/sales/gym-cards`、`POST /api/sales/lesson-packages`、`GET /api/sales/gym-cards/by-request/{requestId}`、`GET /api/sales/lesson-packages/by-request/{requestId}`、`GET /api/sale-orders`、`GET /api/sale-orders/{id}`）、账号路由族 `/api/accounts`、预约路由族 `/api/bookings`（`POST /api/bookings`、`GET /api/bookings`、`GET /api/bookings/by-request/{requestId}`、`GET /api/bookings/{id}`、`POST /api/bookings/{id}/cancel`）、JWT 校验、跨域来源配置和统一 HTTP 错误结构。登录与身份查询调用已实现的 `AuthLogic` 方法；会员与器械的路由族（列表、创建、详情、编辑与状态动作）已按本节路由表接入对应 Logic。会员通知路由族已接入 `NotificationLogic` 并只用替身测试验证，真实联调待执行；账号路由族 `/api/accounts` 已按 17.4 路由表接入 `AuthLogic`（列表、新建、详情、启停、档案关联与移交，替身路由测试覆盖）；预约路由族 `/api/bookings` 已按 17.4 路由表接入 `ReservationLogic`（创建、列表、详情、按请求编号核实、取消，替身路由测试覆盖）；候补路由族 `/api/waitlist` 与课次候补人数汇总 `GET /api/sessions/{id}/waitlist-summary` 已按 17.4 路由表接入 `ReservationLogic`（加入、按请求编号核实、列表、详情、退出与人数汇总；服务层实现见 16.3，路由行为由替身路由测试覆盖，真实联调待执行）；课程标签路由族（`/api/courses/{course_id}/tags`）与课程模板路由族 `/api/courses`（列表、创建、详情、编辑与状态动作，接入 `CourseLogic`，替身测试见 `tests/api/test_courses.py`）已按本节路由表接入对应 Logic；推荐查询路由 `GET /api/recommendations` 已接入对应 Logic（替身路由测试覆盖，真实联调待执行）；教练路由族 `/api/coaches` 已接入 `CourseLogic`（列表、建档带请求编号、详情、编辑与启停，替身路由测试覆盖）；场地路由族 `/api/rooms` 已接入 `CourseLogic`（列表、创建、详情、编辑与状态动作，替身测试见 `tests/api/test_rooms.py`）；评价路由族 `/api/reviews` 已接入 `ReviewLogic`（创建、列表与详情，替身路由测试覆盖）；日志查询路由族（`/api/log-snapshots`）已按 17.6 实现并通过替身测试；会员资料路由族 `/api/members` 已按 17.4 路由表接入 Logic（列表、建档、详情、编辑与归档恢复，替身路由测试覆盖），各业务域的 Web 路由接入进度见 17.4 的路由接入状态。产品路由族（健身房卡产品与私教课包产品的列表、创建、详情、编辑与启停）已接入 `ProductLogic`，产品编辑与启停不记录请求编号，提交结果未知时由调用方按产品编号重读核实。赠卡规则路由族（列表、创建版本、详情、替换与启停）已接入 `ProductLogic` 的五个赠卡方法，替身路由测试覆盖，写操作不记录请求编号，结果未知由调用方按规则编号或触发产品重读核实。除上述已提供的路由族外，其余业务路由按本节路由表逐项接入 Logic。
 
 ### 17.3 HTTP 类型与序列化
 
@@ -5613,7 +5613,7 @@ Python 字段与 SQL 沿用 `snake_case`，HTTP 请求、查询参数和响应�
 
 列表路由使用 `page`、`pageSize` 及相应 Query 的筛选字段；日期窗口使用 `start`、`end`，映射为 DateWindow，`start`、`end` 为 `YYYY-MM-DD`，按门店营业时区换成当天零点，窗口前含后不含。业务详情、查询和命令成功统一返回 `200`。下载在完整读取和关闭查询会话后发送内容。分页范围、文本长度、判别种类、金额和时间校验以第 4 章及对应业务章节为准。
 
-HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。注解里用到带约束类型别名（如 `BusinessId`）的非可空查询参数用 `Annotated[类型, Query(...)]` 形式声明，不写成 `参数 = Query(...)` 的默认值形式（这种写法会丢掉别名上的全部约束；注解写成元数据里没有 `Query` 的 `Annotated[类型, ...]` 再另给 `Query(...)` 默认值时也一样）；约束直接写在 `Query(...)` 上的普通类型参数（如 `page: int = Query(1, ge=1)`）不受此限；可空查询参数保持 `类型 | None = Query(...)` 的联合注解形式。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
+HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。注解里用到带约束类型别名（如 `BusinessId`）的非可空查询参数用 `Annotated[类型, Query(...)]` 形式声明，不写成 `参数 = Query(...)` 的默认值形式（这种写法会丢掉别名上的全部约束；注解写成元数据里没有 `Query` 的 `Annotated[类型, ...]` 再另给 `Query(...)` 默认值时也一样）；约束直接写在 `Query(...)` 上的普通类型参数（如 `page: int = Query(1, ge=1)`）不受此限；可空查询参数保持 `类型 | None = Query(...)` 的联合注解形式。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置已随下载接口实现并在 `tests/api/test_reports.py` 验证。
 
 ### 17.4 业务路由组织
 
@@ -5634,11 +5634,11 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 课次 `COURSE-02`、`COURSE-03`、`COURSE-10` | `/sessions` 列表、创建、详情；`POST /sessions/{id}/cancel`、`/complete`；`GET /sessions/by-request/{requestId}` | SessionView、Page |
 | 预约 `BOOK-01`～`BOOK-05` | `/bookings` 创建、列表、详情；`POST /bookings/{id}/cancel`；`GET /bookings/by-request/{requestId}`；`GET /sessions/{id}/attendees` | BookingView、Page |
 | 到课 `ATT-01`～`ATT-04` | `GET /sessions/{id}/bookings`；`POST /bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show` | BookingView 或 ConsumptionView，按操作固定 |
-| 评价 `REVIEW-01`、`REVIEW-02` | `/reviews` 创建、按角色范围查询 | ReviewView、Page |
+| 评价 `REVIEW-01`、`REVIEW-02` | `/reviews` 创建、按角色范围查询；`/{review_id}` 详情 | ReviewView、Page |
 | 体测 `MEASURE-01`～`MEASURE-03` | `/measurements` 创建、列表、详情；`GET /measurements/compare` | MeasurementView、MeasurementComparison、Page |
 | 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/faults/by-request/{requestId}`（报修与按请求编号核实报修结果）、`/{id}/retire`；`/{id}/maintenance` 列表与 `/{id}/maintenance/{maintenanceId}/finish` | EquipmentView、MaintenanceView、Page |
 | 收款 `PAY-01`、`PAY-02` | `GET /payments` 和 `/{id}` | PaymentView、Page；收款写入由销售用例完成 |
-| 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`/export` | 固定报表 View 或 CsvExport |
+| 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`GET /export/payments`、`/export/revenue`、`/export/memberships`、`/export/sessions`、`/export/coaches` | 固定报表 View 或 CsvExport |
 | 候补 `WAI-01`～`WAI-03` | `POST /waitlist`（member 本人 / receptionist / admin；请求体 memberId、sessionId、lessonPackageId、requestId）；`GET /waitlist/by-request/{requestId}`；`GET /waitlist` 列表（member 本人 / receptionist / admin，教练 403）；`GET /waitlist/{id}` 详情（member 本人 / receptionist / admin，教练与越权统一 404）；`POST /waitlist/{id}/leave`（member 本人 / receptionist / admin，教练与越权统一 404；无请求体，自然幂等）；`GET /sessions/{id}/waitlist-summary`（本课教练 / receptionist / admin） | WaitlistView、Page；教练的人数查询返回 WaitlistSummaryView |
 | 通知 `NOTIFY-01`～`NOTIFY-03`（已接入） | `GET /api/notifications`（`unreadOnly`、`page`、`pageSize`）返回 Page[NotificationView]；`POST /api/notifications/{notification_id}/read` 返回 NotificationView；`POST /api/notifications/read-all` 返回 NotificationReadResultView；允许角色仅 member，由通知服务判定 | NotificationView、NotificationReadResultView、Page |
 | 标签与推荐 `TAG-01`～`TAG-03`、`REC-01` | `GET/POST /courses/{id}/tags` 查询及添加；`POST /courses/{id}/tags/remove`，请求体含 `tag`；`GET /recommendations?memberId=...` | CourseTagView、CourseTagRemovalView、推荐 Page |
@@ -5648,9 +5648,10 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 - 已接入：认证（17.2）。
 - 已接入：会员 `/members`。
-- 已接入：课次查询 `GET /sessions`、`GET /sessions/{id}`、`GET /coaches/{id}/sessions`（课次的创建、取消与结束未接入）。
+- 已接入：课次查询 `GET /sessions`、`GET /sessions/{id}`、`GET /coaches/{id}/sessions`，以及课次写路由 `POST /sessions`、`POST /sessions/{id}/cancel`、`POST /sessions/{id}/complete` 与 `GET /sessions/by-request/{requestId}`。
 - 已接入：账号 `/accounts`（列表、新建、详情、启停、档案关联与移交，见下文「账号路由细化」）。
-- 已接入：课程标签 `/courses/{id}/tags`（推荐查询 `/recommendations` 未接入）。
+- 已接入：课程标签 `/courses/{id}/tags`。
+- 已接入：推荐查询 `/recommendations`（替身路由测试覆盖，真实联调待执行）。
 - 已接入：器械 `/equipment`（列表、创建、详情、编辑、报修、按请求编号核实报修结果、维修记录列表、完成维修与报废）。
 
 `/measurements/compare` 等固定动作路由优先于 `/{id}` 匹配。路径的完整请求类型、返回类型和允许角色随对应 Logic 的字段与权限合同登记在路由声明中，OpenAPI 由同一类型声明生成。公开路由只连接用户用例；递补、关闭队列、快照刷新和 Worker 调度按系统用例执行。
@@ -5658,6 +5659,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 课程模板路由族 `/api/courses`：列表 `GET`（查询参数 `page`、`pageSize`、`keyword`、`isActive`）与详情 `GET /{id}` 对四种角色开放，非管理员只得到启用的模板；创建 `POST`、编辑 `PUT /{id}` 与状态动作 `POST /{id}/active` 仅管理员。请求与响应类型是 `src/web/schemas.py` 的 `CourseInputRequest`、`CourseActiveRequest`、`CourseResponse` 与 `CoursePageResponse`。
 
 课次查询路由 `GET /api/sessions`、`GET /api/sessions/{session_id}` 与 `GET /api/coaches/{coach_id}/sessions` 的允许角色是 member、coach、receptionist 与 admin，数据范围由 Service 判定：会员只得到尚未开始的已排课课次，教练传入的教练编号被本人编号覆盖为强制范围，前台与管理员不做范围限制；会员查询不到或越权查看的课次统一按 404 处理。列表路由的查询参数为 `page`、`pageSize`（1～100）、`kind`、`coachId`、`roomId`、`start`、`end` 与 `status`，教练课表路由不声明 `coachId` 查询参数，路径中的教练编号交给 Service 判定归属。响应类型为 `CourseSessionResponse`，内嵌教练只含编号、姓名、启用标记与创建、更新时间，不含联系方式，这是与 `SessionView` 的唯一差异。`start`、`end` 组成前含后不含的日期窗口：前端把用户选择的结束日期加一天后作为 `end` 发送，后端按门店营业时区把两个日期换成当天零点。
+
+课程推荐查询路由 `GET /api/recommendations` 的允许角色是 member、receptionist 与 admin，数据范围由 Service 判定：教练返回 403；会员只能查询本人，`memberId` 不等于本人关联会员时与会员不存在一样统一按 404 处理；前台与管理员可指定任意会员。查询参数为 `memberId`（必填，业务编号字符串）与 `topN`（可选，1～20 的整数，默认 3，映射为 `RecommendationQuery.top_n`）。推荐查询没有分页参数：返回的 `Page` 恒为 `page=1`、`pageSize=topN`，`total` 是过滤后可推荐的课程模板总数。响应类型为 `RecommendedCourseResponse` 的分页：`courseId`、`courseName`、`score`（0～1 的排序分，JSON 数值）、`reason` 与 `upcomingSessions`（最多 3 个课次响应对象，按开始时间升序）。推荐是纯查询，没有写操作与请求编号；推荐快照由后台任务定期刷新，快照不可用时返回空 Page。
 
 体测路由族按上表接入。`POST /measurements` 的 `measuredAt` 缺少时区信息时由路由层直接返回 `422`（响应不含 `fields`），提示「时刻必须包含时区信息」；数值字段为两位小数字符串，`Decimal` 金额之外的体测数值沿用同一表示。`GET` 的查询与路径编号未过校验时按第 17.5 节错误结构返回 `422`。
 
@@ -5703,6 +5706,22 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 入场路由族 `/api/entries` 已按上表接入。`POST /api/entries` 仅 receptionist 与 admin 可用（member、coach 403「只有前台和管理员可以登记入场」），请求体为 `{requestId, memberId, source}`：`requestId` 为小写标准 UUID，`source` 是按 `kind` 判别的三形联合（`duration_gym_card` 与 `visit_gym_card` 形带 `gymCardId`，`booking` 形带 `bookingId`）。`GET /api/entries/today` 的查询参数 `memberId` 必填，业务日期由服务按门店时区当天生成；允许角色 member（仅本人，查他人与档案不存在一样 404）、receptionist 与 admin，coach 403，今日无记录 404「该会员今日尚无入场记录」。`GET /api/entries/by-request/{request_id}` 仅发起那次登记的原操作者可用（不设管理员例外；其他账号与编号不存在同样 404，不泄露存在性），编号对应其他操作 409。三条都返回 `EntryView`：`id`、`memberId`、`authorization`（按 `kind` 判别的三形，次卡形多扣减后的 `remainingEntries`）、`businessDate`、`enteredAt` 与 `operatorId`，编号均为字符串。同一请求编号重放与同日同会员重复登记返回首次记录（合同 12.7），次卡扣次与操作记录同事务。来源资格拒绝 409：`GymCardNotEligible`（「健身房卡种类与所选来源不符」「健身房卡已作废」「健身房卡不在有效期内」「次卡余额不足」）、`BookingEntryNotEligible`（「预约状态不允许作为入场来源」「预约课次已取消」「预约课次不在今天」）与 `InvalidState`（「会员已归档，不能使用健身房卡入场」）；健身卡或预约不属于该会员时按不存在处理（404）。提交结果未知时 503 verify，`recordId` 为已建立的入场记录编号，按 `by-request` 路由核实。
 
 
+#### 报表与导出（`src/web/routers/reports.py`）
+
+报表与导出共九条 `GET` 路由，只允许管理员访问（Service 层 `_authorize` 校验）。四张报表返回 `RevenueResponse`、`MembershipStatsResponse`、`Page[SessionStatsResponse]`、`Page[CoachStatsResponse]`，字段形状按 §13.8.1：金额是两位小数字符串，到课率 `attendanceRate` 是 4 位小数字符串，课次尚不能计算到课率时为 `null`。五条 `/export/...` 路由返回下载字节，`Content-Type: text/csv; charset=utf-8`，`Content-Disposition` 提供下载文件名，文件名不含引号、分号、换行等不安全字符（白名单校验，不合形状回落 `export.csv`）。
+
+日期窗口查询参数 `start`、`end` 收 `YYYY-MM-DD` 日期，路由层用应用配置的门店时区换算为当天零点的带时区 `DateWindow`（前含后不含）；`start` 不早于 `end` 返回 422。`/reports/sessions` 与 `/export/sessions` 的日期窗口是可选参数，但必须成对出现。分页与筛选参数（`status`、`coachId`、`roomId`）只作用于课次统计与课次导出；`/export/payments` 另接受可选的 `memberId`、`method` 筛选（映射 `PaymentQuery`，当前页面不提供控件，接口预留）。导出接口不带分页，超过 10,000 行时返回 422。
+
+五条导出路由逐条合同（路径均带 `/api` 前缀）：
+
+| 路由 | 查询参数 | 用例层入参 | 响应 | 角色 | 返回 422 的条件 |
+|---|---|---|---|---|---|
+| `GET /export/payments` | 可选 `start`、`end`（须成对）、`memberId`、`method`（`cash` / `card` / `transfer`） | `PaymentQuery`（不带分页） | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；`start`、`end` 只提供一者；`start` 不早于 `end`；`method` 超出枚举；结果超过 10,000 行 |
+| `GET /export/revenue` | 必填 `start`、`end` | `DateWindow` | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；缺 `start` 或 `end`；`start` 不早于 `end`；结果超过 10,000 行 |
+| `GET /export/memberships` | 无 | 无（当前快照） | `CsvExport` 的 CSV 下载 | 管理员 | 结果超过 10,000 行 |
+| `GET /export/sessions` | 可选 `kind`（仅 `private`）、`coachId`、`roomId`、`status`（`scheduled` / `completed` / `cancelled`）、`start`、`end`（须成对） | `SessionQuery`（不带分页） | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；`start`、`end` 只提供一者；`start` 不早于 `end`；`kind`、`status` 超出枚举；`coachId`、`roomId` 不是合法编号；结果超过 10,000 行 |
+| `GET /export/coaches` | 必填 `start`、`end` | `DateWindow` | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；缺 `start` 或 `end`；`start` 不早于 `end`；结果超过 10,000 行 |
+
 ### 17.5 请求恢复与错误响应
 
 `requestId` 随命令请求体传入，转换为 Python `request_id`。创建会员、创建教练、售卡、售课包、创建或取消课次、预约、取消预约、入场、报修和加入候补按 OperationName 记录操作结果。响应中沿用各 View 的请求字段；未知提交结果返回下面的固定错误结构。
@@ -5727,7 +5746,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 课次创建与取消的请求编号格式在进入事务前校验，不合法返回 `422`。创建课次的起止时间是长度不超过 35 的 ISO 8601 字符串；课程模板、教练或场地不存在返回 `404`，教练或场地撞期、请求编号已被占用返回 `409`，课程类型不支持排课、起止时间差与模板时长不符返回 `422`，模板、教练、场地已停用或开始时刻已过返回 `409`。取消课次的课次不存在返回 `404`，课次已完成或已取消返回 `409`。结束课次不带请求编号：课次不存在或操作者不是本课教练与管理员统一返回 `404`，课次已取消、未到下课时刻或仍有未结算学员返回 `409`，重复调用返回当前课次状态。创建与取消提交结果未知按 `503 verify` 返回，`recordId` 分别为新课次编号与课次编号；结束课次结果未知时 `recordId` 为课次编号。
 
-`/sessions/by-request/{requestId}` 查不到记录或编号格式不合法统一返回 `404`，编号对应其他操作返回 `409`，权限沿用原操作者或管理员规则。
+`/sessions/by-request/{requestId}` 路径里的请求编号格式不合法返回 `422`，格式合法但查不到返回 `404`，编号对应其他操作返回 `409`，权限沿用原操作者或管理员规则。
 
 预约的核实路由同时接受创建预约与取消预约两类请求编号：原操作者直接可见，其他身份按预约详情的同一可见范围判定；路径中的请求编号格式不合法返回 `422`，格式合法但查不到记录返回 `404`，编号对应其他操作返回 `409`。创建预约的冲突包括课次满员、同会员同课次已有预约、同会员同时段其他预约、课包课节不足与会员、课次状态不允许，取消预约的冲突包括预约已签到或已终结等状态拒绝，均返回 `409` 并携带服务端文案；预约提交结果未知的 `recordId` 为预约编号。
 
@@ -5738,6 +5757,8 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 加入候补的失败按 16.3.2 的业务规则映射：会员档案、课次或私教课包不存在返回 `404`；教练代会员加入、会员为他人加入返回 `403`；返回 `409` 的情形有同课次已有预约或排队中的候补（`ConflictError`）、`closed` 历史不允许再加入、会员已归档、课次不在可预约状态或已到开课时间（`InvalidState`）、课包已作废或上课日期不适用（`LessonPackageNotEligible`）、课包课节不足（`InsufficientLessonCredits`）、与其他已确认预约撞期（`ScheduleConflict`）、课次尚有空位（`SessionNotFull`，调用方按 `errorType` 识别这一情形并改为直接预约）、请求编号对应其他操作或同号不同内容（`ConflictError`）。
 
 售卡与售课包的核实路由只对创建该请求的操作者可见，别人的请求编号与没有这个编号一样返回 404；路径上的请求编号格式不合法返回 422（`action` 为 `continue`，不带 `fields`）。响应里的卡带判别字段 `originKind`：购买的卡为 `purchase`，按启用的赠卡规则赠送的卡为 `gift`，两形各自只输出本形的字段；期限卡与次卡由 `kind` 判别。金额是两位小数的字符串，日期时间是 UTC 的 ISO 字符串，日期是 `YYYY-MM-DD`。
+
+评价路由族已按本合同实现（`src/web/routers/reviews.py`，替身测试 `tests/api/test_reviews.py`）：`POST /api/reviews` 请求体 `{bookingId, rating, comment}`，`rating` 为 1～5 的 JSON 整数（`4.0`、`"4"` 等非整数值 422），请求体不带 `requestId`；`GET /api/reviews?memberId=&coachId=&page=&pageSize=` 与 `GET /api/reviews/{review_id}` 返回 `ReviewResponse`（编号转字符串、时间输出 UTC）。允许角色：创建仅 member；列表与详情为 member、coach、admin，由 `ReviewService` 在服务层判定，路由不另加角色门槛（允许角色写在路由函数 docstring）。评价不在第 4 节的请求编号操作名集合内：提交结果未知时按 503 verify 响应体的 `recordId` 调用上表之外的详情路由核实主键详情——这是结果核实的合同细化，不是 `by-request` 路由。留言长度（去首尾空白后 ≤ 1000 码点）只在服务层校验，路由原样透传。
 
 签到、结算、已读、标签和启停等操作依照自然主键、状态检查或唯一约束返回当前结果或固定冲突。超时后先刷新目标记录；是否重试由该操作的状态和输入决定。到课操作没有请求编号，提交结果未知时按预约编号重读学员名单并比对状态字段核实结果。
 

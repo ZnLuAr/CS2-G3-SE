@@ -369,6 +369,39 @@ svg { display: block; }
 .status-page { display: grid; gap: var(--s-3); width: 100%; }
 .status-back { justify-self: center; }
 
+/* ---------- 评价：评分控件（radiogroup 星形）、留言多行框与计数 ---------- */
+/* 五个触控目标各 44px；radio 视觉隐藏但可聚焦，焦点环落在星形上（全局 2px 规则作用于 radio，星形随选中态着色） */
+.rating { display: flex; align-items: center; gap: var(--s-1); }
+.rating__star { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; cursor: pointer; }
+/* appearance:none 去掉原生圆点（overflow 裁不掉控件的自身绘制，星心会漏出 1px 灰点）；
+   不用 clip-path：它会连命中区域一起裁掉，点击 radio 本身的自动化与辅助点击会落空 */
+.rating__input { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; appearance: none; }
+.rating__glyph { font-size: 24px; line-height: 1; color: var(--line-control); }
+.star--on .rating__glyph { color: var(--signal); text-shadow: 0 0 1px var(--text); }
+.star--off .rating__glyph { color: var(--line-control); }
+/* radio 的焦点环画在星形上：radio 本身视觉隐藏，用 :focus-visible 让标签内图形出现描边 */
+.rating__star:has(.rating__input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-s); }
+.rating__value { font-size: 14px; color: var(--text-2); margin-left: var(--s-1); }
+/* 表格与结果面板里的评分徽标：星形随文字色，数字用 .num */
+.rating-badge { color: inherit; margin-right: 2px; }
+/* 留言多行框：复用 .input 的边框与底色变量，垂直可拉伸 */
+.textarea { height: auto; min-height: 96px; padding: var(--s-1) var(--s-2); resize: vertical; line-height: 1.5; }
+.comment-count { justify-self: end; }
+/* 待核实面板里只读清单上方的一句衔接说明 */
+.pending-note { font-size: 14px; color: var(--text-2); margin: 0 0 var(--s-2); }
+
+/* 评价表格（限定 .review-table，不动 .data 的共享规则）：
+   行不可点击（评价没有详情页），悬停底色保留作阅读引导 */
+.review-table tbody tr { cursor: default; }
+/* 桌面与平板：留言列固定宽度、单行省略，title 提示全文。用固定 width 而不是 max-width：
+   auto 布局里格的 max-width 只压低最大内容宽度，列的最小内容宽度仍由内容决定，
+   多位编号把其余列挤宽时留言列让不出空间（4 位编号配长留言在 1024 宽就整页横向滚动）。
+   承载层 width 0 加 min-width 100%：留言内容不参与列的最小宽度，编号位数多时表格收在面板里，
+   格内仍是整格宽、超出省略。1024 与 1152 宽给 340；1280 及以上给 540（1440 下其余各列约 100）。 */
+.review-table td.c-comment { width: 340px; }
+.review-table .comment-clip { display: block; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 1280px) { .review-table td.c-comment { width: 540px; } }
+
 /* ---------- 深色主题的组件级覆盖 ----------
    炭黑面在深色画布上失去对比，号牌、分段控件选中项与当前页码反转为「浅底深字」；
    悬停与表头改用略亮的炭黑档，轨道与记分牌补一圈分隔线。 */
@@ -590,6 +623,17 @@ svg { display: block; }
   .data td.c-member::before, .data td.c-height::before, .data td.c-weight::before, .data td.c-fat::before {
     font-family: var(--font-cn); font-size: 13px; font-weight: 400; color: var(--text-3);
   }
+  /* ---------- 评价卡片（窄屏，沿用 .data 的 719px 折卡片规则） ----------
+     第一行会员 / 课次 / 教练三个编号，前面带列名；第二行评分加留言，留言折行显示全文
+     （评价没有详情页，截断就看不全了）；第三行提交时间通栏灰字（共享规则已定）。
+     格子顶对齐覆盖共享规则的整行居中——不覆盖时评分格相对整行（含第一行编号）居中，
+     长留言下「★N」停在留言正中而不是第二行行首。 */
+  .review-table td { align-self: start; }
+  .review-table td.c-member, .review-table td.c-session, .review-table td.c-coach { grid-row: 1; }
+  .review-table td.c-member::before, .review-table td.c-session::before, .review-table td.c-coach::before { content: attr(data-label) " "; color: var(--text-3); }
+  .review-table td.c-rating { grid-row: 2; }
+  .review-table td.c-comment { grid-column: 2 / -1; grid-row: 2; width: auto; }
+  .review-table .comment-clip { max-width: none; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 }
 
 /* ---------- 日志页：筛选标签、快照信息条、条目详情展开行与级别徽标语义色 ----------
@@ -982,6 +1026,32 @@ svg { display: block; }
   .sales-aside { position: static; }
 }
 
+
+/* ---------- 课程推荐 ---------- */
+/* 摘要行与显示数量分段的横向排布；窄屏标签不折行，分段占满剩余宽度 */
+.rec { position: relative; display: grid; gap: var(--s-3); }
+.rec-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+.rec-summary__control { display: inline-flex; align-items: center; gap: var(--s-2); }
+.rec-summary__label { font-size: 14px; color: var(--text-2); }
+.rec-summary__total { margin: 0; font-size: 14px; color: var(--text-2); }
+/* 推荐卡纵向堆叠：卡片间距 8 的倍数 */
+.rec-list { position: relative; display: grid; gap: var(--s-3); }
+/* 单张推荐卡：头部两端对齐（课程名左、推荐分数右），理由行独立成段 */
+.rec-card { display: grid; gap: var(--s-2); padding: var(--s-3); }
+.rec-card__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-1) var(--s-3); }
+.rec-card__name { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+.rec-card__score { margin: 0; font-size: 14px; color: var(--text-2); }
+.rec-card__reason { margin: 0; font-size: 14px; color: var(--text); max-width: 40em; overflow-wrap: anywhere; }
+/* 卡内课次小表沿用 .data 列样式；时间列两行与课表一致 */
+.rec-card__sessions td.rec-card__time { line-height: 1.25; }
+.rec-card__sessions td.rec-card__time small { display: block; font-size: 13px; color: var(--text-2); }
+/* 「查看课次」链接补足 44px 触控目标：负外边距抵掉单元格内边距，可见位置不变 */
+.rec-card__view { display: inline-flex; align-items: center; margin: 0 -4px; padding: 2px 4px; min-height: var(--ctl-h); font-size: 14px; font-weight: 500; color: var(--text); }
+.rec-card__view:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.rec-card__view:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.rec-card__none { margin: 0; font-size: 14px; color: var(--text-2); }
+/* 前台页选中会员后的上下文标签行：编号与「更换会员」按钮同一行 */
+.rec-member { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; font-size: 14px; color: var(--text-2); }
 /* ---------- 共用会员选择器 ---------- */
 /* 选会员：表单工作面在上，搜索状态与候选表在下，两者间距 24 */
 .member-picker { display: grid; gap: var(--s-3); }
@@ -993,6 +1063,76 @@ svg { display: block; }
   .member-picker__btns .btn { flex: 1 1 auto; }
   /* 卡片式下编号、姓名、状态在第一行，「选择」独占第二行并靠右 */
   .data td.member-picker__action { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
+  .rec-summary__control { flex: 1 1 auto; width: 100%; justify-content: space-between; }
+  .rec-summary__label { flex: none; white-space: nowrap; }
+  .rec-summary__control .seg { flex: 1 1 0; width: auto; min-width: 0; }
+  .rec-summary__control .seg button { flex: 1; min-width: 0; }
+  /* 推荐卡内的课次小表折成卡片式：表头视觉隐藏，各单元格带列名独占一行 */
+  .rec-card__sessions thead th { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .rec-card__sessions tbody, .rec-card__sessions tr, .rec-card__sessions td { display: block; width: 100%; }
+  .rec-card__sessions tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-1) var(--s-2); padding: var(--s-2); border-bottom: 1px solid var(--line); }
+  .rec-card__sessions tbody tr:last-child { border-bottom: 0; }
+  .rec-card__sessions td { height: auto; padding: 0; border: 0; }
+  .rec-card__sessions td.rec-card__time { grid-column: 1; grid-row: 1; }
+  .rec-card__sessions td.rec-card__action { grid-column: 2; grid-row: 1; justify-self: end; }
+  .rec-card__sessions td[data-label="教练"], .rec-card__sessions td.rec-card__room, .rec-card__sessions td.rec-card__seats { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .rec-card__sessions td[data-label="教练"]::before, .rec-card__sessions td.rec-card__room::before, .rec-card__sessions td.rec-card__seats::before { content: attr(data-label) " "; color: var(--text-3); }
+}
+
+/* ---------- 排课管理 ---------- */
+/* 页面主体分两栏：左边课次列表、右边排课操作区，宽度比例取黄金分割（1 : 0.618）；两栏各自纵向排列，顶对齐 */
+.scheduling-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.618fr); gap: var(--s-3); align-items: start; }
+.scheduling-main, .scheduling-side { display: grid; gap: var(--s-3); align-content: start; min-width: 0; }
+.scheduling-side__selected { display: grid; gap: var(--s-3); }
+/* 筛选条在较窄的列表栏里：四个带标签的字段平分一行、封顶 260px，状态分段与按钮折行 */
+.scheduling-filters { align-items: end; }
+.scheduling-filters .field { flex: 1 1 168px; max-width: 260px; }
+.scheduling-filters .seg button { min-width: 72px; }
+.scheduling-filters__select { width: 100%; min-width: 0; }
+/* 候选列表读取失败时，字段下方的说明里带一个重试按钮：与说明文字同一行，高度收到 32px */
+.scheduling-retry { min-height: var(--ctl-h-sm); padding: 0 var(--s-1); }
+/* 创建课次表单铺满操作区栏宽，内边距与间距收到 24px；表单与键值卡的标题同为 16px */
+.scheduling-form, .scheduling-card { max-width: none; padding: var(--s-3); gap: var(--s-3); }
+.scheduling-form__title, .scheduling-card__title { margin: 0; font-size: 16px; font-weight: 700; }
+.scheduling-form .form__legend { margin-bottom: calc(var(--s-1) * -1); }
+.scheduling-form__select { width: 100%; min-width: 0; }
+/* 表单按钮下方的提交结果区：创建成功的提示与新课次卡、结果待核实的面板 */
+.scheduling-status { display: grid; gap: var(--s-3); }
+/* 键值卡第一行：课程名与状态徽标同行，放不下时折行 */
+.scheduling-card__name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+/* 两处小字说明样式相同、类名分开：scheduling-hint 是还没选课次时的占位说明与提交中的提示，scheduling-note 是操作按钮旁的说明（如下课后才能结束课次） */
+.scheduling-hint, .scheduling-note { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 课次的操作按钮（学员名单、结束课次、取消课次）：排课管理页的所选课次卡与课次详情页的动作区共用，放不下时折行 */
+.scheduling-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+/* 课次详情页的动作区：在详情卡与页脚说明之间各多留一段距离，加上区块自身的 8px 间距后与排课管理页卡片之间的距离一致 */
+.scheduling-action-area { margin-block: var(--s-2); }
+/* 课程名是整行可点之外给键盘用的入口：文字按钮补足 44px 触控目标，点击不再冒泡到行 */
+.scheduling-row-button { display: inline-flex; align-items: center; padding: 2px 4px; margin: 0 -4px; min-height: var(--ctl-h); font: inherit; font-weight: 500; color: var(--text); background: none; border: 0; border-radius: var(--r-s); cursor: pointer; text-align: left; }
+.scheduling-row-button:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.scheduling-row-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.scheduling-table .c-name { min-width: 160px; }
+/* 排课管理页的列表栏比课表页的通栏窄：课程、教练、场地列照会员列表的做法不折行，
+   超宽的表格收进面板横向滚动（.table-block > .sheet 已有 overflow-x: auto），行高保持 48。
+   表格块是列表栏网格的子项，默认最小尺寸跟着单元格内容走，不归零会把整页撑出横向滚动；719 以下表格折成卡片式，长文字仍要折行，覆盖只作用于表格形态 */
+.scheduling-main .table-block { min-width: 0; }
+@media (min-width: 720px) {
+  .scheduling-table td.c-name, .scheduling-table td.c-coach, .scheduling-table td.c-room { white-space: nowrap; }
+}
+/* 选中的行：底色与悬停一致（深色主题沿用深色的悬停底色），最左一格内侧一条竖线标出 */
+.scheduling-table tbody tr.is-selected { background: var(--bg); }
+.scheduling-table tbody tr.is-selected td:first-child { box-shadow: inset 3px 0 0 var(--text); }
+[data-theme="dark"] .scheduling-table tbody tr.is-selected { background: var(--bg-rail-hover); }
+/* 1023 以下折成单列：所选课次的卡片排在操作区最前，紧接列表；之后才是创建表单 */
+@media (max-width: 1023px) {
+  .scheduling-layout { grid-template-columns: minmax(0, 1fr); }
+  .scheduling-side__selected { order: -1; }
+}
+@media (max-width: 719px) {
+  .scheduling-filters { align-items: stretch; }
+  .scheduling-filters .field { flex: 1 1 auto; max-width: none; width: 100%; }
+  /* 卡片式布局下行是网格容器：竖线改画在行上 */
+  .scheduling-table tbody tr.is-selected td:first-child { box-shadow: none; }
+  .scheduling-table tbody tr.is-selected { box-shadow: inset 3px 0 0 var(--text); }
 }
 
 /* ---------- 通知列表：卡片式条目（标题 / 正文 / 时间 / 徽标 / 未读标记 / 关联入口） ---------- */
@@ -1337,4 +1477,34 @@ svg { display: block; }
   .gift-table td.c-reward::before, .gift-table td.c-terms::before, .gift-table td.c-version::before { content: attr(data-label) " "; color: var(--text-3); }
   .gift-table .c-trigger, .gift-table .c-reward, .gift-table .c-terms, .gift-table .c-version, .gift-table .c-active, .gift-table .c-actions { width: auto; }
   .data.gift-table th, .data.gift-table td { padding: 0; }
+}
+
+/* ---------- 经营统计页：分区标题行、指标分组、统计表 ---------- */
+/* 用 page--reports 限定而不是全局 .page > section：会员建档页与会员详情页的 .page 里也有 section，不能连带改动 */
+.page--reports > section { display: grid; gap: var(--s-3); align-content: start; }
+.section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.section-head .btns { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); align-items: start; }
+.sheet.stat { display: grid; gap: var(--s-3); padding: var(--s-4); align-content: start; }
+.sheet.stat h3 { font-size: 16px; font-weight: 700; }
+.stat-grid .kv { grid-template-columns: 140px minmax(0, 1fr); }
+/* 统计表只读：行不可点，去掉手型与悬停高亮；数字列右对齐 */
+.data.data--stats tbody tr { cursor: default; }
+.data.data--stats tbody tr:hover { background: transparent; }
+.data--stats .c-num { text-align: right; }
+
+/* 三列放得下的最小宽度：卡内要有 140px 标签列 + 24px 列间距 + 约 48px 数值列（内宽 ≥ 212px），
+   加 1px 边框与 32px 内边距每卡约 278px，三卡加两个 24px 列间距要内容区 ≥ 882px、视口约 1194px；
+   1024 宽视口内容区只有 712px，数值列分不到宽度会拆成一字一行，所以 1280px 以下收成单列。 */
+@media (max-width: 1279px) {
+  .stat-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 719px) {
+  /* 统计表的卡片：编号与时间各占一整行，其余数字排成三列，每格用 data-label 补上列名 */
+  .data.data--stats tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .data--stats td.c-main { grid-column: 1 / -1; }
+  .data--stats td.c-stat { display: grid; gap: var(--s-1); }
+  .data--stats td.c-stat::before { content: attr(data-label); font-size: 12px; color: var(--text-3); }
+  .data--stats td.c-stat.c-num { text-align: left; }
 }
