@@ -33,6 +33,9 @@ describe('focusBelowTopbar：焦点交给列表容器，上沿没有露出吸顶
     { name: '上沿被吸顶顶栏盖住', topbar: true, top: 30, scrolls: true },
     { name: '整个容器在视口下方', topbar: true, top: window.innerHeight + 100, scrolls: true },
     { name: '上沿已在顶栏下方', topbar: true, top: 80, scrolls: false },
+    { name: '上沿恰在顶栏下沿', topbar: true, top: 72, scrolls: false },
+    { name: '整个容器在视口上方', topbar: true, top: -400, scrolls: true },
+    { name: '上沿恰在视口下沿', topbar: true, top: window.innerHeight, scrolls: true },
     { name: '页面没有顶栏元素，容器在视口内', topbar: false, top: 30, scrolls: false },
     { name: '页面没有顶栏元素，容器在视口外', topbar: false, top: window.innerHeight + 100, scrolls: true },
   ])('$name：是否滚动为 $scrolls', ({ topbar, top, scrolls }) => {

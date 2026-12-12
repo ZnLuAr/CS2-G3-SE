@@ -223,6 +223,26 @@ describe('教练列表页（模拟响应）', () => {
     expect(page.find('.notice--ok').exists()).toBe(false)
   })
 
+  it('建档成功落地详情后收起：没有触发行，表格滚回视口内且焦点落在表格上', async () => {
+    const { page } = await mountList()
+    await createButton(page).trigger('click')
+    await flushPromises()
+    await page.getComponent(CoachCreatePanel).vm.$emit('created', LIN1)
+    await flushPromises()
+    expect(page.findComponent(CoachDetailPanel).exists()).toBe(true)
+
+    // 页面没有顶栏元素，表格整个在视口下方：页面先把它滚回来，再把焦点交给它。
+    const table = page.get('table.coach-table').element
+    table.getBoundingClientRect = () => ({ top: window.innerHeight + 100, bottom: window.innerHeight + 400 } as DOMRect)
+    const scrollIntoView = vi.spyOn(table, 'scrollIntoView')
+
+    await page.findAll('button').find(button => button.text() === '收起')!.trigger('click')
+    await flushPromises()
+    expect(page.findComponent(CoachDetailPanel).exists()).toBe(false)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+    expect(document.activeElement).toBe(table)
+  })
+
   it('待核实的面板在离开本页时：确认只决定是否离开，不改地址栏条件也不收起面板', async () => {
     // createCoach 未配置应答（返回 undefined）：2xx 形状不对按结果未知处理，停在待核实（核实查询挂起）。
     const { page, router } = await mountList('/admin/coaches', vi.fn().mockResolvedValue(reply([LIN1])))
