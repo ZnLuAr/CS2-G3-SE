@@ -124,6 +124,7 @@
 │   ├── project-standards.md        # 代码与文档规范
 │   ├── feature-list.csv            # 功能清单与实现状态
 │   └── dev-materials-for-report/   # 报告素材（开发日志、决策记录等）
+├── LICENSE                         # MIT 许可全文
 ├── .gitignore
 ├── AGENTS.md                       # Agent 协作规范
 └── README.md                       # 本文件
@@ -436,3 +437,9 @@ git reset --soft HEAD~1     # 撤销最后一次提交记录，修改仍保留�
 Web API 使用 FastAPI、Pydantic 2、Uvicorn 和 PyJWT。浏览器应用位于 `frontend/`，使用 Vue 3、TypeScript、Vite、Vue Router、Pinia、TanStack Query 与 Axios；Vitest 和 Playwright 分别承担单元测试与浏览器测试。安装和启动步骤见[参与指引](./docs/README.md)。
 
 CLI 在可信教学终端连接 MySQL；Web 前端通过服务器提供的 API 访问业务，数据库凭据由后端保管。两种入口共用 Logic 用例。分层与使用方式见[系统架构总览](./docs/architecture.md)及其前后端分册。
+
+---
+
+## 许可
+
+本项目采用 MIT 许可（MIT License）：任何人可以免费取得本软件及其副本，并使用、复制、修改、合并、发布、分发、再许可和销售，条件是在所有副本或实质部分中保留版权声明和许可声明；软件按“原样”提供，不附带任何形式的担保。许可全文见仓库根目录的 [LICENSE](./LICENSE)。
