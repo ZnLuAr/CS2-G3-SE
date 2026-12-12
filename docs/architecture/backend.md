@@ -5610,7 +5610,7 @@ Python 字段与 SQL 沿用 `snake_case`，HTTP 请求、查询参数和响应�
 
 列表路由使用 `page`、`pageSize` 及相应 Query 的筛选字段；日期窗口使用 `start`、`end`，映射为 DateWindow，`start`、`end` 为 `YYYY-MM-DD`，按门店营业时区换成当天零点，窗口前含后不含。业务详情、查询和命令成功统一返回 `200`。下载在完整读取和关闭查询会话后发送内容。分页范围、文本长度、判别种类、金额和时间校验以第 4 章及对应业务章节为准。
 
-HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。注解里用到带约束类型别名（如 `BusinessId`）的非可空查询参数用 `Annotated[类型, Query(...)]` 形式声明，不写成 `参数 = Query(...)` 的默认值形式（这种写法会丢掉别名上的全部约束；注解写成元数据里没有 `Query` 的 `Annotated[类型, ...]` 再另给 `Query(...)` 默认值时也一样）；约束直接写在 `Query(...)` 上的普通类型参数（如 `page: int = Query(1, ge=1)`）不受此限；可空查询参数保持 `类型 | None = Query(...)` 的联合注解形式。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置随下载接口实现与验证。
+HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端用 `EntityId` 保留相同字符串值。注解里用到带约束类型别名（如 `BusinessId`）的非可空查询参数用 `Annotated[类型, Query(...)]` 形式声明，不写成 `参数 = Query(...)` 的默认值形式（这种写法会丢掉别名上的全部约束；注解写成元数据里没有 `Query` 的 `Annotated[类型, ...]` 再另给 `Query(...)` 默认值时也一样）；约束直接写在 `Query(...)` 上的普通类型参数（如 `page: int = Query(1, ge=1)`）不受此限；可空查询参数保持 `类型 | None = Query(...)` 的联合注解形式。`requestId` 保持规范 UUID，日志 `snapshotId` 使用快照句柄字符串；计数和分页继续以 JSON 整数传输。CSV 路由接入时，跨域中间件通过 `expose_headers=["Content-Disposition"]` 向浏览器暴露下载文件名响应头；该配置已随下载接口实现并在 `tests/api/test_reports.py` 验证。
 
 ### 17.4 业务路由组织
 
@@ -5635,7 +5635,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 体测 `MEASURE-01`～`MEASURE-03` | `/measurements` 创建、列表、详情；`GET /measurements/compare` | MeasurementView、MeasurementComparison、Page |
 | 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/faults/by-request/{requestId}`（报修与按请求编号核实报修结果）、`/{id}/retire`；`/{id}/maintenance` 列表与 `/{id}/maintenance/{maintenanceId}/finish` | EquipmentView、MaintenanceView、Page |
 | 收款 `PAY-01`、`PAY-02` | `GET /payments` 和 `/{id}` | PaymentView、Page；收款写入由销售用例完成 |
-| 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`/export` | 固定报表 View 或 CsvExport |
+| 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`GET /export/payments`、`/export/revenue`、`/export/memberships`、`/export/sessions`、`/export/coaches` | 固定报表 View 或 CsvExport |
 | 候补 `WAI-01`～`WAI-03` | `POST /waitlist`（member 本人 / receptionist / admin；请求体 memberId、sessionId、lessonPackageId、requestId）；`GET /waitlist/by-request/{requestId}`；`GET /waitlist` 列表（member 本人 / receptionist / admin，教练 403）；`GET /waitlist/{id}` 详情（member 本人 / receptionist / admin，教练与越权统一 404）；`POST /waitlist/{id}/leave`（member 本人 / receptionist / admin，教练与越权统一 404；无请求体，自然幂等）；`GET /sessions/{id}/waitlist-summary`（本课教练 / receptionist / admin） | WaitlistView、Page；教练的人数查询返回 WaitlistSummaryView |
 | 通知 `NOTIFY-01`～`NOTIFY-03`（已接入） | `GET /api/notifications`（`unreadOnly`、`page`、`pageSize`）返回 Page[NotificationView]；`POST /api/notifications/{notification_id}/read` 返回 NotificationView；`POST /api/notifications/read-all` 返回 NotificationReadResultView；允许角色仅 member，由通知服务判定 | NotificationView、NotificationReadResultView、Page |
 | 标签与推荐 `TAG-01`～`TAG-03`、`REC-01` | `GET/POST /courses/{id}/tags` 查询及添加；`POST /courses/{id}/tags/remove`，请求体含 `tag`；`GET /recommendations?memberId=...` | CourseTagView、CourseTagRemovalView、推荐 Page |
@@ -5694,6 +5694,22 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 失败映射沿用 §17.5 的统一结构。422（`action="continue"`）：查询参数或编号格式校验失败（固定消息「请求字段格式不正确」，附 `fields`，路径参数按函数参数名、查询参数按别名进入）、`start` 与 `end` 只提供一个或 `start` 不早于 `end`、`method` 不在三种取值内（后两种输出异常自带的消息，无 `fields`）。403：会员或教练角色。404：收款记录不存在。503 `exit`：存储故障。
 销售办理与订单查询路由的允许角色：两条写入（`POST /api/sales/gym-cards`、`POST /api/sales/lesson-packages`）与两条按请求编号核实（`GET /api/sales/gym-cards/by-request/{requestId}`、`GET /api/sales/lesson-packages/by-request/{requestId}`）是 receptionist 与 admin；订单列表与详情（`GET /api/sale-orders`、`GET /api/sale-orders/{sale_order_id}`）是 member、receptionist 与 admin。售卡的请求体为 `{requestId, memberId, gymCardProductId, method}`，售课包的请求体为 `{requestId, memberId, lessonPackageProductId, method}`；`requestId` 在 HTTP 层只要求非空字符串，格式校验由 Logic 在开启会话之前完成，不合法返回 422（不带 `fields`）。核实只对创建该请求的操作者可见，别人的请求编号与没有这个编号一样返回 404；路径上的请求编号格式不合法同样返回 422（不带 `fields`），格式合法但查不到才是 404。订单列表的查询参数为 `page`、`pageSize`（1～100，默认 20）、`memberId`、`kind`（`gym_card` 或 `lesson_package`）、`operatorId`、`start`、`end`；`start`、`end` 是 `YYYY-MM-DD`，必须成对提供且 `start` 早于 `end`，按门店营业时区的日历日期组成前含后不含的窗口，不满足时返回 422，说明消息指出原因、不带 `fields`（`fields` 只用于请求字段本身的类型与范围校验，与 Logic 判定的其他输入不合法一致）。会员查询时不传 `memberId` 按本人查询，显式查询他人与订单不存在统一按 404 处理；没有会员档案的会员账号返回 403。排序固定为售出时间倒序，不开放参数。
+
+#### 报表与导出（`src/web/routers/reports.py`）
+
+报表与导出共九条 `GET` 路由，只允许管理员访问（Service 层 `_authorize` 校验）。四张报表返回 `RevenueResponse`、`MembershipStatsResponse`、`Page[SessionStatsResponse]`、`Page[CoachStatsResponse]`，字段形状按 §13.8.1：金额是两位小数字符串，到课率 `attendanceRate` 是 4 位小数字符串，课次尚不能计算到课率时为 `null`。五条 `/export/...` 路由返回下载字节，`Content-Type: text/csv; charset=utf-8`，`Content-Disposition` 提供下载文件名，文件名不含引号、分号、换行等不安全字符（白名单校验，不合形状回落 `export.csv`）。
+
+日期窗口查询参数 `start`、`end` 收 `YYYY-MM-DD` 日期，路由层用应用配置的门店时区换算为当天零点的带时区 `DateWindow`（前含后不含）；`start` 不早于 `end` 返回 422。`/reports/sessions` 与 `/export/sessions` 的日期窗口是可选参数，但必须成对出现。分页与筛选参数（`status`、`coachId`、`roomId`）只作用于课次统计与课次导出；`/export/payments` 另接受可选的 `memberId`、`method` 筛选（映射 `PaymentQuery`，当前页面不提供控件，接口预留）。导出接口不带分页，超过 10,000 行时返回 422。
+
+五条导出路由逐条合同（路径均带 `/api` 前缀）：
+
+| 路由 | 查询参数 | 用例层入参 | 响应 | 角色 | 返回 422 的条件 |
+|---|---|---|---|---|---|
+| `GET /export/payments` | 可选 `start`、`end`（须成对）、`memberId`、`method`（`cash` / `card` / `transfer`） | `PaymentQuery`（不带分页） | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；`start`、`end` 只提供一者；`start` 不早于 `end`；`method` 超出枚举；结果超过 10,000 行 |
+| `GET /export/revenue` | 必填 `start`、`end` | `DateWindow` | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；缺 `start` 或 `end`；`start` 不早于 `end`；结果超过 10,000 行 |
+| `GET /export/memberships` | 无 | 无（当前快照） | `CsvExport` 的 CSV 下载 | 管理员 | 结果超过 10,000 行 |
+| `GET /export/sessions` | 可选 `kind`（仅 `private`）、`coachId`、`roomId`、`status`（`scheduled` / `completed` / `cancelled`）、`start`、`end`（须成对） | `SessionQuery`（不带分页） | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；`start`、`end` 只提供一者；`start` 不早于 `end`；`kind`、`status` 超出枚举；`coachId`、`roomId` 不是合法编号；结果超过 10,000 行 |
+| `GET /export/coaches` | 必填 `start`、`end` | `DateWindow` | `CsvExport` 的 CSV 下载 | 管理员 | 日期不是 `YYYY-MM-DD`；缺 `start` 或 `end`；`start` 不早于 `end`；结果超过 10,000 行 |
 
 ### 17.5 请求恢复与错误响应
 

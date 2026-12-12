@@ -28,6 +28,7 @@ from src.web.routers.rooms import router as rooms_router
 from src.web.routers.sales import router as sales_router
 from src.web.routers.sessions import router as sessions_router
 from src.web.routers.recommendations import router as recommendations_router
+from src.web.routers.reports import router as reports_router
 from src.web.routers.waitlist import router as waitlist_router
 from src.web.security import TokenManager
 
@@ -65,6 +66,7 @@ def create_app(settings: AppSettings) -> FastAPI:
             allow_credentials=False,
             allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
+            expose_headers=["Content-Disposition"],
         )
     application.include_router(auth_router)
     application.include_router(members_router)
@@ -84,6 +86,7 @@ def create_app(settings: AppSettings) -> FastAPI:
     application.include_router(bookings_router)
     application.include_router(waitlist_router)
     application.include_router(recommendations_router)
+    application.include_router(reports_router)
     register_error_handlers(application)
     return application
 

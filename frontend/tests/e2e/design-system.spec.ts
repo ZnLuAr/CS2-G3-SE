@@ -60,6 +60,45 @@ async function openAccounts(page: Page): Promise<void> {
   await expect(page.locator('tbody tr')).toHaveCount(3)
 }
 
+// 经营统计页的四个读取接口样例（形状按合同 §13.8.1），供报表页布局核对项使用。
+const REPORT_REVENUE = {
+  window: { start: '2026-11-30T16:00:00Z', end: '2026-12-07T16:00:00Z' },
+  totalPaymentCount: 128, totalAmount: '12345.00',
+  breakdowns: [
+    { saleKind: 'gym_card', paymentCount: 100, totalAmount: '10000.00' },
+    { saleKind: 'lesson_package', paymentCount: 28, totalAmount: '2345.00' },
+  ],
+}
+const REPORT_STATS = {
+  asOf: '2026-12-06T06:30:00Z', businessDate: '2026-12-06',
+  activeMemberProfiles: 120, archivedMemberProfiles: 8, validDurationGymCardCount: 60, usableVisitGymCardCount: 34,
+  membersWithGymAccess: 90, futureDurationGymCards: 5, expiredDurationGymCards: 12, exhaustedVisitGymCards: 7,
+  voidGymCards: 3, remainingVisitEntries: 210, activeLessonPackageCount: 45, futureLessonPackages: 9,
+  expiredLessonPackages: 15, voidLessonPackages: 2, exhaustedLessonPackages: 11, remainingLessons: 180,
+  availableLessons: 150, reservedLessons: 30,
+}
+const REPORT_SESSION_PAGE = {
+  items: [{
+    sessionId: '12', startsAt: '2026-12-01T02:00:00Z', reservedCount: 0, checkedInCount: 0,
+    completedCount: 5, noShowCount: 1, cancelledCount: 2, attendanceRate: '0.8333',
+  }],
+  total: 1, page: 1, pageSize: 20,
+}
+const REPORT_COACH_PAGE = {
+  items: [{ coachId: '7', coachName: '林教练', completedSessions: 12, attendedMembers: 30 }],
+  total: 1, page: 1, pageSize: 20,
+}
+
+async function openReports(page: Page): Promise<void> {
+  await signIn(page, ADMIN)
+  await page.route(/\/api\/reports\/revenue/, route => route.fulfill({ json: REPORT_REVENUE }))
+  await page.route(/\/api\/reports\/entitlements/, route => route.fulfill({ json: REPORT_STATS }))
+  await page.route(/\/api\/reports\/sessions/, route => route.fulfill({ json: REPORT_SESSION_PAGE }))
+  await page.route(/\/api\/reports\/coaches/, route => route.fulfill({ json: REPORT_COACH_PAGE }))
+  await page.goto('/admin/reports')
+  await expect(page.locator('.board__big')).toHaveText('12,345.00')
+}
+
 /** 一组元素外框的某个边（CSS 像素），用来核对是否并排或对齐。 */
 async function edges(page: Page, selector: string, side: 'top' | 'left'): Promise<number[]> {
   return page.locator(selector).evaluateAll((elements, side) =>
@@ -4646,4 +4685,83 @@ test('场地管理页 390 宽：长名称折行、长位置两行截断，文字
   const actionHeights = await heights(page, '.room-panel__actions .btn')
   expect(actionHeights).toHaveLength(3)
   for (const value of actionHeights) expect(value).toBeGreaterThanOrEqual(44)
+})
+
+
+test('报表页布局 1440 / 1024 / 390 宽：无横向滚动、一页一个 h1、无主按钮、控件 ≥ 44px、统计表窄屏折卡片，对比度达标', async ({ page }) => {
+  await openReports(page)
+
+  const checkLayout = async (width: number) => {
+    await page.setViewportSize({ width, height: 900 })
+    const [scrollWidth, clientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+    expect(scrollWidth, `${width} 宽`).toBe(clientWidth)
+    await expect(page.locator('h1')).toHaveCount(1)
+    // 本页没有主按钮：导出都是次按钮，筛选是次按钮与静默按钮。
+    await expect(page.locator('.btn-primary')).toHaveCount(0)
+    for (const selector of ['.btn:not(.btn-quiet)', '.input', '.select', '.pages button']) {
+      for (const value of await heights(page, selector)) expect(value, selector).toBeGreaterThanOrEqual(44)
+    }
+    for (const value of await heights(page, '.seg button')) expect(value).toBeGreaterThanOrEqual(42)
+    // 统计表行高 48、表头 40（≥720px 宽时）。`.data--stats` 是报表页三张表的共用类（实收汇总的分类表也是），按分区分别断言。
+    if (width >= 720) {
+      const tableIn = (sectionId: string) => `section[aria-labelledby="${sectionId}"] .data--stats`
+      expect(await heights(page, tableIn('report-revenue-title') + ' tbody tr')).toEqual([48, 48])
+      expect(await heights(page, tableIn('report-revenue-title') + ' thead th')).toEqual(Array.from({ length: 3 }, () => 40))
+      expect(await heights(page, tableIn('report-sessions-title') + ' tbody tr')).toEqual([48])
+      expect(await heights(page, tableIn('report-sessions-title') + ' thead th')).toEqual(Array.from({ length: 8 }, () => 40))
+      expect(await heights(page, tableIn('report-coaches-title') + ' tbody tr')).toEqual([48])
+      expect(await heights(page, tableIn('report-coaches-title') + ' thead th')).toEqual(Array.from({ length: 4 }, () => 40))
+      // 720～1279 宽统计卡收成单列（单列断点从 1023px 提到 1279px）：三张卡的左缘相同；本循环覆盖 1024 这个宽度点。
+      if (width < 1280) {
+        const sheets = await edges(page, '.stat-grid .sheet.stat', 'left')
+        expect(new Set(sheets).size).toBe(1)
+      }
+    } else {
+      for (const row of await heights(page, '.data--stats tbody tr')) expect(row).toBeGreaterThanOrEqual(48)
+      // `.data--stats` 是报表页三张表的共用类：表头在窄屏只做视觉隐藏，按分区各断言一次，避免一个 locator 解析出多个表头。
+      for (const sectionId of ['report-revenue-title', 'report-sessions-title', 'report-coaches-title']) {
+        await expect(page.locator(`section[aria-labelledby="${sectionId}"] .data--stats thead`)).toBeHidden()
+      }
+      // 表头视觉隐藏但可访问：按角色能找到列标题。
+      await expect(page.getByRole('columnheader', { name: '到课率' })).toHaveCount(1)
+      await expect(page.getByRole('columnheader', { name: '金额（元）' })).toHaveCount(1)
+      // 权益指标三块面板在窄屏收成单列。
+      const sheets = await edges(page, '.stat-grid .sheet.stat', 'left')
+      expect(new Set(sheets).size).toBe(1)
+    }
+  }
+
+  for (const width of [1440, 1024, 390]) await checkLayout(width)
+
+  // 对比度：记分牌大数字（青柠在炭黑上）、指标键值（正文色在统计面板上）、脚注（次要文字色在画布上）。
+  const reportPairs: ReadonlyArray<[string, string]> = [
+    ['.board__big', '.board'], ['.kv dd', '.sheet.stat'], ['.footnote', 'body'],
+  ]
+  const checkContrast = async (theme: string) => {
+    for (const [foreground, background] of reportPairs) {
+      expect(await contrast(page, foreground, background), `${theme}：${foreground} 对 ${background}`).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await checkContrast('浅色')
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  await checkContrast('深色')
+  await page.evaluate(() => { delete document.documentElement.dataset.theme })
+
+  // 减少动效：「正在更新…」与骨架条无动画（照既有用例用 emulateMedia，Edge 通道下 test.use 不生效）。
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(/\/api\/reports\/revenue/, async route => {
+    await gate
+    await route.fulfill({ json: REPORT_REVENUE })
+  })
+  await page.locator('#report-from').fill('2026-01-01')
+  await page.locator('#report-to').fill('2026-01-31')
+  await page.locator('form[aria-label="统计日期范围"]').getByRole('button', { name: '应用' }).click()
+  await expect(page.locator('.updating').first()).toBeVisible()
+  expect(await page.locator('.updating').first().evaluate(element => getComputedStyle(element, '::before').animationName)).toBe('none')
+  release()
+  await expect(page.locator('.board__big')).toHaveText('12,345.00')
 })

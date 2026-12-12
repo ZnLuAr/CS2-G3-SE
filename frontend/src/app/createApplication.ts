@@ -24,6 +24,7 @@ import { accountApiKey, createAccountApi } from '../features/accounts/api'
 import { createNotificationApi, notificationApiKey } from '../features/notifications/api'
 import { createProductsApi, productsApiKey } from '../features/products/api'
 import { createRecommendationApi, recommendationApiKey } from '../features/recommendations/api'
+import { createReportsApi, reportsApiKey } from '../features/reports/api'
 import { createReservationsApi, reservationApiKey } from '../features/reservations/api'
 import { createWaitlistApi, waitlistApiKey } from '../features/reservations/waitlist/api'
 
@@ -80,6 +81,7 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.provide(notificationApiKey, createNotificationApi(client))
   app.provide(productsApiKey, createProductsApi(client))
   app.provide(recommendationApiKey, createRecommendationApi(client))
+  app.provide(reportsApiKey, createReportsApi(client))
   app.provide(reservationApiKey, createReservationsApi(client))
   app.provide(waitlistApiKey, createWaitlistApi(client))
   return { app, auth, router, queryClient, client, fatalMessage, pendingCommands }
