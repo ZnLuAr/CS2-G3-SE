@@ -2553,7 +2553,7 @@
 
 ### [2026-12-12] 候补分支并入开发分支与销售订单链头后的合并修正、清欠与收尾验证
 
-- **环境**：Windows 11，独立工作树、分支 `feat/web-waitlist`；合并提交 `e9c487e0`（父 `3cf64c33` 与 dev `4a950433`）与 `b952e4ce`（父 `e9c487e0` 与销售订单分支头 `a1b4e54e`，含 dev `bf8c0709`、教练管理页与销售订单页）。dev 其后又前进到 `ba85852c`，按吸收任务的范围不再追加并入。后端命令在工作树根目录执行，前端重型命令串行运行，浏览器用例本轮不跑。
+- **环境**：Windows 11，独立工作树、分支 `feat/web-waitlist`；合并提交 `e9c487e0`（父 `3cf64c33` 与 dev `4a950433`）与 `b952e4ce`（父 `e9c487e0` 与销售订单分支头 `a1b4e54e`，含 dev `bf8c0709`、教练管理页与销售订单页）。dev 其后又前进到 `ba85852c`，按吸收任务的范围不再追加并入。后端命令在工作树根目录执行，前端的构建、单元测试与浏览器用例依次运行，浏览器用例本轮不跑。
 - **并入前头的全量数字（引用）**：`3cf64c33` 上 `python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 12 项通过；`pytest tests/api`（同参数）356 项通过；`frontend/` 下 `npx vitest run` 全量 586 项通过（43 个文件）；`npm run build`（含 vue-tsc 类型检查）通过；全量浏览器用例 148 项通过（Edge 通道、`npx playwright test --workers=1`；按文件 accounts 16、bookings 9、design-system 67、member-create 9、member-detail 6、member-edit 9、members-list 6、schedule 10、shell 7、waitlist 9）。首轮独立审核修正（`d02f0066`、`77ebcf13`、`3cf64c33`）的定向验证与变异核对随各提交完成。
 - **合并修正一（`23ce62ae`）**：`b952e4ce` 上 `npx playwright test --list`（只收集用例，不启动浏览器）对 9 个被触及的浏览器用例文件做语法核对，design-system 文件报 Unexpected end of file。逐提交回查：上游 `9b973bb9` 把销售订单用例插入该文件时，订单列表与订单详情两个用例的结尾闭合行没有跟过来（对照 `7342193d` 的销售段原文，110 行只插入了 107 行），错误在并入前就存在。在合并结果上按原文补回 4 行，修正后 9 个文件全部收集成功，共 210 个用例。
 - **合并修正二（`73f145d3`）**：定向跑候补相关八个单元文件时 `shell.test.ts` 两条挂整个外壳的横幅用例失败。其一为装配缺失：并入的顶栏未读数轮询要求查询库与通知 API 已装配，两条用例照同文件既有写法补插件与替身（替身的列表调用返回一页空结果）。其二为行为退化：横幅过滤改用逐条判定的 `isHandledOnRoute` 后只保留了建档与报修分支，本分支的预约、取消预约与加入候补三个操作的处理页接管没有跟过来；按同一结构补回两条分支（我的预约页接管 book 与 cancel_booking，我的候补页接管 join_waitlist）。修正后八个文件合计 93 项通过（waitlist-api 10、member-waitlist-page 12、coach-waitlist-page 6、front-waitlist-page 13、book-dialog 10、front-bookings-page 23、session-detail-page-book 11、shell 8）。
@@ -2564,10 +2564,10 @@
 
 ### [2026-12-12] 体测、课程、场地与预约候补检查点的五项全量验证
 
-- **环境**：Windows 11，独立工作树；检查点合并提交 `f585f0a2`（父为链上清理提交 `f29de703` 与开发分支头 `1ed51f35`）。后端命令在工作树根目录执行，前端重型命令串行运行，浏览器用例经 Edge 通道单 worker 运行。
+- **环境**：Windows 11，独立工作树；检查点合并提交 `f585f0a2`（父为链上清理提交 `f29de703` 与开发分支头 `1ed51f35`）。后端命令在工作树根目录执行，前端的构建、单元测试与浏览器用例依次运行，浏览器用例经 Edge 通道单 worker 运行。
 - **命令与结果**：在 `f585f0a2` 上：`python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 33 项通过；`pytest tests/api`（同参数）851 项通过（约 1 分 34 秒）；`frontend/` 下 `npx vitest run --maxWorkers=4` 全量 1287 项通过（89 个文件，43.69 秒）；`npm run build`（含 vue-tsc 类型检查）通过（5.92 秒）；全量浏览器用例 357 项通过 / 0 失败（Edge 通道、`--workers=1`，约 8.2 分钟；按文件：design-system 117、equipment 43、courses 24、coaches 21、venues 21、accounts 16、products 14、measurements 12、schedule 10、shell 7、sales 5、sale-orders 4、bookings 9、waitlist 9、notifications 9、member-create 9、member-edit 9、members-list 6、member-detail 6、member-archive 6）。分组核对与各单元记录一致：体测 5 个文件 103 项、课程 7 个文件 93 项、场地 6 个文件 59 项、教练 6 个文件 66 项。
 - **数据库测试**：本分支未重跑真实 MySQL 全套；链分支相对开发分支只有 `frontend/`、`docs/`、`src/web/` 与前端测试目录的差异，`frontend/` 与 `src/web` 的树与并入前相同，按既定口径沿用开发分支被测提交的全套结果。
-- **记录口径**：2026-12-08 有一条标题带单元名后缀的旧条目「并入共享页面网格分支与 dev 后的全量用例运行记录」未在本链保留：它与同文的「并入共享页面网格分支与 dev 后的全量用例核对」条目内容相同、只差标题里的旧后缀，全量运行记录由后者承载，不另留一份。
+- **记录口径**：2026-12-08 有一条标题带单元名后缀的旧条目「并入共享页面网格分支与 dev 后的全量用例运行记录」未在本链保留：它的数字与开发日志同日的体测并入条目（合并提交 `adca727` 那次全量运行）相同，运行记录由那条承载，不另留一份。
 
 ### [2026-12-12] 容器部署说明的闭合复核与修正
 
@@ -2581,6 +2581,6 @@
 
 ### [2026-12-12] 体测、课程、场地与预约候补并入开发分支新头后的五项复验
 
-- **环境**：Windows 宿主，独立工作树；实跑头 `87e46033`（并入开发分支头 `ea3c0f26` 的合并提交 `f1ed46a5` 之后只改文档的提交，代码与合并提交相同）。后端命令在工作树根目录执行，前端重型命令串行运行，浏览器用例经 Edge 通道单 worker 运行。
-- **命令与结果**：`python -B -X utf8 -m pytest tests/contracts tests/api -q -rs -p no:cacheprovider` 893 项通过（96.57 秒；开发分支带入两份新合同测试文件，比上一检查点的 884 项多 9 项）；`pytest tests/contracts/test_feature_list.py` 单独运行 15 项通过；`frontend/` 下 `npx vitest run --maxWorkers=4` 全量 1289 项通过（89 个文件）；`npm run build`（含 vue-tsc 类型检查）通过（5.88 秒）；全量浏览器用例 357 项通过 / 0 失败（Edge 通道、`--workers=1`，约 7.6 分钟；用例文件与上一检查点相同）。
+- **环境**：Windows 宿主，独立工作树；实跑头 `87e46033`（并入开发分支头 `ea3c0f26` 的合并提交 `f1ed46a5` 之后只改文档的提交，代码与合并提交相同）。后端命令在工作树根目录执行，前端的构建、单元测试与浏览器用例依次运行，浏览器用例经 Edge 通道单 worker 运行。
+- **命令与结果**：`python -B -X utf8 -m pytest tests/contracts tests/api -q -rs -p no:cacheprovider` 893 项通过（96.57 秒；开发分支新增 `test_compose_contracts.py` 8 项、既有的 `test_backend_contracts.py` 补 1 项，比上一检查点的 884 项多 9 项）；`pytest tests/contracts/test_feature_list.py` 单独运行 15 项通过；`frontend/` 下 `npx vitest run --maxWorkers=4` 全量 1289 项通过（89 个文件）；`npm run build`（含 vue-tsc 类型检查）通过（5.88 秒）；全量浏览器用例 357 项通过 / 0 失败（Edge 通道、`--workers=1`，约 7.6 分钟；用例文件与上一检查点相同）。
 - **数据库测试**：未在本头重跑真实 MySQL 全套；按「白名单目录外无差异、后端导入闭包相同」沿用被测提交 `0d44dbbd` 在专用测试环境的全套结果（3111 项通过）。
