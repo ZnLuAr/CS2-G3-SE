@@ -7,6 +7,10 @@
 ---
 
 ## 测试思路与策略
+### [2026-12-12] 日志单元并入后的验证与清欠用例核对
+- **环境**：Windows 11 独立工作树（分支 `feat/web-logs`，基于 `73778717`，并入 `1382cf4c` 后合并头 `87eb5bd3`，清欠提交 `01903a70`）。三份开发记录的合并核对（条目并集缺 0 多 0、同名条目取并入一侧）与记录结构检查（重复标题 0）退出 0。
+- **命令与结果**（各项检查串行运行）：合并头 `87eb5bd3` 上工作树根目录 `python -B -X utf8 -m pytest tests/contracts tests/api -q -rs -p no:cacheprovider` 538 项通过（1 条 httpx 弃用警告）；`frontend/` 下 `npm run build` 通过、`npx vitest run tests/unit/logs-api.test.ts tests/unit/logs-page.test.ts tests/unit/navigation.test.ts --maxWorkers=4` 29 项通过（3 个文件）。清欠提交 `01903a70` 上 `npx playwright test --list tests/e2e/logs.spec.ts` 8 项、`tests/e2e/design-system.spec.ts` 74 项（只列用例不起浏览器）。最终头的全量 Vitest、构建与两条沿用核对见并入完成后的补记。
+- **测试发现**：清欠建议 8 落地时核对了断言语义——表格自身 `scrollWidth <= clientWidth` 在面板滚动场景对表格内容恒成立，不能单独当溢出核对，改为页面级 `scrollWidth === clientWidth` 加面板内容不超出面板，与器械列表页既有写法一致。
 ### [2026-12-12] 销售订单与销售办理检查点的全量验证
 - **环境**：Windows 11 独立工作树（分支 `feat/web-sale-orders`）。被测提交 `8a23ee81`：销售订单与销售办理经合并头 `9b973bb9`、`b9f5183f` 合入同一条链（链上另有修正 `116fc7b4` 与 `a1b4e54e`），其后并入开发分支 `4a950433`、`ba85852c`（合并头 `3e0d664e`、`b1d9c445`）；开发分支头核对时仍为 `ba85852c`，`frontend` 与 `src/web` 两个目录的树与并入时相同，本机没有 MySQL。
 - **命令与结果**（各项检查串行运行）：工作树根目录 `python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 18 项通过；`python -B -X utf8 -m pytest tests/api -q -rs -p no:cacheprovider` 495 项通过（1 条 httpx 弃用警告）。`frontend/` 下 `npx vitest run` 59 个文件 913 项通过、`npm run build` 通过。全量浏览器测试 238 项通过 / 0 失败（Edge 通道、`--workers=1`，约 4.8 分钟；按文件：`design-system.spec.ts` 73、`equipment.spec.ts` 43、`coaches.spec.ts` 21、`accounts.spec.ts` 16、`products.spec.ts` 14、`schedule.spec.ts` 10、`notifications.spec.ts` 9、`member-edit.spec.ts` 9、`member-create.spec.ts` 9、`shell.spec.ts` 7、`members-list.spec.ts` 6、`member-detail.spec.ts` 6、`member-archive.spec.ts` 6、`sales.spec.ts` 5、`sale-orders.spec.ts` 4）。
