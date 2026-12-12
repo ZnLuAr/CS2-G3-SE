@@ -21,8 +21,11 @@ import { createMeasurementApi, measurementApiKey } from '../features/measurement
 import { createRoomApi, roomApiKey } from '../features/courses/venues/api'
 import { createSalesApi, salesApiKey } from '../features/sales/api'
 import { accountApiKey, createAccountApi } from '../features/accounts/api'
+import { createEntitlementApi, entitlementApiKey } from '../features/products/entitlements/api'
+import { createEntryApi, entryApiKey } from '../features/sales/entries/api'
 import { createNotificationApi, notificationApiKey } from '../features/notifications/api'
 import { createProductsApi, productsApiKey } from '../features/products/api'
+import { createGiftRulesApi, giftRulesApiKey } from '../features/products/gift-rules/api'
 import { createReservationsApi, reservationApiKey } from '../features/reservations/api'
 import { createWaitlistApi, waitlistApiKey } from '../features/reservations/waitlist/api'
 
@@ -36,7 +39,9 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   let auth: AuthStore | undefined
   let router: ReturnType<typeof createAppRouter> | undefined
   const client = createApiClient({
-    baseURL: (options.baseURL ?? import.meta.env.VITE_API_BASE_URL)?.trim() || '/api',
+    // 空值回退的 API 基址随构建 base 派生：根路径构建仍是 /api，
+    // 子路径构建（如 /gym/）为 /gym/api，经前置网关剥前缀后到达无前缀的后端。
+    baseURL: (options.baseURL ?? import.meta.env.VITE_API_BASE_URL)?.trim() || `${import.meta.env.BASE_URL}api`,
     getAccessToken: () => auth?.accessToken ?? null,
     onError(error) {
       if (error.payload.action === 'login') {
@@ -76,8 +81,11 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.provide(roomApiKey, createRoomApi(client))
   app.provide(salesApiKey, createSalesApi(client))
   app.provide(accountApiKey, createAccountApi(client))
+  app.provide(entitlementApiKey, createEntitlementApi(client))
+  app.provide(entryApiKey, createEntryApi(client))
   app.provide(notificationApiKey, createNotificationApi(client))
   app.provide(productsApiKey, createProductsApi(client))
+  app.provide(giftRulesApiKey, createGiftRulesApi(client))
   app.provide(reservationApiKey, createReservationsApi(client))
   app.provide(waitlistApiKey, createWaitlistApi(client))
   return { app, auth, router, queryClient, client, fatalMessage, pendingCommands }

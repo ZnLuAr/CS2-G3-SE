@@ -26,16 +26,26 @@ from src.db.connection import (
     version_mismatch_message,
 )
 
-# 数据库对 operation_records 操作约束报告的当前定义（专用测试环境上取到的真实文本）：
-# 列名带反引号，字符串带字符集前缀，每个单引号前有一个转义用的反斜杠。
+# 数据库对 operation_records 操作约束报告的当前定义。格式（列名带反引号、字符串带
+# 字符集前缀、每个单引号前有一个转义用的反斜杠）与专用测试环境实取的文本一致，
+# 取值与顺序跟初始脚本当前约束相同（create_coach 随教练建档并入脚本）。
 CURRENT_OPERATION_CHECK_CLAUSE = (
-    "(`operation` in (_utf8mb4\\'create_member\\',_utf8mb4\\'sell_gym_card\\',"
-    "_utf8mb4\\'sell_lesson_package\\',_utf8mb4\\'create_session\\',_utf8mb4\\'cancel_session\\',"
-    "_utf8mb4\\'book\\',_utf8mb4\\'cancel_booking\\',_utf8mb4\\'register_entry\\',"
-    "_utf8mb4\\'join_waitlist\\',_utf8mb4\\'report_fault\\'))"
+    "(`operation` in (_utf8mb4\\'create_member\\',_utf8mb4\\'create_coach\\',"
+    "_utf8mb4\\'sell_gym_card\\',_utf8mb4\\'sell_lesson_package\\',_utf8mb4\\'create_session\\',"
+    "_utf8mb4\\'cancel_session\\',_utf8mb4\\'book\\',_utf8mb4\\'cancel_booking\\',"
+    "_utf8mb4\\'register_entry\\',_utf8mb4\\'join_waitlist\\',_utf8mb4\\'report_fault\\'))"
 )
-# 用旧版脚本建成的库：约束取值里没有报修操作名。
+# 只缺报修操作名的约束：取值里有教练建档操作名，没有报修操作名。这种形态只在教练建档
+# 特性分支上产出过，开发分支主线上没有；这里构造它来覆盖只缺报修操作名的提示。
 OUTDATED_OPERATION_CHECK_CLAUSE = CURRENT_OPERATION_CHECK_CLAUSE.replace(",_utf8mb4\\'report_fault\\'", "")
+# 用教练建档合入（#81）之前的脚本建成的库：约束取值里有报修操作名，没有教练建档操作名。
+COACH_MISSING_OPERATION_CHECK_CLAUSE = CURRENT_OPERATION_CHECK_CLAUSE.replace(
+    ",_utf8mb4\\'create_coach\\'", ""
+)
+# 开发分支主线上加入报修之前的旧脚本建成的库：两个登记操作名都缺。
+BOTH_MISSING_OPERATION_CHECK_CLAUSE = CURRENT_OPERATION_CHECK_CLAUSE.replace(
+    ",_utf8mb4\\'report_fault\\'", ""
+).replace(",_utf8mb4\\'create_coach\\'", "")
 
 
 class _InitResult:
@@ -351,40 +361,79 @@ def test_missing_operation_check_values_only_accepts_quoted_literals():
     """守护约束判定的纯函数：只认单引号里的字面量，不按子串算；取值齐全时返回空元组。"""
     assert missing_operation_check_values([CURRENT_OPERATION_CHECK_CLAUSE]) == ()
     assert missing_operation_check_values([OUTDATED_OPERATION_CHECK_CLAUSE]) == ("report_fault",)
-    assert missing_operation_check_values([]) == ("report_fault",)
+    assert missing_operation_check_values([COACH_MISSING_OPERATION_CHECK_CLAUSE]) == ("create_coach",)
+    # 两个登记操作名都缺时按登记顺序一并返回。
+    assert missing_operation_check_values([BOTH_MISSING_OPERATION_CHECK_CLAUSE]) == (
+        "report_fault", "create_coach",
+    )
+    assert missing_operation_check_values([]) == ("report_fault", "create_coach")
     # 前缀相同的操作名不算包含：缺少的取值按完整字面量比对。
     substring_only = "(`operation` in (_utf8mb4\\'report_fault_x\\'))"
-    assert missing_operation_check_values([substring_only]) == ("report_fault",)
-    multiline = "(`operation` in (\n    _utf8mb4\\'create_member\\', _utf8mb4\\'report_fault\\'\n))"
+    assert missing_operation_check_values([substring_only]) == ("report_fault", "create_coach")
+    multiline = (
+        "(`operation` in (\n    _utf8mb4\\'create_member\\', _utf8mb4\\'report_fault\\',"
+        " _utf8mb4\\'create_coach\\'\n))"
+    )
     assert missing_operation_check_values([multiline]) == ()
 
 
 def test_missing_operation_check_values_parses_clause_reported_by_mysql():
     """守护对数据库真实报告文本的解析：单引号前带转义用的反斜杠时也认得出操作名。"""
     reported = (
-        "(`operation` in (_utf8mb4\\'create_member\\',_utf8mb4\\'sell_gym_card\\',"
-        "_utf8mb4\\'sell_lesson_package\\',_utf8mb4\\'create_session\\',_utf8mb4\\'cancel_session\\',"
-        "_utf8mb4\\'book\\',_utf8mb4\\'cancel_booking\\',_utf8mb4\\'register_entry\\',"
-        "_utf8mb4\\'join_waitlist\\',_utf8mb4\\'report_fault\\'))"
+        "(`operation` in (_utf8mb4\\'create_member\\',_utf8mb4\\'create_coach\\',"
+        "_utf8mb4\\'sell_gym_card\\',_utf8mb4\\'sell_lesson_package\\',_utf8mb4\\'create_session\\',"
+        "_utf8mb4\\'cancel_session\\',_utf8mb4\\'book\\',_utf8mb4\\'cancel_booking\\',"
+        "_utf8mb4\\'register_entry\\',_utf8mb4\\'join_waitlist\\',_utf8mb4\\'report_fault\\'))"
     )
     assert "\\'" in reported
     assert missing_operation_check_values([reported]) == ()
     outdated = reported.replace(",_utf8mb4\\'report_fault\\'", "")
     assert missing_operation_check_values([outdated]) == ("report_fault",)
+    coach_missing = reported.replace(",_utf8mb4\\'create_coach\\'", "")
+    assert missing_operation_check_values([coach_missing]) == ("create_coach",)
 
 
-def test_outdated_operation_check_is_reported_by_check_and_startup():
-    """用旧脚本建成的 v4 库被拒绝：check 与启动用同一句提示，指向换全新数据库重新初始化。"""
-    message = outdated_operation_check_message(["report_fault"])
+def test_integration_old_constraint_scenarios_match_registered_values():
+    """守护集成用例的旧约束样例与登记保持同步：样例实际缺少的操作名逐组等于用例标注的
+    缺失元组，且生产函数生成的提示与集成模块手拼的期望逐字相同。集成用例只在专用测试
+    环境运行，这条不连库，本地单元入口就能发现样例与登记不同步的问题。
+    """
+    from tests.integration.test_database_init import (
+        OUTDATED_OPERATION_CHECK_SCENARIOS,
+        expected_outdated_operation_check_message,
+    )
+
+    assert OUTDATED_OPERATION_CHECK_SCENARIOS
+    for definition, missing, case_id in OUTDATED_OPERATION_CHECK_SCENARIOS:
+        assert missing_operation_check_values([definition]) == missing, case_id
+        assert outdated_operation_check_message(list(missing)) == (
+            expected_outdated_operation_check_message(missing)
+        ), case_id
+
+
+@pytest.mark.parametrize(
+    ("clause", "missing"),
+    [
+        (OUTDATED_OPERATION_CHECK_CLAUSE, ["report_fault"]),
+        (COACH_MISSING_OPERATION_CHECK_CLAUSE, ["create_coach"]),
+    ],
+    ids=["missing-report-fault", "missing-create-coach"],
+)
+def test_outdated_operation_check_is_reported_by_check_and_startup(clause, missing):
+    """约束缺少登记操作名的 v4 库被拒绝：check 与启动用同一句提示，指向换全新数据库重新初始化。
+
+    两个场景：合成的只缺报修操作名的约束；教练建档合入（#81）之前的脚本建成的库只缺教练建档操作名。
+    """
+    message = outdated_operation_check_message(missing)
 
     command_connection = _InitConnection(
-        schema_version=4, operation_check_clauses=[OUTDATED_OPERATION_CHECK_CLAUSE],
+        schema_version=4, operation_check_clauses=[clause],
     )
     with pytest.raises(InvalidState) as command_error:
         check_database_schema(command_connection)
 
     startup_connection = _InitConnection(
-        schema_version=4, operation_check_clauses=[OUTDATED_OPERATION_CHECK_CLAUSE],
+        schema_version=4, operation_check_clauses=[clause],
     )
     with pytest.raises(InvalidState) as startup_error:
         check_schema(_SchemaEngine(startup_connection))
@@ -438,8 +487,8 @@ def test_operation_constraint_query_failure_is_converted_to_storage_error():
 
 
 def _schema_states():
-    """结构检查的六种失败状态：未初始化、部分表且无版本表、缺表、版本记录缺失、版本不符、
-    操作约束过旧（用旧脚本建成的库缺少登记的操作名）。"""
+    """结构检查的七种失败状态：未初始化、部分表且无版本表、缺表、版本记录缺失、版本不符、
+    操作约束过旧（缺少登记的操作名：构造的只缺报修形态，与教练建档合入（#81）之前的旧脚本各一）。"""
     return [
         _InitConnection(actual_tables=set()),
         _InitConnection(schema_version=None, actual_tables={"accounts"}),
@@ -447,6 +496,7 @@ def _schema_states():
         _InitConnection(schema_version=None),
         _InitConnection(schema_version=3),
         _InitConnection(schema_version=4, operation_check_clauses=[OUTDATED_OPERATION_CHECK_CLAUSE]),
+        _InitConnection(schema_version=4, operation_check_clauses=[COACH_MISSING_OPERATION_CHECK_CLAUSE]),
     ]
 
 
@@ -455,6 +505,7 @@ def _schema_states():
     ids=[
         "uninitialized", "partial-tables-no-version-table", "missing-table",
         "no-version-row", "version-mismatch", "outdated-operation-check",
+        "coach-missing-operation-check",
     ],
 )
 def test_check_command_and_startup_share_the_same_messages(state):
@@ -471,6 +522,7 @@ def test_check_command_and_startup_share_the_same_messages(state):
         VERSION_ROW_MISSING_MESSAGE,
         version_mismatch_message(3, CURRENT_SCHEMA_VERSION),
         outdated_operation_check_message(["report_fault"]),
+        outdated_operation_check_message(["create_coach"]),
     }
 
 

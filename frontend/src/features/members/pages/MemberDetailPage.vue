@@ -84,10 +84,19 @@
 
       <section class="related-block" :aria-labelledby="relatedTitle">
         <h2 :id="relatedTitle" class="section-title">关联业务</h2>
+        <!-- 资格摘要：一行数据摘要，失败只降级为小字提示，不阻塞页面其余内容 -->
+        <section v-if="canSeeEntitlements" class="sheet entitlement-summary" aria-label="健身资格">
+          <p v-if="membershipPending">健身资格：查询中…</p>
+          <p v-else-if="membershipError" class="footnote">资格加载失败，可稍后重查。</p>
+          <p v-else-if="membership">
+            健身资格：<template v-if="membership.isMember"><strong>生效中</strong>（可用来源 <span class="num">{{ membership.eligibleCardIds.length }}</span> 张）</template><template v-else>无</template>
+          </p>
+        </section>
         <ul class="sheet related">
-          <li v-for="item in RELATED_ITEMS" :key="item" class="related__row">
-            <span>{{ item }}</span>
-            <span class="related__todo">相关功能未实现</span>
+          <li v-for="item in relatedItems" :key="item.label" class="related__row">
+            <span>{{ item.label }}</span>
+            <RouterLink v-if="item.to" class="related__link" :to="item.to">查看</RouterLink>
+            <span v-else class="related__todo">相关功能未实现</span>
           </li>
         </ul>
       </section>
@@ -119,15 +128,16 @@ import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../shared/
 import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { formatDateTime } from '../../../shared/format'
 import { frontRoles, roleHome } from '../../../shared/navigation'
+import { invalidEntitlementResponse, isGymMembershipView, useEntitlementApi } from '../../products/entitlements/api'
 import { isMemberView, malformedMemberView, useMemberApi, type MemberStatus, type MemberView } from '../api'
 import { cacheWriteMark, writtenSince, type CacheWrite } from '../cacheWrite'
 import MemberCard from '../components/MemberCard.vue'
 import { memberDetailPath } from '../listQuery'
 import { takeMemberSaved } from '../savedNotice'
 
-/** 「关联业务」节的八行；这些目标页面都还没有实现，所以只列名称，不做成链接。 */
-const RELATED_ITEMS: readonly string[] = [
-  '健身房卡与入场资格', '私教课包', '预约记录', '订单记录', '入场记录', '课程推荐', '体测记录', '账号关联',
+/** 「关联业务」节里仍是占位的行；权益两行在 relatedItems 里按角色换成链接。 */
+const RELATED_TODO_ITEMS: readonly string[] = [
+  '预约记录', '订单记录', '入场记录', '课程推荐', '体测记录', '账号关联',
 ]
 
 const api = useMemberApi()
@@ -185,6 +195,31 @@ const exit = role === 'admin' ? { label: '返回会员列表', to: '/admin/membe
     : { label: '返回首页', to: roleHome.member }
 
 const editPath = computed(() => (data.value ? `${memberDetailPath(data.value.id)}/edit` : ''))
+
+/** 权益页的路由门槛是 member、receptionist、admin：教练看不到链接，也不查资格摘要。 */
+const canSeeEntitlements = role === 'member' || (role !== undefined && frontRoles.includes(role))
+
+/** 权益两行按视角生成链接：员工带 memberId 定位该会员，会员本人不带参数（查的就是本人）。 */
+const relatedItems = computed<ReadonlyArray<{ label: string; to?: string }>>(() => {
+  const scope = memberId.value !== undefined && role !== 'member' ? `?memberId=${memberId.value}` : ''
+  return [
+    { label: '健身房卡与入场资格', to: canSeeEntitlements ? `/entitlements/cards${scope}` : undefined },
+    { label: '私教课包', to: canSeeEntitlements ? `/entitlements/packages${scope}` : undefined },
+    ...RELATED_TODO_ITEMS.map(label => ({ label })),
+  ]
+})
+
+/** 会员的健身资格摘要：一行数据摘要（生效中带可用来源张数，或无）；失败只降级为小字，不阻塞页面。 */
+const entitlementApi = useEntitlementApi()
+const { isPending: membershipPending, isError: membershipError, data: membership } = useQuery({
+  queryKey: ['gym-membership', owner, memberId, 'today'],
+  queryFn: async ({ signal }) => {
+    const view = await entitlementApi.getGymMembership(memberId.value as EntityId, undefined, signal)
+    if (!isGymMembershipView(view)) throw invalidEntitlementResponse()
+    return view
+  },
+  enabled: computed(() => canSeeEntitlements && memberId.value !== undefined),
+})
 
 const relatedTitle = useId()
 
