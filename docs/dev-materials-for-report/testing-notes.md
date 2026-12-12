@@ -8,14 +8,26 @@
 
 ## 测试思路与策略
 
-### [2026-12-07] 验证持续集成浏览器测试作业的绿、红与跳过路径
+### [2026-12-13] 浏览器测试作业并入开发分支头后的持续集成结果、耗时分析与失败产物的打开核对
 
-- **环境**：GitHub Actions（PR #48 / #49 / #51，分支 `ci/frontend-e2e` 与临时分支 `ci/e2e-red-check`、`ci/e2e-skip-check`）；浏览器测试作业固定 `ubuntu-24.04`、Node 22、Playwright 1.57 安装的 Chromium，用例本身不改。
-- **绿路径**：https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47750224126 ——「前端变更检测」命中（改动含 `frontend/`），浏览器测试作业 1 分 14 秒通过；现有 backend / frontend / mysql 三作业同时通过（mysql 2 分 43 秒，与新作业并行，不互相阻塞）。
-- **红路径**：https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47750707347 ——临时分支把 `shell.spec.ts` 登录页标题断言的期望文案改错，作业 1 分 07 秒失败；用例先失败、自动重试 1 次仍失败（配置的 `retries: process.env.CI ? 1 : 0` 在 CI 生效）。`gh run download -n playwright-failure` 取回产物，含 `playwright-report/index.html`（可直接打开）与 `test-results/<用例>/trace.zip`（含 retry1 目录，可用 `npx playwright show-trace` 回放）。
-- **跳过路径**：临时 PR #51（分支基于当时的 dev 头 `df0d61ae`，只多一个空提交，不含任何 `frontend/` 改动）触发的运行 https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47751840225 里只有现有三个作业，照常通过。PR 事件运行的是合并引用上的工作流，这个分支的工作流取自 dev、没有新增的两个作业，所以这次运行没有检验到跳过行为；跳过路径要等工作流改动合入后，由不含前端改动的推送或 PR 检验。PR 事件的路径过滤看的是 PR 的累计差异：PR #48 追加只改 `docs/` 的提交后浏览器测试仍会运行（https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47751323482 ，51 秒再次通过），这符合预期。
-- **踩坑**：第一版作业用 `ubuntu-latest`，该标签已指向 26.04，Playwright 1.57 的 `install --with-deps` 不支持给 ubuntu26.04 装系统依赖，作业 13 秒即失败（https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47749690158）；作业固定到 `ubuntu-24.04` 后通过。
-
+- **环境与版本**：GitHub Actions，PR #48 的合并引用（分支头并入开发分支头 `0bdf25f7`），ubuntu-24.04、Node 22、Playwright 1.57.0 装的 Chromium 143，无界面。
+- **修正前的运行**（https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/49014284623 ，头 `52e24888`，默认的 2 个工作进程）：481 项里 479 项通过、2 项失败，没有不稳定的用例；作业 4 分 17 秒（含安装浏览器），HTML 报告记录的测试总耗时 3.4 分钟。失败的两条与修正见同日「Linux Chromium 上两处浏览器用例失败的定位与修正后的验证」一条。
+- **失败产物的打开核对**（issue #28 验收第 1 条的「artifact 能打开 trace」）：Windows 11 上执行 `gh run download -n playwright-failure 49014284623`，解压得到 `playwright-report/`（`index.html`、`data/`、`trace/`）与 `test-results/`（两条失败用例各两个目录，带 `-retry1` 的是重试那次，内含 `trace.zip` 与 `error-context.md`），共 7.4 MB。用无界面 Edge（Edge 159.0.4402.55，`@playwright/test` 1.57.0）核对三件事：
+  - 直接按本地文件打开 `playwright-report/index.html`：汇总正常（全部 481、通过 479、失败 2），点「View Trace」提示查看器必须经 HTTP 加载。
+  - 用本地静态服务器提供 `playwright-report/` 后再打开：两条失败用例带「View Trace」，点开后出现动作时间线、动作树、页面快照与断言参数（记分牌高度那一步的期望值是 200）。
+  - 用 `npx playwright show-trace` 内部的同一个查看器服务器（`playwright-core` 的 `startTraceViewerServer` 与根路径重定向，不打开系统浏览器）加载 `test-results/<用例目录>/trace.zip`：用例标题与动作树出现，没有错误横幅和失败的请求。
+  - `npx playwright show-report` 与 `npx playwright show-trace` 两条命令本身没有在本机执行：它们最后一步会打开系统浏览器窗口。本机没装 Playwright 1.57 对应的 Chromium 修订版（1200），`show-trace` 不带 `--port` 时会因可执行文件不存在而失败，带 `--port` 时改由系统浏览器打开。
+- **修正并入后的运行**（https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/49027797022 ，头 `3fa99d48`，4 个工作进程）：浏览器测试 481 项全部通过（`481 passed (3.1m)`），没有失败与重试；作业 4 分 02 秒，其中测试段 3 分 08 秒。前端作业的 Vitest 129 个文件 1789 项通过；MySQL 作业 `3837 passed, 201 warnings`，5 分 42 秒。
+- **耗时分析**（按作业日志里各用例完成的时刻统计）：
+  - 2 个工作进程（修正前那次运行）：各用例耗时合计 385 秒，首条开始到末条完成 197 秒。
+  - 4 个工作进程（修正后那次运行）：合计 711 秒，跨度 181 秒。合计涨了近一倍而跨度只少 16 秒，说明 4 个工作进程已经把运行器的 4 个核占满，再加并行只会加重争用；瓶颈是单个运行器的 CPU 总量，不是并行度。
+  - 安装步骤 37 秒里，`install --with-deps` 装系统包（apt）约 30 秒，浏览器下载与解压约 6 秒；给浏览器下载做缓存最多省 6 秒。
+  - 用 `vite preview` 的静态构建产物代替开发服务器做对照（本机 Edge 通道，同一批 192 条用例）：276 秒降到 241 秒，只省 13%，还要在作业里加一次构建。
+  - 最慢的一条用例（器械修改页跟随后台刷新的值）31.5 秒，其余都在 5 秒以内。
+- **分片的本地核对**（并入修正分支后，Windows 宿主，在 `frontend/` 执行 `npx playwright test --list`）：全量 482 项（29 个文件）；`--shard=1/2` 与 `--shard=2/2` 各 241 项，合计等于全量。分片按用例条数均分，`entitlements.spec.ts` 的 8 项被拆成 5 与 3。本机没有现成的 YAML 解析库，工作流里矩阵与命令的层级按缩进核对，表达式的实际渲染以推送后的持续集成为准。
+- **专用测试环境**：被测提交 `3fa99d48`，真实 MySQL 8.4，`all` 全套 3837 项通过、201 条警告，26 分 43 秒，退出码 0。本轮余下的改动（分片与说明）落在本分支最终头上另跑的全套，另记一条。
+- **文档同步**：`frontend/tests/README.md` 的「持续集成」一节改成三步（下载、`show-report`、`show-trace`），补「前端变更检测」作业、构建产物（artifact）、trace 的含义与常见失败处理；作业分片后产物名带片号、报告按片各一份，说明同步改写。`frontend/README.md` 对应的一句同步。`tests/README.md` 的「推送前的数据库测试」补上沿用一次全套结果的两条核对。
+- **未验证**：分片后作业的实际耗时，以及按片上传的失败产物（`playwright-failure-1`、`playwright-failure-2`）能否打开 trace，要等推送后的运行与红路径验证。
 
 ### [2026-12-13] 按独立审计补上账号表格的滚动间距与用例缺口后的验证
 
@@ -1199,6 +1211,13 @@
 - **MySQL 并发用例**：`test_gift_disable_view_reflects_concurrent_sale_toggle`——固定窗口助手 `_lock_after_snapshot_window` 加 `repo_class` 参数并包装 `GymCardProductRepository.get`（原三条用例的规则仓储窗口行为不变）：停赠线程在首次普通读（快照建立）后宣布并等放行，停售线程（OTHER_ADMIN）等宣布后停售产品 7 并提交，提交后在 `finally` 放行。断言两头：停赠返回视图 `is_sale_enabled is False` 且 `is_gift_enabled is False`；新连接查库根表销售状态与子表赠送状态都关闭。等待全部带 60 秒超时，超时抛 `AssertionError` 并写明是哪一步。
 - **结果**：定向单元 170 条通过；新增的 MySQL 并发用例 `test_gift_disable_view_reflects_concurrent_sale_toggle` 在专用测试环境（真实 MySQL）通过（对提交 `e7ea14b` 运行 `tests/integration/test_gift_rules.py -k gift_disable_view_reflects`，1 passed / 15 deselected，30.77 秒）；变异核对用临时提交把 `GymCardProductService._set_gift` 的视图根记录改回锁前的普通读（`return _to_view(locked_root, child)` 改成 `return _to_view(products.get(target_id), child)`），同一子集 1 failed / 15 deselected，30.09 秒，失败于 `tests/integration/test_gift_rules.py:797` 的 `assert disabled.is_sale_enabled is False`（实际值 `True`），并发用例抓住了变异，临时提交不入历史；对提交 `cfdce6f` 跑全套：1560 passed / 1 failed / 201 warnings，5099.41 秒，唯一失败是已知基线 `test_mysql_cli_reaches_login_and_exits`，其中 `tests/integration/test_gift_rules.py` 16 条全部通过；之后并入 dev 的登录页合并（只改前端与文档），`src` 与 `tests` 不变，沿用这次全套结果。
 
+
+### [2026-12-07] 验证持续集成浏览器测试作业的绿、红路径与跳过路径的检验情况
+- **环境**：GitHub Actions（PR #48 / #49 / #51，分支 `ci/frontend-e2e` 与临时分支 `ci/e2e-red-check`、`ci/e2e-skip-check`）；浏览器测试作业固定 `ubuntu-24.04`、Node 22、Playwright 1.57 安装的 Chromium，绿路径不改用例；当时合并引用上的浏览器用例是 5 个文件、41 项。
+- **绿路径**：https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47750224126 ——「前端变更检测」命中（改动含 `frontend/`），浏览器测试作业 1 分 14 秒通过；现有 backend / frontend / mysql 三作业同时通过（mysql 2 分 43 秒，与新作业并行，不互相阻塞）。
+- **红路径**：https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47750707347 ——临时分支把 `shell.spec.ts` 登录页标题断言的期望文案改错，作业 1 分 07 秒失败；用例先失败、自动重试 1 次仍失败（配置的 `retries: process.env.CI ? 1 : 0` 在 CI 生效）。`gh run download -n playwright-failure` 取回产物，含 `playwright-report/index.html`（可直接打开）与 `test-results/<用例>/trace.zip`（含 retry1 目录，可用 `npx playwright show-trace` 回放）。
+- **跳过路径**：临时 PR #51（分支基于当时的 dev 头 `df0d61ae`，只多一个空提交，不含任何 `frontend/` 改动）触发的运行 https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47751840225 里只有现有三个作业，照常通过。PR 事件运行的是合并引用上的工作流，这个分支的工作流取自 dev、没有新增的两个作业，所以这次运行没有检验到跳过行为；跳过路径要等工作流改动合入后，由不含前端改动的推送或 PR 检验。PR 事件的路径过滤看的是 PR 的累计差异：PR #48 追加只改 `docs/` 的提交后浏览器测试仍会运行（https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47751323482，51 秒再次通过），这符合预期。
+- **踩坑**：第一版作业用 `ubuntu-latest`，该标签已指向 26.04，Playwright 1.57 的 `install --with-deps` 不支持给 ubuntu26.04 装系统依赖，作业 13 秒即失败（https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47749690158）；作业固定到 `ubuntu-24.04` 后通过。
 
 ### [2026-12-07] 体测记录验证（FE-MEASURE-01～03）
 - **环境**：Windows 11，独立工作树（分支 `feat/web-measurements`，基于 dev 的 `87e63ef`）；后端 pytest（替身数据库）与前端 Node 25.2.1、Vitest 4.1.12（jsdom，`TZ=Asia/Shanghai`）；`npm ci`、全量 vitest、`npm run build` 串行执行。
