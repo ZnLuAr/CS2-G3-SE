@@ -148,7 +148,7 @@ docker compose down                   # 停止并删除容器；数据卷保留
 docker compose down -v                # 停止并删除容器与数据卷；下次启动按全新数据库初始化
 ```
 
-升级版本时重新拉取代码后执行 `docker compose build && docker compose up -d`；数据卷保留原有数据，引导脚本对非空库执行结构检查，结构版本不符或操作记录表的操作约束缺少登记的操作名时拒绝启动（处置见下文「常见失败」）。按教练建档功能加入之前的脚本初始化的数据库缺少 `create_coach` 的操作约束，升级后会落在后一种情况。改动 `WEB_BASE` 后需要重新 `docker compose build web` 才生效。
+升级版本时重新拉取代码后执行 `docker compose build && docker compose up -d`；数据卷保留原有数据，引导脚本对非空库执行结构检查，结构版本不符或操作记录表的操作约束缺少登记的操作名时拒绝启动（处置见下文「常见失败」）。按教练建档功能加入之前的脚本初始化的数据库缺少 `create_coach` 的操作约束，升级后会落在后一种情况。改动 `WEB_BASE` 后需要重新 `docker compose build web` 才生效。生产数据的备份与恢复不在本说明范围。
 
 ## 经前置网关的路径前缀发布（生产环境）
 
@@ -171,7 +171,7 @@ docker compose down -v                # 停止并删除容器与数据卷；下�
 
 ## 在目标服务器上部署
 
-以下清单在目标服务器（VM）上执行；相同步骤已在 VM 的 Docker 与 Compose 环境中完成构建、启动、固定容器名重建和重启复测：
+以下清单在目标服务器（VM）上执行：
 
 ```bash
 # 1. 更新部署目录里的检出（使用既有目录，不另克隆）
@@ -211,16 +211,6 @@ docker compose restart
 
 浏览器侧经 `https://<公网地址>/gym/` 访问，用演示账号登录进对应角色页面。
 
-## 命令的验证状态
-
-- 已验证（历史提交 `f82cbf7b`）：`GitHub Actions` 的「部署演练」工作流在一次性 runner 上完成了早期编排的占位配置、`docker compose build`、`up -d`、登录页与未登录 401、`/profile` 回退、演示账号登录、`restart` 后再次登录、`down -v` 后重新初始化并登录；运行结果记录在[测试笔记](./dev-materials-for-report/testing-notes.md)。该运行早于本次服务配置调整与 `WEB_BASE` 引入，不作为当前编排的验证结果。
-- 已在目标服务器验证（VM，运行代码与编排 `f1406bc3`）：静态配置校验、api/web 顺序构建、固定容器名重建与 `up -d` 成功；`gym-db` healthy，`gym-api` 与 `gym-web` 运行，web 只发布回环 30022，`gym_db-data` 与 `gym_backend-logs` 保留。经前置网关的 `/gym/` 链路通过 308、首页、22 个带前缀静态资源、history 回退、匿名 401、演示会员登录与 `/gym/api/auth/me` 身份检查；`docker compose restart` 后再次通过相同检查。
-- 已在公网入口验证（VPS）：使用与 VM 相同的验收项目，固定名重建后和容器重启后均通过；公网地址与真实凭据不写入文档。
-- 已在目标服务器完成升级（VM，`ea3c0f26`）：按「在目标服务器上部署」的步骤换全新数据库升级。`docker compose down -v` 后先构建 api 再构建 web（api 镜像 43 秒，依赖层沿用构建缓存；web 镜像 2 分 16 秒）；`up -d` 到三个容器都运行 3 分 34 秒，其中数据库首次初始化到健康检查通过 3 分 13 秒。接口按全新库创建 35 张表、结构版本 4 并生成演示数据；经网关的 `/gym/` 验收（308、首页与 25 个带前缀资源、history 回退、匿名 401、演示会员登录与 `/gym/api/auth/me`）通过。
-- 已在目标服务器保留数据卷升级（VM，`ea3c0f26` → `0bdf25f7`）：确认数据库结构、初始化脚本和编排未变后，依次执行 `docker compose build api`、`docker compose build web` 和 `docker compose up -d --no-deps --no-build api web`。数据库容器未重启，保留原数据卷。API 核对结构版本 4 后跳过演示数据生成。经 VM 回环网关验证 `/gym/` 首页、静态资源、路由回退、匿名访问受保护接口返回 401、演示会员登录、当前身份、评价列表和课程推荐查询。此次未复测 VPS 公网入口。
-- 已在 PR 部署演练工作流验证（`6627a4b0`、`ecd940d8`，`WEB_BASE=/`、显式 `SITE_PORT=8080`）：一次性 runner 上完成编排配置校验、镜像构建、启动并等待演示账号可登录、登录页、未登录 401、`/profile` 回退和演示账号登录检查。重启服务后以及销毁数据卷、重新初始化后，演示账号均可登录；运行结果记录在[测试笔记](./dev-materials-for-report/testing-notes.md)。
-- 尚未验证：保留旧结构数据库升级时，启动检查拒绝启动的提示与处置没有在生产环境实际触发。生产数据的备份与恢复不在本说明范围。
-
 ## 常见失败
 
 - **子路径下页面能打开但资源 404**：`WEB_BASE` 未按部署形态设置（如经 `/gym/` 发布却仍是默认 `/`），或网关没有剥前缀。构建参数在镜像里，改 `.env` 的 `WEB_BASE` 后要重新 `docker compose build web`。子路径构建的镜像不经网关直连发布端口时资源 404 是预期行为，验证经网关地址。
@@ -230,7 +220,7 @@ docker compose restart
 - **密钥未设置或过短**：`.env` 缺 `GYM_JWT_SECRET` 时 `docker compose up` 直接报变量缺失；设了过短的值时 api 日志出现签名密钥相关报错。生成一个至少 32 字节的随机值填入，例如 `openssl rand -base64 32`。
 - **镜像构建失败**：`docker compose build` 报错多与网络（拉取基础镜像或 pip、npm 下载依赖）有关，重试或配置镜像源；`npm run build` 的 TypeScript 报错说明前端源码本身有问题，按 CI 的前端作业排查。
 - **`config.json` 不存在**：启动前必须先创建该文件，Docker 对不存在的挂载源会自动创建同名目录，api 随即报 `找不到配置文件：/app/config.json` 之类的错误；删除误建的目录、按第 2 步创建文件后重新启动。
-- **首次启动后 `api`/`web` 保持 Created、db 显示 unhealthy**：db 首次初始化数据目录的耗时超过了健康检查窗口。先查 `docker compose logs db` 确认初始化是否完成或报错，再看 `docker inspect --format '{{json .State.Health}}' gym-db` 的健康状态；数据库实际已健康（或仍在初始化）时重新执行 `docker compose up -d` 即可。不要 `docker compose down -v` 或删除数据卷——那会丢掉已完成初始化的数据库。当前窗口已按小型机器的冷初始化放宽（`start_period: 300s`，另加探测重试预算），仍持续失败时按 db 日志排查磁盘空间与内存。
+- **首次启动后 `api`/`web` 保持 Created、db 显示 unhealthy**：db 首次初始化数据目录的耗时超过了健康检查窗口。先查 `docker compose logs db` 确认初始化是否完成或报错，再看 `docker inspect --format '{{json .State.Health}}' gym-db` 的健康状态；数据库实际已健康（或仍在初始化）时重新执行 `docker compose up -d` 即可。不要 `docker compose down -v` 或删除数据卷——那会丢掉已完成初始化的数据库。健康检查的启动窗口为 `start_period: 300s`，另加探测重试预算，按小型机器的冷初始化耗时设定，仍持续失败时按 db 日志排查磁盘空间与内存。
 - **数据库等待超时**：api 日志出现 `等待数据库就绪超时`。查看 `docker compose logs db`；MySQL 首次初始化较慢，通常重试 `docker compose up -d` 即可，持续失败时检查磁盘空间。
 - **忘记 `.env` 或占位值未改**：`docker compose up` 会对缺失的必填变量报 `required variable is missing a value` 并指明变量名；按报错补齐后重试。
 

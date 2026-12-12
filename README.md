@@ -27,7 +27,7 @@
 | **记录开发过程（给报告攒素材）** | [`docs/dev-materials-for-report/`](./docs/dev-materials-for-report/)，四选一：设计决策 / 开发日志 / 测试笔记 / 会议记录 |
 | 学习怎么用 Git / PR 协作 | 本 README 的[小组协作规范](#小组协作规范) |
 | 查看功能细项与分工 | [`docs/feature-list.csv`](./docs/feature-list.csv) |
-| 了解技术栈 | 本 README 后部的[技术栈](#技术栈)（Python、MySQL、FastAPI 和 Vue，默认 CLI、可选 TUI） |
+| 了解技术栈 | 本 README 后部的[技术栈](#技术栈)（Python、MySQL、FastAPI 和 Vue，默认命令行界面） |
 
 > ⚠️ **报告素材（决策记录、开发日志、测试笔记、会议记录）应该边开发边写**，不应拖到 ddl 才回忆。课程评分看的是**过程**——素材从哪积累、最终报告就有多少话可说。
 
@@ -43,7 +43,7 @@
 
 ## 小组成员（排名不分先后）
 
-当前分工：
+分工：
 
 | 姓名 | 负责部分 | GitHub ID |
 |------|----------|-----------|
@@ -99,8 +99,8 @@
 │   │   │   ├── formatters.py       # 结果展示
 │   │   │   └── handlers/           # 业务交互处理器
 │   │   └── tui/                    # 终端界面（可选）
-│   │       └── app.py              # TUI 入口占位
-│   ├── web/                        # FastAPI HTTP 适配与认证骨架
+│   │       └── app.py              # 可选终端界面的入口
+│   ├── web/                        # FastAPI HTTP 适配（路由、请求与响应模型、身份认证）
 │   └── tasks/                      # 单线程周期调度与关闭协调
 ├── frontend/                       # Vue、TypeScript 浏览器前端与前端测试
 ├── tests/                          # 后端测试
@@ -131,20 +131,20 @@
 
 `__init__.py` 标识 Python 包，异常包还统一导出公共类型。共用的数据类型在 [contracts.py](./src/models/contracts.py)；[会员档案服务](./src/services/member_service.py)展示公开方法签名和中文说明的写法。后端测试分类与运行步骤见 [tests/README.md](./tests/README.md)，浏览器应用与测试见 [frontend/README.md](./frontend/README.md)。
 
-**当前状态**：会员、教练、前台和管理员四类身份的业务按「购买产品 → 约私教 → 签到 → 消课 → 评价」接入后端三层，另有器械管理、体测记录、门禁入场、候补、赠卡规则、通知、操作日志与经营报表。产品与销售（含会员卡与课包权益、赠卡规则、订单查询和门禁入场）、账号维护与操作日志查询、预约、签到消课、课程评价、会员档案、课程与排课、器械、体测、通知、推荐和报表提供命令行入口；浏览器端 `frontend/` 是 Vue 单页应用，提供登录、会员、教练、前台与管理员页面及前端测试入口。各项功能的交付状态以[功能清单](./docs/feature-list.csv)为准，验证记录见[测试笔记](./docs/dev-materials-for-report/testing-notes.md)。
+会员、教练、前台和管理员四类身份的业务按「购买产品 → 约私教 → 签到 → 消课 → 评价」接入后端三层，另有器械管理、体测记录、门禁入场、候补、赠卡规则、通知、操作日志与经营报表。产品与销售（含会员卡与课包权益、赠卡规则、订单查询和门禁入场）、账号维护与操作日志查询、预约、签到消课、课程评价、会员档案、课程与排课、器械、体测、通知、推荐和报表提供命令行入口；浏览器端 `frontend/` 是 Vue 单页应用，提供登录、会员、教练、前台与管理员页面及前端测试入口。各功能的编号、负责人与验收要求见[功能清单](./docs/feature-list.csv)。
 
 架构入口见 `docs/architecture.md`，详细合同分别见前后端分册。`--help` 和 `python -m src.cmd.test` 不连接 MySQL。
 
-默认 CLI 与 Web API 都会启动候补核对和推荐刷新的周期任务；关闭应用时先等待任务退出，再释放数据库连接池。两个任务调用的业务方法已实现：候补核对每 300 秒一轮，推荐刷新每 30 秒检查一次有没有新的刷新请求；完成情况见功能清单 `JOB-01`、`JOB-02`。
+默认 CLI 与 Web API 都会启动候补核对和推荐刷新的周期任务；关闭应用时先等待任务退出，再释放数据库连接池。候补核对每 300 秒一轮，推荐刷新每 30 秒检查一次有没有新的刷新请求。
 
-已验证的帮助与默认测试命令（先按[安装步骤](./docs/README.md#安装与测试命令)准备依赖，在仓库根目录执行）：
+帮助与默认测试命令（先按[安装步骤](./docs/README.md#安装与测试命令)准备依赖，在仓库根目录执行）：
 
 ```bash
 python main.py --help
 python -m src.cmd.test
 ```
 
-数据库命令 `init`（建立 v4 表结构）、`check`（核对必需表和结构版本）和 `seed`（交互输入四类演示密码；测试中密码输入由测试替换，未在真实终端手工执行）已随集成测试在 MySQL 8.4 上运行验证。
+数据库命令 `init`（建立 v4 表结构）、`check`（核对必需表和结构版本）和 `seed`（交互输入四类演示密码）的 MySQL 集成用例在 `tests/integration/test_database_init.py`，用例里的密码输入由测试提供。
 
 从源码运行时，先创建空数据库，将连接信息填入本地 `config.json`，再按[安装与测试命令](./docs/README.md#安装与测试命令)中的步骤执行；命令、预期输出和常见失败的处理都写在该节。用 Docker Compose 一次性部署 MySQL、后端接口与前端站点的步骤见[容器部署](./docs/deployment.md)。专用测试库准备与清理规则见[后端测试说明](./tests/README.md#mysql-集成测试)。
 
@@ -429,9 +429,9 @@ git reset --soft HEAD~1     # 撤销最后一次提交记录，修改仍保留�
 
 ## 技术栈
 
-已确定 **Python 3.10+ + MySQL 8.4**。默认使用文本菜单 CLI，`--tui` 选择可选终端界面，当前会提示尚未就绪；核心功能先在 CLI 完成。CLI 与 TUI 通过相同 Logic 用例使用业务服务。
+技术栈为 **Python 3.10+ + MySQL 8.4**。默认使用文本菜单 CLI；可选终端界面没有实现，传入 `--tui` 时只输出“TUI 尚未就绪”的提示并以退出码 1 结束。
 
-数据库访问使用 SQLAlchemy 2 + PyMySQL，密码哈希使用 argon2-cffi，Windows 环境安装 `tzdata` 提供时区数据。依赖按运行场景放在 `requirements/`：`core.txt` 是默认 CLI 的最小运行依赖，`web.txt` 在核心依赖上增加 Web API，`all.txt` 汇总全部运行依赖，`dev.txt` 放测试工具。日志使用项目约定的日志模块；TUI 依赖按可选界面单独接入。Git / GitHub 用于团队协作。
+数据库访问使用 SQLAlchemy 2 + PyMySQL，密码哈希使用 argon2-cffi，Windows 环境安装 `tzdata` 提供时区数据。依赖按运行场景放在 `requirements/`：`core.txt` 是默认 CLI 的最小运行依赖，`web.txt` 在核心依赖上增加 Web API，`all.txt` 汇总全部运行依赖，`dev.txt` 放测试工具。日志使用项目约定的日志模块。Git / GitHub 用于团队协作。
 
 Web API 使用 FastAPI、Pydantic 2、Uvicorn 和 PyJWT。浏览器应用位于 `frontend/`，使用 Vue 3、TypeScript、Vite、Vue Router、Pinia、TanStack Query 与 Axios；Vitest 和 Playwright 分别承担单元测试与浏览器测试。安装和启动步骤见[参与指引](./docs/README.md)。
 
