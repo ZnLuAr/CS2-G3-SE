@@ -1980,7 +1980,7 @@ class GymCardProductService:
 
 上述六个方法都先复核身份。创建和修改返回写入后的固定 `GymCardProductView`；详情不存在抛 `NotFoundError`；列表按 `name ASC, id ASC` 返回 `Page[GymCardProductView]`；布尔参数或产品条款非法抛 `InvalidInputError`。创建、修改和销售启停各自使用一个事务并锁定目标产品。赠送停用先以普通查询解析引用规则及其触发课包产品，再在写事务中按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁和复核，避免逆序补锁。查询不修改数据。
 
-实现状态：六个方法均已按本节合同实现，权限、条款校验与先锁后写顺序由单元测试覆盖，创建回读、同事务回滚、列表关键词字面量与行锁阻塞由 MySQL 集成用例覆盖。列表对当页全部产品读取两张子表并逐行校验，缺少匹配子表或两种条款并存时与详情路径一样抛 `StorageError`（12.5.4）；修改、销售启停与赠送启停返回的根记录与条款取自锁定读，其中赠送启停的根记录取产品锁定行的返回值，条款取写入后的锁定回读，不回退到取锁前的普通读。`set_gym_card_product_gift_enabled(False)` 先以普通查询确定要锁定的触发课包产品，是否拒绝由写入前的锁定复核决定：`lock_active_for_reward` 锁定复核发现仍启用的引用时抛 `InvalidState` 且不修改产品；无引用时也先以 `lock_active_for_reward` 锁定读复核，再按单表路径停用；加锁复核时引用已消失则继续停用；重复停用幂等返回当前 View。启用赠送资格（`True`）不做引用检查。锁定复核非空与有引用路径的拒绝消息相同；空结果上的锁定读会挡住并发事务启引用规则直到本事务提交，与先持根表锁的事务存在死锁面，死锁按全局决定不重试、转 `StorageError`；被回滚后并发的启用可能已经提交，直接重试会得到 `InvalidState`，管理员应重新查看该产品的规则后再决定是否重试，引用仍启用时先停用规则，再停用赠送资格。产品的用例入口在产品用例层（`ProductLogic`）：创建、修改、销售启停与赠送启停的写事务提交成功后按 11.1 记操作日志（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`），详情与列表不记日志；提交结果未知时按 6.2 带上产品编号，修改与启停把编号传给事务，新建产品回填服务返回的编号。产品的命令行入口已接入（产品列表、产品详情、新建产品、修改产品与产品启停），Web 入口未接入；与销售侧的联调随私教课包销售功能验收。
+实现状态：六个方法均已按本节合同实现，权限、条款校验与先锁后写顺序由单元测试覆盖，创建回读、同事务回滚、列表关键词字面量与行锁阻塞由 MySQL 集成用例覆盖。列表对当页全部产品读取两张子表并逐行校验，缺少匹配子表或两种条款并存时与详情路径一样抛 `StorageError`（12.5.4）；修改、销售启停与赠送启停返回的根记录与条款取自锁定读，其中赠送启停的根记录取产品锁定行的返回值，条款取写入后的锁定回读，不回退到取锁前的普通读。`set_gym_card_product_gift_enabled(False)` 先以普通查询确定要锁定的触发课包产品，是否拒绝由写入前的锁定复核决定：`lock_active_for_reward` 锁定复核发现仍启用的引用时抛 `InvalidState` 且不修改产品；无引用时也先以 `lock_active_for_reward` 锁定读复核，再按单表路径停用；加锁复核时引用已消失则继续停用；重复停用幂等返回当前 View。启用赠送资格（`True`）不做引用检查。锁定复核非空与有引用路径的拒绝消息相同；空结果上的锁定读会挡住并发事务启引用规则直到本事务提交，与先持根表锁的事务存在死锁面，死锁按全局决定不重试、转 `StorageError`；被回滚后并发的启用可能已经提交，直接重试会得到 `InvalidState`，管理员应重新查看该产品的规则后再决定是否重试，引用仍启用时先停用规则，再停用赠送资格。产品的用例入口在产品用例层（`ProductLogic`）：创建、修改、销售启停与赠送启停的写事务提交成功后按 11.1 记操作日志（`product.create`、`product.update`、`product.sale_activate`、`product.sale_deactivate`、`product.gift_activate`、`product.gift_deactivate`），详情与列表不记日志；提交结果未知时按 6.2 带上产品编号，修改与启停把编号传给事务，新建产品回填服务返回的编号。产品列表、详情、新建、修改与启停均已接入命令行与 Web API（`/api/gym-card-products`）；与销售侧的联调随私教课包销售功能验收。
 
 #### 12.3.3 LessonPackageProductService 与赠卡规则
 
@@ -2050,7 +2050,7 @@ class LessonPackageProductService:
 
 课包产品的创建、修改、详情、列表和销售启停与健身房卡产品保持相同返回类型、分页和异常合同。规则详情输入正整数编号；规则列表按 `trigger_product_id ASC, version DESC, id DESC` 稳定分页。`replace_gift_rule` 返回新版本 View，`set_gift_rule_active` 返回目标版本的最新 View。规则写操作在一个事务内按 `lesson_package_product -> gift_rule -> gym_card_product` 加锁，创建新版本与停用旧版本一起提交；任何校验失败均无数据变更。操作日志按 11.1 在写事务提交成功后写入，不与规则变更同一事务：进程在两步之间退出时，规则变更已经提交，对应的成功日志可能缺失。
 
-实现状态：产品的五个方法（创建、修改、详情、列表与销售启停）已按本节实现，写事务提交成功后由产品用例层（`ProductLogic`）按 11.1 记操作日志，操作名与 12.3.2 相同，提交结果未知时同样带上产品编号。赠卡的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）已按本节合同实现，查询方法仅管理员可用；写方法由 `ProductLogic` 同名入口在一个事务内调用，`IntegrityError` 的唯一键冲突（1062）映射为 `ConflictError`，其余数据库异常映射为 `StorageError`，创建与替换规则时奖励数量按业务上限校验。`replace_gift_rule` 的新版本继承原版本的启用状态，启用状态与版本号比较取锁定当前读集合中的目标规则行，并要求原规则是最新版本（否则抛 `ConflictError`），原版本处于启用状态而触发课包已停售时抛 `InvalidState`（替换出启用的版本视同启用规则）；`set_gift_rule_active` 的幂等判断、返回视图与启用检查的奖励产品编号都取锁定当前读集合中的目标规则行，对重复停用和重复启用都幂等返回当前 View。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`；赠卡规则的命令行管理菜单已接入，产品的命令行入口已接入，Web 入口未接入；与销售侧的联调随私教课包销售功能验收。
+实现状态：产品的五个方法（创建、修改、详情、列表与销售启停）已按本节实现，写事务提交成功后由产品用例层（`ProductLogic`）按 11.1 记操作日志，操作名与 12.3.2 相同，提交结果未知时同样带上产品编号。赠卡的五个方法（`get_gift_rule`、`list_gift_rules`、`create_gift_rule`、`replace_gift_rule`、`set_gift_rule_active`）已按本节合同实现，查询方法仅管理员可用；写方法由 `ProductLogic` 同名入口在一个事务内调用，`IntegrityError` 的唯一键冲突（1062）映射为 `ConflictError`，其余数据库异常映射为 `StorageError`，创建与替换规则时奖励数量按业务上限校验。`replace_gift_rule` 的新版本继承原版本的启用状态，启用状态与版本号比较取锁定当前读集合中的目标规则行，并要求原规则是最新版本（否则抛 `ConflictError`），原版本处于启用状态而触发课包已停售时抛 `InvalidState`（替换出启用的版本视同启用规则）；`set_gift_rule_active` 的幂等判断、返回视图与启用检查的奖励产品编号都取锁定当前读集合中的目标规则行，对重复停用和重复启用都幂等返回当前 View。方法实现与 MySQL 集成用例见 `tests/integration/test_gift_rules.py`；赠卡规则和课包产品均已接入命令行与 Web API（`/api/gift-rules`、`/api/lesson-package-products`）；与销售侧的联调随私教课包销售功能验收。
 
 #### 12.3.4 EntitlementQueryService
 
@@ -2207,7 +2207,7 @@ class SalesService:
 - 不存在或不可见抛 NotFoundError；查不到不证明原提交一定失败。
 - 查询不写数据，不再次收款、发卡或发课包。
 
-实现状态：`SalesService` 六个方法、`SalesLogic` 同名入口与命令行的「销售产品」「按请求编号核实销售」「订单详情」「订单列表」入口已按本节实现（`src/services/sales_service.py`、`src/logic/sales_logic.py`）。售卡与售课包在同一事务写入订单、付费项目、卡或课包、付款与操作记录；接续销售先锁定影响接续的期限卡再读最大到期日，全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，唯一约束冲突换新事务重试一次；锁定复核在未命中时于 `operation_records` 留间隙锁，空表或共享间隙上不同编号的并发销售可能互等成环、被 MySQL 以 1213 回滚其一，两个写入口对 1213 用同一编号的新事务重试一次（与报修、评价创建同款），仓储层包成 `StorageError` 的 1213 同样沿异常原因链识别并重试；提交结果未知的错误携带请求编号与订单编号；产品有效期天数使到期日超出可表示的日期范围时抛 `StorageError`，按存储故障处理（事务回滚）；赠卡不产生第二笔付款，锁内复核奖励产品只要求允许赠送，不要求可销售。查询入口不记成功日志。订单详情与列表的命令行入口已接入，Web 入口未接入。MySQL 集成用例见 `tests/integration/test_sales.py`。
+实现状态：`SalesService` 六个方法、`SalesLogic` 同名入口与命令行的「销售产品」「按请求编号核实销售」「订单详情」「订单列表」入口已按本节实现（`src/services/sales_service.py`、`src/logic/sales_logic.py`）。售卡与售课包在同一事务写入订单、付费项目、卡或课包、付款与操作记录；接续销售先锁定影响接续的期限卡再读最大到期日，全部业务锁取得后只生成一次当前时刻；幂等采用预查加锁定复核回放，唯一约束冲突换新事务重试一次；锁定复核在未命中时于 `operation_records` 留间隙锁，空表或共享间隙上不同编号的并发销售可能互等成环、被 MySQL 以 1213 回滚其一，两个写入口对 1213 用同一编号的新事务重试一次（与报修、评价创建同款），仓储层包成 `StorageError` 的 1213 同样沿异常原因链识别并重试；提交结果未知的错误携带请求编号与订单编号；产品有效期天数使到期日超出可表示的日期范围时抛 `StorageError`，按存储故障处理（事务回滚）；赠卡不产生第二笔付款，锁内复核奖励产品只要求允许赠送，不要求可销售。查询入口不记成功日志。销售与按请求编号核实已接入 `/api/sales`，订单详情和列表已接入命令行与 `/api/sale-orders`。MySQL 集成用例见 `tests/integration/test_sales.py`。
 
 #### 12.3.6 BookingService 和 AttendanceService 对接
 
@@ -5418,7 +5418,7 @@ class RecommendationService:
 
 只有管理员维护标签。会员只能为本人查询推荐；前台和管理员可指定会员查询；教练抛 `PermissionDenied`。课程或会员越权按 `NotFoundError` 处理。`top_n` 取 1～20，结果按 `score DESC, course_id ASC` 排序并返回 `Page[RecommendedCourseView]`，`page=1`、`page_size=top_n`；`Page.total` 是过滤后可推荐的课程模板总数。每项最多附上按 `starts_at, id` 升序排列的 3 个可约课次。课程标签是 1～32 位小写 ASCII 标识符，只允许字母、数字、下划线和短横线，首字符必须是字母。
 
-实现状态：课程标签的查询、添加与移除已按本节合同交付命令行与 Web 路由（`/api/courses/{course_id}/tags` 路由族），API 用例通过；推荐查询（`recommend_courses`）已交付命令行，Web 路由尚未接入。
+实现状态：课程标签的查询、添加与移除已按本节合同交付命令行与 Web 路由（`/api/courses/{course_id}/tags` 路由族），API 用例通过；推荐查询（`recommend_courses`）已接入命令行与 Web API（`/api/recommendations`），生产虚拟机经网关验证了会员查询。
 
 #### 16.4.2 推荐信号与排序
 

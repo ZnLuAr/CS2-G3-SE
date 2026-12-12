@@ -22,12 +22,15 @@
 
 - **环境与版本**：Windows 11 宿主上的独立工作树（分支 `docs/wrap-up`，基于开发分支头 `ea3c0f26`）；本地检查用主检出的虚拟环境解释器在工作树根目录运行，不连数据库。数据库全套在专用测试环境（同机虚拟机上的真实 MySQL 8.4）运行。
 - **改动范围**：`README.md` 的「当前状态」（含按审核意见补全的命令行入口清单）与 `tests/README.md` 的两处登记，都在允许差异的目录之外，所以推送前在覆盖它们的提交上另取专用测试环境的全套结果。
-- **并入开发分支后的验证**：提交 `df90fa4e` 并入 `b512a212` 后，在专用 MySQL 8.4 环境运行 `all` 全套，3727 项通过，201 条警告，用时 22 分 37 秒，退出码 0。随后更正换行修复步骤、前后端分册和教练学员名单状态，在 Windows 宿主上执行 `python -B -X utf8 -m pytest tests/contracts -q -p no:cacheprovider`，43 项通过，其中功能清单 15 项。`python -B -X utf8 -m unittest discover -s tests/contracts -p "test_*.py"` 33 项通过，`git diff --check` 无输出。
-- **换行符处置的验证**：一次性仓库使用本项目的 `.gitattributes`，`core.autocrlf=true` 时清单检出为 CRLF。另取清单副本改动一处中文状态，分别保存为 LF、CRLF 和混合换行。在三个样本上运行 `tests/README.md` 的 Python 转换命令，结果都与包含该修改的 LF 副本逐字节相同，UTF-8 BOM 保留。
 - **专用测试环境的第一次尝试**：被测提交是这批变更的早期版本，受宿主机内存不足拖累，开始后约每分钟 4 条，运行约一刻钟后主动结束，结果作废，不作为任何提交的验证依据。
 - **专用测试环境的第二次尝试**：被测提交已含换行符处置的验证结果，进行到约两成时，因审核意见要求补全根说明里的命令行入口清单，被测提交不再是最终要推送的头，主动结束，结果作废。
 - **专用测试环境的正式结果**：被测提交 `26834411`（含按独立审核意见补全的命令行入口清单与两处记录更正）。这个提交上的第一轮运行被宿主机卡死中断，不作依据；虚拟机重启后重跑，全套 `3186 passed, 201 warnings`，用时 21 分 15 秒，退出码 0。本地检查在 `26834411` 上复跑：合同 42 项通过、`unittest` 33 项 OK、`git diff --check` 无输出。
-
+- **并入开发分支后的验证**：`df90fa4e` 并入 `b512a212` 后，在专用 MySQL 8.4 环境运行 `all` 全套，3727 项通过，201 条警告，用时 22 分 37 秒，退出码 0。
+- **换行符处置的验证**：一次性仓库使用本项目的 `.gitattributes`，`core.autocrlf=true` 时清单检出为 CRLF。另取清单副本改动一处中文状态，分别保存为 LF、CRLF 和混合换行。在三个样本上运行 `tests/README.md` 的 Python 转换命令，结果都与包含该修改的 LF 副本逐字节相同，UTF-8 BOM 保留。
+- **更正换行修复步骤、前后端分册和教练学员名单状态**：Windows 宿主执行 `python -B -X utf8 -m pytest tests/contracts -q -p no:cacheprovider`，43 项通过，其中功能清单 15 项。`python -B -X utf8 -m unittest discover -s tests/contracts -p "test_*.py"` 33 项通过，`git diff --check` 无输出。在 `d5c7ebb4` 上重跑专用 MySQL 8.4 环境的 `all` 全套，3727 项通过，201 条警告，用时 25 分 51 秒，退出码 0。
+- **并入 PR #88 后的复核**：`140d8904` 并入 `0bdf25f7`。相对 `d5c7ebb4`，数据库相关的 158 个后端模块逐个比对，模块集合和内容一致；`frontend`、`docs`、`src/web`、`tests/api`、`tests/unit`、`tests/contracts` 六个目录之外无差异。两个检查均退出 0，沿用 `d5c7ebb4` 的数据库结果。合并后的清单保留两侧共 15 行、29 格改动；开发记录在两侧已有的标题、正文与顺序均保留。Windows 宿主复跑合同 43 项、`unittest` 33 项通过。
+- **清单与架构勘误**：在 `140d8904` 的工作树中更正 55 条开发备注。相对 `0bdf25f7` 逐格比对，共 56 行、57 格变化：56 条开发备注及 `FE-BOOK-04` 的状态。清单含表头 224 行、12 列，UTF-8 BOM 与 LF 保留。核对前端 10 个待核实操作名、变更中的相对文件链接和两份记录的标题顺序。按上面的 Windows 命令复跑合同 43 项、`unittest` 33 项通过，`git diff --check` 无输出。
+- **接口核对**：Windows 宿主在同一工作树执行 `python -B -X utf8 -m pytest <测试文件> -q -p no:cacheprovider --disable-warnings`。第一组为 `tests/api/` 下的 `test_auth.py`、`test_accounts.py`、`test_members.py`、`test_coaches.py` 和 `tests/unit/` 下的 `test_auth_logic.py`、`test_auth_service.py`，251 项通过、72 条警告。第二组为 `tests/api/` 下的 `test_products.py`、`test_equipment.py`、`test_notifications.py`、`test_attendance.py`、`test_logs.py`、`test_recommendations.py`、`test_reviews.py`，另加 `--maxfail=1`，273 项通过、1 条警告。第三组为 `tests/api/` 下的 `test_gift_rules.py`、`test_sales.py`、`test_bookings.py`，178 项通过、1 条警告。API 测试用替身验证 HTTP 路由与数据转换，不连接生产数据库。
 
 ### [2026-12-12] 生产环境按全新数据库升级到开发头（VM）
 
