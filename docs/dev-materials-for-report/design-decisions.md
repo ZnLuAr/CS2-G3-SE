@@ -19,11 +19,18 @@
 
 ## 决策记录
 
+### [2026-12-13] 列表容器回滚到顶栏下方时，滚动位置由页面按 scroll-margin-top 的计算值自己算
+- **背景**：浏览器测试作业分成两片后，持续集成的 Linux Chromium 143 上「翻页后收起详情面板」这条用例两次尝试都失败，表格上沿停在 0px。在这条用例里加临时诊断输出后看到：收起时表格的 `scrollIntoView({ block: 'start' })` 被调用，窗口滚动位置从 691 到 294，表格上沿从 -397 到 0，而它计算样式里的 `scroll-margin-top` 是 88px；同一次运行里同一页面的详情面板（`section` 元素）用同样的调用停在 88。本机的 Chromium 149 与 Edge 159 上这张表格也停在 88。前一条决定里「`scrollIntoView` 会应用 `scroll-margin-top`」在本机的浏览器上成立，在持续集成的浏览器上对表格不成立。
+- **选项**：① 保留 `scrollIntoView`，升级 Playwright 与它自带的 Chromium；② 页面读容器上 `scroll-margin-top` 的计算值，用 `window.scrollTo` 把窗口滚到「容器上沿在视口顶端下方、留出这段间距」的位置；③ 先 `scrollIntoView`，再按间距补滚一次。
+- **决定**：②。`focusBelowTopbar` 的滚动分支改为 `window.scrollTo({ top: window.scrollY + top - margin, behavior: 'instant' })`；要不要滚动的判断、`focus({ preventScroll: true })`、三个表格组件的接线与样式表里的 `scroll-margin-top` 都不变，间距仍然只在样式表里定义。
+- **理由**：目标位置是一道确定的算术，结果不随浏览器对 `scroll-margin-top` 的处理变化。①是依赖与运行环境的变更，会连带改变全部浏览器用例的运行版本，不属于修一条失败用例的范围。③多滚一次：在会留间距的浏览器上先滚过头再退回，页面看得见跳动。滚动的是窗口，因为三个列表页都是整页滚动，持续集成上的诊断数据里除导航栏外没有别的滚动容器。上沿已经在顶栏下方时不滚动，沿用前一条决定的取舍。
+- **影响**：`frontend/src/shared/focus.ts`；单元用例 `focus.test.ts`（参数化 8 行加 5 条单独用例，共 13 项，其中 4 条是这次新增）、`list-table-focus.test.ts` 与三个列表页的页面级用例改为断言窗口滚动；`styles.css` 三处注释、`frontend/tests/README.md` 的用例登记、`coaches.spec.ts` 的一处注释。前端合同写的是行为（表格上沿被顶栏盖住或整个表格在视口外时先滚回顶栏下方），不用改。
+
 ### [2026-12-13] 列表容器的焦点回落由页面显式滚动，不交给浏览器的聚焦滚动
 - **背景**：页面顶部有吸顶顶栏，场地与教练的表格容器带 `scroll-margin-top`（顶栏高度加一个间距，`calc(var(--topbar-h) + var(--s-2))`）。面板收起、触发行已不在文档里时，页面把焦点退回表格容器。账号表格的样式里原本只有面板带这个间距，表格自己没有，独立审计指出后补上；没有它时 `scrollIntoView` 同样把表格上沿贴到视口顶端。
 - **选项**：① 只调用 `focus()`，表格位置由浏览器的聚焦滚动决定；② 页面先 `scrollIntoView({ block: 'start' })`，再 `focus({ preventScroll: true })`；③ 放宽浏览器用例的断言，接受表格上沿贴到视口顶端。
 - **决定**：②，封装为 `focus.ts` 的 `focusBelowTopbar`，只在表格上沿高于顶栏下沿、或整个表格还在视口之外时滚动；场地、教练、账号三个列表表格都走它。
-- **理由**：聚焦滚动的结果随浏览器不同。本机 Edge 上聚焦不改变表格位置，持续集成的 Linux Chromium 上聚焦后把表格上沿滚到视口顶端、不应用 `scroll-margin-top`，首行被吸顶顶栏盖住，这是用户看得见的缺陷，所以不取③。`scrollIntoView({ block: 'start' })` 会应用 `scroll-margin-top`，结果不随浏览器变化；上沿已经露在顶栏下方时不滚动，避免多余的跳动。三个表格组件的 `focusTable` 是同一种写法，前端合同对教练与账号两页同样要求表头不被吸顶顶栏盖住，一并改掉，只改一个页面会留下同样的缺陷。
+- **理由**：聚焦滚动的结果随浏览器不同。本机 Edge 上聚焦不改变表格位置，持续集成的 Linux Chromium 上聚焦后把表格上沿滚到视口顶端、不应用 `scroll-margin-top`，首行被吸顶顶栏盖住，这是用户看得见的缺陷，所以不取③。`scrollIntoView({ block: 'start' })` 在本机的浏览器上会应用 `scroll-margin-top`；上沿已经露在顶栏下方时不滚动，避免多余的跳动。持续集成的 Chromium 143 对表格不应用这个间距，滚动位置随后改由页面自己算，见同日较新的「列表容器回滚到顶栏下方时，滚动位置由页面按 scroll-margin-top 的计算值自己算」。三个表格组件的 `focusTable` 是同一种写法，前端合同对教练与账号两页同样要求表头不被吸顶顶栏盖住，一并改掉，只改一个页面会留下同样的缺陷。
 - **影响**：`frontend/src/shared/focus.ts`、场地、教练、账号三个表格组件，`styles.css` 里账号表格的 `scroll-margin-top`；单元用例 `focus.test.ts`、`list-table-focus.test.ts`、`room-list-page.test.ts`，浏览器用例 `venues.spec.ts` 的注释与 `accounts.spec.ts` 新增的翻页后收起用例；前端合同里场地与账号两页的焦点回落说明。
 
 ### [2026-12-12] 课包余额按三分类显示，不单独展示账面剩余
