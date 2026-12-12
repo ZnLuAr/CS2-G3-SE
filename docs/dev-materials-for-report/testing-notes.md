@@ -22,8 +22,8 @@
 
 - **环境与版本**：Windows 11 宿主上的独立工作树（分支 `docs/wrap-up`，基于开发分支头 `ea3c0f26`）；本地检查用主检出的虚拟环境解释器在工作树根目录运行，不连数据库。数据库全套在专用测试环境（同机虚拟机上的真实 MySQL 8.4）运行。
 - **改动范围**：`README.md` 的「当前状态」（含按审核意见补全的命令行入口清单）与 `tests/README.md` 的两处登记，都在允许差异的目录之外，所以推送前在覆盖它们的提交上另取专用测试环境的全套结果。
-- **本地结果**（Windows 宿主，不连数据库，在本条目所在的分支头上运行）：`python -B -X utf8 -m pytest tests/contracts -q -p no:cacheprovider` 42 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p "test_*.py"` 33 项 OK；`git diff --check` 无输出。
-- **换行符处置的验证**：在一次性临时仓库里复制本仓库的 `.gitattributes`，`core.autocrlf` 为 `true` 时功能清单文件检出为 CRLF；删除该文件后执行 `git -c core.autocrlf=input checkout -- docs/feature-list.csv` 得到 LF，仓库级配置保持不变，`git status` 没有改动。
+- **并入开发分支后的验证**：提交 `df90fa4e` 并入 `b512a212` 后，在专用 MySQL 8.4 环境运行 `all` 全套，3727 项通过，201 条警告，用时 22 分 37 秒，退出码 0。随后更正换行修复步骤、前后端分册和教练学员名单状态，在 Windows 宿主上执行 `python -B -X utf8 -m pytest tests/contracts -q -p no:cacheprovider`，43 项通过，其中功能清单 15 项。`python -B -X utf8 -m unittest discover -s tests/contracts -p "test_*.py"` 33 项通过，`git diff --check` 无输出。
+- **换行符处置的验证**：一次性仓库使用本项目的 `.gitattributes`，`core.autocrlf=true` 时清单检出为 CRLF。另取清单副本改动一处中文状态，分别保存为 LF、CRLF 和混合换行。在三个样本上运行 `tests/README.md` 的 Python 转换命令，结果都与包含该修改的 LF 副本逐字节相同，UTF-8 BOM 保留。
 - **专用测试环境的第一次尝试**：被测提交是这批变更的早期版本，受宿主机内存不足拖累，开始后约每分钟 4 条，运行约一刻钟后主动结束，结果作废，不作为任何提交的验证依据。
 - **专用测试环境的第二次尝试**：被测提交已含换行符处置的验证结果，进行到约两成时，因审核意见要求补全根说明里的命令行入口清单，被测提交不再是最终要推送的头，主动结束，结果作废。
 - **专用测试环境的正式结果**：被测提交 `26834411`（含按独立审核意见补全的命令行入口清单与两处记录更正）。这个提交上的第一轮运行被宿主机卡死中断，不作依据；虚拟机重启后重跑，全套 `3186 passed, 201 warnings`，用时 21 分 15 秒，退出码 0。本地检查在 `26834411` 上复跑：合同 42 项通过、`unittest` 33 项 OK、`git diff --check` 无输出。

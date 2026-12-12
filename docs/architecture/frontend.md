@@ -99,6 +99,7 @@ TypeScript 类型按后端合同建立：有限状态映射为联合字面量，
 | 创建预约 | `book` | `FE-BOOK-01` |
 | 取消预约 | `cancel_booking` | `FE-BOOK-02` |
 | 入场登记 | `register_entry` | `FE-CARD-11` |
+| 器械报修 | `report_fault` | `FE-EQ-02` |
 | 加入候补 | `join_waitlist` | `FE-WAI-01`，随候补待确认项验收 |
 
 这些命令在首次发送前，按当前操作者在本标签页的 `sessionStorage` 保存操作名、`requestId` 和冻结的业务输入。记录以 `ownerAccountId`、操作名和请求编号区分，业务字段采用对应 Input 合同；密码仅保留在登录表单内存并在提交结束后清空。存储失败时先提示恢复浏览器存储，再提交命令。

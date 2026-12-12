@@ -37,7 +37,16 @@ python -m pytest tests/contracts -q
 
 测试报告列出运行数、失败数和跳过原因。断言失败时同时检查业务输入、返回值和副作用；导入失败时确认已激活虚拟环境，且终端所在目录包含 `main.py`。
 
-完整合同目录还核对销售来源与规则版本的复合外键；单文件的标准库命令只运行公开声明检查。单元测试包含推荐快照交换期间保留新刷新请求的用例；API 测试包含 BIGINT 字符串编号和统一错误响应。功能清单格式契约的换行符检查按字节进行：`.gitattributes` 把 `*.csv` 声明为文本，Windows 上 Git 的 `core.autocrlf` 不是 `input` 时，该文件会按 CRLF 检出，真实清单用例会报「文件包含回车符（CR）」；这是本机检出设置造成的。处理时在仓库根目录删除工作树里的 `docs/feature-list.csv`，再执行 `git -c core.autocrlf=input checkout -- docs/feature-list.csv` 重新检出为 LF（只对这一条命令生效，不改动仓库或本机的 Git 配置），再跑该用例即可通过。实际执行结果记录在[测试笔记](../docs/dev-materials-for-report/testing-notes.md)。
+完整合同目录还核对销售来源与规则版本的复合外键；单文件的标准库命令只运行公开声明检查。单元测试包含推荐快照交换期间保留新刷新请求的用例；API 测试包含 BIGINT 字符串编号和统一错误响应。实际执行结果记录在[测试笔记](../docs/dev-materials-for-report/testing-notes.md)。
+
+功能清单的格式测试按字节检查换行符。Windows 上 Git 可能将 `docs/feature-list.csv` 检出为 CRLF，导致测试提示“文件包含回车符（CR）”。先保存编辑器里的修改，在仓库根目录运行以下命令，将文件中的 CRLF 转为 LF，再复测清单。转换会保留 UTF-8 BOM 和已保存的内容。
+
+```bash
+python -c "from pathlib import Path; p = Path('docs/feature-list.csv'); p.write_bytes(p.read_bytes().replace(b'\r\n', b'\n'))"
+python -m pytest tests/contracts/test_feature_list.py -q
+```
+
+如果仍提示含有回车符，用编辑器检查是否存在单独的 CR。修改后以 UTF-8 BOM 编码和 LF 换行保存。
 
 ## MySQL 集成测试
 
