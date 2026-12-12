@@ -73,8 +73,8 @@ const ORIGIN_OPTIONS: ReadonlyArray<{ value: OriginKindView; label: string }> = 
 
 /**
  * 权益筛选面板，健身卡与课包两个列表复用：种类与来源只有卡用（`withKind` / `withOriginKind`）。
- * 分段条件点击立即生效，只携带地址栏里已生效的日期，输入框里的日期草稿要等点「查询」或
- * 回车提交才生效；草稿不是真实公历日期时只拦「查询」，不拦分段点击。
+ * 分段条件点击立即生效，日期条件点「查询」提交时生效；分段点击时只携带地址栏里已生效的
+ * 日期，输入框里的日期草稿不随之提交，草稿不是真实公历日期时只拦「查询」，不拦分段点击。
  */
 const props = withDefaults(defineProps<{
   /** 页面名词，用于无障碍标签（如「筛选我的健身卡」）。 */
