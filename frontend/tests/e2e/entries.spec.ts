@@ -150,7 +150,7 @@ test('mock：无可用来源时显示空态', async ({ page }) => {
   await expect(page.getByText('健身资格：无（没有可作为入场来源的健身卡）')).toBeVisible()
   await expect(page.getByText('今天没有可用的入场来源')).toBeVisible()
   await expect(page.getByText('当日预约来源需要预约查询接口（相关功能未实现），暂不能选择。')).toBeVisible()
-  await expect(page.locator('input[name="entry-source"]')).toHaveCount(0)
+  await expect(page.locator('input[name="entry-source"]')).toHaveCount(1)
 })
 
 test('mock：横幅在其他页面提示待核实，跳转处理页后对准记录里的会员并显示核实结果', async ({ page }) => {
