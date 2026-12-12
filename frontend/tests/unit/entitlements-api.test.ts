@@ -6,8 +6,8 @@ import type { DurationGymCardView, LessonPackageView, VisitGymCardView } from '.
 
 const STAMP = '2026-11-01T02:00:00Z'
 
-const PURCHASE = { originKind: 'purchase', saleOrderId: '88', saleItemId: '101' } as const
-const GIFT = { originKind: 'gift', giftGrantId: '15', triggerSaleOrderId: '88', triggerSaleItemId: '102', giftRuleId: '3' } as const
+const PURCHASE = { kind: 'purchase', saleOrderId: '88', saleItemId: '101' } as const
+const GIFT = { kind: 'gift', giftGrantId: '15', triggerSaleOrderId: '88', triggerSaleItemId: '102', giftRuleId: '3' } as const
 
 function durationCard(overrides: Partial<DurationGymCardView> = {}): DurationGymCardView {
   return {
@@ -61,7 +61,7 @@ describe('权益响应形状守卫', () => {
     expect(isGymCardView(visitCard({ remainingEntries: Number.NaN }))).toBe(false)
     // 来源联合缺判别键或编号非法时不通过。
     expect(isGymCardView(durationCard({ origin: { saleOrderId: '88', saleItemId: '101' } as unknown as DurationGymCardView['origin'] }))).toBe(false)
-    expect(isGymCardView(durationCard({ origin: { originKind: 'purchase', saleOrderId: 'a', saleItemId: '101' } as unknown as DurationGymCardView['origin'] }))).toBe(false)
+    expect(isGymCardView(durationCard({ origin: { kind: 'purchase', saleOrderId: 'a', saleItemId: '101' } as unknown as DurationGymCardView['origin'] }))).toBe(false)
   })
 
   it('课包的截止日期两形都通过，非法值不通过', () => {
