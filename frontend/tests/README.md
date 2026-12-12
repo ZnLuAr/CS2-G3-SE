@@ -62,4 +62,14 @@
 
 ## 持续集成
 
-`.github/workflows/ci.yml` 在每个 PR 与 `dev` / `main` 推送上运行 Vitest、类型检查构建和两个后端作业；浏览器测试由独立作业「前端（Playwright 浏览器测试）」在 Linux Chromium 上执行 `e2e/` 下的全部用例，失败自动重试 1 次，只在改动涉及 `frontend/**` 或该工作流文件时运行，PR 与推送用同一条件。作业失败时把 `playwright-report/` 与 `test-results/` 打包为产物 `playwright-failure`，保留 7 天：在运行页下载并解压后，用浏览器打开 `playwright-report/index.html` 看整体结果，或在 `frontend/` 执行 `npx playwright show-trace <解压路径>/test-results/<用例目录>/trace.zip` 逐步回放。CI 使用 Node.js 22；本地按 `package.json` 的 `engines` 用 20.19、22.12 或 24 以上版本都可以，与 CI 一致用 22 最稳妥。本地在 Windows 上通过 Edge 通道运行，Edge 与 CI 的 Chromium 同属 Chromium 内核。
+`.github/workflows/ci.yml` 在每个指向 `dev` 的 PR 与 `dev` / `main` 推送上运行 Vitest、类型检查构建和两个后端作业。浏览器测试由「前端（Playwright 浏览器测试）」作业在 Linux Chromium 上执行 `e2e/` 下的全部用例：全套分成两片，在两个运行器上各用 4 个工作进程跑一半，片号在作业名后的括号里；每条用例失败自动重试 1 次。改动涉及 `frontend/**` 或该工作流文件时才运行，由前置的「前端变更检测」作业判定，PR 与推送用同一条件。某一片失败时把这一片的 `playwright-report/` 与 `test-results/` 打包为构建产物（artifact），保留 7 天；产物名带片号，是 `playwright-failure-1` 或 `playwright-failure-2`，报告与现场按片各一份，报告只列这一片的用例。
+
+查看失败现场（产物里只有用例写死的模拟数据与模拟令牌）：
+
+1. 在 `frontend/` 执行 `gh run download -n playwright-failure-1 <运行编号>`（第 2 片失败时换成 `playwright-failure-2`），当前目录下得到 `playwright-report/` 与 `test-results/` 两个目录。两片都失败时各下载一次，第二次起加 `-D <目录>` 换个位置解压；不加的话会覆盖前一次下载的和本地跑浏览器测试留下的同名目录。
+2. 在 `frontend/` 执行 `npx playwright show-report playwright-report`（换过解压目录的写 `<目录>/playwright-report`），命令打印地址并用默认浏览器打开报告：顶部是这一片的全部、通过、失败的数量与总耗时，点开失败的用例能看到每一步的动作和断言的期望值与实际值，「View Trace」在同一页面打开 trace 查看器，里面有动作时间线、每一步动作对应的页面快照和网络请求。报告要从这个命令给出的地址打开；直接双击 `index.html` 只看得到汇总，「View Trace」会提示必须经 HTTP 加载。
+3. 只回放一条用例时，在 `frontend/` 执行 `npx playwright show-trace test-results/<用例目录>/trace.zip`。trace 是 Playwright 录制的操作、截图与网络请求记录；同一条失败用例有两个目录，带 `-retry1` 的是重试那一次。
+
+`show-trace` 默认用 Playwright 自带的 Chromium 打开查看器，没装它、只用 Edge 通道时会报可执行文件不存在，这时加 `--port 9322`，再用浏览器打开命令打印的地址。
+
+CI 使用 Node.js 22；本地按 `package.json` 的 `engines` 用 20.19、22.12 或 24 以上版本都可以，与 CI 一致用 22 最稳妥。本地在 Windows 上通过 Edge 通道运行，Edge 与 CI 的 Chromium 同属 Chromium 内核。

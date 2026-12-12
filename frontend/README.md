@@ -108,7 +108,7 @@ npx playwright install chromium
 
 安装完成后按上面的两终端步骤启动开发服务器和测试。
 
-持续集成在 PR 与 `dev` / `main` 推送上运行同样的浏览器测试：Linux Chromium、失败自动重试 1 次，改动涉及 `frontend/**` 或 CI 工作流文件时触发，失败时把 HTML 报告与 trace 打包为构建产物（artifact，保留 7 天）；下载后打开 `playwright-report/index.html`，或用 `npx playwright show-trace <trace.zip>` 回放，步骤见[前端测试](tests/README.md#持续集成)的「持续集成」一节。CI 的 Node.js 版本是 22，建议本地同样使用 22。
+持续集成在指向 `dev` 的 PR 与 `dev` / `main` 推送上运行同样的浏览器测试：Linux Chromium、全套分两片在两个运行器上并行、失败自动重试 1 次，改动涉及 `frontend/**` 或 `.github/workflows/ci.yml` 时触发，某一片失败时把这一片的 HTML 报告与 trace（Playwright 录制的操作、截图与网络请求记录）打包为构建产物（artifact，保留 7 天，产物名 `playwright-failure-<片号>`）；下载后用 `npx playwright show-report playwright-report` 打开报告，或用 `npx playwright show-trace <trace.zip>` 回放，步骤见[前端测试](tests/README.md#持续集成)的「持续集成」一节。CI 的 Node.js 版本是 22，建议本地同样使用 22。
 
 ## 生产部署
 
