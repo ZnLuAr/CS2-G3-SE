@@ -450,10 +450,12 @@ describe('账号列表页（模拟响应）', () => {
       expect(wrapper.findAll('tbody tr')).toHaveLength(1)
       const table = wrapper.get('table.account-table').element
       table.getBoundingClientRect = () => ({ top: window.innerHeight + 100, bottom: window.innerHeight + 400 } as DOMRect)
+      // jsdom 也没有实现窗口滚动：打桩后断言调用。
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
       await wrapper.get('.account-panel__actions .btn-quiet').trigger('click')
       await flushPromises()
       expect(wrapper.find('[aria-label="账号详情"]').exists()).toBe(false)
-      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+      expect(scrollTo).toHaveBeenCalledOnce()
       expect(document.activeElement).toBe(table)
     } finally {
       document.body.removeChild(host)
