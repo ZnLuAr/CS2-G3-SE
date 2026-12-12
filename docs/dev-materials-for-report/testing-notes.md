@@ -13,7 +13,8 @@
 - **环境**：Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`，已并入开发分支头），用主检出的虚拟环境解释器在工作树根目录运行；本机不连数据库，各项检查串行执行。
 - **用例变化**：`tests/unit/test_equipment_measurement_statistics.py` 从 12 条补到 18 条，覆盖审核列出的六条边界：分子为零但总数非零时百分比为 `Decimal("0.00")` 而不是 `None`；有器械但维修记录为空时解决率为 `None`；三状态均分时三个百分比合计为 99.99（各自独立舍入的固有性质）；同一测量时刻的两条体测记录按记录编号决定首末；器械、维修、体测三处非 View 输入各自抛 `InvalidInputError`；两个统计函数接受生成器输入（单次遍历的 Iterable）。
 - **结果**：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 18 项通过；`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出与本文件既有条目记录的固定预期一致；`python -B -X utf8 -m pytest tests/contracts -q -p no:cacheprovider` 42 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p "test_*.py"` 33 项 OK。开发记录的结构检查（相对基线提交的重复标题、重复正文与旧说法，以及合并残留的孤立标题）与 `git diff --check` 在本轮提交前通过。去掉第三方包路径再启动示例（`python -S -B -X utf8 -m examples.statistics_demo`），在导入阶段报 `No module named 'sqlalchemy'`，所以示例说明保留「先安装依赖」这一前提。
-- **遗留问题**：专用测试环境（真实 MySQL）上的全套结果待回填。
+- **专用测试环境的正式结果**：被测提交 `784b78b3`（本分支并入开发分支头 `2e7d860f` 之后的最终头），全套 `3560 passed, 201 warnings`，用时 22 分 13 秒，退出码 0。本分支改动了允许差异目录之外的文件（`src/`、`examples/`、`tests/README.md`），所以不沿用开发分支被测提交的结果，在本分支的最终头上实跑。
+- **遗留问题**：最后一轮独立审核（对象同一提交）没有阻塞和应修，有一条建议未采纳，见开发日志同日条目。
 
 ### [2026-12-12] 容器部署分支并入开发分支头后的全套结果与最终头核对（deploy/compose）
 
