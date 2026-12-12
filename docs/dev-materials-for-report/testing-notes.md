@@ -2567,6 +2567,7 @@
 - **环境**：Windows 11，独立工作树；检查点合并提交 `f585f0a2`（父为链上清理提交 `f29de703` 与开发分支头 `1ed51f35`）。后端命令在工作树根目录执行，前端重型命令串行运行，浏览器用例经 Edge 通道单 worker 运行。
 - **命令与结果**：在 `f585f0a2` 上：`python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 33 项通过；`pytest tests/api`（同参数）851 项通过（约 1 分 34 秒）；`frontend/` 下 `npx vitest run --maxWorkers=4` 全量 1287 项通过（89 个文件，43.69 秒）；`npm run build`（含 vue-tsc 类型检查）通过（5.92 秒）；全量浏览器用例 357 项通过 / 0 失败（Edge 通道、`--workers=1`，约 8.2 分钟；按文件：design-system 117、equipment 43、courses 24、coaches 21、venues 21、accounts 16、products 14、measurements 12、schedule 10、shell 7、sales 5、sale-orders 4、bookings 9、waitlist 9、notifications 9、member-create 9、member-edit 9、members-list 6、member-detail 6、member-archive 6）。分组核对与各单元记录一致：体测 5 个文件 103 项、课程 7 个文件 93 项、场地 6 个文件 59 项、教练 6 个文件 66 项。
 - **数据库测试**：本分支未重跑真实 MySQL 全套；链分支相对开发分支只有 `frontend/`、`docs/`、`src/web/` 与前端测试目录的差异，`frontend/` 与 `src/web` 的树与并入前相同，按既定口径沿用开发分支被测提交的全套结果。
+- **记录口径**：2026-12-08 的旧标题条目「并入共享页面网格分支与 dev 后的全量用例运行记录（体测分支）」未在本链保留：它与同文的「并入共享页面网格分支与 dev 后的全量用例核对」条目内容相同、只差旧标题后缀，全量运行记录由后者承载，不另留一份。
 
 ### [2026-12-12] 容器部署说明的闭合复核与修正
 
