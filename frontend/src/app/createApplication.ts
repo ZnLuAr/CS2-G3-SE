@@ -38,7 +38,9 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   let auth: AuthStore | undefined
   let router: ReturnType<typeof createAppRouter> | undefined
   const client = createApiClient({
-    baseURL: (options.baseURL ?? import.meta.env.VITE_API_BASE_URL)?.trim() || '/api',
+    // 空值回退的 API 基址随构建 base 派生：根路径构建仍是 /api，
+    // 子路径构建（如 /gym/）为 /gym/api，经前置网关剥前缀后到达无前缀的后端。
+    baseURL: (options.baseURL ?? import.meta.env.VITE_API_BASE_URL)?.trim() || `${import.meta.env.BASE_URL}api`,
     getAccessToken: () => auth?.accessToken ?? null,
     onError(error) {
       if (error.payload.action === 'login') {

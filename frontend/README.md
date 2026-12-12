@@ -110,34 +110,14 @@ npx playwright install chromium
 
 ## 生产部署
 
-生产静态服务托管 `dist/`，浏览器应用使用站点根路径。先准备支持静态文件与反向代理的服务器、后端 API 和域名，再在 `frontend/` 执行已经验证的 `npm run build`。将构建产物上传到静态目录，并把 `/api/` 原路径转发至后端。页面路由使用 History 模式，静态服务器应将页面地址回退到 `index.html`。
+部署采用容器方案：`frontend/Dockerfile` 多阶段构建（Node 22 执行 `npm ci && npm run build`，产物交给以非 root 用户运行的 Caddy 托管），由根目录的 `compose.yml` 与后端、MySQL 一起拉起。镜像内的 `frontend/Caddyfile` 负责：托管静态资源、页面地址回退 `index.html`（页面路由使用 History 模式）、把 `/api/` 原路径反向代理到 `api:8000`、响应压缩。资源地址、路由 base 与默认 API 基址由同一构建 base 驱动，经镜像构建参数 `VITE_BASE` 注入（compose 变量 `WEB_BASE`）：根路径构建为 `/`、`/api`；`/gym/` 前缀构建为 `/gym/`、`/gym/api`，由前置网关剥掉前缀后转发。
 
-以下 Nginx 配置是待部署验证的示例；`root` 和 API 地址需替换为实际环境：
+两种发布形态（前提、步骤、预期结果与常见失败都写在[容器部署](../docs/deployment.md)）：
 
-```nginx
-server {
-    listen 80;
-    server_name localhost;
-    root /srv/gym/frontend/dist;
+- 独立运行（干净机器演示）：`WEB_BASE=/` 根路径构建，compose 把站点发布到宿主机端口（默认回环 30022），纯 HTTP，`docker compose up -d` 后浏览器打开 `/login` 用演示账号登录验收。
+- 经前置网关的路径前缀发布（生产环境）：`WEB_BASE=/gym/` 前缀构建，web 发布宿主机回环端口，网关站点块以 `handle_path /gym/*` 剥前缀转发到该端口，TLS 由网关终结；网关配置的修改与重载由环境管理员执行。
 
-    location /api/ {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-
-    location /assets/ {
-        try_files $uri =404;
-    }
-
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-}
-```
-
-配置完成后，在部署环境执行 `nginx -t` 检查配置，再由服务器管理流程加载配置；该命令尚待部署环境验证。验收时应能打开 `/login`，直接刷新 `/profile` 或 `/orders/17` 应进入身份复核与对应页面，`/api/auth/me` 应由后端返回 JSON。真实登录验收需要已完成的认证 Logic 和数据库配置。
+验收时应能打开 `/login`，直接刷新 `/profile` 或 `/orders/17` 应进入身份复核与对应页面，`/api/auth/me` 应由后端返回 JSON。真实登录验收需要可用的数据库和已生成的演示账号。
 
 跨域直连 API 时，在构建前设置公开的 `VITE_API_BASE_URL` 并重新构建，后端配置准确的浏览器来源。下载功能接入时按 `Content-Disposition` 读取后端文件名，跨域响应头暴露配置随后端 API 合同执行。
 
