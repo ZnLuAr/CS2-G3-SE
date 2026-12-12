@@ -1867,46 +1867,6 @@ class BookingCancelRequest(ApiModel):
     request_id: str
 
 
-class BookingResponse(ApiModel):
-    """BookingView 的 HTTP 表示；内嵌课次沿用课表路由的脱敏形态（教练不带联系方式）。"""
-
-    id: BusinessId
-    member_id: BusinessId
-    member_name: str
-    lesson_package_id: BusinessId
-    session: CourseSessionResponse
-    status: BookingStatus
-    booked_at: datetime
-    checked_in_at: datetime | None
-    closed_at: datetime | None
-
-    @classmethod
-    def from_view(cls, view: BookingView) -> BookingResponse:
-        return cls(
-            id=str(view.id),
-            member_id=str(view.member_id),
-            member_name=view.member_name,
-            lesson_package_id=str(view.lesson_package_id),
-            session=CourseSessionResponse.from_view(view.session),
-            status=view.status,
-            booked_at=to_utc(view.booked_at),
-            checked_in_at=None if view.checked_in_at is None else to_utc(view.checked_in_at),
-            closed_at=None if view.closed_at is None else to_utc(view.closed_at),
-        )
-
-    @classmethod
-    def from_page(cls, page: Page[BookingView]) -> BookingPageResponse:
-        return BookingPageResponse(
-            items=[cls.from_view(item) for item in page.items],
-            total=page.total,
-            page=page.page,
-            page_size=page.page_size,
-        )
-
-
-BookingPageResponse = PageResponse[BookingResponse]
-
-
 class WaitlistJoinRequest(ApiModel):
     """加入候补或代候补请求；三个编号都必填，`requestId` 转为 Python `request_id`。"""
 
