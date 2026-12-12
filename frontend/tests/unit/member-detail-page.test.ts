@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import MemberDetailPage from '../../src/features/members/pages/MemberDetailPage.vue'
 import { appContextKey } from '../../src/app/context'
 import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
+import { entitlementApiKey, type EntitlementApi, type GymMembershipView } from '../../src/features/products/entitlements/api'
 import { clearMemberSaved, markMemberSaved, takeMemberSaved } from '../../src/features/members/savedNotice'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
@@ -30,9 +31,13 @@ interface Harness {
   router: ReturnType<typeof createRouter>
   queryClient: QueryClient
   getMember: ReturnType<typeof vi.fn>
+  getGymMembership: ReturnType<typeof vi.fn>
 }
 
-async function mountDetail(url: string, actor: Actor, getMember = vi.fn().mockResolvedValue(ALICE)): Promise<Harness> {
+/** 资格摘要的默认应答：生效中，两个可用来源。 */
+const MEMBERSHIP_OK: GymMembershipView = { memberId: '1043', businessDate: '2026-12-09', isMember: true, eligibleCardIds: ['31', '32'] }
+
+async function mountDetail(url: string, actor: Actor, getMember = vi.fn().mockResolvedValue(ALICE), getGymMembership = vi.fn().mockResolvedValue(MEMBERSHIP_OK)): Promise<Harness> {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -52,13 +57,17 @@ async function mountDetail(url: string, actor: Actor, getMember = vi.fn().mockRe
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
         [memberApiKey as symbol]: { listMembers: vi.fn(), getMember } as unknown as MemberApi,
+        [entitlementApiKey as symbol]: {
+          listGymCards: vi.fn(), getGymCard: vi.fn(), voidGymCard: vi.fn(),
+          listPackages: vi.fn(), getPackage: vi.fn(), voidPackage: vi.fn(), getGymMembership,
+        } as unknown as EntitlementApi,
         // 详情页从应用上下文取账号放进查询键、取角色决定显示哪些入口；Pinia store 读出来就是解包后的值，这里用 reactive 对齐。
         [appContextKey as symbol]: { auth: reactive({ actor }), fatalMessage: ref<string | null>(null) },
       },
     },
   })
   await flushPromises()
-  return { wrapper, router, queryClient, getMember }
+  return { wrapper, router, queryClient, getMember, getGymMembership }
 }
 
 describe('会员详情页（模拟响应）', () => {
@@ -85,11 +94,19 @@ describe('会员详情页（模拟响应）', () => {
       .toEqual(['13900000002', '有效', formatDateTime(CREATED), formatDateTime(UPDATED)])
     expect(wrapper.text()).toContain('时间按浏览器时区显示。')
 
-    // 关联业务只是八行名称，不是链接；页面标题由顶栏渲染，页面里没有 h1。
+    // 关联业务八行：权益两行是链接，其余六行仍是占位；页面标题由顶栏渲染，页面里没有 h1。
     expect(wrapper.get('.section-title').text()).toBe('关联业务')
     expect(wrapper.findAll('.related__row')).toHaveLength(8)
-    expect(wrapper.findAll('.related__todo').map(item => item.text())).toEqual(Array(8).fill('相关功能未实现'))
-    expect(wrapper.findAll('.related a')).toHaveLength(0)
+    expect(wrapper.findAll('.related__todo').map(item => item.text())).toEqual(Array(6).fill('相关功能未实现'))
+    expect(wrapper.findAll('.related a').map(link => [link.text(), link.attributes('href')])).toEqual([
+      ['查看', '/entitlements/cards?memberId=1043'],
+      ['查看', '/entitlements/packages?memberId=1043'],
+    ])
+    // 资格摘要是关联业务上方的一行数据摘要；容器是带无障碍名称的 section（分组），读屏能按名称定位这块。
+    expect(wrapper.get('section[aria-label="健身资格"]').text()).toContain('健身资格：生效中（可用来源 2 张）')
+    // 状态词与张数各有强调层级：状态用 strong（字重 500 在样式里）、张数用等宽数字；与摘要的间距同样只在样式里。
+    expect(wrapper.get('.entitlement-summary strong').text()).toBe('生效中')
+    expect(wrapper.get('.entitlement-summary .num').text()).toBe('2')
     expect(wrapper.findAll('h1')).toHaveLength(0)
   })
 
@@ -231,6 +248,25 @@ describe('会员详情页（模拟响应）', () => {
     expect(wrapper.find('.btn-primary').exists()).toBe(false)
     expect(wrapper.find('.back').exists()).toBe(false)
     expect(wrapper.findAll('.related__row')).toHaveLength(8)
+  })
+
+  it('会员本人的权益入口不带 memberId：查的就是本人；资格摘要按账号关联档案查询', async () => {
+    const { wrapper, getGymMembership } = await mountDetail('/profile', MEMBER, vi.fn().mockResolvedValue({ ...ALICE, id: '12' }),
+      vi.fn().mockResolvedValue({ ...MEMBERSHIP_OK, memberId: '12', isMember: false, eligibleCardIds: [] }))
+    expect(getGymMembership).toHaveBeenCalledWith('12', undefined, expect.any(AbortSignal))
+    expect(wrapper.findAll('.related a').map(link => link.attributes('href')))
+      .toEqual(['/entitlements/cards', '/entitlements/packages'])
+    // is_member=false 是正常态不是错误：摘要显示「无」。
+    expect(wrapper.get('.entitlement-summary').text()).toContain('健身资格：无')
+  })
+
+  it('资格摘要加载失败只降级为一行小字，不阻塞页面其余内容', async () => {
+    const { wrapper } = await mountDetail('/front/members/1043', RECEPTIONIST, vi.fn().mockResolvedValue(ALICE),
+      vi.fn().mockRejectedValue(failure(503, '服务暂时不可用', 'StorageError', 'exit')))
+    expect(wrapper.get('.entitlement-summary').text()).toContain('资格加载失败')
+    // 会员资料、权益入口与占位行都不受影响。
+    expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
+    expect(wrapper.findAll('.related a')).toHaveLength(2)
   })
 
   it('会员账号没有关联档案时不发请求，给出返回首页', async () => {

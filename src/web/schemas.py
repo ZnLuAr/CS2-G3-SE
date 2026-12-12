@@ -912,6 +912,209 @@ class ConsumptionResponse(ApiModel):
         )
 
 
+class EntitlementPurchasedOriginResponse(ApiModel):
+    """购买来源的健身卡；`kind` 是 HTTP 层补的判别键（View 联合没有它）。"""
+
+    kind: Literal["purchase"]
+    sale_order_id: BusinessId
+    sale_item_id: BusinessId
+
+
+class EntitlementGiftedOriginResponse(ApiModel):
+    """赠送来源的健身卡；赠卡编号、触发订单明细与命中的规则版本。"""
+
+    kind: Literal["gift"]
+    gift_grant_id: BusinessId
+    trigger_sale_order_id: BusinessId
+    trigger_sale_item_id: BusinessId
+    gift_rule_id: BusinessId
+
+
+EntitlementGymCardOrigin = Annotated[
+    EntitlementPurchasedOriginResponse | EntitlementGiftedOriginResponse, Field(discriminator="kind")
+]
+
+
+def _gym_card_origin_from_view(origin: GymCardOriginView) -> EntitlementGymCardOrigin:
+    """购买与赠送两个来源形按 View 类型分派，并补上判别键 `kind`。"""
+    if isinstance(origin, GiftedGymCardOriginView):
+        return EntitlementGiftedOriginResponse(
+            kind="gift",
+            gift_grant_id=str(origin.gift_grant_id),
+            trigger_sale_order_id=str(origin.trigger_sale_order_id),
+            trigger_sale_item_id=str(origin.trigger_sale_item_id),
+            gift_rule_id=str(origin.gift_rule_id),
+        )
+    return EntitlementPurchasedOriginResponse(
+        kind="purchase",
+        sale_order_id=str(origin.sale_order_id),
+        sale_item_id=str(origin.sale_item_id),
+    )
+
+
+class EntitlementDurationGymCardResponse(ApiModel):
+    """期限卡形：按 `validFrom`～`validUntil` 的日历窗口生效。"""
+
+    kind: Literal["duration"]
+    id: BusinessId
+    member_id: BusinessId
+    product_id: BusinessId
+    name: str
+    valid_days: int
+    start_policy: GymCardStartPolicy
+    valid_from: date
+    valid_until: date
+    status: GymCardStatus
+    origin: EntitlementGymCardOrigin
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: DurationGymCardView) -> EntitlementDurationGymCardResponse:
+        return cls(
+            kind="duration",
+            id=str(view.id),
+            member_id=str(view.member_id),
+            product_id=str(view.product_id),
+            name=view.name,
+            valid_days=view.valid_days,
+            start_policy=view.start_policy,
+            valid_from=view.valid_from,
+            valid_until=view.valid_until,
+            status=view.status,
+            origin=_gym_card_origin_from_view(view.origin),
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+class EntitlementVisitGymCardResponse(ApiModel):
+    """次卡形：按剩余入场次数消费；来源只有购买（没有赠送次卡）。"""
+
+    kind: Literal["visit"]
+    id: BusinessId
+    member_id: BusinessId
+    product_id: BusinessId
+    name: str
+    total_entries: int
+    remaining_entries: int
+    status: GymCardStatus
+    origin: EntitlementPurchasedOriginResponse
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: VisitGymCardView) -> EntitlementVisitGymCardResponse:
+        return cls(
+            kind="visit",
+            id=str(view.id),
+            member_id=str(view.member_id),
+            product_id=str(view.product_id),
+            name=view.name,
+            total_entries=view.total_entries,
+            remaining_entries=view.remaining_entries,
+            status=view.status,
+            origin=_gym_card_origin_from_view(view.origin),
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+
+EntitlementGymCardResponse = Annotated[EntitlementDurationGymCardResponse | EntitlementVisitGymCardResponse, Field(discriminator="kind")]
+
+
+def gym_card_from_view(view: GymCardView) -> EntitlementGymCardResponse:
+    """期限卡与次卡两个卡形按 View 类型分派到各自的响应模型。"""
+    if isinstance(view, DurationGymCardView):
+        return EntitlementDurationGymCardResponse.from_view(view)
+    return EntitlementVisitGymCardResponse.from_view(view)
+
+
+class GymCardPageResponse(PageResponse[EntitlementGymCardResponse]):
+    """健身卡分页；元素是带 `kind` 判别键的卡形联合。"""
+
+    @classmethod
+    def from_page(cls, page: Page[GymCardView]) -> GymCardPageResponse:
+        return cls(
+            items=[gym_card_from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+class EntitlementLessonPackageResponse(ApiModel):
+    """课包：`availableLessons` 由服务端算好（剩余减占用），前端不重复算术。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    product_id: BusinessId
+    sale_order_id: BusinessId
+    sale_item_id: BusinessId
+    name: str
+    total_lessons: int
+    remaining_lessons: int
+    reserved_lessons: int
+    available_lessons: int
+    valid_from: date
+    valid_until: date | None
+    status: LessonPackageStatus
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: LessonPackageView) -> EntitlementLessonPackageResponse:
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            product_id=str(view.product_id),
+            sale_order_id=str(view.sale_order_id),
+            sale_item_id=str(view.sale_item_id),
+            name=view.name,
+            total_lessons=view.total_lessons,
+            remaining_lessons=view.remaining_lessons,
+            reserved_lessons=view.reserved_lessons,
+            available_lessons=view.available_lessons,
+            valid_from=view.valid_from,
+            valid_until=view.valid_until,
+            status=view.status,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[LessonPackageView]) -> LessonPackagePageResponse:
+        return LessonPackagePageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+LessonPackagePageResponse = PageResponse[EntitlementLessonPackageResponse]
+
+
+class GymMembershipResponse(ApiModel):
+    """会员健身资格：业务日期、是否普通会员与可作为入场来源的卡编号。"""
+
+    member_id: BusinessId
+    business_date: date
+    is_member: bool
+    eligible_card_ids: tuple[BusinessId, ...]
+
+    @classmethod
+    def from_view(cls, view: GymMembershipView) -> GymMembershipResponse:
+        return cls(
+            member_id=str(view.member_id),
+            business_date=view.business_date,
+            is_member=view.is_member,
+            eligible_card_ids=tuple(str(card_id) for card_id in view.eligible_card_ids),
+        )
+
+
+
+
 # ---- 产品路由族（健身房卡产品与私教课包产品，合同 17.4）----
 
 _PRICE_PATTERN = r"^(0|[1-9][0-9]{0,7})\.[0-9]{2}$"

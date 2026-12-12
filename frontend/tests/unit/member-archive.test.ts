@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import MemberDetailPage from '../../src/features/members/pages/MemberDetailPage.vue'
 import { appContextKey } from '../../src/app/context'
 import { memberApiKey, type MemberApi, type MemberView } from '../../src/features/members/api'
+import { entitlementApiKey, type EntitlementApi } from '../../src/features/products/entitlements/api'
 import { ApiError } from '../../src/shared/api/errors'
 import type { Actor } from '../../src/shared/api/types'
 
@@ -77,6 +78,12 @@ async function mountDetail(
       plugins: [router, [VueQueryPlugin, { queryClient }]],
       provide: {
         [memberApiKey as symbol]: { listMembers: vi.fn(), getMemberByRequest: vi.fn(), getMember, setMemberStatus } as unknown as MemberApi,
+        // 详情页合并了权益单元的资格摘要：装配一个只回空摘要的替身，归档用例不核对摘要内容。
+        [entitlementApiKey as symbol]: {
+          listGymCards: vi.fn(), getGymCard: vi.fn(), voidGymCard: vi.fn(),
+          listPackages: vi.fn(), getPackage: vi.fn(), voidPackage: vi.fn(),
+          getGymMembership: vi.fn().mockResolvedValue(undefined),
+        } as unknown as EntitlementApi,
         [appContextKey as symbol]: { auth: reactive({ actor }), fatalMessage: ref<string | null>(null) },
       },
     },

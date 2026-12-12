@@ -1017,6 +1017,54 @@ svg { display: block; }
   .account-link__picker .search { flex-wrap: wrap; }
 }
 
+/* ---------- 权益与入场 ---------- */
+/* 权益列表页：左窄列筛选面板与右宽列列表取黄金比例（0.618 : 1）；1200 以下折成单列（筛选面板在上、列表在下） */
+.entitlements-layout { display: grid; grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); gap: var(--s-3); align-items: start; }
+.entitlements-side { position: sticky; top: var(--s-3); }
+/* 右栏自身也是嵌套网格，补上同样的列定义：表格的最小内容宽不再撑开页面，超宽的表格收进纸面里横向滚动 */
+.entitlements-main { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); align-content: start; }
+/* 筛选面板做成工作面：分段条件与日期字段纵向排布 */
+.entitlement-filters { position: static; display: grid; gap: var(--s-2); padding: var(--s-3); background: var(--bg-surface); border: 1px solid var(--line); border-radius: var(--r-m); }
+/* 分段连体：按钮之间不留缝、各占一等分（与共享分段在窄屏下的连体写法一致），读起来是一组互斥选项 */
+.entitlement-filters__seg { display: flex; flex-wrap: wrap; }
+.entitlement-filters__seg button { flex: 1; min-width: 0; }
+.entitlement-filters .btns { margin-left: 0; }
+/* 选人面板：外层不套纸面，MemberPicker 自带的表单纸是唯一一层，这里只管标题、说明与表单的网格间距 */
+.entitlements-picker { display: grid; gap: var(--s-2); }
+.entitlements-picker__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entitlements-picker__hint { margin: 0; font-size: 14px; color: var(--text-2); }
+/* 员工视角的会员上下文条：定位对象在左，更换入口在右 */
+.entitlements-context { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s-2); min-height: 44px; padding: var(--s-1) var(--s-3); }
+/* 课包余额三分类各占一段，数字与说明同行；三段之间可折行，超宽的单元格不撑开整张表 */
+.entitlement-balance { display: inline-flex; align-items: baseline; gap: 4px; margin-right: var(--s-2); }
+/* 课包表的两列内容长：余额三分类与「起，无截止日期」放得下时单行放下，放不下时随单元格折行（.data td 默认不折行） */
+.entitlement-table td.c-balance, .entitlement-table td.c-validity { white-space: normal; }
+/* 详情纸面单列：键值表、作废按钮与已作废说明从上到下纵向排列 */
+.sheet.detail--entitlement { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); padding: var(--s-3); }
+.sheet.detail--entitlement .btn-danger { justify-self: start; }
+/* 会员详情页的资格摘要条：一行数据摘要，失败时降级为小字提示；与下方列表的间距交给分组的网格 */
+.entitlement-summary { padding: var(--s-2) var(--s-3); }
+.entitlement-summary p { margin: 0; font-size: 14px; }
+/* 状态词只强调到 500 字重：摘要行里它是数据的一部分，不与页面小节标题同级 */
+.entitlement-summary strong { font-weight: 500; }
+/* 「关联业务」行的右侧入口：已实现的权益行是链接，未实现的仍是占位说明 */
+.related__link { font-size: 14px; }
+/* 选人态的左栏给足最小宽：搜索结果表宽 358 加纸面内边距与边框约 408，比例仍取黄金比；只在两栏档生效，单列档不受影响 */
+@media (min-width: 1200px) {
+  .entitlements-layout:has(.entitlements-picker) { grid-template-columns: minmax(408px, 0.618fr) minmax(0, 1fr); }
+}
+@media (max-width: 1199px) {
+  .entitlements-layout { grid-template-columns: minmax(0, 1fr); }
+  .entitlements-side { position: static; }
+}
+@media (max-width: 719px) {
+  .entitlement-balance { display: flex; }
+  /* 卡片里有效期 / 剩余次数与课包的余额、有效期独占一行（与会员表折卡片的处理一致），第一列宽度只由名称决定 */
+  .entitlement-table td.c-validity, .entitlement-table td.c-balance { grid-column: 1 / -1; grid-row: auto; }
+  /* 课包卡片的总课节与余额格前面带列名（data-label 已写在模板里），右上角不再是裸数字 */
+  .entitlement-table td.c-lessons::before, .entitlement-table td.c-balance::before { content: attr(data-label) " "; color: var(--text-3); }
+}
+
 /* ---------- 会员详情页动作容器与归档 / 恢复待核实提示条：按钮文案在 4 字（归档档案）与 5 字（正在归档…）之间切换 ---------- */
 .member-detail-actions { display: grid; gap: var(--s-2); justify-items: start; }
 /* 按钮给足最宽状态（5 字文案）的最小宽度，空闲 / 提交中 / 核实中三态切换不改动作列与提示条按钮组的宽度 */
