@@ -8,6 +8,15 @@
 
 ## 测试思路与策略
 
+### [2026-12-12] 根说明与后端测试说明的收口变更（docs/wrap-up）
+
+- **环境与版本**：Windows 11 宿主上的独立工作树（分支 `docs/wrap-up`，基于开发分支头 `ea3c0f26`）；本地检查用主检出的虚拟环境解释器在工作树根目录运行，不连数据库。数据库全套在专用测试环境（同机虚拟机上的真实 MySQL 8.4）运行。
+- **改动范围**：`README.md` 的「当前状态」与 `tests/README.md` 的两处登记，都在允许差异的目录之外，所以推送前在覆盖它们的提交上另取专用测试环境的全套结果。
+- **本地结果**（本提交）：`python -B -X utf8 -m pytest tests/contracts -q -p no:cacheprovider` 42 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p "test_*.py"` 33 项 OK；`git diff --check` 无输出。
+- **换行符处置的验证**：在一次性临时仓库里复制本仓库的 `.gitattributes`，`core.autocrlf` 为 `true` 时功能清单文件检出为 CRLF；删除该文件后执行 `git -c core.autocrlf=input checkout -- docs/feature-list.csv` 得到 LF，仓库级配置保持不变，`git status` 没有改动。
+- **专用测试环境的第一次尝试**：被测提交是这批变更的早期版本，受宿主机内存不足拖累，开始后约每分钟 4 条，运行约一刻钟后主动结束，结果作废，不作为任何提交的验证依据。
+
+
 ### [2026-12-12] 生产环境按全新数据库升级到开发头（VM）
 
 - **环境与版本**：VM（生产环境，同机虚拟机上的 Docker 与 Compose）的部署目录检出开发分支头 `ea3c0f26`；`.env` 保持 `WEB_BASE=/gym/`、`SITE_BIND=127.0.0.1`、`SITE_PORT=30022` 与演示数据开关；访问经前置网关的 `/gym/` 前缀。
