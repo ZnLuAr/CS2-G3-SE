@@ -7,7 +7,7 @@ import { sessionTimeParts } from '../sessions/sessionFormat'
  * 两页各画自己的入口，判定与措辞只在这里定义一次。
  */
 
-/** 回到课次列表的页面：会员是课程安排，教练是我的课表。课次详情页的这条路由只对会员与教练开放，管理员的列表是排课管理页。 */
+/** 会员与教练回到课次列表的页面：会员是课程安排，教练是我的课表。课次详情页对四个角色开放，前台与管理员的返回链接（课程推荐页）由课次详情页自己判断，管理员的列表是排课管理页。 */
 export function sessionsPathFor(role: Role | undefined): string {
   if (role === 'coach') return '/coach/sessions'
   return '/sessions'
