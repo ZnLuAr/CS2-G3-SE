@@ -40,7 +40,7 @@ export const navigationGroups: Record<Role, NavigationGroup[]> = {
     { title: '公共', paths: ['/equipment'] },
   ],
   coach: [
-    { title: '我的教学', paths: ['/coach/sessions', '/coach/attendance', '/coach/reviews', '/coach/waitlist'] },
+    { title: '我的教学', paths: ['/coach/sessions', '/coach/attendance', '/coach/reviews', '/coach/waitlist', '/coach/measurements'] },
     { title: '公共', paths: ['/equipment'] },
   ],
 }

@@ -1,6 +1,6 @@
 # 浏览器前端
 
-本目录提供 Vue 3、TypeScript 和 Vite 浏览器应用，包含应用外壳（按角色分组的侧栏、顶栏与待核实横幅）、登录表单、身份恢复、角色导航、会员列表页、会员详情页、会员建档页、会员资料修改页、管理员账号管理页、会员的通知页，以及公共加载、空结果、错误、分页、提示条、表单字段、确认对话框和占位组件。认证请求连接后端 `/api/auth/login`、`/api/auth/me` 和 `/api/auth/logout`，会员列表请求连接 `GET /api/members`，详情与修改资料请求连接 `GET /api/members/{memberId}` 与 `PUT /api/members/{memberId}`，建档请求连接 `POST /api/members` 与 `GET /api/members/by-request/{requestId}`，通知请求连接 `GET /api/notifications`、`POST /api/notifications/{notificationId}/read` 与 `POST /api/notifications/read-all`；其余业务页面显示“相关功能未实现”。后端认证 Logic 已实现，真实登录、会员列表、详情、建档、修改资料、账号管理与通知的真实联调待执行；这些页面目前只用测试里的模拟响应验证。
+本目录提供 Vue 3、TypeScript 和 Vite 浏览器应用，包含应用外壳（按角色分组的侧栏、顶栏与待核实横幅）、登录表单、身份恢复、角色导航、会员列表页、会员详情页、会员建档页、会员资料修改页、订单查询页（会员侧为“我的订单”）和订单详情页、销售办理页、管理员账号管理页、会员的通知页、我的体测页、会员体测页（教练侧）、课程安排页、课次详情页、我的课表页、课程管理页、场地管理页、我的预约页、预约办理页、我的候补页、课次候补人数页、候补办理页，以及公共加载、空结果、错误、分页、提示条、表单字段、确认对话框、会员选择器和占位组件。认证请求连接后端 `/api/auth/login`、`/api/auth/me` 和 `/api/auth/logout`，会员列表请求连接 `GET /api/members`，详情与修改资料请求连接 `GET /api/members/{memberId}` 与 `PUT /api/members/{memberId}`，建档请求连接 `POST /api/members` 与 `GET /api/members/by-request/{requestId}`，订单列表请求连接 `GET /api/sale-orders`、订单详情请求连接 `GET /api/sale-orders/{orderId}`，销售办理请求连接 `POST /api/sales/gym-cards`、`POST /api/sales/lesson-packages`、`GET /api/sales/{kind}/by-request/{requestId}` 与两条候选产品列表接口，通知请求连接 `GET /api/notifications`、`POST /api/notifications/{notificationId}/read` 与 `POST /api/notifications/read-all`；体测请求连接 `/api/measurements`（历史、详情、对比与录入），课表与课次请求连接 `/api/sessions` 与 `/api/coaches/{coachId}/sessions`，预约请求连接 `/api/bookings`（创建、列表、详情、取消与按请求编号核实），候补请求连接 `/api/waitlist` 与 `GET /api/sessions/{sessionId}/waitlist-summary`，课程模板、教练与场地管理请求连接 `/api/courses`、`/api/coaches` 与 `/api/rooms` 路由族；其余业务页面显示“相关功能未实现”。后端认证 Logic 已实现，真实登录、会员列表、详情、建档、修改资料、账号管理、通知、销售订单与销售办理、体测、课程与课表、场地、预约与候补的真实联调待执行；这些页面目前只用测试里的模拟响应验证。
 
 ## 安装与运行
 
@@ -37,8 +37,8 @@ npm run dev
 | `src/shared/components/` | 顶栏与侧栏、记分牌条、状态徽章、分页条、提示条、表单字段外壳、确认对话框、待核实横幅，以及加载、空结果、错误和“相关功能未实现”状态块 |
 | `src/shared/navigation.ts`、`src/shared/format.ts` | 按角色的侧栏分组与各角色首页；时间格式化与列表联系方式脱敏 |
 | `src/features/` | 按功能域组织页面、API 适配、查询与路由声明 |
-| `tests/unit/` | Vitest 单元、组件、身份恢复、缓存清理、路由、待核实记录、请求编号、建档输入校验与修改资料的比较口径、会员列表页、详情页、建档页、账号管理页、修改页、通知接口、通知页、未读数轮询、产品管理页和设计令牌规则测试 |
-| `tests/e2e/` | Playwright 浏览器测试（外壳、占位页、会员列表、详情、建档、账号管理、修改资料、通知、产品管理、设计系统）；使用模拟网络的用例名称以 `mock` 开头 |
+| `tests/unit/` | Vitest 单元、组件、身份恢复、缓存清理、路由、待核实记录、请求编号、建档输入校验与修改资料的比较口径、会员列表页、详情页、建档页、修改页、订单查询与详情页、销售办理页、账号管理页、通知接口、通知页、未读数轮询、产品管理页和设计令牌规则测试 |
+| `tests/e2e/` | Playwright 浏览器测试（外壳、占位页、会员列表、详情、建档、账号管理、修改资料、订单查询与详情、销售办理、通知、产品管理、设计系统）；使用模拟网络的用例名称以 `mock` 开头 |
 
 身份凭据保存于当前标签页的 `sessionStorage`。页面刷新后先调用 `/auth/me` 复核身份，再进入角色页面；身份失效、退出或切换账号会取消旧请求并清除私有查询缓存。身份代次保护新会话，旧复核、请求和退出的迟到结果只处理原会话。侧栏按角色分组提供业务入口：当前页高亮，已实现的入口正常显示，未实现的入口只变暗、仍可点击；顶栏显示页面标题、角色、账号和退出按钮。权限由后端校验。
 
@@ -50,7 +50,13 @@ API 详情使用固定对象类型，列表使用 `Page<T>` 分页结构，可�
 
 会员列表页（`src/features/members/`）由前台 `/front/members` 和管理员 `/admin/members` 共用：筛选条件与分页同步到地址栏，联系方式在列表里脱敏，时间按浏览器时区显示并在页脚注明；会员详情页 `/front/members/:memberId` 与会员的 `/profile` 已实现（会员卡、键值面板、“关联业务”入口名称，“修改资料”只对前台与管理员显示）；会员建档页 `/front/members/new` 已实现（前端校验、请求编号先写入待核实记录再提交、结果未知时按编号核实或用同一编号重试、422 字段错误行内显示、离开确认，“查看详情”进入详情页、“继续建档”回到空表单）；会员资料修改页 `/front/members/:memberId/edit` 已实现（从详情页进入并回填原值，后台刷新失败时保留表单与草稿并提示重试，前端校验后 `PUT /api/members/{memberId}`，成功回详情页显示一次“资料已保存”并刷新详情与列表缓存（保存还在途时用户已在离开确认里选了“放弃”的除外：保存成功后不再回详情，页面直接进入已保存状态，用户确认的那次导航照常进行），422 字段错误行内显示，结果未知时按会员编号取最新值与发出 `PUT` 时记下的提交值、原值做三方比较——视为已保存、没有保存或被他人修改并提供“载入最新值”，核实本身失败时锁定表单只留“重新确认”（此时确认离开或换会员会让原会员的详情与列表缓存失效，失效前先取消在途读取、不触发本页重取），有未保存修改或修改已发出时离开确认，同样的状态下刷新或关闭标签页由浏览器自带的离开确认拦截（已确认离开、保存成功后回详情、档案已不存在、表单干净且空闲时不拦）；页面卸载、换到另一名会员或登录账号已变后不再写详情缓存，只让原会员的详情与列表缓存失效（迟到的网络错误、畸形响应与核实失败同样失效，被服务器明确拒绝的 422、403、404 迟到响应不改任何缓存），请求在途期间详情缓存被后台刷新写过时不覆盖只失效、结论照常（核实的比较只用核实读数，读数与请求在途期间写进缓存的档案对不上时自动再读一次；自动再读一次取回的读数不是提交值、又与之后写进缓存的档案对不上时不按普通比较下结论，与核实失败一样进入“未得出结论”，锁定表单只留“重新确认”；“载入最新值”回填详情缓存里当前的档案），回详情的跳转没走成时留在表单显示保存后的值与绿条说明（只清掉自己留下的那一次“资料已保存”标记；`PUT` 在途期间详情缓存被写过时改为按编号重读，重读失败、返回的响应体不是会员对象或读数与重读期间写进缓存的档案对不上时，页面只读、显示带“重新确认”的黄条，不显示保存后的值与绿条），换到另一名会员的修改页同样先确认并丢弃上一名会员的草稿，保存成功回详情前先收掉还没回答的换会员确认）。
 
+销售订单查询页（`src/features/sales/`）由前台与管理员的 `/front/orders` 和会员的 `/orders`（我的订单）共用：筛选（员工态含会员编号、种类分段、操作者编号与起止日期，会员态只有种类与日期、服务端只查本人）与分页同步到地址栏，日期窗口按含首尾的自然日填写、发送时结束日期加一天对齐后端前含后不含的口径，列表只显示编号、不另发请求拼姓名，空库与筛选无结果分开提示；订单详情页 `/front/orders/:orderId` 与 `/orders/:orderId` 共用，串联订单头、销售项目、付款、产生的健身房卡（期限卡显示服务端算出的生效期与生效策略、次卡显示总次数与剩余次数、来源区分购买与赠送）、私教课包（不设期限显示“长期”）与赠送记录，前台与管理员可从详情进入会员档案，订单不存在或越权查看统一按“订单不存在”空态处理并提供按入口的返回链接。
+
 通知页（`src/features/notifications/`）只对会员开放，地址 `/notifications`，从顶栏的“通知”入口（带未读数数字牌，每 30 秒刷新）或侧栏进入。“全部 / 未读”页签、每页条数与页码写入地址栏，页码超出范围时回到第 1 页；单条“标为已读”成功后重新拉取列表，不做乐观更新；“全部标为已读”先经确认对话框，再按后端实际更新的条数提示；首次加载失败显示错误态与“重试”。
+
+销售办理页 `/front/sales` 由前台与管理员共用：左辅列显示所选摘要与销售待核实笔数，右主列按“选会员（公共 `MemberPicker`）→ 单选在售候选产品（产品种类分段切换健身房卡与私教课包，候选取在售第一页）→ 金额与付款方式”三步渐进出现，金额与生效期只在服务端计算、页面不推算，三项选齐后“确认销售”先弹摘要确认对话框再提交（提交前把请求编号与冻结输入写进待核实记录）。成功后结果面板展示订单、付款与产生的权益（售课包按赠送记录逐张列出赠卡生效期）；结果未知时自动按编号核实——查到进结果面板、404 停在待核实面板（可稍后再查或“按原内容重试”，重试复用同一编号与同一载荷，不产生第二笔销售）、409 清记录回表单，核实自身失败保留记录并提示稍后再查；明确被拒绝时恢复表单、保留已选并显示后端原句。进入页面时若已有本账号的销售待核实记录，收养最早一条自动核实一次（只发查询不重发提交），处理完再收养下一条。表单有未提交内容时离开先确认，提交在途、待核实与结果面板阶段直接离开。
+
+预约功能（`src/features/reservations/`：`api.ts`、`listQuery.ts`、`validation.ts`、`routes.ts`，页面 `pages/MemberBookingsPage.vue` 与 `pages/FrontBookingsPage.vue`，组件 `components/` 下的 `BookDialog.vue`、`BookingCancelDialog.vue`、`BookingStatusBadge.vue`、`BookingTable.vue`）：会员在我的预约页 `/bookings` 按状态与日期分页查看本人预约，行内提供取消与签到（按预约状态与课次时间给出），预约与取消的结果未知按请求编号核实；课次详情页给会员提供预约动作区，满员课次同样显示「预约」，提交后由后端拒绝并说明；前台预约办理页 `/front/bookings` 左栏选会员后代预约、右栏筛选查询预约记录并提供代取消与代签到，两栏布局在 1280 视口以下折成单列。请求连接 `POST /api/bookings`、`GET /api/bookings`、`GET /api/bookings/{bookingId}`、`POST /api/bookings/{bookingId}/cancel` 与 `GET /api/bookings/by-request/{requestId}`；签到调用 `POST /api/bookings/{bookingId}/check-in`，这条路由属于到课功能。这些页面目前只用测试里的模拟响应验证，待真实联调。
 
 ## 设计系统
 
@@ -63,13 +69,13 @@ API 详情使用固定对象类型，列表使用 `Page<T>` 分页结构，可�
 - 窄屏：≤1023px 侧栏收进抽屉（打开期间内容区带 `inert`，Tab 与 Shift+Tab 只在抽屉的链接之间循环，Esc 或遮罩关闭并把焦点还给菜单按钮），记分牌折成两行（条纹跑道贯穿两行，成员格独占第一行，「每页」与「筛选」并排在第二行），加载与翻页期间整条高度不变（最小高度 192px）；≤767px 隐藏搜索框里的「回车」键帽；≤719px 筛选条纵向堆叠、表格行变卡片、记分牌改折成一行。
 - 无障碍：正文对比度 ≥ 4.5:1、图形 ≥ 3:1；可聚焦元素有 2px `:focus-visible` 环（浅色面墨黑；炭黑侧栏与登录页左栏用青柠，分段控件选中项取当前文字色；「跳转到内容」的落点 `#main-content` 也画环）；`prefers-reduced-motion: reduce` 时关闭全部过渡与动画；一页只有一个 `.btn-primary`（空库时“建档”在空状态块里，筛选条上的降为次按钮）；一页只有一个 `h1`，状态页（无权访问、服务暂时不可用、页面不存在）也带标题，没有外壳时给读屏软件渲染隐藏的 `h1`。
 
-新增页面时沿用 `styles.css` 里已有的类（`.sheet`、`.data`、`.btn*`、`.input`、`.select`、`.seg`、`.state`、`.loading`、`.field`（标签 / 必填标记 / 帮助 / 错误说明 `.field__label`、`.field__hint`、`.field__error`）、`.form`、`.form__legend`、`.form__context`（修改资料表单的号牌与姓名行）、`.form__actions`、`.form-state`（修改资料表单上方的刷新失败提示，与表单同宽）、`.result-block`、`.notice`（`--ok` / `--warn` / `--err` / `--info` 四种语义色）、`.dialog`、`.form-error`）；缺样式先加令牌和类，不在组件里补颜色。表单页用 `shared/components/` 的 `FormField`（标签、帮助、错误说明与 `aria-*` 的连接）、`NoticeBar`（提示条，错误变体是 `role=alert`）和 `ConfirmDialog`（原生 `<dialog>` 的确认框）拼装。`tests/e2e/design-system.spec.ts` 在真实渲染结果上核对这些数字，改令牌后要让它继续通过。
+新增页面时沿用 `styles.css` 里已有的类（`.sheet`、`.data`、`.btn*`、`.input`、`.select`、`.seg`、`.state`、`.loading`、`.field`（标签 / 必填标记 / 帮助 / 错误说明 `.field__label`、`.field__hint`、`.field__error`）、`.form`、`.form__legend`、`.form__context`（修改资料表单的号牌与姓名行）、`.form__actions`、`.form-state`（修改资料表单上方的刷新失败提示，与表单同宽）、`.result-block`、`.notice`（`--ok` / `--warn` / `--err` / `--info` 四种语义色）、`.dialog`、`.form-error`），预约功能域另有 `.booking-layout`（前台预约办理页的两栏，1280 视口以下折成单列）、`.booking-col`、`.booking-context`、`.booking-panel`、`.booking-filters`（筛选条，日期字段用 `.field--date` 修饰类限宽 320px）、`.booking-table`、`.booking-actions`，候补功能域另有 `.waitlist-table`（我的候补与前台候补队列的表格列宽与窄屏折卡片）、`.waitlist-summary-table`（教练课次候补人数页的人数列）、`.waitlist-intro`（页首平实说明）；缺样式先加令牌和类，不在组件里补颜色。表单页用 `shared/components/` 的 `FormField`（标签、帮助、错误说明与 `aria-*` 的连接）、`NoticeBar`（提示条，错误变体是 `role=alert`）和 `ConfirmDialog`（原生 `<dialog>` 的确认框）拼装。`tests/e2e/design-system.spec.ts` 在真实渲染结果上核对这些数字，改令牌后要让它继续通过。
 
 产品管理页面新增的 `product-` 前缀类：`.product-type-seg`（两级分段容器，类别与种类上下排布）、`.product-filters`（筛选条，搜索框限宽）、`.product-table`（列宽：`c-name` 名称 / `c-kind` 种类 / `c-price` 价格 / `c-terms` 条款 / `c-sale` 销售状态，窄屏折卡片时带 `data-label` 前缀）、`.product-detail-grid`（详情两栏 1200 起按 0.618 : 1，更窄单栏）、`.product-identity`、`.product-identity__name`、`.product-identity__meta`、`.product-identity__id`（标识区）、`.sheet.detail--stack`（详情左纸面单列，标识区与键值表上下堆叠）与 `.product-actions-panel`、`.product-actions`、`.product-action`、`.product-action__label`、`.product-action__state`（启停操作区）。
 
 ## 浏览器测试
 
-Playwright 测试运行真实浏览器，覆盖登录页、404 与状态页标题、角色拒绝，以及模拟认证响应后的刷新复核、大整数账号显示、会员资料和订单导航、401 与退出服务不可用反馈；`members-list.spec.ts` 用 `page.route()` 拦截 `/api/members`，覆盖外壳分组、未实现入口变暗、各角色首页、会员列表的表格与脱敏、筛选写入地址栏与刷新还原、空结果、加载失败与重试、403 提示；`member-detail.spec.ts` 拦截 `/api/members/<编号>`，覆盖从列表进入详情、404 与返回入口、加载失败与重试、数据过期后后台刷新失败时保留资料并提示重试、会员 `/profile` 与非法编号；`member-create.spec.ts` 拦截 `POST /api/members` 与 `/api/members/by-request/{requestId}`，覆盖建档成功与继续建档、422 字段错误、503 `verify` 自动核实、结果未知后的待核实面板与同编号重试、刷新后的待核实横幅与“去处理”、核实 409、离开确认对话框与管理员返回入口；`member-edit.spec.ts` 拦截 `GET / PUT /api/members/<编号>`，覆盖从列表与详情进入、保存成功回详情页提示一次“资料已保存”（刷新后消失）、422 字段错误、503 `verify` 与网络中断后自动核实的三种结论、“载入最新值”、离开确认（页面链接与浏览器后退）与刷新时 `beforeunload` 确认；`accounts.spec.ts` 拦截 `/api/accounts**`，覆盖账号列表渲染与筛选还原、详情面板开合、创建与停用的确认对话框、关联 POST 与移交 PUT；`notifications.spec.ts` 拦截 `/api/notifications` 下的列表、单条已读与全部已读请求，覆盖通知页加载渲染、未读页签参数与空态、顶栏未读数与非会员没有入口、单条标为已读成功与 404、请求中断的结果未确认提示、全部已读经确认后显示实际更新数、没有未读时的提示、首次加载失败重试；`products.spec.ts` 拦截 `/api/gym-card-products` 与 `/api/lesson-package-products` 两个域的列表、详情、编辑与启停接口，覆盖产品列表的分页筛选与地址栏同步、课包页签与「长期有效」条款、期限卡与次卡的详情差异（赠送状态行与开关）、新建期限卡与新建课包（价格补足两位、留空天数发 `null`）、修改条款的结果块、停售确认对话框、409 保留原状态与后端原句、创建结果未知的两条核对路径（无编号时按名称查列表的 found 面板与「返回修改」后的显式新提交；503 `verify` 带编号时按编号核对进「产品已创建」确认面板）与非管理员的路由守卫；`design-system.spec.ts` 在 1440 / 1024 / 390 三种宽度下核对无横向滚动、每页一个 `h1`、行高与 44px 触控目标、抽屉开关与焦点归还、抽屉打开后放大到桌面布局时收起、记分牌内容、一页一个主按钮、焦点环（含「跳转到内容」的落点）、浅色与深色主题的计算对比度、减少动效和字体随包、低调按钮的底色与对比度、窄屏筛选标签不折行，并核对建档页与修改页的字段排布、提示条与错误行的对比度、通知页的条目布局与两主题对比度；`shell.spec.ts` 另有窄屏抽屉打开期间背景 `inert`、Tab 与 Shift+Tab 只在抽屉内循环的用例。认证、会员列表、账号管理与详情、建档、修改资料、通知与产品管理接口响应均使用模拟网络；真实认证和业务流程的端到端验收随后端实现与数据库联调执行。
+Playwright 测试运行真实浏览器，覆盖登录页、404 与状态页标题、角色拒绝，以及模拟认证响应后的刷新复核、大整数账号显示、会员资料和订单导航、401 与退出服务不可用反馈；`members-list.spec.ts` 用 `page.route()` 拦截 `/api/members`，覆盖外壳分组、未实现入口变暗、各角色首页、会员列表的表格与脱敏、筛选写入地址栏与刷新还原、空结果、加载失败与重试、403 提示；`member-detail.spec.ts` 拦截 `/api/members/<编号>`，覆盖从列表进入详情、404 与返回入口、加载失败与重试、数据过期后后台刷新失败时保留资料并提示重试、会员 `/profile` 与非法编号；`member-create.spec.ts` 拦截 `POST /api/members` 与 `/api/members/by-request/{requestId}`，覆盖建档成功与继续建档、422 字段错误、503 `verify` 自动核实、结果未知后的待核实面板与同编号重试、刷新后的待核实横幅与“去处理”、核实 409、离开确认对话框与管理员返回入口；`member-edit.spec.ts` 拦截 `GET / PUT /api/members/<编号>`，覆盖从列表与详情进入、保存成功回详情页提示一次“资料已保存”（刷新后消失）、422 字段错误、503 `verify` 与网络中断后自动核实的三种结论、“载入最新值”、离开确认（页面链接与浏览器后退）与刷新时 `beforeunload` 确认；`sale-orders.spec.ts` 拦截 `GET /api/sale-orders` 与 `GET /api/sale-orders/<编号>`，覆盖订单查询的种类与日期筛选写入地址栏（发出的结束日期加一天）、刷新还原与翻页写回页码、订单详情串联付款、产生的卡、课包与赠送记录、会员只查本人且没有员工筛选与档案入口、订单不存在空态与返回；`accounts.spec.ts` 拦截 `/api/accounts**`，覆盖账号列表渲染与筛选还原、详情面板开合、创建与停用的确认对话框、关联 POST 与移交 PUT；`bookings.spec.ts` 拦截 `/api/bookings` 相关接口，覆盖我的预约列表与状态筛选、课次详情预约成功与满员拒绝、取消预约、预约结果未知待核实面板、前台代预约与筛选、前台代取消与代签到、会员签到入口；`notifications.spec.ts` 拦截 `/api/notifications` 下的列表、单条已读与全部已读请求，覆盖通知页加载渲染、未读页签参数与空态、顶栏未读数与非会员没有入口、单条标为已读成功与 404、请求中断的结果未确认提示、全部已读经确认后显示实际更新数、没有未读时的提示、首次加载失败重试；`products.spec.ts` 拦截 `/api/gym-card-products` 与 `/api/lesson-package-products` 两个域的列表、详情、编辑与启停接口，覆盖产品列表的分页筛选与地址栏同步、课包页签与「长期有效」条款、期限卡与次卡的详情差异（赠送状态行与开关）、新建期限卡与新建课包（价格补足两位、留空天数发 `null`）、修改条款的结果块、停售确认对话框、409 保留原状态与后端原句、创建结果未知的两条核对路径（无编号时按名称查列表的 found 面板与「返回修改」后的显式新提交；503 `verify` 带编号时按编号核对进「产品已创建」确认面板）与非管理员的路由守卫；`design-system.spec.ts` 在 1440 / 1024 / 390 三种宽度下核对无横向滚动、每页一个 `h1`、行高与 44px 触控目标、抽屉开关与焦点归还、抽屉打开后放大到桌面布局时收起、记分牌内容、一页一个主按钮、焦点环（含「跳转到内容」的落点）、浅色与深色主题的计算对比度、减少动效和字体随包、低调按钮的底色与对比度、窄屏筛选标签不折行，并核对建档页与修改页的字段排布、提示条与错误行的对比度、通知页的条目布局与两主题对比度，以及我的预约页、前台预约办理页与课次详情页预约面板的核对项；`shell.spec.ts` 另有窄屏抽屉打开期间背景 `inert`、Tab 与 Shift+Tab 只在抽屉内循环的用例。认证、会员列表、账号管理与详情、建档、修改资料、通知、产品管理、销售订单与预约接口响应均使用模拟网络；真实认证和业务流程的端到端验收随后端实现与数据库联调执行。
 
 本机已安装 Microsoft Edge 时，下列 PowerShell 命令已验证：
 
@@ -98,34 +104,14 @@ npx playwright install chromium
 
 ## 生产部署
 
-生产静态服务托管 `dist/`，浏览器应用使用站点根路径。先准备支持静态文件与反向代理的服务器、后端 API 和域名，再在 `frontend/` 执行已经验证的 `npm run build`。将构建产物上传到静态目录，并把 `/api/` 原路径转发至后端。页面路由使用 History 模式，静态服务器应将页面地址回退到 `index.html`。
+部署采用容器方案：`frontend/Dockerfile` 多阶段构建（Node 22 执行 `npm ci && npm run build`，产物交给以非 root 用户运行的 Caddy 托管），由根目录的 `compose.yml` 与后端、MySQL 一起拉起。镜像内的 `frontend/Caddyfile` 负责：托管静态资源、页面地址回退 `index.html`（页面路由使用 History 模式）、把 `/api/` 原路径反向代理到 `api:8000`、响应压缩。资源地址、路由 base 与默认 API 基址由同一构建 base 驱动，经镜像构建参数 `VITE_BASE` 注入（compose 变量 `WEB_BASE`）：根路径构建为 `/`、`/api`；`/gym/` 前缀构建为 `/gym/`、`/gym/api`，由前置网关剥掉前缀后转发。
 
-以下 Nginx 配置是待部署验证的示例；`root` 和 API 地址需替换为实际环境：
+两种发布形态（前提、步骤、预期结果与常见失败都写在[容器部署](../docs/deployment.md)）：
 
-```nginx
-server {
-    listen 80;
-    server_name localhost;
-    root /srv/gym/frontend/dist;
+- 独立运行（干净机器演示）：`WEB_BASE=/` 根路径构建，compose 把站点发布到宿主机端口（默认回环 30022），纯 HTTP，`docker compose up -d` 后浏览器打开 `/login` 用演示账号登录验收。
+- 经前置网关的路径前缀发布（生产环境）：`WEB_BASE=/gym/` 前缀构建，web 发布宿主机回环端口，网关站点块以 `handle_path /gym/*` 剥前缀转发到该端口，TLS 由网关终结；网关配置的修改与重载由环境管理员执行。
 
-    location /api/ {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-
-    location /assets/ {
-        try_files $uri =404;
-    }
-
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-}
-```
-
-配置完成后，在部署环境执行 `nginx -t` 检查配置，再由服务器管理流程加载配置；该命令尚待部署环境验证。验收时应能打开 `/login`，直接刷新 `/profile` 或 `/orders/17` 应进入身份复核与对应页面，`/api/auth/me` 应由后端返回 JSON。真实登录验收需要已完成的认证 Logic 和数据库配置。
+验收时应能打开 `/login`，直接刷新 `/profile` 或 `/orders/17` 应进入身份复核与对应页面，`/api/auth/me` 应由后端返回 JSON。真实登录验收需要可用的数据库和已生成的演示账号。
 
 跨域直连 API 时，在构建前设置公开的 `VITE_API_BASE_URL` 并重新构建，后端配置准确的浏览器来源。下载功能接入时按 `Content-Disposition` 读取后端文件名，跨域响应头暴露配置随后端 API 合同执行。
 

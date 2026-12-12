@@ -13,6 +13,8 @@ from src.errors.base import ErrorAction
 from src.models.contracts import (
     AccountView,
     Actor,
+    BookingStatus,
+    BookingView,
     CoachView,
     CourseKind,
     CourseTagRemovalView,
@@ -25,6 +27,8 @@ from src.models.contracts import (
     GymCardStartPolicy,
     GymCardProductView,
     LessonPackageProductView,
+    MeasurementComparison,
+    MeasurementView,
     MemberStatus,
     MemberView,
     NotificationKind,
@@ -36,7 +40,15 @@ from src.models.contracts import (
     SessionStatus,
     SessionView,
     VisitGymCardProductView,
+    WaitlistStatus,
+    WaitlistSummaryView,
+    WaitlistView,
 )
+
+
+def _format_decimal(value: Decimal) -> str:
+    """业务 Decimal 统一输出两位小数字符串（合同 17.3）。"""
+    return format(value.quantize(Decimal("0.01")), "f")
 
 
 def _validate_business_id(value: str) -> str:
@@ -140,6 +152,83 @@ class MemberResponse(ApiModel):
 
 
 MemberPageResponse = PageResponse[MemberResponse]
+
+
+MeasurementDecimal = Annotated[str, StringConstraints(strict=True, pattern=r"^(0|[1-9]\d{0,4})\.\d{2}$")]
+
+
+class MeasurementRecordRequest(ApiModel):
+    """录入体测请求；数值为两位小数字符串，体脂未测发 null。
+
+    时刻必须带时区：无时区时在路由函数里显式抛 InvalidInputError，
+    范围校验（身高 100.00～250.00 等）由 Service 完成，路由只做类型与格式。
+    """
+
+    member_id: BusinessId
+    measured_at: datetime
+    height_cm: MeasurementDecimal
+    weight_kg: MeasurementDecimal
+    body_fat_pct: MeasurementDecimal | None
+
+
+class MeasurementResponse(ApiModel):
+    """`MeasurementView` 的 HTTP 表示；数值为两位小数字符串，隐私值不进错误与日志。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    coach_id: BusinessId
+    measured_at: datetime
+    created_at: datetime
+    height_cm: str
+    weight_kg: str
+    body_fat_pct: str | None
+
+    @classmethod
+    def from_view(cls, view: MeasurementView) -> MeasurementResponse:
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            coach_id=str(view.coach_id),
+            measured_at=to_utc(view.measured_at),
+            created_at=to_utc(view.created_at),
+            height_cm=_format_decimal(view.height_cm),
+            weight_kg=_format_decimal(view.weight_kg),
+            body_fat_pct=None if view.body_fat_pct is None else _format_decimal(view.body_fat_pct),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[MeasurementView]) -> MeasurementPageResponse:
+        return MeasurementPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+MeasurementPageResponse = PageResponse[MeasurementResponse]
+
+
+class MeasurementComparisonResponse(ApiModel):
+    """`MeasurementComparison` 的 HTTP 表示；差值可负，体脂任一未测为 null。"""
+
+    before: MeasurementResponse
+    after: MeasurementResponse
+    height_delta_cm: str
+    weight_delta_kg: str
+    body_fat_delta_pct: str | None
+
+    @classmethod
+    def from_comparison(cls, comparison: MeasurementComparison) -> MeasurementComparisonResponse:
+        return cls(
+            before=MeasurementResponse.from_view(comparison.before),
+            after=MeasurementResponse.from_view(comparison.after),
+            height_delta_cm=_format_decimal(comparison.height_delta_cm),
+            weight_delta_kg=_format_decimal(comparison.weight_delta_kg),
+            body_fat_delta_pct=(
+                None if comparison.body_fat_delta_pct is None else _format_decimal(comparison.body_fat_delta_pct)
+            ),
+        )
 
 
 class CourseTagAddRequest(ApiModel):
@@ -369,6 +458,161 @@ class ApiErrorResponse(ApiModel):
     record_id: BusinessId | None = None
 
 
+class CourseInputRequest(ApiModel):
+    """创建与编辑课程模板的请求；类型当前只有私教，默认时长是 1～150 的整数分钟。"""
+
+    name: str
+    description: str | None
+    kind: CourseKind
+    duration_minutes: int = Field(ge=1, le=150, strict=True)
+
+
+class CourseActiveRequest(ApiModel):
+    """归档或恢复课程模板的请求。"""
+
+    is_active: bool
+
+
+class CourseResponse(ApiModel):
+    """`CourseView` 的公共字段。"""
+
+    id: BusinessId
+    name: str
+    description: str | None
+    kind: CourseKind
+    duration_minutes: int
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: CourseView) -> CourseResponse:
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            description=view.description,
+            kind=view.kind,
+            duration_minutes=view.duration_minutes,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[CourseView]) -> CoursePageResponse:
+        return CoursePageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+CoursePageResponse = PageResponse[CourseResponse]
+
+
+class CoachInputRequest(ApiModel):
+    """教练编辑的请求体：完整提交姓名与电话，电话可空。"""
+
+    name: str
+    phone: str | None
+
+
+class CoachCreateRequest(ApiModel):
+    """教练建档的请求体：在编辑字段之外带 `requestId`，与会员建档同一结构（合同 17.5）。"""
+
+    name: str
+    phone: str | None
+    request_id: str
+
+
+class CoachActiveRequest(ApiModel):
+    """停用与恢复共用的请求体：目标状态。"""
+
+    is_active: bool
+
+
+class CoachResponse(ApiModel):
+    """`CoachView` 的公共字段；编号输出为十进制字符串，时间输出为 UTC。"""
+
+    id: BusinessId
+    name: str
+    phone: str | None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: CoachView) -> CoachResponse:
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            phone=view.phone,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[CoachView]) -> CoachPageResponse:
+        return CoachPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+CoachPageResponse = PageResponse[CoachResponse]
+
+
+class RoomInputRequest(ApiModel):
+    """场地建档与编辑共用的请求体：完整提交名称与位置，位置可空。"""
+
+    name: str
+    location: str | None
+
+
+class RoomActiveRequest(ApiModel):
+    """停用与恢复共用的请求体：目标状态。"""
+
+    is_active: bool
+
+
+class RoomResponse(ApiModel):
+    """`RoomView` 的公共字段；编号输出为十进制字符串，时间输出为 UTC。"""
+
+    id: BusinessId
+    name: str
+    location: str | None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_view(cls, view: RoomView) -> RoomResponse:
+        return cls(
+            id=str(view.id),
+            name=view.name,
+            location=view.location,
+            is_active=view.is_active,
+            created_at=to_utc(view.created_at),
+            updated_at=to_utc(view.updated_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[RoomView]) -> RoomPageResponse:
+        return RoomPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+RoomPageResponse = PageResponse[RoomResponse]
+
+
 class EquipmentCreateRequest(ApiModel):
     """器械建档请求；去空白后的 1～N 字规则由 Service 判断，这里只拦长度。"""
 
@@ -422,7 +666,6 @@ class EquipmentResponse(ApiModel):
             page=page.page,
             page_size=page.page_size,
         )
-
 
 EquipmentPageResponse = PageResponse[EquipmentResponse]
 
@@ -1134,3 +1377,154 @@ class LessonPackageSaleResultResponse(ApiModel):
             gift_grants=[GiftGrantResponse.from_view(grant) for grant in view.gift_grants],
             gifted_cards=[_card_from_view(card) for card in view.gifted_cards],
         )
+
+
+def _parse_session_timestamp(value: str) -> datetime:
+    """把 ISO 8601 字符串解析成时间；带不带时区由 Logic 在进入事务前校验。"""
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("时间格式不正确") from exc
+
+
+SessionTimestamp = Annotated[
+    str,
+    StringConstraints(strict=True, max_length=35),
+    AfterValidator(_parse_session_timestamp),
+]
+
+
+class SessionCreateRequest(ApiModel):
+    """排课请求；编号为业务编号字符串，起止时间是 ISO 8601 字符串，时长一致性由 Service 校验。"""
+
+    course_id: BusinessId
+    coach_id: BusinessId
+    room_id: BusinessId
+    starts_at: SessionTimestamp
+    ends_at: SessionTimestamp
+    request_id: str
+
+
+class SessionCancelRequest(ApiModel):
+    """取消课次请求；`requestId` 转为 Python `request_id`（合同 17.5）。"""
+
+    request_id: str
+
+
+class BookingCreateRequest(ApiModel):
+    """创建预约或代预约请求；三个编号都必填，`requestId` 转为 Python `request_id`。"""
+
+    member_id: BusinessId
+    session_id: BusinessId
+    lesson_package_id: BusinessId
+    request_id: str
+
+
+class BookingCancelRequest(ApiModel):
+    """取消预约请求；`requestId` 转为 Python `request_id`（合同 17.5）。"""
+
+    request_id: str
+
+
+class BookingResponse(ApiModel):
+    """BookingView 的 HTTP 表示；内嵌课次沿用课表路由的脱敏形态（教练不带联系方式）。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    member_name: str
+    lesson_package_id: BusinessId
+    session: CourseSessionResponse
+    status: BookingStatus
+    booked_at: datetime
+    checked_in_at: datetime | None
+    closed_at: datetime | None
+
+    @classmethod
+    def from_view(cls, view: BookingView) -> BookingResponse:
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            member_name=view.member_name,
+            lesson_package_id=str(view.lesson_package_id),
+            session=CourseSessionResponse.from_view(view.session),
+            status=view.status,
+            booked_at=to_utc(view.booked_at),
+            checked_in_at=None if view.checked_in_at is None else to_utc(view.checked_in_at),
+            closed_at=None if view.closed_at is None else to_utc(view.closed_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[BookingView]) -> BookingPageResponse:
+        return BookingPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+BookingPageResponse = PageResponse[BookingResponse]
+
+
+class WaitlistJoinRequest(ApiModel):
+    """加入候补或代候补请求；三个编号都必填，`requestId` 转为 Python `request_id`。"""
+
+    member_id: BusinessId
+    session_id: BusinessId
+    lesson_package_id: BusinessId
+    request_id: str
+
+
+class WaitlistLeaveRequest(ApiModel):
+    """退出候补没有请求体；任何字段都不接受，空对象也不需要发送。"""
+
+
+class WaitlistResponse(ApiModel):
+    """WaitlistView 的 HTTP 表示；关联预约、关闭时刻与队列位置可空，输出 null。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    session_id: BusinessId
+    lesson_package_id: BusinessId
+    status: WaitlistStatus
+    booking_id: BusinessId | None
+    joined_at: datetime
+    closed_at: datetime | None
+    queue_position: int | None
+
+    @classmethod
+    def from_view(cls, view: WaitlistView) -> WaitlistResponse:
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            session_id=str(view.session_id),
+            lesson_package_id=str(view.lesson_package_id),
+            status=view.status,
+            booking_id=None if view.booking_id is None else str(view.booking_id),
+            joined_at=to_utc(view.joined_at),
+            closed_at=None if view.closed_at is None else to_utc(view.closed_at),
+            queue_position=view.queue_position,
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[WaitlistView]) -> WaitlistPageResponse:
+        return WaitlistPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+WaitlistPageResponse = PageResponse[WaitlistResponse]
+
+
+class WaitlistSummaryResponse(ApiModel):
+    """WaitlistSummaryView 的 HTTP 表示：只含课次编号与当前等待人数。"""
+
+    session_id: BusinessId
+    waiting_count: int
+
+    @classmethod
+    def from_view(cls, view: WaitlistSummaryView) -> WaitlistSummaryResponse:
+        return cls(session_id=str(view.session_id), waiting_count=view.waiting_count)
