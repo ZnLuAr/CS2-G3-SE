@@ -2702,3 +2702,9 @@
 - **环境**：Windows 宿主，独立工作树；实跑头 `87e46033`（并入开发分支头 `ea3c0f26` 的合并提交 `f1ed46a5` 之后只改文档的提交，代码与合并提交相同）。后端命令在工作树根目录执行，前端的构建、单元测试与浏览器用例依次运行，浏览器用例经 Edge 通道单 worker 运行。
 - **命令与结果**：`python -B -X utf8 -m pytest tests/contracts tests/api -q -rs -p no:cacheprovider` 893 项通过（96.57 秒；开发分支新增 `test_compose_contracts.py` 8 项、既有的 `test_backend_contracts.py` 补 1 项，比上一检查点的 884 项多 9 项）；`pytest tests/contracts/test_feature_list.py` 单独运行 15 项通过；`frontend/` 下 `npx vitest run --maxWorkers=4` 全量 1289 项通过（89 个文件）；`npm run build`（含 vue-tsc 类型检查）通过（5.88 秒）；全量浏览器用例 357 项通过 / 0 失败（Edge 通道、`--workers=1`，约 7.6 分钟；用例文件与上一检查点相同）。
 - **数据库测试**：未在本头重跑真实 MySQL 全套；按「白名单目录外无差异、后端导入闭包相同」沿用被测提交 `0d44dbbd` 在专用测试环境的全套结果（3111 项通过）。
+
+### [2026-12-12] 到课、入场、权益与赠卡规则这一批检查点的五项全量验证
+
+- **环境**：Windows 宿主，独立工作树，不连数据库。全量浏览器用例在头 `efafdc73` 上运行；其余四项在并入开发分支头 `2e7d860f` 之后的合并提交 `dc029843` 上运行，并入前后 `frontend/` 与 `src/web` 的树相同。后端命令在工作树根目录执行，前端命令在 `frontend/` 下执行；浏览器用例经 Edge 通道单 worker 运行。
+- **命令与结果**：`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 1060 项通过（85.41 秒）；`npx vitest run --maxWorkers=2` 全量 1512 项通过（109 个文件，90.96 秒）；`npm run build`（含 vue-tsc 类型检查）通过（5.00 秒）；`npx playwright test --list` 列出 24 个文件 416 条；全量浏览器用例 416 项通过 / 0 失败（约 5.1 分钟；按文件：design-system 134、equipment 43、courses 24、coaches 21、venues 21、accounts 16、attendance 16、products 14、gift-rules 12、measurements 12、schedule 10、bookings 9、member-create 9、member-edit 9、notifications 9、waitlist 9、entitlements 8、shell 7、entries 6、member-archive 6、member-detail 6、members-list 6、sales 5、sale-orders 4）。分组核对与各自记录一致：到课 16 项、入场 6 项、权益 8 项、赠卡规则 12 项。
+- **数据库测试**：未在本头重跑真实 MySQL 全套；按「允许差异的目录之外无差异、后端导入闭包相同」沿用被测提交 `0d44dbbd` 在专用测试环境的全套结果（3111 项通过）。
