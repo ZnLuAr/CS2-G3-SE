@@ -408,3 +408,41 @@ test('mock：筛选无结果后收起详情面板，焦点回到「新建账号�
   await expect(detail).toHaveCount(0)
   await expect(page.getByRole('button', { name: '新建账号' }).first()).toBeFocused()
 })
+
+test('mock：翻页后收起详情面板，焦点回到表格且表头不被吸顶顶栏盖住', async ({ page }) => {
+  await signIn(page, ADMIN)
+  // 两页各 20 条、编号互不重叠：翻到第 2 页后，打开面板的那一行已不在文档里，收起时焦点交给表格。
+  const accountAt = (n: number) => account(String(n), `user_${n}`, 'member')
+  const pages = [1, 2].map(p => ({ items: Array.from({ length: 20 }, (_, i) => accountAt((p - 1) * 20 + i + 1)), total: 40, page: p, pageSize: 20 }))
+  await page.route(LIST_URL, route => {
+    const pageNumber = Number(new URL(route.request().url()).searchParams.get('page') ?? '1')
+    return route.fulfill({ json: pages[pageNumber - 1] })
+  })
+  await page.route(ACCOUNT_URL, route => route.fulfill({ json: accountAt(20) }))
+  await page.goto('/admin/accounts')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+
+  // 列表滚到底部点最后一行：详情面板展开在表格上方并滚进视口。翻到第 2 页，再滚回底部——
+  // 此时表格大部分在视口上方，收起面板后页面变短、滚动位置被压回，表格上沿落在吸顶顶栏之上。
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await page.locator('tbody tr').nth(19).click()
+  const detail = page.locator('[aria-label="账号详情"]')
+  await expect(detail).toBeVisible()
+  await expect(detail.locator('h3')).toBeFocused()
+  await page.getByRole('button', { name: '下一页', exact: true }).click()
+  await expect(page.locator('tbody tr').nth(0)).toContainText('user_21')
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+
+  // 键盘收起面板：焦点不滚动地移到「收起」上再按回车，收起前的滚动位置就是上一步滚到底部的位置。
+  await detail.getByRole('button', { name: '收起' }).evaluate(el => (el as HTMLElement).focus({ preventScroll: true }))
+  await page.keyboard.press('Enter')
+  await expect(detail).toHaveCount(0)
+  // 表格带 scroll-margin-top：交给它焦点前先按这个间距滚回顶栏下方，表格没有它时上沿贴到视口顶端、连表头被顶栏盖住。
+  const table = page.locator('table.account-table')
+  await expect(table).toBeFocused()
+  const edges = await table.evaluate(el => {
+    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+    return { top: Math.round(el.getBoundingClientRect().top), barBottom: Math.round(bar.bottom) }
+  })
+  expect(edges.top, `表格上缘（${edges.top}）不低于吸顶顶栏的下缘（${edges.barBottom}）`).toBeGreaterThanOrEqual(edges.barBottom)
+})
