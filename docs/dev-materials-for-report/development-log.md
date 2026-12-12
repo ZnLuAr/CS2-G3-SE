@@ -46,7 +46,7 @@
 
 ### [2026-12-13] 列表表格滚回顶栏下方的位置改由页面自己算，修正持续集成上翻页后收起面板的失败
 
-- **变更内容**：`frontend/src/shared/focus.ts` 的 `focusBelowTopbar` 不再对表格调用 `scrollIntoView({ block: 'start' })`，改为读表格上 `scroll-margin-top` 的计算值，用 `window.scrollTo` 把窗口滚到表格上沿留出这段间距的位置；要不要滚动的判断与聚焦方式不变。单元用例 `focus.test.ts` 改为断言窗口滚动的位置，新增 4 项（间距取计算值、没有间距、在窗口当前滚动位置上算、不调用容器的 `scrollIntoView`）；`list-table-focus.test.ts` 与场地、教练、账号三个列表页的页面级用例由「调用了表格的 `scrollIntoView`」改为断言窗口滚动。`styles.css` 三处注释、`frontend/tests/README.md` 的用例登记与 `coaches.spec.ts` 的一处注释按新实现改写；前一条开发记录与设计决策里「`scrollIntoView` 会应用 `scroll-margin-top`」的说法补上更正。
+- **变更内容**：`frontend/src/shared/focus.ts` 的 `focusBelowTopbar` 不再对表格调用 `scrollIntoView({ block: 'start' })`，改为读表格上 `scroll-margin-top` 的计算值，用 `window.scrollTo` 把窗口滚到表格上沿留出这段间距的位置；要不要滚动的判断与聚焦方式不变。单元用例 `focus.test.ts` 改为断言窗口滚动的位置，新增 4 项（间距取计算值、没有间距、在窗口当前滚动位置上算、不调用容器的 `scrollIntoView`）；`list-table-focus.test.ts` 与场地、教练、账号三个列表页的页面级用例由「调用了表格的 `scrollIntoView`」改为断言窗口滚动。`styles.css` 三处注释、`frontend/tests/README.md` 的用例登记与 `coaches.spec.ts` 的一处注释按新实现改写；「持续集成的 Linux Chromium 上两处浏览器用例失败的修正」一条开发记录与「列表容器的焦点回落由页面显式滚动，不交给浏览器的聚焦滚动」一条设计决策里「`scrollIntoView` 会应用 `scroll-margin-top`」的说法补上更正。
 - **原因**：浏览器测试作业分成两片后（#48），持续集成的 Linux Chromium 143 上「mock：翻页后收起详情面板，焦点回到表格且表头不被吸顶顶栏盖住」两次尝试都失败，表格上沿是 0。在这条用例里加临时诊断输出，看到表格的 `scrollIntoView` 被调用、窗口滚动位置变了，表格却停在视口顶端而不是留出 88px；同一页面里详情面板用同样的调用停在 88px。本机的 Chromium 149 与 Edge 159 上这张表格也停在 88px，所以本机复现不了。页面自己算滚动位置后不再依赖浏览器对 `scroll-margin-top` 的处理。
 - **测试**：见测试笔记同日的条目。
 - **遗留问题**：修正后的这条用例在 Linux Chromium 上的结果要等本分支并入 #48 的分支后，在它的持续集成运行上确认。差别的来源没有定位：可能是内核版本（143 对 149 与 159）、平台（Linux 对 Windows）或元素类型（表格对面板）；升级 Playwright 与它自带的 Chromium 待定。
