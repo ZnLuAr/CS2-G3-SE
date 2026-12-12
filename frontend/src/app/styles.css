@@ -484,6 +484,101 @@ svg { display: block; }
   .login-form-panel { padding: 2rem 1.5rem 3rem; max-width: none; }
 }
 
+/* ===== 课程管理 ===== */
+/* 课程表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
+.course-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
+/* 课程详情面板：资料、动作、标签分区纵向排布；复用 .sheet、.kv、.footnote，只补面板自身的网格、内边距与间距 */
+.course-panel { display: grid; gap: var(--s-3); padding: var(--s-4); }
+.course-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* 课程页带动作按钮的待核实提示条（新建面板、详情面板、标签分节）：正文占满一行，按钮另起一行并允许折行，三种宽度下排布一致；共享 .notice 不动 */
+.course-create .notice--warn, .course-panel .notice--warn { flex-direction: column; align-items: stretch; }
+.course-create .notice--warn .notice__actions, .course-panel .notice--warn .notice__actions { flex-wrap: wrap; }
+/* 查询中的「重新确认」不用 disabled：按钮带 disabled 时浏览器会把正在聚焦的按钮的焦点交回 body，查询结束也不回来；
+   改用 aria-disabled 保留焦点与键盘行为，点击由脚本守卫拦住，外观与共享 .btn:disabled 相同 */
+.course-create .btn[aria-disabled="true"], .course-panel .btn[aria-disabled="true"], .course-tags .btn[aria-disabled="true"] { background: var(--line); border-color: var(--line); color: var(--text-3); cursor: not-allowed; }
+/* 面板标题是程序聚焦的落点（tabindex="-1"，Tab 不到达）：脚本聚焦后浏览器可能画出焦点环，这里去掉 */
+.course-panel > .section-title:focus, .course-edit > .section-title:focus { outline: none; }
+/* 课程说明是多行文本：按填写时的换行显示，长串在任意处折行；限宽与表单、标签添加行对齐 */
+.course-panel__desc { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 640px; }
+/* 说明输入框是多行：.input 默认固定 44px 高，这里放开高度并给出行高 */
+.input.input-area { height: auto; min-height: 132px; padding: var(--s-2); line-height: 1.5; resize: vertical; }
+/* 标签分区：与上方资料用一条分隔线隔开；标题下的提示条、添加表单、列表与分页条纵向排布。
+   分区标题比面板标题低一级：用令牌阶梯里 .board__text / .state h2 的 20px 档 */
+.course-tags { display: grid; gap: var(--s-3); border-top: 1px solid var(--line); padding-top: var(--s-3); }
+.course-tags .section-title { font-size: 20px; font-weight: 600; }
+.course-tags__add { display: grid; gap: var(--s-3); max-width: 640px; }
+.course-tags__row { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.course-tags__row .input { flex: 1 1 200px; }
+/* 标签表与上方 640 的添加表单对齐：三列缩进同一宽度，操作列不再按剩余空间摊开 */
+.course-tag-table { max-width: 640px; }
+/* 「操作」列只放一个「移除」按钮：固定 120，剩余宽度留给标签列（固定前这列按剩余空间摊到约 200） */
+.course-tag-table :is(th, td):last-child { width: 120px; }
+/* 点行或点「新建模板」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿 */
+.course-panel, .course-create, .course-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+@media (max-width: 719px) {
+  /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
+  .course-panel, .course-create, .course-edit { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+  /* 详情面板与标签分区的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
+  .course-panel__actions .btn, .course-tags__row .btn, .course-tags .btn-danger { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 折卡片后放开课程表格名称格的禁折行：长名称在这里折行，不盖住也不裁掉同行的状态徽标（限定课程表格，不动会员页） */
+  .course-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
+  /* 窄屏键值两列时课程说明每行只有约 10 字：说明独占整行，一行约 18 字 */
+  .course-panel__desc { grid-column: 1 / -1; }
+  /* 标签允许 1～32 位：共享的 .data 禁折行会让长标签把面板撑破——窄屏放开标签列折行
+     （桌面档标签表在 640 限宽内，长标签已在折行规则之外保持原样） */
+  .course-tag-table td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+  /* 折卡片后每行两排：标签独占第一排，添加时间与「移除」并排在第二排；桌面档的固定列宽在这里不适用
+     （共享卡片布局的中间轨会被时间列的固定宽压成 0，时间文字被「移除」按钮盖住） */
+  .course-tag-table tbody tr { grid-template-columns: minmax(0, 1fr) auto; }
+  .course-tag-table td.c-tag { grid-column: 1 / -1; }
+  .course-tag-table td.c-tagged, .course-tag-table td.c-act { width: auto; }
+  .course-tag-table .btn { min-height: var(--ctl-h); }
+}
+/* 中窄屏（720-1279）：侧栏加主区后六列全禁折行的最小内容宽度超过可用空间，会把页面撑出横向滚动。
+   名称是唯一弹性列：限宽后超出部分省略，行高仍是表格统一的 48px；编号、类型、时长、状态、创建时间列内容固定，保持原样 */
+@media (min-width: 720px) and (max-width: 1279px) {
+  .course-table td.c-name { max-width: 280px; min-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+}
+/* 720-1151 名称列限 240：720-1023 侧栏收成抽屉但内边距占掉更多比例，280px 仍会溢出；
+   1024-1151 侧栏加主区后六列最小内容宽 732 超过页面可见宽 712，名称列让出 40px 后表宽 692、余量 18px
+   （1152 起名称列 280 时余量 108，不再需要限宽） */
+@media (min-width: 720px) and (max-width: 1151px) {
+  .course-table td.c-name { max-width: 240px; }
+}
+/* ---------- 体测：列表行内展开详情与对比区 ---------- */
+.expanded-row td { height: auto; padding: 0; }
+.expanded-row .expanded-sheet { border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; padding: var(--s-3) var(--s-4); }
+.expanded-sheet .kv { font-size: 14px; }
+.compare { display: grid; gap: var(--s-3); padding: var(--s-4); }
+.compare-selects { display: flex; gap: var(--s-3); flex-wrap: wrap; }
+.compare-selects .field { flex: 1 1 240px; }
+/* 对比板沿用共享网格的斜纹装饰轨，三个差值格等宽排在后面 */
+/* 共享的平板记分牌规则给两行排布留了 192px 最小高度；对比板只有一行，恢复桌面单行的高度。 */
+.compare-board { grid-template-columns: 16px 1fr 1fr 1fr; min-height: 96px; }
+.compare-detail { display: block; font-size: 13px; color: var(--text-rail-dim); }
+@media (max-width: 719px) {
+  .compare-board { grid-template-columns: minmax(0, 1fr); }
+  .compare-board .board__cell { border-left: 0; flex-wrap: wrap; }
+  /* 记分牌的窄屏隐藏标签会让对比板只剩差值数字，这里恢复标签并让它独占一行 */
+  .compare-board .board__label { display: inline; flex-basis: 100%; }
+  /* 窄屏展开行只有跨列的一格，不参与卡片的列网格，整行铺开成块 */
+  .data.rows-plain tr.expanded-row { display: block; }
+  /* 卡片态补列名（沿用表头文字含单位）：编号与测量时间留在第一行，按钮固定在第一行末列。
+     器械与课表的窄屏块也写了 .data td.c-action，这里用 rows-plain 限定本页表格并提高特异度，
+     避免同特异度下被后置的器械规则覆盖成整行。 */
+  .data td.c-time { grid-row: 1; }
+  .data.rows-plain td.c-action { grid-row: 1; grid-column: -2; }
+  .data td.c-member { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); }
+  .data td.c-height, .data td.c-weight, .data td.c-fat { grid-column: 1 / -1; grid-row: auto; }
+  .data td.c-member::before { content: "会员编号 "; }
+  .data td.c-height::before { content: "身高 (cm) "; }
+  .data td.c-weight::before { content: "体重 (kg) "; }
+  .data td.c-fat::before { content: "体脂率 (%) "; }
+  .data td.c-member::before, .data td.c-height::before, .data td.c-weight::before, .data td.c-fat::before {
+    font-family: var(--font-cn); font-size: 13px; font-weight: 400; color: var(--text-3);
+  }
+}
+
 /* ===== 教练管理 ===== */
 /* 教练表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
 .coach-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
@@ -690,6 +785,56 @@ svg { display: block; }
   .session-table td.c-coach::before, .session-table td.c-room::before, .session-table td.c-seats::before { content: attr(data-label) " "; color: var(--text-3); }
   .session-table .c-time, .session-table .c-coach, .session-table .c-room, .session-table .c-seats, .data.session-table .c-status { width: auto; }
   .session-table td.c-status .badge { flex-shrink: 0; }
+}
+
+/* ===== 场地管理 ===== */
+/* 场地表格的行本身可聚焦：外层 .sheet 为了圆角裁切溢出，焦点环画在行内侧才不会被裁掉左右两侧（与会员表格同一处理） */
+.room-table tbody tr[tabindex]:focus-visible { outline-offset: -2px; }
+/* 场地位置是自由文本（最长 200 个字符）：任何宽度下都允许折行，配合 .clamp-2 最多显示两行，长位置不会把状态与时间两列挤出面板 */
+.room-table td.c-location { white-space: normal; overflow-wrap: anywhere; }
+/* 表格态（≥720）名称列限宽 280，放不下时单行省略，完整名称在悬停提示与详情面板里；位置列吃满剩余宽，两行截断由 .clamp-2 承担。
+   三条要一起用：只限名称列时位置列仍被自动布局压扁，名称、位置各改各的改不动行高 */
+@media (min-width: 720px) {
+  .room-table th.c-name, .room-table td.c-name { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+  .room-table th.c-location, .room-table td.c-location { width: 100%; }
+}
+/* 720～1151 的中档宽度名称列上限收到 240（仍是单行省略）：1024 档名称列 280 时位置列只剩约 122，
+   长位置两行截断放不下几个字；让出 40px 后位置列约 162，两行能放下更多内容 */
+@media (min-width: 720px) and (max-width: 1151px) {
+  .room-table td.c-name { max-width: 240px; }
+}
+/* 位置文本的两行截断在所有宽度生效：表格态与 390 折卡片后的长位置都最多两行，完整内容在悬停提示与详情面板里 */
+.room-table .clamp-2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* 当前行（详情面板正打开的那一行）：行内左缘一条 3px 信号条叠在斑马纹上，不改变行高与布局，两主题都随 --signal 取色 */
+.room-table tbody tr[aria-expanded="true"] { box-shadow: inset 3px 0 0 0 var(--signal); }
+/* ≥1280 的新建与编辑表单收窄到内容区的 61.8%，与列表宽度约成黄金比（1440 下列表 : 表单 ≈ 1128 : 697）；1024 的内容区窄，输入框要保持可用，不收窄 */
+@media (min-width: 1280px) {
+  .room-create.form, .room-edit.form { max-width: 61.8%; }
+}
+/* 待核实提示条纵向排布（限定本页新建面板与详情面板的两个待核实提示条，不动共享 .notice）：
+   结论指引的正文较长，宽屏并排时正文列只剩两百多像素放不下；正文占满一行，按钮行在正文下面另起一行、允许折行，
+   1440 / 1024 / 390 三档宽度都用同一排布；页面上没有按钮的提示条（成功、错误）不带这个类，不受影响 */
+.notice.room-verify-notice { flex-direction: column; align-items: stretch; justify-content: flex-start; }
+.notice.room-verify-notice .notice__actions { flex-wrap: wrap; }
+/* 查询中的「重新确认」（新建面板）不用 disabled 而用 aria-disabled 标注：禁用的按钮不可聚焦，浏览器会把聚焦中的
+   它的焦点交回 body，核实结束前键盘焦点掉在页面上；保持可聚焦，焦点留在按钮上等结论落定。外观与共享 .btn:disabled
+   相同，按属性而不是禁用伪类生效；aria-busy 由读屏播报查询在途，不另做视觉 */
+.btn[aria-disabled="true"] { background: var(--line); border-color: var(--line); color: var(--text-3); cursor: not-allowed; }
+/* 场地详情面板：键值与动作纵向排布；复用 .sheet、.kv、.footnote，只补面板自身的网格、内边距与间距 */
+.room-panel { display: grid; gap: var(--s-3); padding: var(--s-4); }
+.room-panel__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* 点行或点「新建场地」打开面板后把它滚进视口：吸顶顶栏（topbar-h，窄屏折两行更高）下方留 16px 间距，不让顶栏盖住面板上沿。
+   收起面板而触发行不在文档里时焦点退回表格容器，浏览器聚焦表格会把它滚进视口，同一留白保证表头上沿也不被吸顶顶栏盖住 */
+.room-panel, .room-create, .room-edit, .room-table { scroll-margin-top: calc(var(--topbar-h) + var(--s-2)); }
+@media (max-width: 719px) {
+  /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
+  .room-panel, .room-create, .room-edit, .room-table { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+  /* 详情面板的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
+  .room-panel__actions .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 折卡片后位置格单独占一行：第一行放编号、名称和状态，位置与建档时间跟在后面（与会员表格的联系方式、建档时间同一处理） */
+  .room-table td.c-location { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); }
+  /* 折卡片后放开场地表格名称格的禁折行：长名称在这里折行，不盖住也不裁掉同行的状态徽标（限定场地表格，不动会员页） */
+  .room-table td.c-name { white-space: normal; overflow-wrap: anywhere; }
 }
 
 /* ---------- 销售与订单：订单查询的筛选条与订单表格的列 ---------- */
@@ -914,3 +1059,91 @@ svg { display: block; }
 }
 /* 动作面板里的状态行：徽标与标签之间留一行空隙 */
 .product-action__state { display: flex; margin: 0; }
+
+/* ---------- 预约办理：我的预约、前台代办的两栏布局与预约表格 ---------- */
+/* 预约行内的动作组：按钮补足 44px 触控目标（行高 48px 放得下） */
+.booking-actions { display: inline-flex; gap: var(--s-1); }
+.booking-actions .btn { min-height: var(--ctl-h); }
+/* 课次详情页的预约动作区：提示条或按钮各自成块，块间留出间距 */
+.booking-panel { display: grid; gap: var(--s-2); margin-top: var(--s-3); }
+/* 主按钮按内容宽（与同页其余主按钮一致），提示条保持通栏；窄屏的通栏按钮在下方媒体查询里恢复 */
+.booking-panel > .btn { justify-self: start; }
+/* 前台预约办理的两栏：左栏（选会员与代预约）0.618、右栏（预约记录）1，比例取黄金分割；窄屏折成单列 */
+.booking-layout { display: grid; grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+/* 右栏的预约表格五个定宽列（时间、会员、教练、状态、动作）合计约 488px，课程列弹性；1280 起的两栏里 7 字课名最多占两行，1280 以下折成单列 */
+@media (max-width: 1279px) { .booking-layout { grid-template-columns: minmax(0, 1fr); } }
+.booking-col { display: grid; gap: var(--s-3); min-width: 0; }
+/* 已选会员的上下文行：编号、姓名、有效状态同行，「更换会员」贴右端 */
+.booking-context { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.booking-context .btn { min-height: var(--ctl-h); margin-left: auto; }
+/* 两页共用的筛选条：带标签的字段与按钮底对齐，编号与日期字段限宽，状态分段随内容 */
+.booking-filters { align-items: end; }
+.booking-filters .field { flex: 0 1 200px; }
+/* 日期输入限宽 320px（与课表筛选条同一宽度），起止日期保持在同一行 */
+.booking-filters .field--date { flex: 0 1 320px; }
+/* 六项分段的标签只有两三个字，78px 起步即可单行，1440 宽下分段与按钮组同放一行；窄屏由下方媒体查询收回起步宽 */
+.booking-filters .seg button { min-width: 78px; }
+/* 预约表格：时间、会员、教练、状态、动作定宽，课程名弹性；横向内边距收到 8px */
+.data.booking-table th, .data.booking-table td { padding: 0 var(--s-1); }
+.booking-table .c-time { width: 96px; }
+.booking-table .c-member { width: 96px; }
+.booking-table .c-coach { width: 88px; }
+.data.booking-table .c-status { width: 96px; }
+.booking-table .c-action { width: 112px; }
+/* 时间单元格两行；课程名与会员名允许在单元格内折行 */
+.booking-table td.c-time { line-height: 1.25; }
+.booking-table td.c-time small { display: block; font-size: 13px; color: var(--text-2); }
+.booking-table td.c-name, .booking-table td.c-member { white-space: normal; overflow-wrap: anywhere; }
+
+@media (max-width: 719px) {
+  .booking-filters { align-items: stretch; }
+  .booking-filters .field, .booking-filters .field--date { flex: 1 1 auto; width: 100%; }
+  .booking-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 课次详情页的预约主按钮恢复窄屏通栏按钮的惯例（宽屏按内容宽的规则在上方） */
+  .booking-panel > .btn { justify-self: stretch; }
+  /* 六项状态分段折成两行三列，标签单行：390 宽每项约 119px、375 宽约 114px，三字标签放得下也不被裁切 */
+  .booking-filters .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .booking-filters .seg button { min-width: 0; white-space: nowrap; }
+  .booking-filters .seg button:nth-child(3n + 1) { border-left: 0; }
+  .booking-filters .seg button:nth-child(n + 4) { border-top: 1px solid var(--line); }
+  /* 卡片第一行：时间 + 课程 + 状态；会员、教练通栏作灰色小字，前面带列名；动作按钮通栏 */
+  .booking-table td.c-time { grid-column: 1; grid-row: 1; width: auto; white-space: normal; overflow-wrap: anywhere; }
+  .booking-table td.c-name { grid-column: 2; grid-row: 1; }
+  .booking-table td.c-status { grid-column: 3; grid-row: 1; }
+  .booking-table td.c-status .badge { flex-shrink: 0; }
+  .booking-table td.c-member, .booking-table td.c-coach { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .booking-table td.c-member::before, .booking-table td.c-coach::before { content: attr(data-label) " "; color: var(--text-3); }
+  .booking-table td.c-action { grid-column: 1 / -1; grid-row: auto; }
+  .booking-table .c-time, .booking-table .c-member, .booking-table .c-coach, .booking-table .c-action, .data.booking-table .c-status { width: auto; }
+}
+
+/* ---------- 候补：我的候补、前台候补办理的表格与教练页的候补人数列 ---------- */
+/* 候补表格：会员/课次/状态/位置/动作定宽，加入时刻定宽；横向内边距收到 8px */
+.data.waitlist-table th, .data.waitlist-table td { padding: 0 var(--s-1); }
+.waitlist-table .c-member { width: 112px; }
+.waitlist-table .c-joined { width: 176px; }
+.data.waitlist-table .c-status { width: 96px; }
+.waitlist-table .c-position { width: 96px; }
+.waitlist-table .c-action { width: 132px; }
+.waitlist-table td.c-session { white-space: normal; overflow-wrap: anywhere; }
+/* 教练页的候补人数列：与课次表格（session-table）同款列规则复用，这里只补人数列 */
+.waitlist-summary-table .c-count { width: 96px; }
+/* 位置列的数字（第 N 位）沿用 .num 的等宽数字，不另设样式 */
+
+@media (max-width: 719px) {
+  /* 候补表格折卡片：第一行 课次 + 状态；会员（前台）、加入时刻、位置通栏作灰色小字，前面带列名；动作按钮通栏 */
+  .waitlist-table td.c-session { grid-column: 1 / 3; grid-row: 1; width: auto; }
+  .waitlist-table td.c-status { grid-column: 3; grid-row: 1; width: auto; }
+  .waitlist-table td.c-status .badge { flex-shrink: 0; }
+  .waitlist-table td.c-member, .waitlist-table td.c-joined, .waitlist-table td.c-position { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .waitlist-table td.c-member::before, .waitlist-table td.c-joined::before, .waitlist-table td.c-position::before { content: attr(data-label) " "; color: var(--text-3); }
+  .waitlist-table td.c-action { grid-column: 1 / -1; grid-row: auto; }
+  .waitlist-table .c-member, .waitlist-table .c-joined, .waitlist-table .c-position, .waitlist-table .c-action, .data.waitlist-table .c-status { width: auto; }
+  /* 教练页的人数列折卡片后通栏作灰色小字，与场地、名额同款 */
+  .waitlist-summary-table td.c-count { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); }
+  .waitlist-summary-table td.c-count::before { content: attr(data-label) " "; color: var(--text-3); }
+  .waitlist-summary-table .c-count { width: auto; }
+}
+
+/* ---------- 候补办理：页首平实说明（不写口号，交代这一页做什么） ---------- */
+.waitlist-intro { margin: 0; font-size: 13px; color: var(--text-2); }

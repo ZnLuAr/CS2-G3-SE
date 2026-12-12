@@ -64,29 +64,66 @@
             </dd>
           </dl>
         </div>
+        <!-- 会员预约动作：课次可约时显示「预约」；提交结果与去向说明在本区提示，不再另起区域 -->
+        <section v-if="canBook || bookingNotice" class="booking-panel" aria-label="预约该课次">
+          <NoticeBar v-if="bookingNotice" :variant="bookingNotice.variant">
+            <p>{{ bookingNotice.text }}</p>
+            <template v-if="bookingNotice.toBookings" #actions>
+              <RouterLink class="btn btn-secondary" to="/bookings">查看我的预约</RouterLink>
+            </template>
+            <template v-else-if="bookingNotice.toWaitlist" #actions>
+              <RouterLink class="btn btn-secondary" to="/waitlist">查看我的候补</RouterLink>
+            </template>
+          </NoticeBar>
+          <button v-else type="button" class="btn btn-primary" :disabled="bookPending" @click="openBookingDialog">预约</button>
+        </section>
         <p class="footnote">时间按浏览器时区显示。</p>
       </section>
+
+      <!-- 对话框随动作区一起挂载：非会员或课次不可约时不渲染，页面上不出现隐藏的主按钮 -->
+      <BookDialog
+        v-if="canBook || bookingNotice"
+        ref="bookDialog"
+        :open="bookDialogOpen"
+        role="member"
+        :session="data"
+        :pending="bookPending"
+        :error="bookError"
+        @update:open="bookDialogOpen = $event"
+        @confirm="confirmBooking"
+      />
     </template>
   </div>
 </template>
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAppContext } from '../../../../app/context'
 import ErrorState from '../../../../shared/components/ErrorState.vue'
 import LoadingState from '../../../../shared/components/LoadingState.vue'
-import { ApiError, loadFailureMessage } from '../../../../shared/api/errors'
+import NoticeBar from '../../../../shared/components/NoticeBar.vue'
+import { ApiError, isUnknownOutcome, loadFailureMessage } from '../../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../../shared/api/types'
 import { formatDateTime } from '../../../../shared/format'
+import { newRequestId } from '../../../../shared/requests'
+import { bookingErrorText, isBookingView, useReservationsApi } from '../../../reservations/api'
+import BookDialog from '../../../reservations/components/BookDialog.vue'
+import {
+  isWaitlistView, useWaitlistApi, waitlistErrorText, waitlistJoinedText,
+} from '../../../reservations/waitlist/api'
 import { invalidCourseSessionResponse, isCourseSessionView, useCourseSessionApi } from '../api'
 import { sessionTimeParts } from '../sessionFormat'
 import SessionStatusBadge from '../components/SessionStatusBadge.vue'
 
 const api = useCourseSessionApi()
+const reservations = useReservationsApi()
+const waitlist = useWaitlistApi()
+const queryClient = useQueryClient()
 const route = useRoute()
+const { auth, pendingCommands } = useAppContext()
 // 页面挂载时路由守卫已经恢复了身份；切换账号会卸载本页并清空缓存，所以账号只在 setup 读一次。
-const owner = useAppContext().auth.actor?.accountId ?? 'anonymous'
+const owner = auth.actor?.accountId ?? 'anonymous'
 
 /** 要查询的课次编号：从路由参数取，不是规范编号时不发请求。 */
 const sessionId = computed<EntityId | undefined>(() => {
@@ -117,4 +154,193 @@ const notFoundMessage = computed(() => {
   if (sessionId.value !== undefined) return '这个课次不存在，或当前账号无法查看。'
   return '课次编号应是不以 0 开头的正整数，请从课程安排重新进入。'
 })
+
+// ===== 会员预约（预约动作与确认对话框） =====
+
+/** 预约入口的显示条件：会员登录、课次已排且未开课（开始时间在将来）。满员也显示，提交后由后端拒绝并说明。 */
+const canBook = computed(() => {
+  const actor = auth.actor
+  if (actor === null || actor.role !== 'member' || actor.memberId === null) return false
+  const session = data.value
+  if (!session || session.status !== 'scheduled') return false
+  const startsAt = new Date(session.startsAt).getTime()
+  return !Number.isNaN(startsAt) && startsAt > Date.now()
+})
+
+const bookDialogOpen = ref(false)
+const bookPending = ref(false)
+const bookError = ref<string | null>(null)
+/** 预约对话框的引用：满员拒绝后用它把对话框切到候补确认态，被告知尚有空位后切回预约态。 */
+const bookDialog = ref<{ switchMode: (mode: 'book' | 'waitlist') => void } | null>(null)
+/** 动作区的提示条：成功结论与结果未知的说明；服务端拒绝显示在对话框里，不上这里。 */
+const bookingNotice = ref<{ variant: 'ok' | 'warn'; text: string; toBookings?: boolean; toWaitlist?: boolean } | null>(null)
+
+// 课次编号变化时组件被复用（同一路由、参数不同，浏览器前进后退会触发）：上一课次的预约提示与提交状态不属于新课次，
+// 动作区与对话框复位成干净状态；在途提交的迟到结果见 confirmBooking 里的处理。
+watch(sessionId, () => {
+  bookingNotice.value = null
+  bookPending.value = false
+  bookError.value = null
+  bookDialogOpen.value = false
+})
+
+function openBookingDialog(): void {
+  bookError.value = null
+  bookDialogOpen.value = true
+}
+
+/** 后端要求回登录页或退出到服务不可用页的错误：全局处理器已接手，页面不再提示。 */
+function handledGlobally(failure: unknown): boolean {
+  return failure instanceof ApiError && (failure.payload.action === 'login' || failure.payload.action === 'exit')
+}
+
+async function confirmBooking({ lessonPackageId, mode }: { lessonPackageId: EntityId; mode: 'book' | 'waitlist' }): Promise<void> {
+  if (mode === 'waitlist') {
+    await confirmWaitlistJoin(lessonPackageId)
+    return
+  }
+  const actor = auth.actor
+  const session = data.value
+  if (!session || actor === null || actor.memberId === null || bookPending.value) return
+  bookPending.value = true
+  bookError.value = null
+  const input = { memberId: actor.memberId, sessionId: session.id, lessonPackageId }
+  const requestId = newRequestId()
+  // 记下提交时的课次：续体回来时路由若已换到别的课次（换课次的监听已把动作区复位），迟到的结果只做缓存写入与查询失效，不写提示、不动按钮与对话框。
+  const submittedSessionId = session.id
+  const movedToAnotherSession = (): boolean => sessionId.value !== submittedSessionId
+  let view: unknown
+  try {
+    view = await reservations.book(input, requestId)
+  } catch (caught) {
+    if (!movedToAnotherSession()) bookPending.value = false
+    if (handledGlobally(caught)) return
+    if (isUnknownOutcome(caught) || !(caught instanceof ApiError)) {
+      // 结果未知：不重发，请求编号存进待核实记录，交给「我的预约」页核实；换了课次也照存，只是不在页面上提示。
+      if (!movedToAnotherSession()) bookDialogOpen.value = false
+      startUnknownBooking(input, requestId, movedToAnotherSession())
+      return
+    }
+    if (caught.status === 409 && caught.payload.errorType === 'CapacityExceeded') {
+      // 课次已满：同一对话框切到候补确认态，已选课包保留，由用户决定是否加入候补。
+      bookError.value = null
+      bookDialog.value?.switchMode('waitlist')
+      return
+    }
+    if (!movedToAnotherSession()) bookError.value = bookingErrorText(caught)
+    return
+  }
+  if (!movedToAnotherSession()) bookPending.value = false
+  // 2xx 但响应体不是合同形状的预约对象：结果按未知处理，不当作已预约。
+  if (!isBookingView(view)) {
+    if (!movedToAnotherSession()) bookDialogOpen.value = false
+    startUnknownBooking(input, requestId, movedToAnotherSession())
+    return
+  }
+  if (!movedToAnotherSession()) bookDialogOpen.value = false
+  invalidateForBooking(session.id, view.id)
+  // 迟到的成功结果只失效缓存，「已预约」提示不落在新课次的动作区上。
+  if (!movedToAnotherSession()) bookingNotice.value = { variant: 'ok', text: '已预约。', toBookings: true }
+}
+
+/** 候补确认态的提交：用新的请求编号加入候补（两步不共享事务，不复用预约提交的编号）。 */
+async function confirmWaitlistJoin(lessonPackageId: EntityId): Promise<void> {
+  const actor = auth.actor
+  const session = data.value
+  if (!session || actor === null || actor.memberId === null || bookPending.value) return
+  bookPending.value = true
+  bookError.value = null
+  const input = { memberId: actor.memberId, sessionId: session.id, lessonPackageId }
+  const requestId = newRequestId()
+  let view: unknown
+  try {
+    view = await waitlist.joinWaitlist(input, requestId)
+  } catch (caught) {
+    bookPending.value = false
+    if (handledGlobally(caught)) return
+    if (isUnknownOutcome(caught) || !(caught instanceof ApiError)) {
+      // 结果未知：不重发，请求编号存进待核实记录，交给「我的候补」页核实。
+      bookDialogOpen.value = false
+      startUnknownWaitlist(input, requestId)
+      return
+    }
+    if (caught.status === 409 && caught.payload.errorType === 'SessionNotFull') {
+      // 空位刚被释放：服务端按专用的错误类型拒绝入队，提示并切回预约态，刷新课次数据让余位跟上。
+      bookError.value = waitlistErrorText(caught)
+      bookDialog.value?.switchMode('book')
+      void queryClient.invalidateQueries({ queryKey: ['courseSession', owner, session.id] })
+      void queryClient.invalidateQueries({ queryKey: ['courseSessions'] })
+      return
+    }
+    bookError.value = waitlistErrorText(caught)
+    return
+  }
+  bookPending.value = false
+  // 2xx 但响应体不是合同形状的候补对象：结果按未知处理，不当作已加入。
+  if (!isWaitlistView(view)) {
+    bookDialogOpen.value = false
+    startUnknownWaitlist(input, requestId)
+    return
+  }
+  bookDialogOpen.value = false
+  // 入队不占容量：只失效候补相关缓存，课次余位与预约缓存不动。
+  void queryClient.invalidateQueries({ queryKey: ['waitlist'] })
+  void queryClient.invalidateQueries({ queryKey: ['waitlistEntry', owner, view.id] })
+  void queryClient.invalidateQueries({ queryKey: ['sessionWaitlistSummary', owner, session.id] })
+  bookingNotice.value = { variant: 'ok', text: waitlistJoinedText(view), toWaitlist: true }
+}
+
+/** 候补提交结果未知时存待核实记录：存不下来（浏览器存储不可用）也要让用户知道去哪里核对。 */
+function startUnknownWaitlist(input: { memberId: string; sessionId: string; lessonPackageId: string }, requestId: string): void {
+  try {
+    pendingCommands.save(owner, { requestId, operation: 'join_waitlist', input, savedAt: new Date().toISOString() })
+  } catch {
+    bookingNotice.value = {
+      variant: 'warn',
+      text: '浏览器存储不可用，无法记录本次请求编号。请允许本站使用站点存储后刷新页面，再核对候补结果。',
+      toWaitlist: false,
+    }
+    return
+  }
+  bookingNotice.value = {
+    variant: 'warn',
+    text: '候补提交结果还没有核实。请到我的候补页核实结果，不要重复提交。',
+    toWaitlist: true,
+  }
+}
+
+/**
+ * 结果未知时存待核实记录：存不下来（浏览器存储不可用）也要让用户知道去哪里核对。
+ * 已换课次的迟到结果仍照存记录（到「我的预约」页核实），但不显示提示。
+ */
+function startUnknownBooking(input: { memberId: string; sessionId: string; lessonPackageId: string }, requestId: string, movedToAnotherSession: boolean): void {
+  try {
+    pendingCommands.save(owner, { requestId, operation: 'book', input, savedAt: new Date().toISOString() })
+  } catch {
+    if (!movedToAnotherSession) {
+      bookingNotice.value = {
+        variant: 'warn',
+        text: '浏览器存储不可用，无法记录本次请求编号。请允许本站使用站点存储后刷新页面，再核对预约结果。',
+        toBookings: false,
+      }
+    }
+    return
+  }
+  if (!movedToAnotherSession) {
+    bookingNotice.value = {
+      variant: 'warn',
+      text: '预约提交结果还没有核实。请到我的预约页核实结果，不要重复提交。',
+      toBookings: true,
+    }
+  }
+}
+
+/** 预约提交后的缓存失效：课次详情与课表（余位变化）、我的预约列表与详情、课次名单。 */
+function invalidateForBooking(sessionIdValue: EntityId, bookingId: EntityId): void {
+  void queryClient.invalidateQueries({ queryKey: ['courseSession', owner, sessionIdValue] })
+  void queryClient.invalidateQueries({ queryKey: ['courseSessions'] })
+  void queryClient.invalidateQueries({ queryKey: ['bookings'] })
+  void queryClient.invalidateQueries({ queryKey: ['booking', owner, bookingId] })
+  void queryClient.invalidateQueries({ queryKey: ['sessionBookings'] })
+}
 </script>

@@ -25,13 +25,18 @@ function contextFor(actor: Actor | null, pending: PendingCommand[] = []) {
   }
 }
 
-// 顶栏的未读数轮询要求查询库与通知 API 已装配；外壳用例的角色不是会员，替身不会被调用。
+// 顶栏的未读数轮询要求查询库与通知 API 已装配；挂整个外壳的用例照此提供替身，
+// 会员角色会真的发起未读数查询，替身的列表调用返回一页空结果。
 function shellQueryClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } })
 }
 
 function notificationApiStub() {
-  return { listNotifications: vi.fn(), markRead: vi.fn(), markAllRead: vi.fn() }
+  return {
+    listNotifications: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 1 }),
+    markRead: vi.fn(),
+    markAllRead: vi.fn(),
+  }
 }
 
 const routes = featureRoutes.map(({ path }) => ({ path, component: { template: '<div />' } }))
@@ -206,6 +211,79 @@ describe('外壳的待核实横幅', () => {
     expect(everywhere[0]!.get('a').text()).toBe('去处理')
     expect(everywhere[0]!.get('a').attributes('href')).toBe('/front/members/new')
     expect(everywhere[1]!.get('a').attributes('href')).toBe('/equipment/9007199254740993/fault-report')
+  })
+
+  it('预约与取消的待核实记录说明课次或预约编号并指向 /bookings；我的预约页是处理页，横幅不再重复显示', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+    const actor: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+    const records: PendingCommand[] = [
+      { requestId: '550e8400-e29b-41d4-a716-446655440000', operation: 'book', input: { memberId: '12', sessionId: '9001', lessonPackageId: '77' }, savedAt: '2026-12-08T20:00:00.000Z' },
+      { requestId: '0b1e8a5e-6f1d-4d2b-9c3a-7e5f1a2b3c4d', operation: 'cancel_booking', input: { bookingId: '501' }, savedAt: '2026-12-08T20:05:00.000Z' },
+    ]
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/bookings', component: { template: '<div>我的预约</div>' }, meta: { title: '我的预约', roles: ['member'] } },
+        { path: '/sessions', component: { template: '<div>课程安排</div>' }, meta: { title: '课程安排', roles: ['member'] } },
+      ],
+    })
+    router.push('/sessions')
+    await router.isReady()
+    const wrapper = mount(App, {
+      global: {
+        plugins: [router, [VueQueryPlugin, { queryClient: shellQueryClient() }]],
+        provide: { ...contextFor(actor, records), [notificationApiKey as symbol]: notificationApiStub() },
+      },
+    })
+    await flushPromises()
+    const banners = wrapper.findAll('.notice--warn')
+    expect(banners).toHaveLength(2)
+    expect(banners[0]!.text()).toContain('预约结果待核实：课次 9001')
+    expect(banners[1]!.text()).toContain('取消预约结果待核实：预约 501')
+    for (const banner of banners) {
+      expect(banner.get('a').text()).toBe('去处理')
+      expect(banner.get('a').attributes('href')).toBe('/bookings')
+    }
+
+    // 处理页不显示横幅，面板由页面自己画。
+    await router.push('/bookings')
+    await flushPromises()
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    expect(wrapper.get('.content').text()).toBe('我的预约')
+  })
+
+  it('加入候补的待核实记录说明课次并指向 /waitlist；我的候补页是处理页，横幅不再重复显示', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+    const actor: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
+    const record: PendingCommand = {
+      requestId: '550e8400-e29b-41d4-a716-446655440000', operation: 'join_waitlist', input: { memberId: '12', sessionId: '9001', lessonPackageId: '34' }, savedAt: '2026-12-09T10:00:00.000Z',
+    }
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/waitlist', component: { template: '<div>我的候补</div>' }, meta: { title: '我的候补', roles: ['member'] } },
+        { path: '/sessions', component: { template: '<div>课程安排</div>' }, meta: { title: '课程安排', roles: ['member'] } },
+      ],
+    })
+    router.push('/sessions')
+    await router.isReady()
+    const wrapper = mount(App, {
+      global: {
+        plugins: [router, [VueQueryPlugin, { queryClient: shellQueryClient() }]],
+        provide: { ...contextFor(actor, [record]), [notificationApiKey as symbol]: notificationApiStub() },
+      },
+    })
+    await flushPromises()
+    const banner = wrapper.get('.notice--warn')
+    expect(banner.text()).toContain('候补结果待核实：课次 9001')
+    expect(banner.get('a').text()).toBe('去处理')
+    expect(banner.get('a').attributes('href')).toBe('/waitlist')
+
+    // 处理页不显示横幅，面板由页面自己画。
+    await router.push('/waitlist')
+    await flushPromises()
+    expect(wrapper.find('.notice--warn').exists()).toBe(false)
+    expect(wrapper.get('.content').text()).toBe('我的候补')
   })
 
   it('销售办理页接管销售待核实记录，建档横幅照常；其他页面上销售横幅照常显示', async () => {

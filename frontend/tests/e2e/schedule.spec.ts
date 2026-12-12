@@ -220,7 +220,10 @@ test('mock：从课表点行进入课次详情，按课次视图渲染并可返�
   // 教练名与场地名是纯文本，不是链接。
   await expect(panel.getByRole('link', { name: '李教练' })).toHaveCount(0)
   await expect(panel.getByRole('link', { name: '私教室 B' })).toHaveCount(0)
-  await expect(page.locator('.btn-primary:visible')).toHaveCount(0)
+  // 会员在可约课次的详情页有且只有一个主按钮「预约」；预约流程本身由 bookings.spec.ts 核对。
+  const bookButton = page.locator('.btn-primary:visible')
+  await expect(bookButton).toHaveCount(1)
+  await expect(bookButton).toHaveText('预约')
   await page.getByRole('link', { name: '返回课程安排' }).click()
   await expect(page).toHaveURL(/\/sessions$/)
 })
