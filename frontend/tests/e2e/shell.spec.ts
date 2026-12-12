@@ -36,13 +36,17 @@ test('mock：认证、刷新复核、越权导航和退出清理', async ({ page
     id: actor.memberId, name: '测试会员', phone: null, status: 'active', archivedAt: null,
     createdAt: '2026-10-19T02:00:00Z', updatedAt: '2026-10-19T02:00:00Z',
   } }))
+  // 登录后落在课程安排页，会请求 /api/sessions，拦下并返回合同形状的空页（走「现在没有可约的课次」空态）。
+  await page.route(/\/api\/sessions(\?|$)/, route => route.fulfill({ json: {
+    items: [], total: 0, page: 1, pageSize: 20,
+  } }))
   await page.goto('/login')
   await page.getByLabel('账号', { exact: true }).fill('Member_7')
   await page.getByLabel('密码', { exact: true }).fill('Pass_123')
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page).toHaveURL('/sessions')
   await expect(page.getByRole('heading', { name: '课程安排' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '相关功能未实现' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: '现在没有可约的课次' })).toBeVisible()
   await page.reload()
   await expect(page.getByRole('heading', { name: '课程安排' })).toBeVisible()
   expect(verified).toBe(true)
@@ -88,6 +92,10 @@ test('mock：退出返回exit时清理身份并保留服务不可用反馈', asy
     status: 503,
     json: { message: '服务正在恢复，请稍后重试。', action: 'exit', errorType: 'StorageError', requestId: null, recordId: null },
   }))
+  // 打开的 /sessions 是课表页，会请求 /api/sessions，拦下返回空页，避免真实请求打到本机代理。
+  await page.route(/\/api\/sessions(\?|$)/, route => route.fulfill({ json: {
+    items: [], total: 0, page: 1, pageSize: 20,
+  } }))
   await page.goto('/sessions')
   await page.getByRole('button', { name: '退出登录' }).click()
   await expect(page).toHaveURL('/service-unavailable')
