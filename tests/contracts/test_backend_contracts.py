@@ -566,6 +566,35 @@ class ContractConsistencyTests(unittest.TestCase):
             "文档中必须声明 CURRENT_SCHEMA_VERSION = 4"
         )
 
+    def test_operation_check_registration_follows_schema_script(self) -> None:
+        """结构脚本新增的操作名必须恰好登记为必需操作名：只改脚本不改登记时在这里拦住。"""
+        sql_source = (ROOT / "sql/001_initial_schema.sql").read_text(encoding="utf-8")
+        match = re.search(
+            r"CONSTRAINT\s+ck_operation_records_operation\s+CHECK\s*\((.*?)\)\s*,\s*CONSTRAINT",
+            sql_source, re.S,
+        )
+        self.assertIsNotNone(match, "初始脚本必须包含操作记录表的操作约束")
+        script_values = set(re.findall(r"'([^']+)'", match.group(1)))
+        # v4 初始脚本首发时操作约束的九个取值（后端分册 12.6.12「幂等操作记录」）；
+        # 报修与教练建档是之后就地修改加入脚本并登记的，不在首发九个之内。
+        initial_operation_values = {
+            "create_member", "sell_gym_card", "sell_lesson_package", "create_session",
+            "cancel_session", "book", "cancel_booking", "register_entry", "join_waitlist",
+        }
+        connection = parse_file(ROOT / "src/db/connection.py")
+        assignments = [
+            node for node in connection.body
+            if isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "REQUIRED_OPERATION_CHECK_VALUES"
+        ]
+        self.assertEqual(len(assignments), 1)
+        registered = set(ast.literal_eval(assignments[0].value))
+        self.assertEqual(
+            script_values - initial_operation_values, registered,
+            "登记的必需操作名必须等于结构脚本相对 v4 首发新增的操作名",
+        )
+
     def test_booking_checks_duplicate_before_capacity_everywhere(self) -> None:
         """预约详细流程都必须先检查重复预约，再检查容量。"""
         # 检查预约方法合同中的事务步骤。

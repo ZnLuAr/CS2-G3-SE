@@ -240,6 +240,6 @@ TypeScript 类型按后端合同建立：有限状态映射为联合字面量，
 
 ## 9. 构建与部署合同
 
-浏览器应用部署于站点根路径，生产静态服务托管 `frontend/dist/`。Vue Router 使用 History 路由；静态服务将 `/profile`、`/orders/:orderId` 等页面地址回退到 `index.html`，`/api/` 请求反向代理至后端并保留该前缀。前端构建时默认采用同源 `/api`，开发代理由 Vite 配置提供。
+浏览器应用部署于站点根路径或统一的路径前缀，生产静态服务托管 `frontend/dist/`。构建 base（Vite 的 `base` 与 `import.meta.env.BASE_URL`）同时驱动资源地址、Vue Router 的 history base 与默认 API 基址：根路径构建时三者为 `/`、`/`、`/api`；带前缀构建（如 `/gym/`）时资源与页面地址带前缀、默认 API 基址为 `/gym/api`。Vue Router 使用 History 路由；静态服务将 `/profile`、`/orders/:orderId` 等页面地址回退到 `index.html`。前缀部署时由前置网关剥掉前缀转发，容器内静态服务与 API 收到无前缀路径。显式 `baseURL` 与 `VITE_API_BASE_URL` 的覆盖优先级高于派生基址，开发代理由 Vite 配置提供。
 
-跨域直连时，在构建环境配置包含 `/api` 的 `VITE_API_BASE_URL`，后端允许相应浏览器来源并接收 Bearer 身份头。CSV 下载接入时，响应以 `Content-Disposition` 提供安全文件名，跨域配置暴露该响应头供客户端读取。生产静态服务及反向代理示例见[前端说明](../../frontend/README.md#生产部署)，部署验证按该环境单独记录。
+跨域直连时，在构建环境配置包含 `/api` 的 `VITE_API_BASE_URL`，后端允许相应浏览器来源并接收 Bearer 身份头。CSV 下载接入时，响应以 `Content-Disposition` 提供安全文件名，跨域配置暴露该响应头供客户端读取。生产静态服务与反向代理的接入方式见[前端说明](../../frontend/README.md#生产部署)，部署验证按该环境单独记录。容器部署（`frontend/Dockerfile` 多阶段构建并由根目录 `compose.yml` 编排，统一路径前缀经构建参数 `VITE_BASE` 注入，镜像内 Caddy 反向代理目标为 `api:8000`，生产经既有 Caddy 网关按路径前缀接入）见[容器部署](../deployment.md)。

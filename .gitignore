@@ -35,6 +35,7 @@ logs/
 # ---- 环境变量与密钥（严禁提交） ----
 .env
 .env.*
+!.env.example
 !frontend/.env.example
 config.json
 config.test.json

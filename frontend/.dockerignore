@@ -1,0 +1,9 @@
+# 构建前端镜像时排除安装产物与本地环境文件，保证构建可复现。
+node_modules
+dist
+coverage
+playwright-report
+test-results
+.env
+.env.*
+.env.local
