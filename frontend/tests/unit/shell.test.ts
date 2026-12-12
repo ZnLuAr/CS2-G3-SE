@@ -362,6 +362,8 @@ describe('外壳的待核实横幅', () => {
     expect(elsewhere[0]!.text()).toContain('售卡结果待核实：会员 12 的健身房卡')
     expect(elsewhere[0]!.get('a').attributes('href')).toBe('/front/sales')
     expect(elsewhere[1]!.text()).toContain('建档结果待核实：顾清言')
+  })
+
 
   it('入场登记的待核实记录同样显示横幅，说明会员编号并指向入场页；入场页自己不叠横幅', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
