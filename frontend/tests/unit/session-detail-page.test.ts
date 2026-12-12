@@ -131,7 +131,7 @@ describe('课次详情页（模拟响应）', () => {
     expect(getSession).not.toHaveBeenCalled()
     const alert = wrapper.get('[role="alert"]')
     expect(alert.text()).toContain('没有找到这个课次')
-    expect(alert.text()).toContain('课次编号应是不以 0 开头的正整数，请从课程安排重新进入。')
+    expect(alert.text()).toContain('课次编号应是不以 0 开头的正整数，请从课表或课程安排重新进入。')
     expect(alert.get('a[href="/sessions"]').text()).toBe('返回课程安排')
   })
 

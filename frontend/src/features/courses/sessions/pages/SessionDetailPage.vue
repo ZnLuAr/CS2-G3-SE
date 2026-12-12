@@ -190,13 +190,13 @@ const { data, isPending, isError, error, refetch } = useQuery({
 const notFound = computed(() => sessionId.value === undefined
   || (isError.value && error.value instanceof ApiError && error.value.status === 404))
 
-// 编号非法的提示按角色指向来路：会员从课程安排进入，前台与管理员从课程推荐进入（与 backLink 同一判定）。
+// 编号非法的提示按角色指向来路：会员与教练分别从课程安排和课表进入，前台与管理员从课程推荐进入（与 backLink 同一判定）。
 const notFoundMessage = computed(() => {
   if (sessionId.value !== undefined) return '这个课次不存在，或当前账号无法查看。'
   const fromRecommendations = backLink.value.to === '/front/recommendations'
   return fromRecommendations
     ? '课次编号应是不以 0 开头的正整数，请从课程推荐重新进入。'
-    : '课次编号应是不以 0 开头的正整数，请从课程安排重新进入。'
+    : '课次编号应是不以 0 开头的正整数，请从课表或课程安排重新进入。'
 })
 
 // ===== 会员预约（预约动作与确认对话框） =====
