@@ -185,3 +185,76 @@ def test_measurement_report_uses_store_timezone():
     output = format_measurement_statistics(stats, timezone_name="Asia/Shanghai")
 
     assert "末测 2026-11-02 04:00" in output
+
+
+def test_equipment_statistics_zero_part_yields_zero_rate():
+    stats = summarize_equipment([
+        equipment(1, status="maintenance"),
+        equipment(2, status="retired"),
+        equipment(3, status="retired"),
+    ])
+
+    assert stats.available_count == 0
+    assert stats.available_rate_pct == Decimal("0.00")
+    assert stats.retired_rate_pct == Decimal("66.67")
+
+
+def test_equipment_without_maintenance_records_has_undefined_resolution_rate():
+    stats = summarize_equipment([equipment(1), equipment(2)])
+
+    assert stats.maintenance_record_count == 0
+    assert stats.open_maintenance_count == 0
+    assert stats.maintenance_resolution_rate_pct is None
+
+
+def test_equipment_status_percentages_round_independently():
+    stats = summarize_equipment([
+        equipment(1),
+        equipment(2, status="maintenance"),
+        equipment(3, status="retired"),
+    ])
+
+    assert stats.available_rate_pct == Decimal("33.33")
+    assert stats.maintenance_rate_pct == Decimal("33.33")
+    assert stats.retired_rate_pct == Decimal("33.33")
+    assert (
+        stats.available_rate_pct + stats.maintenance_rate_pct + stats.retired_rate_pct
+        == Decimal("99.99")
+    )
+
+
+def test_measurement_statistics_breaks_time_ties_by_record_id():
+    stats = summarize_measurements([
+        measurement(32, day=15, weight="76.00"),
+        measurement(31, day=15, weight="80.00"),
+    ])
+
+    assert stats.members[0].weight_delta_kg == Decimal("-4.00")
+
+
+def test_statistics_reject_non_view_records():
+    with pytest.raises(InvalidInputError, match="器械统计只接受"):
+        summarize_equipment([object()])
+    with pytest.raises(InvalidInputError, match="维修统计只接受"):
+        summarize_equipment([equipment(1)], [object()])
+    with pytest.raises(InvalidInputError, match="体测统计只接受"):
+        summarize_measurements([object()])
+
+
+def test_statistics_accept_generator_inputs():
+    equipment_stats = summarize_equipment(
+        (equipment(number) for number in (1, 2, 3)),
+        (maintenance(11, 1, resolved=True) for _ in (None,)),
+    )
+    assert equipment_stats.total_count == 3
+    assert equipment_stats.resolved_maintenance_count == 1
+    assert equipment_stats.maintenance_resolution_rate_pct == Decimal("100.00")
+
+    measurement_stats = summarize_measurements(
+        row for row in (
+            measurement(31, day=1, weight="80.00"),
+            measurement(32, day=2, weight="76.00"),
+        )
+    )
+    assert measurement_stats.record_count == 2
+    assert measurement_stats.members[0].weight_delta_kg == Decimal("-4.00")

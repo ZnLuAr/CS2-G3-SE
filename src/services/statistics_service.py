@@ -71,7 +71,6 @@ def _maintenance_records(
             raise InvalidInputError("维修完成时刻和完成人必须同时存在或同时为空")
         seen.add(record.id)
         rows.append(record)
-    rows.sort(key=lambda item: (item.reported_at, item.id))
     return rows
 
 
