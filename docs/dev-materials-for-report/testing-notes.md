@@ -2623,4 +2623,3 @@
 - **前端**（合并头实跑）：全量 Vitest 983 项通过（64 个文件，`--maxWorkers=4`；报表单元 70 项）。
 - **合并缺陷修正**：`design-system.spec.ts` 顶部冲突解决时丢失 `openAccounts` 的结束括号，报表常量与 `openReports` 被嵌进函数体内，`vue-tsc` 报 TS1005（文件尾缺 `}`）；恢复该括号（提交 `5231e1ac`）后生产构建通过，触及的 `design-system.spec.ts` 与 `reports.spec.ts` 经 `npx playwright test --list` 列出 84 项（语法核对，不起浏览器）。
 - **MySQL 沿用核对**：真实 MySQL 全套不在本分支重跑，按白名单目录外无差异、后端导入闭包相同沿用开发分支被测提交 `04c6b1a4` 的结果。两条命令复核：排除前端、文档、Web 适配层与替身测试目录后的差异比对对 `04c6b1a4` 退出 0；导入闭包比对退出 0（两侧各 158 个模块逐模块相同）。
-
