@@ -3,9 +3,9 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import LogsPage from '../../src/features/logs/pages/LogsPage.vue'
+import LogsPage from '../../src/features/operation-logs/pages/LogsPage.vue'
 import { appContextKey } from '../../src/app/context'
-import { logsApiKey, type LogEntryView, type LogSnapshotInfo, type LogsApi } from '../../src/features/logs/api'
+import { logsApiKey, type LogEntryView, type LogSnapshotInfo, type LogsApi } from '../../src/features/operation-logs/api'
 import { ApiError } from '../../src/shared/api/errors'
 
 const ADMIN = { accountId: '4', role: 'admin', memberId: null, coachId: null }

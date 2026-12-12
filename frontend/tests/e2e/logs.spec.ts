@@ -48,8 +48,8 @@ const LONG_FRAMES_ENTRY = {
   ...ERROR_ENTRY,
   truncated: false,
   frames: [
-    { filename: 'src/features/logs/domain/services/audit_log_query_service.py', lineNumber: 128, functionName: 'collect_filtered_entries' },
-    { filename: 'src/features/logs/domain/repositories/audit_log_query_repository.py', lineNumber: 64, functionName: 'select_page_by_snapshot' },
+    { filename: 'src/features/operation-logs/domain/services/audit_log_query_service.py', lineNumber: 128, functionName: 'collect_filtered_entries' },
+    { filename: 'src/features/operation-logs/domain/repositories/audit_log_query_repository.py', lineNumber: 64, functionName: 'select_page_by_snapshot' },
   ],
 }
 

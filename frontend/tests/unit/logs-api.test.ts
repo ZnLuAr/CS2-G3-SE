@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { isLogSnapshotInfo } from '../../src/features/logs/api'
-import { hasLogFilters, parseLogQuery, toEntryParams, toLogLocationQuery } from '../../src/features/logs/snapshotQuery'
+import { isLogSnapshotInfo } from '../../src/features/operation-logs/api'
+import { hasLogFilters, parseLogQuery, toEntryParams, toLogLocationQuery } from '../../src/features/operation-logs/snapshotQuery'
 import type { LocationQuery } from 'vue-router'
 
 describe('isLogSnapshotInfo（2xx 响应体形状校验）', () => {

@@ -49,6 +49,3 @@ CLAUDE.md
 docs/archive/
 docs/internal/
 docs/design-drafts/
-
-# 「运行时与本地文件」节的 logs/ 规则会误伤日志浏览功能域目录，这里重新包含。
-!frontend/src/features/logs/
