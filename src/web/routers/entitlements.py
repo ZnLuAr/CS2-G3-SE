@@ -76,8 +76,8 @@ def get_gym_card(
 ) -> EntitlementGymCardResponse:
     """健身卡详情：期限卡显示有效期窗口，次卡显示剩余入场次数与来源。
 
-    允许角色：member（仅本人卡）、receptionist、admin；会员查他人的卡与
-    不存在的卡一样返回 404「健身房卡不存在」（Service 判定）。
+    允许角色：member（仅本人卡）、receptionist、admin；403：当前角色无权
+    查看（含教练）；404：卡不存在或会员查他人的卡（Service 判定，不泄露存在性）。
     """
 
     return gym_card_from_view(logic.entitlements.get_gym_card(actor, int(gym_card_id)))
@@ -90,8 +90,8 @@ def void_gym_card(
 ) -> EntitlementGymCardResponse:
     """作废健身卡：无请求体；自然幂等（重复作废返回当前结果），历史记录保留。
 
-    允许角色：admin（member、receptionist、coach 403「当前角色不能作废健身房卡」）。
-    提交结果未知时按路径里的卡编号重读详情比对 `status` 核实。
+    允许角色：admin；403：当前角色无权作废；404：卡不存在。提交结果未知
+    时按路径里的卡编号重读详情比对 `status` 核实。
     """
 
     return gym_card_from_view(logic.entitlements.void_gym_card(actor, int(gym_card_id)))
@@ -111,7 +111,7 @@ def list_lesson_packages(
     """课包列表：按会员、状态、日期与可用课节上限分页查询。
 
     允许角色：member（`memberId` 条件被 Service 收敛到本人）、receptionist、admin
-    （教练 403「教练不能查询课包」；数据范围在 Service 判定）。
+    （教练 403：当前角色无权查看；数据范围在 Service 判定）。
     """
     result = logic.entitlements.list_lesson_packages(
         actor,
@@ -134,8 +134,8 @@ def get_lesson_package(
 ) -> EntitlementLessonPackageResponse:
     """课包详情：总课节、剩余与占用（可用课节由服务端算好输出）和有效期。
 
-    允许角色：member（仅本人课包）、receptionist、admin；会员查他人的课包与
-    不存在的课包一样返回 404「课包不存在」（Service 判定）。
+    允许角色：member（仅本人课包）、receptionist、admin；403：当前角色无权
+    查看（含教练）；404：课包不存在或会员查他人的课包（Service 判定，不泄露存在性）。
     """
     return EntitlementLessonPackageResponse.from_view(
         logic.entitlements.get_lesson_package(actor, int(lesson_package_id))
@@ -149,7 +149,7 @@ def void_lesson_package(
 ) -> EntitlementLessonPackageResponse:
     """作废课包：无请求体；自然幂等（重复作废返回当前结果）。
 
-    允许角色：admin（其他角色 403「当前角色不能作废课包」）。课包尚有预约
+    允许角色：admin；403：当前角色无权作废；404：课包不存在。课包尚有预约
     占用的课节或存在未结束的预约时，Service 抛 409 并附拒绝原因；提交结果
     未知时按路径里的课包编号重读详情比对 `status` 核实。
     """

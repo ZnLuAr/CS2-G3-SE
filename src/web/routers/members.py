@@ -111,9 +111,9 @@ def get_gym_membership(
 ) -> GymMembershipResponse:
     """会员健身资格：某业务日期是否普通会员与可作为入场来源的健身卡。
 
-    允许角色：member（仅本人，查他人的会员档案不存在一样 404）、receptionist、
-    admin（教练 403；数据归属在 Service 判定）。`businessDate` 不带时按门店时区
-    当天换算（Service 决定）。
+    允许角色：member（仅本人，查他人的与档案不存在一样 404：不泄露存在性）、
+    receptionist、admin；403：当前角色无权查看（含教练；数据归属在 Service
+    判定）。`businessDate` 不带时按门店时区当天换算（Service 决定）。
     """
     view = logic.entitlements.get_gym_membership(
         actor,
