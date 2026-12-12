@@ -12,6 +12,7 @@ declare module 'vue-router' {
     public?: boolean
     roles: Role[]
     title?: string
+    staffTitle?: string
     description?: string
   }
 }
@@ -28,8 +29,8 @@ export function createAppRouter(
     routes: [
       { path: '/', name: 'home', component: FeaturePage, meta: { roles: [] } },
       { path: '/login', name: 'login', component: LoginPage, meta: { public: true, roles: [] } },
-      ...featureRoutes.map(({ path, title, description, roles, page }) => ({
-        path, component: page ?? FeaturePage, meta: { title, description, roles },
+      ...featureRoutes.map(({ path, title, staffTitle, description, roles, page }) => ({
+        path, component: page ?? FeaturePage, meta: { title, staffTitle, description, roles },
       })),
       // 状态页也带标题：已登录时顶栏显示它，作为本页唯一的 h1。
       { path: '/forbidden', name: 'forbidden', component: StatusPage, props: { kind: 'forbidden' }, meta: { title: '无权访问', roles: [] } },
