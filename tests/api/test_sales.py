@@ -356,7 +356,7 @@ def expected_lesson_package_result() -> dict:
             "id": "4201", "memberId": "12", "productId": "41",
             "saleOrderId": "9002", "saleItemId": "7102", "name": "10 节私教课包",
             "totalLessons": 10, "remainingLessons": 10, "reservedLessons": 0,
-            "availableLessons": 10, "validFrom": "2026-12-09", "validUntil": None, "status": "active",
+            "validFrom": "2026-12-09", "validUntil": None, "status": "active",
             "createdAt": SOLD, "updatedAt": SOLD,
         },
         "giftGrants": [
@@ -437,7 +437,7 @@ def expected_detail() -> dict:
                 "id": "4202", "memberId": "12", "productId": "41",
                 "saleOrderId": order_id, "saleItemId": "7104",
                 "name": "10 节私教课包", "totalLessons": 10,
-                "remainingLessons": 9, "reservedLessons": 1, "availableLessons": 8,
+                "remainingLessons": 9, "reservedLessons": 1,
                 "validFrom": "2026-12-09", "validUntil": "2027-12-09",
                 "status": "active", "createdAt": SOLD, "updatedAt": SOLD,
             },
