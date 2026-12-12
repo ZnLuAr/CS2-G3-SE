@@ -1038,8 +1038,6 @@ svg { display: block; }
 .account-link__manual .input { flex: 1 1 160px; max-width: 320px; }
 .account-link__manual .btn { flex: 0 0 auto; }
 @media (max-width: 719px) {
-  /* 窄屏顶栏折成两行，实际高度高于 --topbar-h：面板滚入视口时多留一档余量 */
-  .account-panel, .account-create { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
   /* 详情面板的动作行窄屏铺开：按钮可以折行，但每个都是触控高度，收起按钮不再单独折成 32px 的一小条 */
   .account-panel__actions .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
   /* 折卡片后放开账号表格用户名格的禁折行：长用户名在这里折行，不盖住也不裁掉同行的状态徽标（限定账号表格，不动会员页） */
