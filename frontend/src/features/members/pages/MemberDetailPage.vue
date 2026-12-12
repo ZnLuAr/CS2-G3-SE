@@ -72,7 +72,7 @@
                 class="btn"
                 :class="data.status === 'active' ? 'btn-danger' : 'btn-secondary'"
                 :disabled="busy || pending.active"
-                @click="confirming = true"
+                @click="openConfirm"
               >
                 {{ statusAction }}
               </button>
@@ -96,10 +96,10 @@
       <ConfirmDialog
         v-if="isAdmin"
         v-model:open="confirming"
-        :title="data.status === 'active' ? '归档档案？' : '恢复档案？'"
+        :title="confirmTarget.status === 'archived' ? '归档档案？' : '恢复档案？'"
         :message="confirmMessage"
-        :confirm-label="data.status === 'active' ? '归档档案' : '恢复档案'"
-        :danger="data.status === 'active'"
+        :confirm-label="confirmTarget.status === 'archived' ? '归档档案' : '恢复档案'"
+        :danger="confirmTarget.status === 'archived'"
         @confirm="submitStatus()"
       />
     </template>
@@ -120,6 +120,7 @@ import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { formatDateTime } from '../../../shared/format'
 import { frontRoles, roleHome } from '../../../shared/navigation'
 import { isMemberView, malformedMemberView, useMemberApi, type MemberStatus, type MemberView } from '../api'
+import { cacheWriteMark, writtenSince, type CacheWrite } from '../cacheWrite'
 import MemberCard from '../components/MemberCard.vue'
 import { memberDetailPath } from '../listQuery'
 import { takeMemberSaved } from '../savedNotice'
@@ -145,11 +146,18 @@ const memberId = computed<EntityId | undefined>(() => {
   return isEntityId(own) ? own : undefined
 })
 
+/** 本页详情查询与详情缓存共用的键：查询、缓存写入、取消与失效都经它构造，避免同一个键写散后各改各的。 */
+function detailKey(subject: EntityId): readonly unknown[] {
+  return ['member', owner, subject]
+}
+
 // useQuery 返回一组 ref，解构后在模板里直接使用；查询键带上当前账号，取消信号交给接口适配。
 // 2xx 响应体先过 isMemberView 再写缓存：修改资料页共用这个缓存键载入原值，只对自己发出的请求过形状检查，
 // 详情页放进缓存的畸形对象会原样流进那里的表单，所以在这里拦下（形状不对按加载失败处理，可重试）。
 const { data, isPending, isError, error, refetch } = useQuery({
-  queryKey: ['member', owner, memberId],
+  // 键包成 computed 跟随路由参数指向的会员；memberId 缺失（编号不合法或账号未关联档案）时查询已禁用，
+  // 占位的空字符串不会用于取数，也不会与任何真实编号（不以 0 开头的正整数）相撞。
+  queryKey: computed(() => detailKey(memberId.value ?? '')),
   queryFn: async ({ queryKey, signal }) => {
     const view = await api.getMember(queryKey[2] as EntityId, signal)
     if (!isMemberView(view)) throw malformedMemberView()
@@ -187,6 +195,10 @@ const isAdmin = role === 'admin'
 // 归档 / 恢复命令的状态：confirming 是确认对话框开关，busy 只覆盖 POST 在途；
 // commandError 与 commandNotice 是命令的一次性提示；pending 是结果待核实态。
 const confirming = ref(false)
+/** 确认对话框打开那一刻记下的目标：会员编号、姓名（写进正文）与要提交的状态。对话框的标题、正文、确认按钮与提交
+ *  都只用这一份，不随之后的详情刷新变化；对话框关闭（确认、取消、路由切换、状态已变）时清空。 */
+const confirmTarget = reactive<{ id: EntityId | null; name: string; status: MemberStatus | null }>(
+  { id: null, name: '', status: null })
 const busy = ref(false)
 // 命令在途时它作用的会员编号：页面卸载或原地切到另一名会员时按它让相关缓存过期；命令得出结论后清空。
 let busySubject: EntityId | null = null
@@ -211,7 +223,7 @@ function owns(attempt: number, subject: EntityId): boolean {
 
 /** 让命令作用的那名会员的详情缓存与会员列表缓存过期：命令在途或待核实态未解决就被放弃时用，下次进入页面时重查。 */
 function expireForAbandoned(subject: EntityId): void {
-  void queryClient.invalidateQueries({ queryKey: ['member', owner, subject] })
+  void queryClient.invalidateQueries({ queryKey: detailKey(subject) })
   void queryClient.invalidateQueries({ queryKey: ['members', owner] })
 }
 
@@ -229,11 +241,36 @@ onUnmounted(() => {
   if (subject !== null) expireForAbandoned(subject)
 })
 
+/** 打开确认对话框：记下这一刻的目标（会员编号、姓名与要提交的状态），之后对话框只呈现与提交这一份。 */
+function openConfirm(): void {
+  const current = data.value
+  if (!current) return
+  confirmTarget.id = current.id
+  confirmTarget.name = current.name
+  // 要提交的状态与当时按钮的方向一致：有效会员归档，其余恢复。
+  confirmTarget.status = current.status === 'active' ? 'archived' : 'active'
+  confirming.value = true
+}
+
 const confirmMessage = computed(() => {
-  if (!data.value) return ''
-  const target = `${data.value.name}（编号 ${data.value.id}）`
-  if (data.value.status === 'active') return `将归档会员 ${target}。归档后保留全部历史与账号关联，该会员不能再购买产品或新建预约。`
+  if (confirmTarget.id === null) return ''
+  const target = `${confirmTarget.name}（编号 ${confirmTarget.id}）`
+  if (confirmTarget.status === 'archived') return `将归档会员 ${target}。归档后保留全部历史与账号关联，该会员不能再购买产品或新建预约。`
   return `将恢复会员 ${target}。恢复后可以重新购买产品与预约。`
+})
+
+// 对话框开着时详情刷新带回来的状态已经不是打开时的那一种（例如另一名管理员已经归档或恢复了这名会员），
+// 或者页面上已经不是这名会员：记下的目标不再成立，关掉对话框；要操作就重新点按钮，按当时的状态重新确认。
+watch([data, confirming], ([view, open]) => {
+  if (!open || confirmTarget.status === null) return
+  const stillImplied = view !== undefined && view.id === confirmTarget.id
+    && (view.status === 'active' ? 'archived' : 'active') === confirmTarget.status
+  if (!stillImplied) confirming.value = false
+})
+
+// 对话框关掉（确认、取消、路由切换、状态已变）之后记下的目标不再使用，清空。
+watch(confirming, (open) => {
+  if (!open) { confirmTarget.id = null; confirmTarget.name = ''; confirmTarget.status = null }
 })
 
 /** 归档 / 恢复按钮文案：提交中显示进行时；核实期间由待核实提示条驱动反馈，按钮文案保持原样。 */
@@ -252,8 +289,11 @@ async function submitStatus(explicit?: MemberStatus): Promise<void> {
   // 「重新归档 / 重新恢复」：待核实记录先收起（提示条不显示，命令按钮由 busy 控制），新命令有结论之前留在本地，
   // 被明确拒绝（不含 401 与 404：401 由全局处理，404 重新拉详情）时放回。直接点按钮提交时没有上一条记录。
   if (!current || busy.value || (pending.active && explicit === undefined)) return
-  const target = explicit ?? (current.status === 'active' ? 'archived' : 'active')
-  const subject = current.id
+  // 对话框确认：目标与作用的会员取打开那一刻记下的那一份，不在确认时重读当前状态；
+  // 「重新归档 / 重新恢复」：目标取传入的原状态，作用的是本页会员。
+  const target = explicit ?? confirmTarget.status
+  const subject = explicit === undefined ? confirmTarget.id : current.id
+  if (target === null || subject === null) return
   const resumed = pending.active
   const resumedRecordId = pending.recordId
   if (pending.active) {
@@ -269,11 +309,13 @@ async function submitStatus(explicit?: MemberStatus): Promise<void> {
   busySubject = subject
   commandError.value = null
   commandNotice.value = null
+  // 命令发出前记下详情缓存的写入标记：返回后标记没变才把返回的档案直接写进缓存，变了只失效（见 applyResult）。
+  const snapshot = cacheWriteMark(queryClient, detailKey(subject))
   try {
-    const updated = await api.setMemberStatus(current.id, target)
+    const updated = await api.setMemberStatus(subject, target)
     // 2xx 但响应体不是档案对象：结果按未知处理，没有编号可查。
     if (!isMemberView(updated)) { enterPending(attempt, target, null, subject); return }
-    await applyResult(updated, attempt, subject)
+    await applyResult(updated, attempt, subject, snapshot)
   } catch (caught) {
     if (!(caught instanceof ApiError)) { enterPending(attempt, target, null, subject); return }
     if (isUnknownOutcome(caught)) {
@@ -335,6 +377,8 @@ async function verifyOutcome(attempt: number = attemptSeq): Promise<void> {
   const target = pending.target
   if (!id || !subject || pending.phase === 'verifying') return
   pending.phase = 'verifying'
+  // 核实读取发出前记下详情缓存的写入标记：读回后标记没变才把查到的档案直接写进缓存，变了只失效（见 applyResult）。
+  const snapshot = cacheWriteMark(queryClient, detailKey(subject))
   try {
     // 核实直接读接口、不经过查询缓存：查询库对同一个键已有在途请求时会直接复用它，同一会员新一次命令的核实
     // 就会等到新命令之前发出的旧读取；直接读取同样不会把页面详情查询翻成错误态，404 与读取失败只意味着
@@ -347,7 +391,7 @@ async function verifyOutcome(attempt: number = attemptSeq): Promise<void> {
       return
     }
     if (view.status === target) {
-      await applyResult(view, attempt, subject)
+      await applyResult(view, attempt, subject, snapshot)
       return
     }
     if (owns(attempt, subject)) pending.phase = 'idle'
@@ -356,27 +400,39 @@ async function verifyOutcome(attempt: number = attemptSeq): Promise<void> {
   }
 }
 
-/** 命令成功或核实查到目标状态：写详情缓存、失效会员列表缓存；页面还在原地时显示一次性提示。 */
-async function applyResult(view: MemberView, attempt: number, subject: EntityId): Promise<void> {
+/** 命令成功或核实查到目标状态：写或失效详情缓存、失效会员列表缓存；页面还在原地时显示一次性提示。
+ *  snapshot 是命令或核实读取发出前记下的详情缓存写入标记（见 submitStatus 与 verifyOutcome）。 */
+async function applyResult(view: MemberView, attempt: number, subject: EntityId, snapshot: CacheWrite): Promise<void> {
   // 这次结果已不拥有页面（卸载、切到另一名会员或有更新的命令）：不写页面状态，也不把返回的档案写进
   // 详情缓存（它可能盖掉这期间别的写入，例如保存的修改资料），只让命令作用的那名会员的缓存过期。
   if (!owns(attempt, subject)) {
     expireForAbandoned(subject)
     return
   }
-  // 页面仍在原地：先取消该会员在途的详情查询再写缓存——归档提交前发出的后台刷新可能在写缓存之后
-  // 才返回旧状态，把「已归档」盖回「有效」。取消是异步的，等待之后重新判断归属，再写缓存。
-  await queryClient.cancelQueries({ queryKey: ['member', owner, subject] })
+  // 页面仍在原地：先取消该会员在途的详情查询——归档提交前发出的后台刷新可能在写缓存之后才返回旧状态，
+  // 把「已归档」盖回「有效」。已经完成的写入取消拦不住，交给下面的写入标记分辨；取消是异步的，
+  // 等待之后重新判断归属，再动缓存。
+  await queryClient.cancelQueries({ queryKey: detailKey(subject) })
   if (!owns(attempt, subject)) {
     expireForAbandoned(subject)
     return
   }
-  // 详情缓存直接写入（键与详情页 useQuery 相同），状态徽标与归档时间随新数据更新。
-  queryClient.setQueryData(['member', owner, subject], view)
+  // 详情缓存：请求在途期间没有被别的查询写过（写入标记没变）才直接写入返回的档案（键与详情页 useQuery
+  // 相同），状态徽标与归档时间随新数据更新；被写过（例如窗口重新聚焦触发的后台刷新已经显示别人改过的
+  // 联系方式）时，手里的这份档案可能比那份旧，不覆盖，只让详情缓存失效（页面挂着详情查询，会立刻重取）。
+  const key = detailKey(subject)
+  if (writtenSince(cacheWriteMark(queryClient, key), snapshot)) {
+    void queryClient.invalidateQueries({ queryKey: key })
+  } else {
+    queryClient.setQueryData(key, view)
+  }
   // 列表缓存按账号整体失效：管理员回到 /admin/members 看到新状态。失效也是异步的，等待之后重新判断
   // 归属才写页面状态。
   await queryClient.invalidateQueries({ queryKey: ['members', owner] })
   if (!owns(attempt, subject)) return
+  // 上一轮「重新归档 / 重新恢复」被明确拒绝时留下的错误提示随成功结论一起清掉；核实仍停在待核实态的
+  // 那些分支（verifyOutcome 里 phase 置回 idle 的三处）不清，错误提示继续说明上次被拒的原因。
+  commandError.value = null
   pending.active = false
   pending.phase = 'idle'
   pending.recordId = null

@@ -1054,6 +1054,9 @@ svg { display: block; }
 /* 按钮给足最宽状态（5 字文案）的最小宽度，空闲 / 提交中 / 核实中三态切换不改动作列与提示条按钮组的宽度 */
 .member-detail-actions .btn { min-width: 120px; }
 .member-status-pending .notice__actions .btn { min-width: 120px; }
+/* 窄屏（320 宽）下提示条放不下并排的两枚按钮：动作组允许折行，按钮各自保持 120px 最小宽与 44px 高，不再超出提示条 */
+.member-status-pending .notice__actions { flex-wrap: wrap; max-width: 100%; }
+
 /* ---------- 顶栏通知入口：会员的未读提示（数字牌复用号牌样式）；窄屏放不下，由侧栏入口承担 ---------- */
 .topbar-notify { display: inline-flex; align-items: center; gap: var(--s-1); min-height: var(--ctl-h); padding: 0 var(--s-2); font-size: 14px; font-weight: 500; color: var(--text); text-decoration: none; border-radius: var(--r-m); }
 .topbar-notify:hover { background: var(--bg-surface); }
