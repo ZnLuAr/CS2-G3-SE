@@ -13,17 +13,17 @@ const STAMP = '2026-10-19T02:00:00Z'
 const DURATION_PURCHASE = {
   kind: 'duration', id: '31', memberId: '12', productId: '3', name: '季卡',
   validDays: 90, startPolicy: 'immediate', validFrom: '2026-11-01', validUntil: '2027-01-30', status: 'active',
-  origin: { kind: 'purchase', saleOrderId: '88', saleItemId: '101' }, createdAt: STAMP, updatedAt: STAMP,
+  origin: { originKind: 'purchase', saleOrderId: '88', saleItemId: '101' }, createdAt: STAMP, updatedAt: STAMP,
 } as const
 const VISIT_PURCHASE = {
   kind: 'visit', id: '32', memberId: '12', productId: '4', name: '十次卡',
   totalEntries: 10, remainingEntries: 8, status: 'active',
-  origin: { kind: 'purchase', saleOrderId: '89', saleItemId: '102' }, createdAt: STAMP, updatedAt: STAMP,
+  origin: { originKind: 'purchase', saleOrderId: '89', saleItemId: '102' }, createdAt: STAMP, updatedAt: STAMP,
 } as const
 const GIFTED = {
   kind: 'duration', id: '35', memberId: '12', productId: '5', name: '赠月卡',
   validDays: 30, startPolicy: 'append', validFrom: '2027-01-31', validUntil: '2027-03-02', status: 'active',
-  origin: { kind: 'gift', giftGrantId: '61', triggerSaleOrderId: '77', triggerSaleItemId: '78', giftRuleId: '9' },
+  origin: { originKind: 'gift', giftGrantId: '61', triggerSaleOrderId: '77', triggerSaleItemId: '78', giftRuleId: '9' },
   createdAt: STAMP, updatedAt: STAMP,
 } as const
 const CARDS: ReadonlyArray<typeof DURATION_PURCHASE | typeof VISIT_PURCHASE | typeof GIFTED> = [DURATION_PURCHASE, VISIT_PURCHASE, GIFTED]

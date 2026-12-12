@@ -269,6 +269,14 @@ describe('会员详情页（模拟响应）', () => {
     expect(wrapper.findAll('.related a')).toHaveLength(2)
   })
 
+  it('资格接口返回 2xx 但形状不合合同时按读取失败显示，可稍后重查', async () => {
+    const { wrapper } = await mountDetail('/front/members/1043', RECEPTIONIST, vi.fn().mockResolvedValue(ALICE),
+      vi.fn().mockResolvedValue({ memberId: '1043', businessDate: '2026/12/09', isMember: true, eligibleCardIds: ['31'] }))
+    expect(wrapper.get('.entitlement-summary').text()).toContain('资格加载失败')
+    // 档案区照常渲染，不被摘要的读取失败牵连。
+    expect(wrapper.get('.member-card__name').text()).toBe('林晓棠')
+  })
+
   it('会员账号没有关联档案时不发请求，给出返回首页', async () => {
     const { wrapper, getMember } = await mountDetail('/profile', { ...MEMBER, memberId: null })
     expect(getMember).not.toHaveBeenCalled()

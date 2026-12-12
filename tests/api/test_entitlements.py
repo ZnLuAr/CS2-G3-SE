@@ -194,7 +194,7 @@ def duration_body() -> dict:
         "kind": "duration", "id": "31", "memberId": "12", "productId": "5",
         "name": "标准年卡", "validDays": 365, "startPolicy": "immediate",
         "validFrom": "2026-11-01", "validUntil": "2027-10-31", "status": "active",
-        "origin": {"kind": "purchase", "saleOrderId": "88", "saleItemId": "101"},
+        "origin": {"originKind": "purchase", "saleOrderId": "88", "saleItemId": "101"},
         "createdAt": "2026-11-01T02:00:00Z", "updatedAt": "2026-11-01T02:00:00Z",
     }
 
@@ -203,7 +203,7 @@ def visit_body(card_id: str = "32", status: str = "active") -> dict:
     return {
         "kind": "visit", "id": card_id, "memberId": "12", "productId": "6",
         "name": "30 次卡", "totalEntries": 30, "remainingEntries": 27, "status": status,
-        "origin": {"kind": "purchase", "saleOrderId": "88", "saleItemId": "101"},
+        "origin": {"originKind": "purchase", "saleOrderId": "88", "saleItemId": "101"},
         "createdAt": "2026-11-01T02:00:00Z", "updatedAt": "2026-11-01T02:00:00Z",
     }
 
@@ -232,7 +232,7 @@ def test_list_gym_cards_maps_query_and_returns_page(client):
                 "name": "赠送月卡", "validDays": 30, "startPolicy": "immediate",
                 "validFrom": "2026-11-01", "validUntil": "2026-12-01", "status": "active",
                 "origin": {
-                    "kind": "gift", "giftGrantId": "15", "triggerSaleOrderId": "88",
+                    "originKind": "gift", "giftGrantId": "15", "triggerSaleOrderId": "88",
                     "triggerSaleItemId": "102", "giftRuleId": "3",
                 },
                 "createdAt": "2026-11-01T02:00:00Z", "updatedAt": "2026-11-01T02:00:00Z",
@@ -298,7 +298,7 @@ def test_get_gym_card_detail_returns_both_kinds(client):
     logic().view = GIFTED_DURATION_CARD
     gifted = client.get("/api/gym-cards/33", headers=auth(RECEPTIONIST))
     assert gifted.status_code == 200
-    assert gifted.json()["origin"]["kind"] == "gift"
+    assert gifted.json()["origin"]["originKind"] == "gift"
 
     logic().view = VISIT_CARD
     visit = client.get("/api/gym-cards/32", headers=auth(ADMIN))

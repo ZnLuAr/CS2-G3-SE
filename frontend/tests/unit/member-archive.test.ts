@@ -28,6 +28,8 @@ const ADMIN: Actor = { accountId: '4', role: 'admin', memberId: null, coachId: n
 const MEMBER: Actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
 const ALICE: MemberView = { id: '1043', name: '林晓棠', phone: '13900000002', status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: UPDATED }
 const ARCHIVED_ALICE: MemberView = { ...ALICE, status: 'archived', archivedAt: ARCHIVED }
+// 详情页的健身资格摘要区在挂载时就会请求；给一个生效中的空资格即可。
+
 const EVE: MemberView = { id: '14', name: 'Eve', phone: null, status: 'archived', archivedAt: ARCHIVED, createdAt: CREATED, updatedAt: UPDATED }
 const WANG: MemberView = { id: '2044', name: '王大力', phone: null, status: 'active', archivedAt: null, createdAt: CREATED, updatedAt: UPDATED }
 const ARCHIVED_WANG: MemberView = { ...WANG, status: 'archived', archivedAt: ARCHIVED }

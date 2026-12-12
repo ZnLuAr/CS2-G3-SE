@@ -36,7 +36,7 @@
               <dt>入场次数</dt><dd class="num">{{ card.remainingEntries }}/{{ card.totalEntries }} 次</dd>
             </template>
             <dt>状态</dt><dd><EntitlementStatusBadge :status="card.status" /></dd>
-            <template v-if="card.origin.kind === 'purchase'">
+            <template v-if="card.origin.originKind === 'purchase'">
               <dt>来源</dt><dd>购买</dd>
               <dt>销售订单</dt><dd class="num">{{ card.origin.saleOrderId }}（明细 {{ card.origin.saleItemId }}）</dd>
             </template>

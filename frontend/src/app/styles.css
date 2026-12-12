@@ -1017,10 +1017,22 @@ svg { display: block; }
   .account-link__picker .search { flex-wrap: wrap; }
 }
 
+/* ---------- 共用会员选择器 ---------- */
+/* 选会员：表单工作面在上，搜索状态与候选表在下，两者间距 24 */
+.member-picker { display: grid; gap: var(--s-3); }
+.member-picker__btns { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.member-picker__btns .btn { min-height: var(--ctl-h); }
+.member-picker__search-state { margin: 0; font-size: 14px; color: var(--text-2); }
+.member-picker__results td.member-picker__action { text-align: right; }
+@media (max-width: 719px) {
+  .member-picker__btns .btn { flex: 1 1 auto; }
+  /* 卡片式下编号、姓名、状态在第一行，「选择」独占第二行并靠右 */
+  .data td.member-picker__action { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
+}
+
 /* ---------- 权益与入场 ---------- */
 /* 权益列表页：左窄列筛选面板与右宽列列表取黄金比例（0.618 : 1）；1200 以下折成单列（筛选面板在上、列表在下） */
 .entitlements-layout { display: grid; grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); gap: var(--s-3); align-items: start; }
-.entitlements-side { position: sticky; top: var(--s-3); }
 /* 右栏自身也是嵌套网格，补上同样的列定义：表格的最小内容宽不再撑开页面，超宽的表格收进纸面里横向滚动 */
 .entitlements-main { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); align-content: start; }
 /* 筛选面板做成工作面：分段条件与日期字段纵向排布 */
@@ -1034,9 +1046,9 @@ svg { display: block; }
 .entitlements-picker__title { margin: 0; font-size: 16px; font-weight: 700; }
 .entitlements-picker__hint { margin: 0; font-size: 14px; color: var(--text-2); }
 /* 员工视角的会员上下文条：定位对象在左，更换入口在右 */
-.entitlements-context { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s-2); min-height: 44px; padding: var(--s-1) var(--s-3); }
+.entitlements-context { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s-2); min-height: var(--ctl-h); padding: var(--s-1) var(--s-3); }
 /* 课包余额三分类各占一段，数字与说明同行；三段之间可折行，超宽的单元格不撑开整张表 */
-.entitlement-balance { display: inline-flex; align-items: baseline; gap: 4px; margin-right: var(--s-2); }
+.entitlement-balance { display: inline-flex; align-items: baseline; gap: var(--s-1); margin-right: var(--s-2); }
 /* 课包表的两列内容长：余额三分类与「起，无截止日期」放得下时单行放下，放不下时随单元格折行（.data td 默认不折行） */
 .entitlement-table td.c-balance, .entitlement-table td.c-validity { white-space: normal; }
 /* 详情纸面单列：键值表、作废按钮与已作废说明从上到下纵向排列 */
@@ -1055,7 +1067,6 @@ svg { display: block; }
 }
 @media (max-width: 1199px) {
   .entitlements-layout { grid-template-columns: minmax(0, 1fr); }
-  .entitlements-side { position: static; }
 }
 @media (max-width: 719px) {
   .entitlement-balance { display: flex; }
@@ -1063,6 +1074,41 @@ svg { display: block; }
   .entitlement-table td.c-validity, .entitlement-table td.c-balance { grid-column: 1 / -1; grid-row: auto; }
   /* 课包卡片的总课节与余额格前面带列名（data-label 已写在模板里），右上角不再是裸数字 */
   .entitlement-table td.c-lessons::before, .entitlement-table td.c-balance::before { content: attr(data-label) " "; color: var(--text-3); }
+}
+
+/* ---------- 入场登记 ---------- */
+/* 左「会员与资格」: 右「来源与登记」取黄金比例（0.618 : 1）；复用权益页的双栏栅格 */
+.entry-side { display: grid; gap: var(--s-2); padding: var(--s-3); align-content: start; }
+.entry-side__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entry-side__summary { margin: 0; font-size: 14px; }
+.entry-side__link { font-size: 14px; justify-self: start; }
+.entry-main { min-width: 0; display: grid; gap: var(--s-3); align-content: start; }
+/* 候选来源的分组与单选行：触控高度 44，名称与说明同行 */
+.entry-source { display: grid; gap: var(--s-2); margin: 0; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--bg-surface); }
+.entry-source__legend { padding: 0; font-size: 14px; font-weight: 700; }
+.entry-source__group { display: grid; gap: var(--s-1); }
+.entry-source__label { margin: 0; font-size: 13px; color: var(--text-2); }
+.entry-source__option { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); min-height: 44px; padding: var(--s-1) var(--s-2); border: 1px solid var(--line); border-radius: var(--r-s); cursor: pointer; }
+.entry-source__option:has(.entry-source__radio:checked) { border-color: var(--line-control); background: var(--bg); }
+.entry-source__radio { width: 18px; height: 18px; margin: 0; align-self: center; }
+.entry-source__name { font-weight: 600; }
+.entry-source__detail { font-size: 13px; color: var(--text-2); }
+.entry-source__note { font-size: 13px; color: var(--text-3); }
+/* 预约来源占位说明：单独一行小字 */
+.entry-bookings__hint { margin: 0; font-size: 13px; color: var(--text-2); }
+/* 结果待核实面板：标题、说明与核实按钮；核实失败沿用全局错误条 */
+.entry-pending { display: grid; gap: var(--s-2); padding: var(--s-3); }
+.entry-pending__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entry-pending__message { margin: 0; font-size: 14px; }
+.entry-pending__verify { justify-self: start; }
+/* 提交「登记入场」：主按钮，靠左与候选列表对齐 */
+.entry-submit__btn { justify-self: start; }
+/* 入场结果卡：标题与键值表 */
+.entry-outcome { display: grid; gap: var(--s-2); padding: var(--s-3); }
+.entry-outcome__title { margin: 0; font-size: 16px; font-weight: 700; }
+.entry-outcome__hint { margin: 0; font-size: 13px; color: var(--text-2); }
+@media (max-width: 719px) {
+  .entry-source__option { min-height: var(--ctl-h); }
 }
 
 /* ---------- 会员详情页动作容器与归档 / 恢复待核实提示条：按钮文案在 4 字（归档档案）与 5 字（正在归档…）之间切换 ---------- */

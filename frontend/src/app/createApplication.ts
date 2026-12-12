@@ -21,6 +21,7 @@ import { createRoomApi, roomApiKey } from '../features/courses/venues/api'
 import { createSalesApi, salesApiKey } from '../features/sales/api'
 import { accountApiKey, createAccountApi } from '../features/accounts/api'
 import { createEntitlementApi, entitlementApiKey } from '../features/products/entitlements/api'
+import { createEntryApi, entryApiKey } from '../features/sales/entries/api'
 import { createNotificationApi, notificationApiKey } from '../features/notifications/api'
 import { createProductsApi, productsApiKey } from '../features/products/api'
 import { createGiftRulesApi, giftRulesApiKey } from '../features/products/gift-rules/api'
@@ -77,6 +78,7 @@ export function createApplication(options: { history?: RouterHistory; storage?: 
   app.provide(salesApiKey, createSalesApi(client))
   app.provide(accountApiKey, createAccountApi(client))
   app.provide(entitlementApiKey, createEntitlementApi(client))
+  app.provide(entryApiKey, createEntryApi(client))
   app.provide(notificationApiKey, createNotificationApi(client))
   app.provide(productsApiKey, createProductsApi(client))
   app.provide(giftRulesApiKey, createGiftRulesApi(client))

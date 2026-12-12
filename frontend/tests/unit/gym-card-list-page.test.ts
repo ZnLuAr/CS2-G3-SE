@@ -19,19 +19,19 @@ const SCOPED_MEMBER: MemberView = { id: '12', name: '张三', phone: '1380000000
 const DURATION: GymCardView = {
   kind: 'duration', id: '31', memberId: '12', productId: '5', name: '标准年卡',
   validDays: 365, startPolicy: 'immediate', validFrom: '2026-11-01', validUntil: '2027-10-31',
-  status: 'active', origin: { kind: 'purchase', saleOrderId: '88', saleItemId: '101' },
+  status: 'active', origin: { originKind: 'purchase', saleOrderId: '88', saleItemId: '101' },
   createdAt: STAMP, updatedAt: STAMP,
 }
 const VISIT: GymCardView = {
   kind: 'visit', id: '32', memberId: '12', productId: '6', name: '30 次卡',
   totalEntries: 30, remainingEntries: 27, status: 'active',
-  origin: { kind: 'purchase', saleOrderId: '89', saleItemId: '103' },
+  origin: { originKind: 'purchase', saleOrderId: '89', saleItemId: '103' },
   createdAt: STAMP, updatedAt: STAMP,
 }
 const GIFTED: GymCardView = {
   kind: 'duration', id: '33', memberId: '12', productId: '5', name: '赠送月卡',
   validDays: 30, startPolicy: 'append', validFrom: '2027-11-01', validUntil: '2027-11-30',
-  status: 'void', origin: { kind: 'gift', giftGrantId: '15', triggerSaleOrderId: '88', triggerSaleItemId: '102', giftRuleId: '3' },
+  status: 'void', origin: { originKind: 'gift', giftGrantId: '15', triggerSaleOrderId: '88', triggerSaleItemId: '102', giftRuleId: '3' },
   createdAt: STAMP, updatedAt: STAMP,
 }
 

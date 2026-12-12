@@ -2,6 +2,8 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { OperationSpecs, PendingCommand } from '../shared/pendingCommands'
 import { CREATE_MEMBER_PATH } from '../features/members/listQuery'
 import { isMemberInput } from '../features/members/validation'
+import { ENTRY_REGISTER_PATH } from '../features/sales/entries/routes'
+import { isEntryInput } from '../features/sales/entries/validation'
 import { FAULT_REPORT_PATH, faultReportPath, truncateCodePoints } from '../features/equipment/listQuery'
 import { isFaultReportInput } from '../features/equipment/validation'
 import { isEntityId } from '../shared/api/types'
@@ -20,6 +22,12 @@ export const pendingSpecs: OperationSpecs = {
     label: '建档结果待核实',
     describe: input => (isMemberInput(input) ? input.name : ''),
     path: CREATE_MEMBER_PATH,
+  },
+  register_entry: {
+    validate: isEntryInput,
+    label: '入场登记结果待核实',
+    describe: input => (isEntryInput(input) ? `会员 ${input.memberId}` : ''),
+    path: ENTRY_REGISTER_PATH,
   },
   report_fault: {
     validate: isFaultReportInput,
@@ -72,12 +80,14 @@ export const pendingSpecs: OperationSpecs = {
  * 器械 7 的报修页只接管器械 7 的记录，不该把器械 6 的处理入口也藏掉。
  * 建档页接管本账号的 create_member 记录；报修页接管挂在路由参数那件器械上的 report_fault 记录；
  * 我的预约页接管本账号的预约与取消预约记录，我的候补页接管加入候补记录；销售办理页接管本账号的销售待核实记录。
+ * 入场登记页接管本账号的 register_entry 记录。
  * 按路由记录比较，不比较地址栏字符串：记录的 path 是注册时的模式（不带尾斜杠），地址写成 /front/members/new/ 时同样能对上。
  */
 export function isHandledOnRoute(route: Pick<RouteLocationNormalizedLoaded, 'matched' | 'params'>, record: PendingCommand): boolean {
   const leaf = route.matched[route.matched.length - 1]
   if (leaf === undefined) return false
   if (leaf.path === CREATE_MEMBER_PATH) return record.operation === 'create_member'
+  if (leaf.path === ENTRY_REGISTER_PATH) return record.operation === 'register_entry'
   if (leaf.path === FAULT_REPORT_PATH) {
     if (record.operation !== 'report_fault' || !isFaultReportInput(record.input)) return false
     const param = route.params.equipmentId

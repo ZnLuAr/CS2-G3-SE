@@ -13,6 +13,7 @@ from src.errors.base import ErrorAction
 from src.models.contracts import (
     AccountView,
     Actor,
+    BookingEntryAuthorization,
     BookingStatus,
     BookingView,
     CoachView,
@@ -21,15 +22,24 @@ from src.models.contracts import (
     CourseTagRemovalView,
     CourseTagView,
     CourseView,
+    DurationGymCardEntryAuthorization,
+    DurationGymCardProductView,
+    DurationGymCardView,
+    EntryView,
     EquipmentStatus,
     EquipmentView,
-    MaintenanceView,
-    DurationGymCardProductView,
     GiftActivationPolicy,
-    GymCardStartPolicy,
+    GiftedGymCardOriginView,
     GymCardProductView,
+    GymCardStartPolicy,
+    GymCardStatus,
+    GymCardView,
+    GymMembershipView,
     LessonPackageGiftRuleView,
     LessonPackageProductView,
+    LessonPackageStatus,
+    LessonPackageView,
+    MaintenanceView,
     MeasurementComparison,
     MeasurementView,
     MemberStatus,
@@ -38,11 +48,14 @@ from src.models.contracts import (
     NotificationReadResultView,
     NotificationView,
     Page,
+    PurchasedGymCardOriginView,
     Role,
     RoomView,
     SessionStatus,
     SessionView,
+    VisitGymCardEntryAuthorization,
     VisitGymCardProductView,
+    VisitGymCardView,
     WaitlistStatus,
     WaitlistSummaryView,
     WaitlistView,
@@ -912,46 +925,6 @@ class ConsumptionResponse(ApiModel):
         )
 
 
-class EntitlementPurchasedOriginResponse(ApiModel):
-    """购买来源的健身卡；`kind` 是 HTTP 层补的判别键（View 联合没有它）。"""
-
-    kind: Literal["purchase"]
-    sale_order_id: BusinessId
-    sale_item_id: BusinessId
-
-
-class EntitlementGiftedOriginResponse(ApiModel):
-    """赠送来源的健身卡；赠卡编号、触发订单明细与命中的规则版本。"""
-
-    kind: Literal["gift"]
-    gift_grant_id: BusinessId
-    trigger_sale_order_id: BusinessId
-    trigger_sale_item_id: BusinessId
-    gift_rule_id: BusinessId
-
-
-EntitlementGymCardOrigin = Annotated[
-    EntitlementPurchasedOriginResponse | EntitlementGiftedOriginResponse, Field(discriminator="kind")
-]
-
-
-def _gym_card_origin_from_view(origin: GymCardOriginView) -> EntitlementGymCardOrigin:
-    """购买与赠送两个来源形按 View 类型分派，并补上判别键 `kind`。"""
-    if isinstance(origin, GiftedGymCardOriginView):
-        return EntitlementGiftedOriginResponse(
-            kind="gift",
-            gift_grant_id=str(origin.gift_grant_id),
-            trigger_sale_order_id=str(origin.trigger_sale_order_id),
-            trigger_sale_item_id=str(origin.trigger_sale_item_id),
-            gift_rule_id=str(origin.gift_rule_id),
-        )
-    return EntitlementPurchasedOriginResponse(
-        kind="purchase",
-        sale_order_id=str(origin.sale_order_id),
-        sale_item_id=str(origin.sale_item_id),
-    )
-
-
 class EntitlementDurationGymCardResponse(ApiModel):
     """期限卡形：按 `validFrom`～`validUntil` 的日历窗口生效。"""
 
@@ -965,7 +938,7 @@ class EntitlementDurationGymCardResponse(ApiModel):
     valid_from: date
     valid_until: date
     status: GymCardStatus
-    origin: EntitlementGymCardOrigin
+    origin: GymCardOriginResponse
     created_at: datetime
     updated_at: datetime
 
@@ -982,7 +955,7 @@ class EntitlementDurationGymCardResponse(ApiModel):
             valid_from=view.valid_from,
             valid_until=view.valid_until,
             status=view.status,
-            origin=_gym_card_origin_from_view(view.origin),
+            origin=_origin_from_view(view.origin),
             created_at=to_utc(view.created_at),
             updated_at=to_utc(view.updated_at),
         )
@@ -999,7 +972,7 @@ class EntitlementVisitGymCardResponse(ApiModel):
     total_entries: int
     remaining_entries: int
     status: GymCardStatus
-    origin: EntitlementPurchasedOriginResponse
+    origin: PurchasedGymCardOriginResponse
     created_at: datetime
     updated_at: datetime
 
@@ -1014,7 +987,7 @@ class EntitlementVisitGymCardResponse(ApiModel):
             total_entries=view.total_entries,
             remaining_entries=view.remaining_entries,
             status=view.status,
-            origin=_gym_card_origin_from_view(view.origin),
+            origin=_origin_from_view(view.origin),
             created_at=to_utc(view.created_at),
             updated_at=to_utc(view.updated_at),
         )
@@ -1628,6 +1601,131 @@ class LessonPackageResponse(ApiModel):
             status=view.status,
             created_at=to_utc(view.created_at),
             updated_at=to_utc(view.updated_at),
+        )
+
+# 小写、带短横线的标准 UUID：入场命令的请求编号格式（合同 12.7.1，与前端 requests.ts 同一口径）。
+REQUEST_ID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+RequestId = Annotated[str, StringConstraints(strict=True, pattern=REQUEST_ID_PATTERN)]
+
+
+class DurationGymCardSourceRequest(ApiModel):
+    """入场来源的期限卡形：按 `kind` 判别，带健身卡编号。"""
+
+    kind: Literal["duration_gym_card"]
+    gym_card_id: BusinessId
+
+
+class VisitGymCardSourceRequest(ApiModel):
+    """入场来源的次卡形：按 `kind` 判别，带健身卡编号。"""
+
+    kind: Literal["visit_gym_card"]
+    gym_card_id: BusinessId
+
+
+class BookingSourceRequest(ApiModel):
+    """入场来源的当日预约形：按 `kind` 判别，带预约编号。"""
+
+    kind: Literal["booking"]
+    booking_id: BusinessId
+
+
+EntrySourceRequest = Annotated[
+    DurationGymCardSourceRequest | VisitGymCardSourceRequest | BookingSourceRequest,
+    Field(discriminator="kind"),
+]
+
+
+class EntryRegisterRequest(ApiModel):
+    """入场登记请求；来源三形按 `kind` 判别，字段顺序 `memberId, source`（合同 12.7.1）。"""
+
+    request_id: RequestId
+    member_id: BusinessId
+    source: EntrySourceRequest
+
+
+class DurationGymCardAuthorizationResponse(ApiModel):
+    """期限卡来源的入场授权：首次入场时刻与授权业务日期。"""
+
+    kind: Literal["duration_gym_card"]
+    entry_id: BusinessId
+    member_id: BusinessId
+    business_date: date
+    gym_card_id: BusinessId
+    authorized_at: datetime
+
+
+class VisitGymCardAuthorizationResponse(ApiModel):
+    """次卡来源的入场授权：另带扣减 1 次后的剩余入场次数。"""
+
+    kind: Literal["visit_gym_card"]
+    entry_id: BusinessId
+    member_id: BusinessId
+    business_date: date
+    gym_card_id: BusinessId
+    remaining_entries: int
+    authorized_at: datetime
+
+
+class BookingAuthorizationResponse(ApiModel):
+    """当日预约来源的入场授权：不扣课节，只记预约编号。"""
+
+    kind: Literal["booking"]
+    entry_id: BusinessId
+    member_id: BusinessId
+    business_date: date
+    booking_id: BusinessId
+    authorized_at: datetime
+
+
+EntryAuthorizationResponse = Annotated[
+    DurationGymCardAuthorizationResponse
+    | VisitGymCardAuthorizationResponse
+    | BookingAuthorizationResponse,
+    Field(discriminator="kind"),
+]
+
+
+class EntryResponse(ApiModel):
+    """入场记录：会员、授权来源、业务日期、入场时刻与操作者。"""
+
+    id: BusinessId
+    member_id: BusinessId
+    authorization: EntryAuthorizationResponse
+    business_date: date
+    entered_at: datetime
+    operator_id: BusinessId
+
+    @classmethod
+    def from_view(cls, view: EntryView) -> EntryResponse:
+        """authorization 三形按 View 类型分派；共有的授权字段在下面统一转换。"""
+        authorization = view.authorization
+        common = {
+            "entry_id": str(authorization.entry_id),
+            "member_id": str(authorization.member_id),
+            "business_date": authorization.business_date,
+            "authorized_at": to_utc(authorization.authorized_at),
+        }
+        if isinstance(authorization, BookingEntryAuthorization):
+            authorization_model = BookingAuthorizationResponse(
+                kind="booking", booking_id=str(authorization.booking_id), **common,
+            )
+        elif isinstance(authorization, VisitGymCardEntryAuthorization):
+            authorization_model = VisitGymCardAuthorizationResponse(
+                kind="visit_gym_card", gym_card_id=str(authorization.gym_card_id),
+                remaining_entries=authorization.remaining_entries, **common,
+            )
+        else:
+            authorization_model = DurationGymCardAuthorizationResponse(
+                kind="duration_gym_card", gym_card_id=str(authorization.gym_card_id), **common,
+            )
+        return cls(
+            id=str(view.id),
+            member_id=str(view.member_id),
+            authorization=authorization_model,
+            business_date=view.business_date,
+            entered_at=to_utc(view.entered_at),
+            operator_id=str(view.operator_id),
         )
 
 
