@@ -22,7 +22,9 @@ jobs:
   changes:
     name: 前端变更检测
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
@@ -82,6 +84,8 @@ jobs:
     # 固定 24.04：ubuntu-latest 已是 26.04，Playwright 1.57 的
     # install --with-deps 尚不支持给它装系统依赖。
     runs-on: ubuntu-24.04
+    # 全套用例加安装浏览器要跑几分钟；浏览器或开发服务器挂起时不占满默认的 6 小时。
+    timeout-minutes: 15
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     defaults:
