@@ -151,31 +151,39 @@ test('mock：空快照与筛选无结果文案区分；清除筛选还原地址�
   await expect(page.getByText('日志还是空的')).toBeVisible()
 })
 
-test('mock：390 宽展开长调用帧的条目，调用帧折行不撑出表格与展开块', async ({ page }) => {
+test('mock：390 / 1024 宽展开长调用帧的条目，调用帧折行不撑出表格与展开块', async ({ page }) => {
   await openLogs(page, { entries: { items: [LONG_FRAMES_ENTRY, INFO_ENTRY], total: 2, page: 1, pageSize: 20 }, rowCount: 2 })
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.locator('tbody tr:not(.log-detail)').first().click()
-  await expect(page.locator('.log-detail')).toBeVisible()
+  for (const width of [390, 1024]) {
+    await page.setViewportSize({ width, height: 844 })
+    if (await page.locator('.log-detail').count() === 0) await page.locator('tbody tr:not(.log-detail)').first().click()
+    await expect(page.locator('.log-detail')).toBeVisible()
 
-  // 展开行所在的表格不产生横向溢出。
-  const [tableScrollWidth, tableClientWidth] = await page.locator('table').evaluate(
-    table => [table.scrollWidth, table.clientWidth] as const)
-  expect(tableScrollWidth).toBeLessThanOrEqual(tableClientWidth)
-  // 展开块自身也不产生横向溢出：帧放不下时折行，不允许内部出现被裁掉或可滚动的区域。
-  const [tdScrollWidth, tdClientWidth] = await page.locator('.log-detail td').evaluate(
-    td => [td.scrollWidth, td.clientWidth] as const)
-  expect(tdScrollWidth).toBeLessThanOrEqual(tdClientWidth)
-  // 回归锁：块级帧的右缘按定义不超包含块，这条只在调用帧改回 nowrap 或行内显示时失败。
-  const [frameRights, tdContentRight] = await page.evaluate(() => {
-    const td = document.querySelector('.log-detail td')!
-    const tdStyle = getComputedStyle(td)
-    const contentRight = td.getBoundingClientRect().right
-      - parseFloat(tdStyle.borderRightWidth) - parseFloat(tdStyle.paddingRight)
-    const frames = [...document.querySelectorAll('.log-detail__frame')]
-    return [frames.map(frame => frame.getBoundingClientRect().right), contentRight] as const
-  })
-  expect(frameRights.length).toBe(2)
-  for (const right of frameRights) expect(right).toBeLessThanOrEqual(tdContentRight)
+    // 页面本身不横向滚动：表格超宽时收进面板（.table-block > .sheet 的 overflow-x: auto）里滚动，单元格内容不被裁掉。
+    const [pageScrollWidth, pageClientWidth] = await page.evaluate(() =>
+      [document.documentElement.scrollWidth, document.documentElement.clientWidth] as const)
+    expect(pageScrollWidth, `${width} 宽页面`).toBe(pageClientWidth)
+    const [tableScrollWidth, tableClientWidth] = await page.locator('table').evaluate(
+      table => [table.scrollWidth, table.clientWidth] as const)
+    expect(tableScrollWidth, `${width} 宽展开行不撑出表格`).toBeLessThanOrEqual(tableClientWidth)
+    const [sheetScrollWidth, sheetClientWidth] = await page.locator('.table-block > .sheet').evaluate(
+      sheet => [sheet.scrollWidth, sheet.clientWidth] as const)
+    expect(sheetScrollWidth, `${width} 宽面板内容不超出面板`).toBeLessThanOrEqual(sheetClientWidth)
+    // 展开块自身也不产生横向溢出：帧放不下时折行，不允许内部出现被裁掉或可滚动的区域。
+    const [tdScrollWidth, tdClientWidth] = await page.locator('.log-detail td').evaluate(
+      td => [td.scrollWidth, td.clientWidth] as const)
+    expect(tdScrollWidth, `${width} 宽展开块`).toBeLessThanOrEqual(tdClientWidth)
+    // 回归锁：块级帧的右缘按定义不超包含块，这条只在调用帧改回 nowrap 或行内显示时失败。
+    const [frameRights, tdContentRight] = await page.evaluate(() => {
+      const td = document.querySelector('.log-detail td')!
+      const tdStyle = getComputedStyle(td)
+      const contentRight = td.getBoundingClientRect().right
+        - parseFloat(tdStyle.borderRightWidth) - parseFloat(tdStyle.paddingRight)
+      const frames = [...document.querySelectorAll('.log-detail__frame')]
+      return [frames.map(frame => frame.getBoundingClientRect().right), contentRight] as const
+    })
+    expect(frameRights.length, `${width} 宽`).toBe(2)
+    for (const right of frameRights) expect(right, `${width} 宽帧右缘`).toBeLessThanOrEqual(tdContentRight)
+  }
 })
 
 test('mock：表格行支持键盘展开，键盘聚焦带焦点环，回车展开、空格收起', async ({ page }) => {
