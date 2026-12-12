@@ -2138,3 +2138,8 @@
 - **变更**：合并提交 `292be6a1` 解决 12 个冲突文件：应用装配、后端路由注册与样式取两侧并集（到课节排在前）；`schemas.py` 到课模型段在前、产品与销售模型段在后；`courses/routes.ts` 删除占位的 attendees 路由（到课域提供带页面版本）；`navigation.test.ts` 管理员已实现清单取两侧并集；三份开发记录取条目并集（同名不同正文取并入对象一侧）；backend.md 与 frontend.md 各节、tests/README.md 浏览器段按「快照为底、插入到课内容」合并。功能清单到课四行核对后无需改动（`76deb2f5` 已更新备注，状态保持开发中待真实联调）。
 - **验证**：`292be6a1` 上 `pytest tests/contracts` 18 项、`pytest tests/api` 549 项（销售检查点 495 项加到课域 54 项）、全量 Vitest 974 项（64 个文件）、生产构建通过；被合并触及的 11 个浏览器用例文件收集 214 条无语法错误；`navigation.test.ts` 定向 7 项通过。详见测试笔记同日条目。
 - **遗留问题**：不推送、不开 PR；真实 API 联调与全量浏览器运行待后续检查点。
+
+### [2026-12-12] 遗留问题：各页面的在途命令与待核实记录未纳入登录会话的归属判断
+
+- **没做的部分**：各页面在途命令与待核实记录的归属判断目前不区分登录会话。会员资料修改页按页面卸载、目标会员与登录账号是否变化判断（`frontend/src/features/members/pages/MemberEditPage.vue` 的保存与核实流程，账号已变后不再写详情缓存、只让原会员的缓存失效）；会员详情页的归档命令按尝试序号判断页面状态的归属（`frontend/src/features/members/pages/MemberDetailPage.vue`，命令结果不覆盖请求在途期间写入的详情缓存，依据 `frontend/src/features/members/cacheWrite.ts` 的写入标记比较）；待核实记录按登录账号隔离存储（`frontend/src/shared/pendingCommands.ts` 的存储键带账号，切换账号后读不到原账号的记录）。这些判断都以账号与页面状态为界，没有把一次登录会话单独编号，同一账号退出后重新登录，页面内已发出的在途请求与核实读取不会被视作另一会话。
+- **现有保护覆盖到的范围**：外壳层在切换账号、退出与凭据过期时取消在途 HTTP 请求、取消并清空私有查询缓存（`frontend/src/app/createApplication.ts` 的 `clearPrivateState` 与全局错误处理）；身份状态（`frontend/src/features/auth/store.ts`）在清理时递增内部代次计数，登录、身份恢复与退出操作的迟到结果在清理后不再生效。页面内业务命令的归属判断不在这一层。
