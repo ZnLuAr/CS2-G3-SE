@@ -98,8 +98,8 @@
 │   │   │   ├── prompts.py          # 输入收集
 │   │   │   ├── formatters.py       # 结果展示
 │   │   │   └── handlers/           # 业务交互处理器
-│   │   └── tui/                    # 终端界面（可选）
-│   │       └── app.py              # 可选终端界面的入口
+│   │   └── tui/                    # 终端界面的占位入口合同（未实现）
+│   │       └── app.py              # 终端界面入口方法的占位声明
 │   ├── web/                        # FastAPI HTTP 适配（路由、请求与响应模型、身份认证）
 │   └── tasks/                      # 单线程周期调度与关闭协调
 ├── frontend/                       # Vue、TypeScript 浏览器前端与前端测试

@@ -1,6 +1,6 @@
 # 后端架构与接口合同
 
-本分册维护后端实现的完整合同：Logic（流程编排）、Service（领域规则）、DB（数据库连接与仓储）、CLI/TUI 适配、后台任务、数据类型、异常、事务、锁、SQL 和后端验证。系统范围、前后端关系和分册入口见[总架构](../architecture.md)。浏览器端页面、路由和状态使用见[前端架构](frontend.md)。
+本分册维护后端实现的完整合同：Logic（流程编排）、Service（领域规则）、DB（数据库连接与仓储）、CLI 适配、后台任务、数据类型、异常、事务、锁、SQL 和后端验证。系统范围、前后端关系和分册入口见[总架构](../architecture.md)。浏览器端页面、路由和状态使用见[前端架构](frontend.md)。
 
 开发一个业务功能时，先在本分册找到对应的 Input、View 或 Page、权限和事务边界，再沿“交互入口 → Logic → Service → DB”实现。数据库操作使用调用方传入的 Session；Logic 统一管理一次用例的会话与提交。列表返回 `Page[T]`，详情返回固定 View，失败抛项目异常。
 
@@ -42,13 +42,13 @@
 
 ## 1. 项目基本情况
 
-本系统用于管理健身房会员、账号、产品销售、门禁入场、课程排期、预约、候补递补、站内通知、课程推荐、签到、消课、评价、体测、器械和经营报表。默认交互入口为命令行界面（CLI）；可选终端界面（TUI）与 CLI 共用应用流程和业务服务。
+本系统用于管理健身房会员、账号、产品销售、门禁入场、课程排期、预约、候补递补、站内通知、课程推荐、签到、消课、评价、体测、器械和经营报表。交互入口是命令行界面（CLI，默认入口）和浏览器应用，两者共用应用流程和业务服务；可选终端界面（TUI）没有实现，传入 `--tui` 时只输出提示并以退出码 1 结束。
 
 ### 用什么技术
 
 - **编程语言**：Python 3.10+
 - **数据库**：MySQL 8.4
-- **界面**：命令行（CLI），有时间再做终端界面（TUI）
+- **界面**：命令行（CLI）；浏览器应用在 `frontend/`，经 Web API 调用
 - **测试**：pytest
 - **Web API**：FastAPI 与 Pydantic 2，依赖安装见 `requirements/web.txt`
 
@@ -62,7 +62,7 @@
 flowchart TB
     App["应用装配与资源生命周期<br/>src/app.py"]
     CLI["默认 CLI<br/>src/ui/cli/"]
-    TUI["可选 TUI<br/>src/ui/tui/"]
+    TUI["终端界面入口合同（占位）<br/>src/ui/tui/"]
     API["HTTP API<br/>src/web/"]
     Worker["后台周期任务<br/>src/tasks/"]
     Logic["流程编排层<br/>src/logic/"]
@@ -85,7 +85,7 @@ flowchart TB
     DB --> Database
 ```
 
-实线表示业务调用，虚线表示应用装配。全部业务用例，包括写入、详情、列表和结果核实，统一从 Logic 进入。数据库维护命令使用第 7 章的专用连接和维护接口。
+实线表示业务调用，虚线表示应用装配。终端界面（TUI）节点是占位的入口合同：`src/ui/tui/` 只声明入口方法，方法未实现，当前没有装配，传入 `--tui` 时只输出提示并以退出码 1 结束。全部业务用例，包括写入、详情、列表和结果核实，统一从 Logic 进入。数据库维护命令使用第 7 章的专用连接和维护接口。
 
 ### 会员买健身房卡
 
@@ -101,7 +101,7 @@ flowchart TB
 
 | 层 | 文件位置 | 职责 |
 |---|---|---|
-| 交互适配 | `src/ui/cli/`、`src/ui/tui/`、`src/web/` | 采集和解析输入、提取可信身份、调用 Logic、转换展示或 HTTP 响应 |
+| 交互适配 | `src/ui/cli/`、`src/web/`（`src/ui/tui/` 是终端界面的占位入口合同） | 采集和解析输入、提取可信身份、调用 Logic、转换展示或 HTTP 响应 |
 | 流程编排 | `src/logic/` | 承接完整用例，管理读写 Session 和事务，协调服务调用、跨领域锁序、结果核实及提交后的后续动作 |
 | 领域服务 | `src/services/` | 复核账号、角色、数据范围和领域规则，在调用方 Session 中执行领域读写 |
 | 数据访问 | `src/db/` | 管理连接设施，提供参数绑定、查询、行锁和持久化接口 |
@@ -123,14 +123,15 @@ Logic 持有会话工厂，每次调用创建独立 Session，并在成功或失
 | `src/tasks/` | 周期任务、线程生命周期与关停协调 |
 | `src/security/passwords.py` | 密码格式校验、Argon2 哈希与验证 |
 | `src/logging/` | 日志生命周期、固定操作事件与日志快照公共入口 |
-| `src/ui/cli/`、`src/ui/tui/` | 默认 CLI 和可选 TUI |
+| `src/ui/cli/` | 默认 CLI（命令行界面） |
+| `src/ui/tui/` | 终端界面的占位入口合同：只声明入口方法，方法未实现；传入 `--tui` 时 `main` 只输出提示并以退出码 1 结束 |
 | `tests/contracts/`、`tests/unit/`、`tests/api/` | 公共声明、基础行为与 HTTP 适配测试 |
 | `tests/integration/`、`tests/support/` | 独立 MySQL 集成测试与共享测试资源 |
 | `sql/`、`docs/` | 数据库结构和项目文档 |
 
 后端合同集中维护在本分册，总览入口为 `docs/architecture.md`，参与步骤维护在 `docs/README.md`，工程规范维护在 `docs/project-standards.md`。开发进度、设计决策和测试发现分别记录到 `docs/dev-materials-for-report/development-log.md`、`design-decisions.md` 和 `testing-notes.md`。
 
-日志公共名称由 `src/logging/__init__.py` 导出。生命周期接口在 `lifecycle.py`，操作枚举、脱敏事件与日志失败提示在 `events.py`，固定快照读取和查询在 `snapshots.py`。密码工具由 `src/security/passwords.py` 提供。日志按第 11 章合同使用：用例层在成功路径写操作日志（如 `src/logic/review_logic.py` 的提交评价），CLI 与 TUI 的失败路径经 `src/errors/handler.py` 写入，Web 路由的失败请求由 `src/web/errors.py` 统一转为 17.5 节的合同错误响应，这条路径不写结构化应用日志（结果未知的细节只进服务端运行日志）。
+日志公共名称由 `src/logging/__init__.py` 导出。生命周期接口在 `lifecycle.py`，操作枚举、脱敏事件与日志失败提示在 `events.py`，固定快照读取和查询在 `snapshots.py`。密码工具由 `src/security/passwords.py` 提供。日志按第 11 章合同使用：用例层在成功路径写操作日志（如 `src/logic/review_logic.py` 的提交评价），CLI 的失败路径经 `src/errors/handler.py` 写入，Web 路由的失败请求由 `src/web/errors.py` 统一转为 17.5 节的合同错误响应，这条路径不写结构化应用日志（结果未知的细节只进服务端运行日志）。
 
 ## 4. 公共接口约定
 
@@ -520,7 +521,7 @@ def parse_args(argv: list[str] | None = None) -> StartupOptions: ...
 def main(argv: list[str] | None = None) -> int: ...
 ```
 
-`parse_args` 接受 `--config PATH`、`--tui` 和 `--help`，返回 `StartupOptions`；帮助退出码为 0，参数错误退出码为 2。
+`parse_args` 接受 `--config PATH`、`--tui` 和 `--help`，返回 `StartupOptions`；帮助退出码为 0，参数错误退出码为 2。传入 `--tui` 时，`main` 在加载配置和连接数据库之前向标准错误输出「TUI 尚未就绪，请使用默认 CLI 启动。」并返回 1。
 
 `main` 按以下顺序运行：
 
@@ -528,7 +529,7 @@ def main(argv: list[str] | None = None) -> int: ...
 2. 加载配置；
 3. 创建 `App`；
 4. 启动基础设施与业务服务；
-5. 运行默认 CLI 或可选 TUI；
+5. 运行默认 CLI；
 6. 关闭应用资源。
 
 正常退出、EOF 和 Ctrl+C 返回 0；配置、启动、运行或资源关闭失败返回 1。对终端输出项目异常的安全中文消息；未知异常输出固定提示，详细信息交给日志系统。
@@ -621,7 +622,7 @@ class LogicBundle:
     recommendations: RecommendationLogic
 ```
 
-目标装配中，App 先创建领域服务，再注入会话工厂装配各 Logic。CLI、TUI 和 HTTP 路由取得需要的 Logic；Worker 取得预约核对与推荐刷新入口。身份服务供其他领域服务复核账号、角色和关联档案。产品流程组合两类产品服务，课程流程组合教练、课程、场地服务；预约流程组合预约、候补、课程和通知服务。App 保留会话工厂的生命周期引用，业务调用由 Logic 创建 Session；业务服务在方法参数中接收本次 Session。
+目标装配中，App 先创建领域服务，再注入会话工厂装配各 Logic。CLI 和 HTTP 路由取得需要的 Logic；Worker 取得预约核对与推荐刷新入口。身份服务供其他领域服务复核账号、角色和关联档案。产品流程组合两类产品服务，课程流程组合教练、课程、场地服务；预约流程组合预约、候补、课程和通知服务。App 保留会话工厂的生命周期引用，业务调用由 Logic 创建 Session；业务服务在方法参数中接收本次 Session。
 
 ## 6. 数据库连接与事务
 
@@ -5666,12 +5667,13 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 评价 `REVIEW-01`、`REVIEW-02` | `/reviews` 创建、按角色范围查询；`/{review_id}` 详情 | ReviewView、Page |
 | 体测 `MEASURE-01`～`MEASURE-03` | `/measurements` 创建、列表、详情；`GET /measurements/compare` | MeasurementView、MeasurementComparison、Page |
 | 器械 `EQ-01`～`EQ-07` | `/equipment` 列表、创建、详情、编辑；`/{id}/faults`、`/faults/by-request/{requestId}`（报修与按请求编号核实报修结果）、`/{id}/retire`；`/{id}/maintenance` 列表与 `/{id}/maintenance/{maintenanceId}/finish` | EquipmentView、MaintenanceView、Page |
-| 收款 `PAY-01`、`PAY-02` | `GET /payments` 和 `/{id}` | PaymentView、Page；收款写入由销售用例完成 |
 | 报表 `REPORT-01`～`REPORT-05` | `GET /reports/revenue`、`/entitlements`、`/sessions`、`/coaches`；`GET /export/payments`、`/export/revenue`、`/export/memberships`、`/export/sessions`、`/export/coaches` | 固定报表 View 或 CsvExport |
 | 候补 `WAI-01`～`WAI-03` | `POST /waitlist`（member 本人 / receptionist / admin；请求体 memberId、sessionId、lessonPackageId、requestId）；`GET /waitlist/by-request/{requestId}`；`GET /waitlist` 列表（member 本人 / receptionist / admin，教练 403）；`GET /waitlist/{id}` 详情（member 本人 / receptionist / admin，教练与越权统一 404）；`POST /waitlist/{id}/leave`（member 本人 / receptionist / admin，教练与越权统一 404；无请求体，自然幂等）；`GET /sessions/{id}/waitlist-summary`（本课教练 / receptionist / admin） | WaitlistView、Page；教练的人数查询返回 WaitlistSummaryView |
 | 通知 `NOTIFY-01`～`NOTIFY-03` | `GET /api/notifications`（`unreadOnly`、`page`、`pageSize`）返回 Page[NotificationView]；`POST /api/notifications/{notification_id}/read` 返回 NotificationView；`POST /api/notifications/read-all` 返回 NotificationReadResultView；允许角色仅 member，由通知服务判定 | NotificationView、NotificationReadResultView、Page |
 | 标签与推荐 `TAG-01`～`TAG-03`、`REC-01` | `GET/POST /courses/{id}/tags` 查询及添加；`POST /courses/{id}/tags/remove`，请求体含 `tag`；`GET /recommendations?memberId=...` | CourseTagView、CourseTagRemovalView、推荐 Page |
 | 日志 `LOG-04` | `POST /log-snapshots`；`GET /log-snapshots/{snapshotId}/entries` | 快照标识与 Page[LogEntry] |
+
+收款流水与明细（`PAY-01`、`PAY-02`）的查询入口是命令行报表菜单（前台与管理员）的「收款查询」与「收款详情」，分别调用 `ReportLogic.list_payments` 与 `ReportLogic.get_payment`；Web 端提供 `GET /export/payments` 的 CSV 导出。
 
 路由族与调用的用例层入口：
 
@@ -5732,16 +5734,6 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 
 赠卡规则路由族 `GET/POST /api/gift-rules`、`GET /api/gift-rules/{rule_id}`、`POST /api/gift-rules/{rule_id}/replace` 与 `POST /api/gift-rules/{rule_id}/active` 仅管理员可用（查询与写操作相同），数据范围由 Service 判定，其他角色一律 403。列表查询参数为 `page`、`pageSize`（1～100）、`triggerProductId`、`rewardGymCardProductId` 与 `isActive`（只接受 `true` 或 `false`），按 `triggerProductId ASC, version DESC, id DESC` 稳定排序。创建请求体含 `triggerProductId`、`rewardGymCardProductId`、`rewardQuantity`（1～2147483647）与 `activationPolicy`（`immediate` 时数量必须为 1）；替换请求体不含触发产品，沿原规则创建下一版本并停用原版本。启停请求体为 `{active: boolean}`，重复设置同一状态返回当前视图。赠卡规则写操作不记录请求编号：提交结果未知返回 503 `verify` 时，`recordId` 是创建或替换的新版本规则编号（服务未返回时为 `null`），或启停时路径里的规则编号；调用方按编号或触发产品重读核对，不自动重发。
 
-#### 收款路由细化
-
-收款路由族 `/api/payments` 的逐条请求与响应约定如下（允许角色均为前台与管理员，由报表服务校验，路由层不重复判断）。单条响应使用 HTTP 类型 `PaymentResponse`：`id`、`saleOrderId`、`memberId`、`operatorId` 为业务编号字符串（`BusinessId`），`memberName` 与 `operatorName` 为 `string`（取值规则见 13.8.1），`amount` 为保留两位小数的十进制字符串（如 `"199.00"`），`method` 为 `"cash" | "card" | "transfer"`，`paidAt` 为 UTC 时刻。
-
-| 方法与路径 | 请求 | 响应 |
-|---|---|---|
-| `GET /api/payments` | 查询参数 `page`（整数 ≥1，默认 1）、`pageSize`（整数 1～100，默认 20）、`memberId`（`BusinessId`，可空，缺省不按会员筛选）、`method`（三种收款方式之一，可空，缺省不按方式筛选）、`start` 与 `end`（门店营业时区的日历日期 `YYYY-MM-DD`，必须同时提供，按付款时间筛选：组成前含后不含的日期窗口，前端把用户选择的结束日期加一天后作为 `end` 发送，后端按门店营业时区把两个日期换成当天零点；都不提供时不按时间筛选） | `Page[PaymentResponse]`，按付款时间降序，同一时刻按编号降序 |
-| `GET /api/payments/{paymentId}` | 路径编号 `paymentId` 为 `BusinessId`（`^[1-9][0-9]{0,18}$` 且 ≤ 2^63-1，非法 422 且 `fields=["payment_id"]`，路径参数按函数参数名进入 `fields`） | `PaymentResponse` |
-
-失败映射沿用 §17.5 的统一结构。422（`action="continue"`）：查询参数或编号格式校验失败（固定消息「请求字段格式不正确」，附 `fields`，路径参数按函数参数名、查询参数按别名进入）、`start` 与 `end` 只提供一个或 `start` 不早于 `end`、`method` 不在三种取值内（后两种输出异常自带的消息，无 `fields`）。403：会员或教练角色。404：收款记录不存在。503 `exit`：存储故障。
 销售办理与订单查询路由的允许角色：两条写入（`POST /api/sales/gym-cards`、`POST /api/sales/lesson-packages`）与两条按请求编号核实（`GET /api/sales/gym-cards/by-request/{requestId}`、`GET /api/sales/lesson-packages/by-request/{requestId}`）是 receptionist 与 admin；订单列表与详情（`GET /api/sale-orders`、`GET /api/sale-orders/{sale_order_id}`）是 member、receptionist 与 admin。售卡的请求体为 `{requestId, memberId, gymCardProductId, method}`，售课包的请求体为 `{requestId, memberId, lessonPackageProductId, method}`；`requestId` 在 HTTP 层只要求非空字符串，格式校验由 Logic 在开启会话之前完成，不合法返回 422（不带 `fields`）。核实只对创建该请求的操作者可见，别人的请求编号与没有这个编号一样返回 404；路径上的请求编号格式不合法同样返回 422（不带 `fields`），格式合法但查不到才是 404。订单列表的查询参数为 `page`、`pageSize`（1～100，默认 20）、`memberId`、`kind`（`gym_card` 或 `lesson_package`）、`operatorId`、`start`、`end`；`start`、`end` 是 `YYYY-MM-DD`，必须成对提供且 `start` 早于 `end`，按门店营业时区的日历日期组成前含后不含的窗口，不满足时返回 422，说明消息指出原因、不带 `fields`（`fields` 只用于请求字段本身的类型与范围校验，与 Logic 判定的其他输入不合法一致）。会员查询时不传 `memberId` 按本人查询，显式查询他人与订单不存在统一按 404 处理；没有会员档案的会员账号返回 403。排序固定为售出时间倒序，不开放参数。
 
 
