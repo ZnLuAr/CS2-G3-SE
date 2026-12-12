@@ -7,6 +7,13 @@
 ---
 
 ## 测试思路与策略
+### [2026-12-12] 顶栏窄屏修正并入销售检查点头后的验证与几何断言清欠
+- **环境**：Windows 11、独立工作树、分支 `fix/web-topbar-narrow`。合并提交 `a97b916d`（父起点头 `30aca2ff` 与销售检查点头 `1382cf4c`，后者含开发分支 `ba85852c`），本机虚拟环境跑后端（无 MySQL，路由替身）。
+- **合并核对**：对两个父提交均无删除文件、`git diff --check` 无输出、无冲突标记；三份开发记录条目为两父条目的并集（缺 0、多 0、正文不一致 0）；并入一侧固有的 6 处「同一段正文出现在两个条目下」按其原样保留，不在本次合并里修。
+- **合并头快速验证**：工作树根目录 `pytest tests/contracts tests/api -q -rs -p no:cacheprovider` 513 项通过（1 条 httpx 弃用警告，与既往相同）；`frontend/` 下 `npm run build` 通过、`npx vitest run tests/unit/shell.test.ts --maxWorkers=4` 6 项通过（各项检查串行运行）。
+- **清欠**：外壳用例 `shell.spec.ts` 里第二行几何断言的视口宽从 `window.innerWidth` 改为 `document.documentElement.clientWidth`，与量测同源；只改断言与注释，不起浏览器，`npx playwright test --list tests/e2e/shell.spec.ts` 列出 11 条用例（与本文件 11 条的登记一致）。
+- **MySQL 沿用核对**：真实 MySQL 全套不在本分支重跑，按两条核对沿用开发分支被测提交 `04c6b1a4` 的结果：白名单目录外差异比对与后端导入闭包比对均退出 0（本条回填时实测）。
+
 ### [2026-12-12] 销售订单与销售办理检查点的全量验证
 - **环境**：Windows 11 独立工作树（分支 `feat/web-sale-orders`）。被测提交 `8a23ee81`：销售订单与销售办理经合并头 `9b973bb9`、`b9f5183f` 合入同一条链（链上另有修正 `116fc7b4` 与 `a1b4e54e`），其后并入开发分支 `4a950433`、`ba85852c`（合并头 `3e0d664e`、`b1d9c445`）；开发分支头核对时仍为 `ba85852c`，`frontend` 与 `src/web` 两个目录的树与并入时相同，本机没有 MySQL。
 - **命令与结果**（各项检查串行运行）：工作树根目录 `python -B -X utf8 -m pytest tests/contracts -q -rs -p no:cacheprovider` 18 项通过；`python -B -X utf8 -m pytest tests/api -q -rs -p no:cacheprovider` 495 项通过（1 条 httpx 弃用警告）。`frontend/` 下 `npx vitest run` 59 个文件 913 项通过、`npm run build` 通过。全量浏览器测试 238 项通过 / 0 失败（Edge 通道、`--workers=1`，约 4.8 分钟；按文件：`design-system.spec.ts` 73、`equipment.spec.ts` 43、`coaches.spec.ts` 21、`accounts.spec.ts` 16、`products.spec.ts` 14、`schedule.spec.ts` 10、`notifications.spec.ts` 9、`member-edit.spec.ts` 9、`member-create.spec.ts` 9、`shell.spec.ts` 7、`members-list.spec.ts` 6、`member-detail.spec.ts` 6、`member-archive.spec.ts` 6、`sales.spec.ts` 5、`sale-orders.spec.ts` 4）。

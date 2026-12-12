@@ -232,7 +232,8 @@ async function expectSecondRowContained(page: Page) {
   // 左缘单独查：第二行靠右对齐（justify-content: flex-end），溢出会从顶栏左侧超出且不计入
   // scrollWidth，纵横溢出与右缘断言抓不到这个方向；本分支修的正是左侧溢出。
   const inside = await page.evaluate(() => {
-    const width = window.innerWidth
+    // 与下面几何量测同源：视口宽读布局视口 documentElement.clientWidth，不用含滚动条的 window.innerWidth。
+    const width = document.documentElement.clientWidth
     const bar = document.querySelector('.topbar')!
     const box = bar.getBoundingClientRect()
     const style = getComputedStyle(bar)
