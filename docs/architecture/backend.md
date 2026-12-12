@@ -4930,6 +4930,37 @@ class EquipmentService:
 
 实现状态：`EquipmentService` 9 个方法、`EquipmentRepository` 与 `MaintenanceRepository`（含报修与报废共用的未完成维修检查 `has_open`）、`EquipmentLogic` 同名入口与 CLI 器械菜单已按本节合同实现。报修的请求编号幂等与按请求编号核实已实现，命令行报修在确认之后、提交之前生成并打印请求编号，器械菜单提供「按请求编号核实报修」。报修锁定器械行并以锁定当前读复核无未完成维修，1213 死锁按上一段重试；完成维修的锁内复核顺序为报废优先、记录已完成幂等返回次之、状态与记录一致性最后，因此正常重复完成返回当前记录不重复写入，报废器械上的完成请求仍抛 `InvalidState`。器械与维修表未列入 12.4.2 的全局锁序，本域内部定序为器械行锁在前、维修记录锁在后。器械资料更新后的回读用同事务按主键的锁定读，回读结果就是行锁内的当前资料。MySQL 集成用例 18 条（`tests/integration/test_equipment.py`，含解决字段成对 CHECK 的负向用例与不同器械并发报修的双提交用例）已在 labs 通过；报修请求编号的 MySQL 集成用例（`tests/integration/test_equipment_request.py`，9 条，含同编号并发报修的用例）已在 labs 通过；与 Web 路由的联调待验证。
 
+### 14.3 器械与体测统计（计算函数与示例）
+
+只读统计由 `src/services/statistics_service.py` 计算，结果类型定义在 `src/models/statistics.py`。这是一组没有命令行和网页入口的计算辅助函数，供内部计算与示例使用，目前只有示例脚本与单元测试调用。统计函数接收已经查询到的 `EquipmentView`、`MaintenanceView` 和 `MeasurementView`，不创建数据库连接，也不绕过体测可见范围。调用体测统计前，记录必须已经由 `MeasurementService` 按会员本人或教练预约授权查询取得。
+
+```python
+# src/services/statistics_service.py
+def summarize_equipment(
+    equipment: Iterable[EquipmentView],
+    maintenance: Iterable[MaintenanceView] = (),
+) -> EquipmentStatistics: ...
+
+def summarize_measurements(
+    measurements: Iterable[MeasurementView],
+) -> MeasurementStatistics: ...
+```
+
+- `EquipmentStatistics` 汇总可用、维修中、报废的器械数量与百分比，并给出维修记录总数、未完成数、解决数和解决率。百分比保留两位小数，按四舍五入（`ROUND_HALF_UP`）计算，分母为零时为 `None`；`by_location` 按位置文字升序，每个位置同时给出四种数量。
+- 维修记录必须指向输入中的器械，完成时刻和完成人必须同时为空或同时存在。记录类型、重复编号、器械状态或维修字段不一致时抛 `InvalidInputError`。
+- `MeasurementStatistics` 按会员编号升序汇总记录数、体脂记录数和首末次测量变化。会员内部按 `(measured_at, id)` 升序排序；只有一条记录时，身高、体重和体脂变化均为 `None`；首末次任一体脂率为空时，体脂变化为 `None`。
+- 体测输入必须是同一授权范围、同一查询快照中的完整记录集，不能只传分页结果的第一页；记录类型、重复体测编号或测量时刻缺少时区时抛 `InvalidInputError`。数据量较大时，应在该快照内用 SQL 聚合或键集分页读取完整范围后再展示结果：键集分页不按页号偏移定位，而是按体测查询的排序键（测量时刻、记录编号）取值定位下一页起点，这两个键在记录创建后不再变化，读取期间其他会话插入或删除记录不会让已读过的行重复出现，也不会让未读的行被跳过。
+
+仓库根目录可用固定演示数据运行统计示例：
+
+```bash
+python -B -X utf8 -m examples.statistics_demo
+```
+
+示例不连接数据库，不读取真实会员资料。业务接入时先取得已授权的 View 记录，再调用上述函数。
+
+实现状态：`summarize_equipment`、`summarize_measurements` 与 `src/models/statistics.py` 的结果类型已按本节实现（`src/services/statistics_service.py`），单元用例在 `tests/unit/test_equipment_measurement_statistics.py`。业务入口未接入：用例层、命令行与 Web 路由都没有调用这两个函数的代码，目前只有示例脚本 `examples/statistics_demo.py` 与单元用例调用它们。
+
 ## 15. 结构版本与验证合同
 
 ### 15.1 结构版本

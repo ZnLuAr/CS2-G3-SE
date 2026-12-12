@@ -10,6 +10,14 @@
 
 
 
+### [2026-12-12] 统计单元独立审核意见落实后的验证
+
+- **环境**：Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`，已并入开发分支头），用主检出的虚拟环境解释器在工作树根目录运行；本机不连数据库，各项检查串行执行。
+- **用例变化**：`tests/unit/test_equipment_measurement_statistics.py` 从 12 条补到 18 条，覆盖审核列出的六条边界：分子为零但总数非零时百分比为 `Decimal("0.00")` 而不是 `None`；有器械但维修记录为空时解决率为 `None`；三状态均分时三个百分比合计为 99.99（各自独立舍入的固有性质）；同一测量时刻的两条体测记录按记录编号决定首末；器械、维修、体测三处非 View 输入各自抛 `InvalidInputError`；两个统计函数接受生成器输入（单次遍历的 Iterable）。
+- **结果**：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 18 项通过；`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出与本文件既有条目记录的固定预期一致；`python -B -X utf8 -m pytest tests/contracts -q -p no:cacheprovider` 42 项通过；`python -B -X utf8 -m unittest discover -s tests/contracts -p "test_*.py"` 33 项 OK。开发记录的结构检查（相对基线提交的重复标题、重复正文与旧说法，以及合并残留的孤立标题）与 `git diff --check` 在本轮提交前通过。去掉第三方包路径再启动示例（`python -S -B -X utf8 -m examples.statistics_demo`），在导入阶段报 `No module named 'sqlalchemy'`，所以示例说明保留「先安装依赖」这一前提。
+- **专用测试环境的正式结果**：被测提交 `784b78b3`（本分支并入开发分支头 `2e7d860f` 之后的最终头），全套 `3560 passed, 201 warnings`，用时 22 分 13 秒，退出码 0。本分支改动了允许差异目录之外的文件（`src/`、`examples/`、`tests/README.md`），所以不沿用开发分支被测提交的结果，在本分支的最终头上实跑。
+- **遗留问题**：最后一轮独立审核（对象同一提交）没有阻塞和应修，有一条建议未采纳，见开发日志同日条目。
+
 ### [2026-12-12] 容器部署分支并入开发分支头后的全套结果与最终头核对（deploy/compose）
 
 - **环境与版本**：Windows 11 宿主上的独立工作树（分支 `deploy/compose`），本地检查用主检出的虚拟环境解释器在工作树根目录运行，不连数据库；数据库全套在专用测试环境（同机虚拟机上的真实 MySQL 8.4）运行。被测提交 `0d44dbbd`（部署分支并入教练建档操作名的结构检查修正之后的头）；其后的提交只有并入开发分支头的合并提交（`8673b1fc` 并入 `ba85852c`，`ffc2909c` 并入 `ca0cf73a`、`700cbba1` 并入 `1ed51f35`）与只改文档的提交，三份开发记录的冲突都按两边条目都保留解决。
@@ -80,6 +88,43 @@
 - **两种构建**：默认 `npm run build` 通过，`dist/index.html` 的资源引用全部为 `/assets/...` 且不含 `/gym/`；`VITE_BASE=/gym/ npm run build` 通过，脚本与样式引用全部带 `/gym/` 前缀、不存在 `src="/assets/` 或 `href="/assets/`（两种均用 Python 脚本断言核对）。
 - **静态核对（不启动容器）**：`compose.yml` 含 `api:`、`web:` 服务、`VITE_BASE: ${WEB_BASE:-/}` 构建参数与回环端口 `"${SITE_BIND:-127.0.0.1}:${SITE_PORT:-30022}:8080"`，不含 external `GATEWAY_NETWORK` 与旧服务名/旧上游（`backend-logs` 卷名按设计保留）；`frontend/Caddyfile` 上游为 `api:8000`；`.env.example` 的 `WEB_BASE=/`、`SITE_BIND=127.0.0.1`、`SITE_PORT=30022` 与 compose 默认一致。`docker compose config` 的真实校验在 PR 部署演练工作流与目标服务器上执行。
 - **未执行项**：本条目提交时未执行 Docker 构建与启动、真实 compose 演练、VM 部署与经网关 `/gym/` 的端到端验证；后续生产复测见 2026-12-12 条目。专用测试环境（真实 MySQL）未在本条目中运行，本轮不改 `deploy/bootstrap.py`、`src/` 与 `sql/`，依赖 MySQL 的测试所用模块闭包未变。
+
+### [2026-12-12] 统计接入收款与教练链头：合并核对与本地验证
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，集成用例只收集、未运行。
+- **合并提交**：`244b36ed`，两个父提交是本分支原头 `ff89494d` 与并入对象 `04c6b1a4`（收款回读分支的最终头，父 `671de4aa`，已包含教练请求编号分支的最终头 `d150b186` 与开发分支的销售路由单元；合并基 `824e1bd4`）。实际冲突是三份开发记录；后端合同与测试说明由 git 自动合并。三份记录以并入一侧的整份记录为底，放回统计分支新增与改过的条目（本分支相对合并基新增：开发日志 6 条、设计决策 2 条、测试笔记 6 条，改过正文的 0 条）。
+- **合并核对**：先克隆独立检出演练合并，再到本工作树用同一消息重放，两边合并树一致；核对脚本对两个父提交各自重放，不符 0 条，两侧条目先后都是合并结果的子序列，合并结果里没有重复标题；`git diff --check` 相对两个父提交无输出，相对两个父提交有变化的 66 个文件里行尾不是 LF 的 0 个，相对 `04c6b1a4` 的新增行里不该出现的词语命中 0 个。相对 `04c6b1a4` 的差异共 10 个文件、745 行新增（在合并头 `244b36ed` 上量得，其后新增的提交会使这个数字变大），全部是统计域内容（统计模型与服务、示例及其说明、12 条单元用例、合同 14.3、测试说明与三份开发记录）；功能清单不在差异中（无格子差异）。统计的模型、服务、示例与单元用例四个文件相对 `ff89494d` 无变化，`ff89494d` 一侧带入的其他差异只有收款链的后端合同与测试说明更新；对方的原始提交 `b2487295` 仍是合并头的祖先。
+- **本地结果**（合并头 `244b36ed` 上，克隆演练检出与真实工作树各跑一遍，数字相同）：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 12 项通过；`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出 17 行，去回车后与上一轮存下的期望输出逐字节相同；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 453 项通过（1 条警告）；`python -B -X utf8 -m pytest tests/integration --collect-only -q -p no:cacheprovider` 收集 325 条（本机无 MySQL，只收集、未运行）；`python -B -X utf8 -m src.cmd.test unit` 2763 项通过、325 项按入口 deselect（MySQL 标记）、201 条警告。
+- **全套结果的沿用核对**：被测提交 `461787db` 到本头，白名单目录之外有 35 个文件差异；依赖 MySQL 的测试与命令行入口的导入闭包从 156 个模块变为 158 个：只在被测的 0，只在本头的 2 个（`tests.integration.test_coach_request`、`tests.integration.test_waitlist`），内容不同的 25 个。闭包不同，`461787db` 的专用测试环境全套结果不能沿用到本头；最终链头在专用测试环境（真实 MySQL）上另跑全套，由后续统一安排，本条不预写结果。
+
+### [2026-12-11] 合同补百分比舍入口径与两条边界用例的验证
+- **单元**：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 12 项通过（新增 2 条：`test_equipment_statistics_rejects_duplicate_maintenance_ids` 输入两条相同编号的维修记录、夹具其余字段合法，断言抛 `InvalidInputError`；`test_equipment_statistics_rounds_non_divisible_percentage` 三台器械中两台报废，断言 `retired_rate_pct == Decimal("66.67")`）。
+- **非整除用例的选择**：审核建议的示例是 1/3=33.33，它在四舍五入与直接舍去两种模式下结果相同，区分不了舍入方式；本条有意改用 2/3（66.666…% 四舍五入到 66.67），把实现的舍入模式改成舍去时会得到 66.66、用例必须失败，变异核对证实了这一点。
+- **示例、合同与全量**：`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出 17 行、去回车后与期望逐字一致；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 332 项通过（1 条警告）；`python -B -X utf8 -m pytest tests/integration --collect-only -q -p no:cacheprovider` 收集 315 条（本机无 MySQL，只收集、未运行）；`python -B -X utf8 -m src.cmd.test unit` 2613 项通过、315 项未选中（MySQL 标记）、201 条警告。
+- **变异核对**（在提交一回填之后的头上导出的快照副本里做，真实工作树的生产代码未动；两组变异各自按字节还原，还原后服务文件的 sha256 与基线一致）：
+  - 把 `_rate` 的舍入模式从 `ROUND_HALF_UP` 改为 `ROUND_DOWN`（import 与使用处两处）：`test_equipment_statistics_rounds_non_divisible_percentage` 失败（断言 66.67 对 66.66），其余 11 项通过（1 failed / 11 passed）。
+  - 去掉 `_maintenance_records` 里的维修重复编号检查（条件与 raise 两行）：`test_equipment_statistics_rejects_duplicate_maintenance_ids` 失败，失败原因是未抛 `InvalidInputError`（`DID NOT RAISE`，不是夹具错误），其余 11 项通过（1 failed / 11 passed）。
+  - 还原后快照内重跑统计单测 12 项通过，demo 输出与期望逐字一致。
+
+### [2026-12-11] 统计分支并入当前开发分支：合并核对与本地验证
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，集成用例只收集、未运行。
+- **合并提交**：`894f33b3` 并入开发分支的 `824e1bd4`（合并基 `1d48acf4`）。实际冲突只有开发日志与测试笔记；设计决策由 git 自动合并。三份开发记录以并入一侧的整份记录为底，放回统计分支新增与修改的条目。
+- **合并核对**：在克隆里重现合并并对照真实合并树：两个父提交各自的重写结果与期望逐行相同（不符 0 条），克隆树与真实合并树只有冲突文件的对象号不同、内容一致；两侧的条目先后各是合并结果的子序列，合并结果里没有重复标题。`git diff --check` 相对 `824e1bd4` 无输出；相对两个父提交有变化的 70 个文件里行尾不是 LF 的 0 个；新增行里不该出现的词语命中 0 个。相对 `824e1bd4` 的差异共 10 个文件、694 行新增，功能清单不在差异中（无格子差异）。
+- **本地结果**（`894f33b3` 上）：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 10 项通过；`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出 17 行、去回车后与期望逐字一致；`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 332 项通过（1 条警告）；`python -B -X utf8 -m pytest tests/integration --collect-only -q -p no:cacheprovider` 收集 315 条；`python -B -X utf8 -m src.cmd.test unit` 2611 项通过、315 项未选中（MySQL 标记）、201 条警告。
+- **全套结果的沿用核对**：被测提交 `461787db` 到当前头，依赖 MySQL 的测试与命令行入口的导入闭包从 156 个模块变为 157 个：只在当前头的 1 个（`tests.integration.test_waitlist`），内容不同的 14 个（候补等并入单元的改动）。闭包不同，`461787db` 的专用测试环境全套结果不能沿用到当前头；最终链头在专用测试环境（真实 MySQL）上另跑全套，本条不预写结果。
+
+### [2026-12-11] 器械统计结果补报废百分比之后的验证
+- **单元**：`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 10 项通过（断言补在原有两条用例里，用例数不变）。
+- **示例**：`python -B -X utf8 -m examples.statistics_demo` 正常运行，器械统计里「已报废」一行是 `已报废：1（25.00%）`。
+- **变异核对**（在用完即弃的快照副本里把报废百分比的分子换成可用数量）：`test_equipment_statistics_counts_status_locations_and_repairs` 失败，其余 9 项通过。
+- **合同与接口**：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 284 项通过（1 条警告）；三份开发记录的格式检查无输出、退出码 0。
+
+### [2026-12-11] 统计函数分支并入开发分支：合并核对、本地结果与全套结果
+- **环境**：本地是 Windows 11，独立工作树（分支 `feat/equipment-measurement-statistics-final`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，全套在专用测试环境（真实 MySQL）上运行。
+- **合并提交**：`461787db` 并入开发分支的 `1d48acf4`，合并基 `87e63ef1`。冲突只有设计决策与开发日志；测试笔记由 git 自动合并后按同一条规则重写（本分支新增的 2 条按日期插回，内容不变）。三份开发记录以开发分支的整份记录为底，放回本分支新增的条目（开发日志 2 条、设计决策 1 条、测试笔记 2 条）。合并提交 `461787db` 相对开发分支 `1d48acf4` 的三份记录只有新增行（开发日志 13 行、设计决策 8 行、测试笔记 16 行）。
+- **合并核对**：按标题逐条对照合并结果与两个父提交。条目数（合并基 / 本分支 / 开发分支 / 合并结果，`grep -c '^### \[20'`）：开发日志 69 / 71 / 199 / 201，设计决策 60 / 61 / 129 / 130，测试笔记 56 / 58 / 198 / 200。两边同标题而原文不同的条目共 11 条（开发日志 4、设计决策 3、测试笔记 4；其中 6 条只差条目末尾的换行，5 条是本分支文件里沿用合并基旧写法的旧条目），合并结果里全部与开发分支的版本逐字相同。源码、示例、单元用例、合同与两份说明文件由 git 自动合并，没有手工改动。
+- **本地结果**（`461787db` 上）：`python -B -X utf8 -m unittest discover -s tests/contracts -p test_backend_contracts.py` 9 项通过；`python -B -X utf8 -m pytest tests/contracts tests/api -q -p no:cacheprovider` 284 项通过（1 条警告）；`python -B -X utf8 -m pytest tests/integration --collect-only -q -p no:cacheprovider` 收集 292 条；`python -B -X utf8 -m pytest tests/unit/test_equipment_measurement_statistics.py -q -p no:cacheprovider` 10 项通过；`python -B -X utf8 -m examples.statistics_demo` 退出码 0，输出 17 行；`python -B -X utf8 -m src.cmd.test unit` 2329 项通过、292 项未选中（MySQL 标记）、201 条警告。
+- **专用测试环境结果**（真实 MySQL；命令在服务器检出被测提交后的仓库根目录执行）：被测提交 `461787db` 的全套 `python -B -X utf8 -m src.cmd.test all --config config.test.json`（`PYTEST_ADDOPTS` 未设置，没有筛选参数）收集 2621 条，2620 passed、1 failed、201 warnings（1311.23 秒）；没有 error。唯一失败的是 `tests/integration/test_cli.py::test_mysql_cli_reaches_login_and_exits`，是 `AGENTS.md`「测试环境」写明的已知基线项（周期任务回调占位）；这条分支没有改动周期任务与命令行入口，不是本分支引入的，其余全部通过。服务器报告文件名 `20261210-163723-stat37-full-461787d-461787d.log`。
+- **结果的沿用**：本条所在的提交只改 `docs/` 下的文档；被测提交 `461787db` 之后没有改任何 Python 文件与测试，合同与接口测试在改后的内容上重跑，结果同上（9 项、284 项通过）；依赖 MySQL 的测试与命令行入口所用到的模块（闭包 156 个）与被测提交逐字相同，上面的全套结果沿用。
 
 ### [2026-12-11] 收款回读修正两次并入：合并核对、本地验证与带入清单勘误
 - **环境**：本地是 Windows 11，独立工作树（分支 `fix/payment-create-readback`），用主检出的虚拟环境解释器在工作树根目录运行；本机没有 MySQL，专用测试环境上的全套未在这两个头上运行。
@@ -1912,6 +1957,13 @@
 - **发现与修正**：仓储替身的行工厂补了状态与归档时刻参数（归档用例要预置 archived 行）；logic 替身补 `set_member_status` 记录调用；测试里生成归档时刻的断言改用「提交前后区间」而不是替身时钟（服务层 datetime 为方法内局部导入，patch 模块属性打不中）；预置课次的 INSERT 漏了 `course_sessions.capacity`（非空无默认列），首次 labs 运行触发 MySQL 1364 使关联数据保留用例失败，补 `capacity=1` 后通过——教训：本机跑不了 MySQL 时，seed 的每条 INSERT 要逐列对照建表语句里的非空无默认列。
 
 
+### [2026-12-03] 合并统计实现与示例后的验证
+
+- **环境**：Windows，Python 3.10.20，pytest 8.4.2，SQLAlchemy 2.0.58，tzdata 2026.6；隔离依赖目录运行，不连接数据库。
+- **范围**：PR #32 的统计模型、服务、测试和文档，合并 PR #35 的示例整理；最终只保留 `examples/statistics_demo.py`，删除不含骨架的单文件重复实现。
+- **结果**：`python -m pytest tests/unit/test_equipment_measurement_statistics.py -q` 为 10 项通过；后端合同检查 9 项通过；`python -B -X utf8 -m examples.statistics_demo` 输出与固定数据预期一致；`git diff --check` 通过。
+- **未运行**：labs 真实 MySQL 全套测试尚未执行。当前环境没有项目发起人提供的 labs 地址和凭据；数据库测试结果应在推送前补入本文件，文件路径与提交号以最终推送版本为准。
+
 ### [2026-12-01] 会员资料修改页第四轮审计修正的验证（PR #31）
 - **环境**：Windows 11，同一独立工作树（分支 `feat/frontend-member-edit`，在第五轮及其复核补充的 `5b64145` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道；浏览器测试照旧先起 `npm run dev`、跑完按 PID 停掉并确认 5173 端口释放。
 - **准备**：核实期间让页面自己的详情查询后台刷新（`queryClient.refetchQueries`，刷新前等 5 毫秒）并把指定的值写进缓存，核实 `GET` 用 `deferred` 扣住、稍后放行另一个读数，造出“缓存与核实读数不同”；未得出结论的用例把 `getMember` 替身之后的重新取数扣住不返回——确认离开时的失效发生在跳转之前，页面自己的详情查询有订阅者，重新取数一返回失效标记就被清掉。
@@ -1953,6 +2005,15 @@
   2. `owns` 只判 `attempt === current` 的变异一开始没被抓到：卸载用例都经侧栏去列表，`memberId` 消失时路由重置本来就清掉了 `attempt`；补“经‘返回详情’离开”的用例后抓到。
 - **未运行**：真实 API 联调 0 项；Chromium 通道未验证。
 
+
+### [2026-11-30] 器械与体测统计纯计算验证
+
+- **环境**：Windows，Python 3.10.20，pytest 8.4.2。项目声明的完整虚拟环境依赖未在当前机器安装，单元测试使用隔离的依赖目录运行。
+- **准备数据**：4 台器械覆盖可用、维修中和报废状态，分布在“力量区”和“有氧区”；2 条维修记录各覆盖未完成和已完成；4 条体测记录覆盖 2 名会员、乱序输入、缺体脂和单条记录。
+- **执行与期望**：器械总数为 4，可用 2 台，维修中 1 台，报废 1 台，可用率 50.00%，维修解决率 50.00%，位置分组稳定；会员 7 按时间排序后体重从 80.00 kg 变为 75.00 kg，首末任一体脂为空时变化为 `None`；会员 8 只有一条记录，身高和体重变化为 `None`。
+- **结果**：`python -m pytest tests/unit/test_equipment_measurement_statistics.py -q`，10 项通过；`python -B -X utf8 -m examples.statistics_demo` 输出与上述结果一致。
+- **边界与失败**：空器械列表返回零值和未定义百分比；空体测列表返回零记录和空会员元组；重复器械、重复体测、维修指向范围外器械、非法器械状态、维修完成字段不成对和体测时刻缺时区均抛 `InvalidInputError`；体脂首末均存在时计算差值；UTC 20:00 的测量时刻按上海门店时区显示为次日 04:00。
+- **未运行**：未连接 MySQL，未验证真实器械查询和体测授权数据接入；未运行项目完整 pytest 套件，因为当前机器缺少项目声明的完整测试环境。
 
 ### [2026-11-30] 会员资料修改页审计修正的验证（PR #31）
 - **环境**：Windows 11，独立工作树（分支 `feat/frontend-member-edit`，基于 dev 的 `01369c5`，在 `a49585b` 之上追加本轮修正）。Node 25.2.1、Vitest 4.1.12（jsdom），Playwright 1.57 用 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`）；浏览器测试先起 `npm run dev`（等到 `Local:` 就绪行），跑完按 PID 停掉并确认 `netstat -ano | grep :5173` 没有 `LISTENING`。
