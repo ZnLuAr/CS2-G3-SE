@@ -1164,3 +1164,63 @@ svg { display: block; }
 
 /* ---------- 候补办理：页首平实说明（不写口号，交代这一页做什么） ---------- */
 .waitlist-intro { margin: 0; font-size: 13px; color: var(--text-2); }
+/* ---------- 赠卡规则：列表筛选、详情双栏、条款字段组与候选选择器 ---------- */
+/* 规则筛选行：两个编号搜索框限宽，与状态筛选、按钮组沿 .filters 排布 */
+.gift-filters .search { flex: 0 1 220px; }
+/* 编号草稿不合法时的提示行：对齐筛选行下方，红字带警示图标（图标在组件里） */
+.gift-filter-error { margin: calc(-1 * var(--s-1)) 0 0; }
+/* 规则列表的列宽：两个产品名列可折行，奖励条款给足空间；六列合计约 688px，1024 宽工作面内放下 */
+.data.gift-table th, .data.gift-table td { padding: 0 var(--s-2); }
+.gift-table .c-trigger, .gift-table .c-reward { min-width: 136px; }
+.gift-table td.c-trigger, .gift-table td.c-reward { white-space: normal; overflow-wrap: anywhere; }
+.gift-table .c-terms { width: 176px; }
+.gift-table .c-version { width: 64px; }
+.gift-table .c-active { width: 88px; }
+.gift-table .c-actions { width: 88px; }
+/* 规则详情页：左条款纸面与右动作面板按黄金比例分栏（1200 起，窄屏折单栏，与产品详情同档） */
+.detail-grid.gift-detail-grid { grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); column-gap: var(--s-6); }
+@media (max-width: 1199px) { .detail-grid.gift-detail-grid { grid-template-columns: minmax(0, 1fr); } }
+.gift-actions-panel { display: grid; gap: var(--s-3); }
+.gift-actions { display: grid; gap: var(--s-3); }
+.gift-actions .btn { justify-self: start; }
+.gift-actions-note { margin: 0; }
+/* 历史版本区：标题与主详情区留出一档间距，当前版本行左侧画高亮条 */
+.gift-history { margin-top: var(--s-3); }
+.gift-history__title { margin: 0 0 var(--s-2); font-size: 16px; font-weight: 600; }
+.gift-history__current td { background: var(--bg); }
+.gift-history__here { font-size: 14px; color: var(--text-2); }
+/* 条款字段组：数量与激活策略在同一行按黄金比例分栏，窄屏折单列 */
+.gift-terms { display: grid; gap: var(--s-3); }
+.gift-terms__pair { display: grid; grid-template-columns: minmax(0, 0.618fr) minmax(0, 1fr); gap: var(--s-3); align-items: start; }
+@media (max-width: 719px) { .gift-terms__pair { grid-template-columns: minmax(0, 1fr); } }
+.gift-readonly { margin: 0; padding: 0 var(--s-1); min-height: var(--ctl-h); display: flex; align-items: center; background: var(--bg); border-radius: var(--r-s); overflow-wrap: anywhere; }
+/* 激活策略单选：两个选项横向排列，说明文字是次级灰字 */
+.gift-policy { display: flex; flex-wrap: wrap; gap: var(--s-3); }
+.gift-policy__option { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; column-gap: var(--s-1); align-items: center; min-height: var(--ctl-h); cursor: pointer; }
+.gift-policy__option input { width: 18px; height: 18px; margin: 0; }
+.gift-policy__option span:first-of-type { font-weight: 600; }
+.gift-policy__note { grid-column: 2; font-size: 13px; color: var(--text-2); }
+/* 候选选择器：已选摘要、提示行与结果列表纵向排列；列表限高滚动，行是 44px 的单选热区 */
+.gift-picker { display: grid; gap: var(--s-2); }
+.gift-picker__search { display: flex; }
+.gift-picker__picked, .gift-picker__note { margin: 0; font-size: 14px; color: var(--text-2); }
+.gift-picker__list { display: grid; border: 1px solid var(--line); border-radius: var(--r-s); overflow: hidden; max-height: 320px; overflow-y: auto; }
+.gift-picker__row { display: flex; align-items: center; gap: var(--s-2); min-height: var(--ctl-h); padding: 0 var(--s-2); border-bottom: 1px solid var(--line); cursor: pointer; }
+.gift-picker__row:last-child { border-bottom: 0; }
+.gift-picker__row input { width: 18px; height: 18px; margin: 0; flex: 0 0 auto; }
+.gift-picker__row--selected { background: var(--ok-bg); }
+.gift-picker__row--disabled { color: var(--text-3); cursor: not-allowed; }
+.gift-picker__name { font-weight: 600; overflow-wrap: anywhere; }
+.gift-picker__id { flex: 0 0 auto; color: var(--text-2); }
+.gift-picker__terms { flex: 1 1 auto; min-width: 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.gift-picker__badges { flex: 0 0 auto; display: flex; gap: var(--s-1); }
+@media (max-width: 719px) {
+  .gift-filters .search { flex: 1 1 auto; width: 100%; }
+  .gift-filters .btns .btn { flex: 1 1 auto; min-height: var(--ctl-h); }
+  /* 窄屏表格行：第一行触发产品 + 状态；奖励产品、奖励、版本通栏作灰色小字，前面带列名 */
+  .gift-table td.c-trigger, .gift-table td.c-active, .gift-table td.c-actions { grid-row: 1; }
+  .gift-table td.c-reward, .gift-table td.c-terms, .gift-table td.c-version { grid-column: 1 / -1; grid-row: auto; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+  .gift-table td.c-reward::before, .gift-table td.c-terms::before, .gift-table td.c-version::before { content: attr(data-label) " "; color: var(--text-3); }
+  .gift-table .c-trigger, .gift-table .c-reward, .gift-table .c-terms, .gift-table .c-version, .gift-table .c-active, .gift-table .c-actions { width: auto; }
+  .data.gift-table th, .data.gift-table td { padding: 0; }
+}
