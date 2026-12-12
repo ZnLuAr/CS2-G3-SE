@@ -99,8 +99,8 @@ def get_session_by_request(
     """按请求编号核实课次结果：输入请求编号，返回该编号提交的课次视图。
 
     允许角色：原操作者本人或 admin，由 Service 判定。接受创建与取消两类操作
-    记录；路径编号是普通字符串，路由不校验 UUID 格式，原样交给 Logic，
-    查不到或格式不合法统一按 404 处理。
+    记录；路径编号是普通字符串，原样交给 Logic，编号格式在查询前校验：
+    格式不合法按 422 处理，格式合法但查不到按 404 处理。
     """
     return CourseSessionResponse.from_view(logic.courses.get_session_by_request(actor, request_id))
 

@@ -9,6 +9,7 @@ import { attendanceRoutes } from './attendance/routes'
 import { reviewRoutes } from './reviews/routes'
 import { measurementRoutes } from './measurements/routes'
 import { equipmentRoutes } from './equipment/routes'
+import { logRoutes } from './operation-logs/routes'
 import { reportRoutes } from './reports/routes'
 import { notificationRoutes } from './notifications/routes'
 import { recommendationRoutes } from './recommendations/routes'
@@ -16,5 +17,5 @@ import { recommendationRoutes } from './recommendations/routes'
 export const featureRoutes = [
   ...authRoutes, ...accountRoutes, ...memberRoutes, ...productRoutes, ...salesRoutes, ...courseRoutes,
   ...reservationRoutes, ...attendanceRoutes, ...reviewRoutes, ...measurementRoutes,
-  ...equipmentRoutes, ...reportRoutes, ...notificationRoutes, ...recommendationRoutes,
+  ...equipmentRoutes, ...logRoutes, ...reportRoutes, ...notificationRoutes, ...recommendationRoutes,
 ]

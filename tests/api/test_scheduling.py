@@ -35,6 +35,7 @@ from src.models.contracts import (
     SessionInput,
     SessionView,
 )
+from src.services.member_service import normalize_request_id
 from src.web.main import create_app
 from src.web.security import TokenManager
 
@@ -144,6 +145,8 @@ class FakeSchedulingCourseLogic:
 
     def get_session_by_request(self, actor: Actor, request_id: str) -> SessionView:
         self.calls.append(("by_request", actor, request_id))
+        # 与真实用例同口径：编号格式校验在开启查询会话之前（合同 4.2）。
+        normalize_request_id(request_id)
         return self._reply(self.view)
 
     def complete_session(self, actor: Actor, session_id: int) -> SessionView:
@@ -342,16 +345,25 @@ def test_verification_returns_session_view(client):
     assert course_logic().calls[-1] == ("by_request", ADMIN, REQUEST_ID)
 
 
-def test_verification_unknown_or_malformed_request_id_is_not_found(client):
-    """路径编号是普通字符串：路由不校验 UUID 格式，查不到或格式不合法统一 404（合同 17.5）。"""
-    course_logic().error = NotFoundError("该请求编号没有对应的课次结果")
-    unknown = client.get(f"/api/sessions/by-request/{OTHER_REQUEST_ID}", headers=auth(ADMIN))
-    assert unknown.status_code == 404
-    assert unknown.json()["message"] == "该请求编号没有对应的课次结果"
+@pytest.mark.parametrize(("malformed", "message"), [
+    ("not-a-uuid", "请求编号格式不合法"),
+    ("550E8400-E29B-41D4-A716-446655440000", "请求编号必须是标准小写 UUID"),
+    ("{550e8400-e29b-41d4-a716-446655440000}", "请求编号必须是标准小写 UUID"),
+])
+def test_verification_malformed_request_id_is_reported_as_422(client, malformed, message):
+    """编号格式在查询前校验（Logic 进会话前跑 normalize_request_id）：非 UUID、大写、花括号都不合法。"""
+    response = client.get(f"/api/sessions/by-request/{malformed}", headers=auth(ADMIN))
+    assert response.status_code == 422
+    body = response.json()
+    assert body["action"] == "continue" and body["message"] == message
+    assert "fields" not in body
 
-    malformed = client.get("/api/sessions/by-request/not-a-uuid", headers=auth(RECEPTIONIST))
-    assert malformed.status_code == 404
-    assert course_logic().calls[-1] == ("by_request", RECEPTIONIST, "not-a-uuid")
+
+def test_verification_unknown_valid_request_id_is_not_found(client):
+    course_logic().error = NotFoundError("该请求编号没有对应的课次结果")
+    response = client.get(f"/api/sessions/by-request/{OTHER_REQUEST_ID}", headers=auth(ADMIN))
+    assert response.status_code == 404
+    assert response.json()["message"] == "该请求编号没有对应的课次结果"
 
 
 def test_verification_conflicting_operation_maps_to_conflict(client):
@@ -407,7 +419,8 @@ def test_cancel_reports_unknown_outcome_with_session_record_id(client):
 # ===== 结束课次 =====
 
 
-def test_complete_is_idempotent_and_returns_current_view(client):
+def test_complete_forwards_each_call_and_returns_current_view(client):
+    """结束课次的幂等由 Service 的状态复核保证：这里只断言路由每次调用都转发，并返回 Logic 当前的视图。"""
     first = client.post("/api/sessions/9001/complete", headers=auth(COACH))
     assert first.status_code == 200
     assert first.json() == expected_view()

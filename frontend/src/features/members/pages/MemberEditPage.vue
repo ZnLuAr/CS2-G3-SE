@@ -107,6 +107,7 @@ import NoticeBar from '../../../shared/components/NoticeBar.vue'
 import { ApiError, invalidFields, isUnknownOutcome, loadFailureMessage } from '../../../shared/api/errors'
 import { isEntityId, type EntityId } from '../../../shared/api/types'
 import { isMemberView, malformedMemberView, useMemberApi, type MemberInput, type MemberView } from '../api'
+import { cacheWriteMark, writtenSince, type CacheWrite } from '../cacheWrite'
 import MemberPlate from '../components/MemberPlate.vue'
 import { memberDetailPath } from '../listQuery'
 import { clearMemberSaved, markMemberSaved } from '../savedNotice'
@@ -165,12 +166,6 @@ interface Attempt {
    * 说明期间别的查询（例如窗口重新聚焦触发的后台刷新）写过缓存，手里的这份值不再覆盖它。
    */
   snapshot: CacheWrite
-}
-
-/** 详情缓存的写入标记：最近一次写入的时间与到那时为止的写入次数（查询还不存在时都是 0）。 */
-interface CacheWrite {
-  at: number
-  count: number
 }
 
 const api = useMemberApi()
@@ -308,24 +303,6 @@ function clearErrors(): void {
   delete errors.phone
 }
 
-/** 详情缓存最近一次写入的标记（查询还不存在时按 0）：请求发出前记一次，返回后比较。 */
-function cacheWriteMark(key: readonly unknown[]): CacheWrite {
-  const state = queryClient.getQueryState(key)
-  return { at: state?.dataUpdatedAt ?? 0, count: state?.dataUpdateCount ?? 0 }
-}
-
-/**
- * 缓存在请求发出后有没有被写过：写入时间与写入次数只要有一个变了就是。两者都只在成功写入缓存时变化，
- * 任一变化都说明期间有别的写入，两个标记完全相同才是没被写过。同一毫秒里的第二次写入（时间相同）
- * 多数由次数显出来，系统时钟回拨后的写入（时间变小、次数变大）与缓存被清空后重建的取数（时间变新、
- * 次数重置）多数由另一个标记显出来；两个标记恰好都相同的写入认不出来——重建后的首次写入如果与快照的
- * 时间、次数都相同（例如同一毫秒里的第 1 次写入），会被当成没被写过，后果是详情缓存短暂留着较旧的值，
- * 直到下次刷新。把没被写成被写过则只是多读一次或改用失效，都是保守方向。
- */
-function writtenSince(mark: CacheWrite, snapshot: CacheWrite): boolean {
-  return mark.at !== snapshot.at || mark.count !== snapshot.count
-}
-
 /**
  * 让原会员的详情与列表缓存失效、不写入任何值：页面已不拥有这次提交、结果未知但 PUT 可能已经提交时用。
  * 全局 staleTime 是 30 秒，不失效的话下次进入会先显示保存前的值；查询不存在（缓存已清空）时失效什么都不做。
@@ -363,7 +340,7 @@ function expireIfUnresolved(): void {
  */
 async function settleCache(current: Attempt): Promise<CacheWrite> {
   await queryClient.cancelQueries({ queryKey: current.key })
-  return cacheWriteMark(current.key)
+  return cacheWriteMark(queryClient, current.key)
 }
 
 /**
@@ -410,7 +387,7 @@ async function reloadLatest(current: Attempt, message: string): Promise<void> {
   reloadPending = true
   reloadMessage = message
   phase.value = 'verifying'
-  current.snapshot = cacheWriteMark(current.key)
+  current.snapshot = cacheWriteMark(queryClient, current.key)
   let view: unknown
   try {
     view = await api.getMember(current.id)
@@ -528,7 +505,7 @@ async function submit(): Promise<void> {
     detailPath: memberDetailPath(id),
     sent: normalized.input,
     before,
-    snapshot: cacheWriteMark(detailQueryKey.value),
+    snapshot: cacheWriteMark(queryClient, detailQueryKey.value),
   }
   attempt = current
   phase.value = 'saving'
@@ -603,7 +580,7 @@ async function verify(): Promise<void> {
   phase.value = 'verifying'
   for (let round = 0; round < 2; round += 1) {
     // 核实请求发出前详情缓存的写入标记：返回后变了说明期间被别的查询写过，核实取回的值不覆盖它。
-    current.snapshot = cacheWriteMark(current.key)
+    current.snapshot = cacheWriteMark(queryClient, current.key)
     let view: unknown
     try {
       view = await api.getMember(current.id)

@@ -7,7 +7,7 @@ import { isRequestId } from './requests'
  * 支持请求结果核实的命令名（前端合同第 4 节的固定操作名）。
  * 其余命令随各自功能接入时在这里加一项，并在应用装配处登记对应的 OperationSpec。
  */
-export const OPERATIONS = ['create_member', 'register_entry', 'report_fault', 'sell_gym_card', 'sell_lesson_package', 'book', 'cancel_booking', 'join_waitlist'] as const
+export const OPERATIONS = ['create_member', 'create_session', 'cancel_session', 'register_entry', 'report_fault', 'sell_gym_card', 'sell_lesson_package', 'book', 'cancel_booking', 'join_waitlist'] as const
 export type OperationName = (typeof OPERATIONS)[number]
 
 /** 发送前保存的待核实记录：请求编号、操作名、冻结的规范化输入与保存时间。 */

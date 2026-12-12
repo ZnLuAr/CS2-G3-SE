@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { signIn } from './support'
 
 test('登录页提供账号密码输入和可访问名称', async ({ page }) => {
@@ -183,4 +183,152 @@ test('mock：抽屉打开期间弹出离开确认对话框时，Esc 只关对话
   await expect(menu).toBeFocused()
   expect(await isInert()).toBe(false)
   expect(await isOpen()).toBe(false)
+})
+
+// 会员列表页通用准备：写登录态、拦会员列表返回 20 条（390/320 宽下足够产生页面滚动）。
+async function openMembers(page: Page, options: { width?: number; accountId?: string; role?: string } = {}) {
+  const { width = 390, accountId = '3', role = 'receptionist' } = options
+  await page.setViewportSize({ width, height: 844 })
+  await signIn(page, { accountId, role, memberId: null, coachId: null })
+  const created = '2026-10-19T02:00:00Z'
+  await page.route(/\/api\/members(\?|$)/, route => route.fulfill({
+    json: { items: Array.from({ length: 20 }, (_, i) => ({ id: String(i + 1), name: `会员${i + 1}`, phone: null, status: 'active', archivedAt: null, createdAt: created, updatedAt: created })), total: 20, page: 1, pageSize: 20 },
+  }))
+  await page.goto('/front/members')
+  await expect(page.locator('tbody tr')).toHaveCount(20)
+}
+
+// 「跳转到内容」激活的公共步骤：滚下去后 Tab 到跳转链接，回车让主区落点获焦。
+async function jumpToContent(page: Page) {
+  await page.evaluate(() => window.scrollTo(0, 600))
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.skip')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#main-content')).toBeFocused()
+}
+
+// 角色徽章文字的行盒数：Range 取行盒后按顶边去重；文字折行时是 2 个，单行时是 1 个。
+function roleLineCount(page: Page) {
+  return page.locator('.who .role').evaluate(element => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    const tops = new Set<number>()
+    for (const rect of Array.from(range.getClientRects())) {
+      if (rect.height > 0) tops.add(Math.round(rect.top))
+    }
+    return tops.size
+  })
+}
+
+// 第二行的受控行为：三项都落在顶栏盒内（左右缘都在内）、盒子纵横都不溢出、账号由省略号截断、徽章文字单行。
+async function expectSecondRowContained(page: Page) {
+  const topbar = page.locator('.topbar')
+  const overflow = await topbar.evaluate(element => ({
+    v: element.scrollHeight - element.clientHeight,
+    h: element.scrollWidth - element.clientWidth,
+  }))
+  expect(overflow.v).toBeLessThanOrEqual(1)
+  expect(overflow.h).toBeLessThanOrEqual(1)
+  // 左缘单独查：第二行靠右对齐（justify-content: flex-end），溢出会从顶栏左侧超出且不计入
+  // scrollWidth，纵横溢出与右缘断言抓不到这个方向；本分支修的正是左侧溢出。
+  const inside = await page.evaluate(() => {
+    // 与下面几何量测同源：视口宽读布局视口 documentElement.clientWidth，不用含滚动条的 window.innerWidth。
+    const width = document.documentElement.clientWidth
+    const bar = document.querySelector('.topbar')!
+    const box = bar.getBoundingClientRect()
+    const style = getComputedStyle(bar)
+    // 内容盒左缘：边框盒左缘加左边框宽与左内边距。
+    const contentLeft = box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft)
+    return ['.who .role', '.who .acct', '.who .btn'].map(selector => {
+      const rect = document.querySelector(selector)!.getBoundingClientRect()
+      return rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
+        && rect.left >= contentLeft - 1 && rect.right <= width + 1
+    })
+  })
+  expect(inside).toEqual([true, true, true])
+  // 账号超出可用宽度，由 .acct 的省略安全网吸收，而不是把第二行的徽章或退出按钮挤出盒子。
+  const acctClipped = await page.locator('.who .acct').evaluate(element => element.scrollWidth > element.clientWidth)
+  expect(acctClipped).toBe(true)
+  expect(await roleLineCount(page)).toBe(1)
+  // 退出登录按钮保持完整尺寸，没有被账号挤压变形。
+  const btn = await page.locator('.who .btn').evaluate(element => element.getBoundingClientRect())
+  expect(btn.width).toBeGreaterThanOrEqual(100)
+  expect(btn.height).toBeGreaterThanOrEqual(44)
+}
+
+test('mock：390 宽顶栏折两行高113，跳转到内容后主区顶边贴顶栏下沿', async ({ page }) => {
+  await openMembers(page)
+  const topbar = page.locator('.topbar')
+  const main = page.locator('#main-content')
+  // 顶栏高度由样式算式确定（height: calc(...)），是精确值：44px 控件两行 + 间距三份 + 1px 底线 = 113px。
+  expect(await topbar.evaluate(element => element.getBoundingClientRect().height)).toBe(113)
+
+  await jumpToContent(page)
+  const gap = await page.evaluate(() => {
+    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+    const mainEl = document.querySelector('#main-content')!.getBoundingClientRect()
+    return mainEl.top - bar.bottom
+  })
+  expect(gap).toBeGreaterThanOrEqual(-1)
+  expect(gap).toBeLessThanOrEqual(1)
+  expect(await main.evaluate(element => getComputedStyle(element).paddingTop)).toBe('16px')
+  // 主区第一个可见块不被吸顶顶栏盖住：它的上沿不低于顶栏下沿。
+  const firstTop = await page.evaluate(() => {
+    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+    const mainEl = document.querySelector('#main-content')!
+    for (const child of Array.from(mainEl.children)) {
+      const rect = (child as HTMLElement).getBoundingClientRect()
+      if (rect.height > 0) return rect.top - bar.bottom
+    }
+    return 0
+  })
+  expect(firstTop).toBeGreaterThanOrEqual(-1)
+  // 两行顶栏内容不溢出盒子：折行安全网生效。
+  const overflow = await topbar.evaluate(element => ({
+    v: element.scrollHeight - element.clientHeight,
+    h: element.scrollWidth - element.clientWidth,
+  }))
+  expect(overflow.v).toBeLessThanOrEqual(1)
+  expect(overflow.h).toBeLessThanOrEqual(1)
+})
+
+test('mock：1280 宽顶栏72，跳转到内容落点停在顶栏下沿', async ({ page }) => {
+  await openMembers(page, { width: 1280 })
+  const topbar = page.locator('.topbar')
+  const main = page.locator('#main-content')
+  // 回归锚点：未滚动时内容区顶边与顶栏下沿重合（sticky 顶栏在流内占位）。
+  const restGap = await page.evaluate(() => {
+    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+    const mainEl = document.querySelector('#main-content')!.getBoundingClientRect()
+    return mainEl.top - bar.bottom
+  })
+  expect(restGap).toBeGreaterThanOrEqual(-1)
+  expect(restGap).toBeLessThanOrEqual(1)
+  // 顶栏高度由样式算式确定（height: 72px），不是内容撑出来的，直接比精确值。
+  expect(await topbar.evaluate(element => element.getBoundingClientRect().height)).toBe(72)
+  expect(await main.evaluate(element => getComputedStyle(element).paddingTop)).toBe('24px')
+
+  await jumpToContent(page)
+  // 跳转后主区顶边仍贴住顶栏下沿，与未滚动状态一致。
+  const gap = await page.evaluate(() => {
+    const bar = document.querySelector('.topbar')!.getBoundingClientRect()
+    const mainEl = document.querySelector('#main-content')!.getBoundingClientRect()
+    return mainEl.top - bar.bottom
+  })
+  expect(gap).toBeGreaterThanOrEqual(-1)
+  expect(gap).toBeLessThanOrEqual(1)
+  expect(await main.evaluate(element => getComputedStyle(element).paddingTop)).toBe('24px')
+})
+
+test('mock：320 宽长账号下顶栏第二行省略不溢出', async ({ page }) => {
+  await openMembers(page, { width: 320, accountId: '9007199254740993123' })
+  await expectSecondRowContained(page)
+  // 放宽到 360：徽章仍单行，差值继续由账号省略吸收，退出按钮保持完整。
+  await page.setViewportSize({ width: 360, height: 844 })
+  await expectSecondRowContained(page)
+})
+
+test('mock：360 宽管理员角色下顶栏第二行徽章单行，账号省略吸收差值', async ({ page }) => {
+  await openMembers(page, { width: 360, accountId: '9007199254740993123', role: 'admin' })
+  await expectSecondRowContained(page)
 })

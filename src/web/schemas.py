@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import fields
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Annotated, Generic, Literal, TypeVar
@@ -13,9 +14,11 @@ from src.errors.base import ErrorAction
 from src.models.contracts import (
     AccountView,
     Actor,
+    AttendanceChange,
     BookingEntryAuthorization,
     BookingStatus,
     BookingView,
+    CoachStatsView,
     CoachView,
     ConsumptionView,
     CourseKind,
@@ -39,19 +42,28 @@ from src.models.contracts import (
     LessonPackageProductView,
     LessonPackageStatus,
     LessonPackageView,
+    LogEntry,
+    LogFrame,
+    LogSnapshot,
     MaintenanceView,
     MeasurementComparison,
     MeasurementView,
     MemberStatus,
     MemberView,
+    MembershipStats,
     NotificationKind,
     NotificationReadResultView,
     NotificationView,
     Page,
     PurchasedGymCardOriginView,
+    RecommendedCourseView,
+    RevenueBreakdownView,
+    RevenueView,
+    ReviewView,
     Role,
     RoomView,
     SessionStatus,
+    SessionStatsView,
     SessionView,
     VisitGymCardEntryAuthorization,
     VisitGymCardProductView,
@@ -168,6 +180,98 @@ class MemberResponse(ApiModel):
 
 
 MemberPageResponse = PageResponse[MemberResponse]
+
+
+class LogSnapshotResponse(ApiModel):
+    """日志快照信息；`snapshotId` 是前端原样放回路径的句柄。"""
+
+    snapshot_id: str
+    captured_at: datetime
+    total_count: int = Field(ge=0)
+    skipped_lines: int = Field(ge=0)
+    operations: list[str]
+
+    @classmethod
+    def from_snapshot(cls, snapshot: LogSnapshot, snapshot_id: str) -> LogSnapshotResponse:
+        return cls(
+            snapshot_id=snapshot_id,
+            captured_at=to_utc(snapshot.captured_at),
+            total_count=len(snapshot.entries),
+            skipped_lines=snapshot.skipped_lines,
+            operations=sorted({entry.operation for entry in snapshot.entries}),
+        )
+
+
+class LogFrameResponse(ApiModel):
+    """日志堆栈帧的 HTTP 表示。"""
+
+    filename: str
+    line_number: int = Field(ge=1)
+    function_name: str
+
+
+class AttendanceChangeResponse(ApiModel):
+    """签到状态更正的 HTTP 表示；时刻均为 UTC。"""
+
+    before: Literal["reserved", "checked_in"]
+    after: Literal["reserved", "checked_in"]
+    before_checked_in_at: datetime | None
+    after_checked_in_at: datetime | None
+    corrected_at: datetime | None
+
+    @classmethod
+    def from_change(cls, change: AttendanceChange) -> AttendanceChangeResponse:
+        return cls(
+            before=change.before,
+            after=change.after,
+            before_checked_in_at=None if change.before_checked_in_at is None else to_utc(change.before_checked_in_at),
+            after_checked_in_at=None if change.after_checked_in_at is None else to_utc(change.after_checked_in_at),
+            corrected_at=None if change.corrected_at is None else to_utc(change.corrected_at),
+        )
+
+
+class LogEntryResponse(ApiModel):
+    """`LogEntry` 的 HTTP 表示；可空字段输出 `null`，堆栈帧输出数组。"""
+
+    timestamp: datetime
+    level: str
+    operation: str
+    outcome: str
+    actor_id: BusinessId | None
+    request_id: str | None
+    result_id: BusinessId | None
+    error_type: str | None
+    error_message: str | None
+    attendance_change: AttendanceChangeResponse | None
+    frames: list[LogFrameResponse]
+    truncated: bool
+
+    @classmethod
+    def from_entry(cls, entry: LogEntry) -> LogEntryResponse:
+        return cls(
+            timestamp=to_utc(entry.timestamp),
+            level=entry.level,
+            operation=entry.operation,
+            outcome=entry.outcome,
+            actor_id=None if entry.actor_id is None else str(entry.actor_id),
+            request_id=entry.request_id,
+            result_id=None if entry.result_id is None else str(entry.result_id),
+            error_type=entry.error_type,
+            error_message=entry.error_message,
+            attendance_change=None if entry.attendance_change is None else AttendanceChangeResponse.from_change(entry.attendance_change),
+            frames=[
+                LogFrameResponse(
+                    filename=frame.filename,
+                    line_number=frame.line_number,
+                    function_name=frame.function_name,
+                )
+                for frame in entry.frames
+            ],
+            truncated=entry.truncated,
+        )
+
+
+LogEntryPageResponse = PageResponse[LogEntryResponse]
 
 
 MeasurementDecimal = Annotated[str, StringConstraints(strict=True, pattern=r"^(0|[1-9]\d{0,4})\.\d{2}$")]
@@ -345,6 +449,52 @@ class NotificationReadResultResponse(ApiModel):
             updated_count=view.updated_count,
             read_at=to_utc(view.read_at),
         )
+
+
+class ReviewCreateRequest(ApiModel):
+    """提交评价请求；评分限定 1～5 的整数，留言长度由服务层校验（去首尾空白后 ≤ 1000 码点）。"""
+
+    booking_id: BusinessId
+    rating: int = Field(ge=1, le=5, strict=True)
+    comment: str
+
+
+class ReviewResponse(ApiModel):
+    """`ReviewView` 的 HTTP 表示：编号统一为字符串，时间输出 UTC。"""
+
+    id: BusinessId
+    booking_id: BusinessId
+    member_id: BusinessId
+    session_id: BusinessId
+    coach_id: BusinessId
+    rating: int
+    comment: str
+    created_at: datetime
+
+    @classmethod
+    def from_view(cls, view: ReviewView) -> ReviewResponse:
+        return cls(
+            id=str(view.id),
+            booking_id=str(view.booking_id),
+            member_id=str(view.member_id),
+            session_id=str(view.session_id),
+            coach_id=str(view.coach_id),
+            rating=view.rating,
+            comment=view.comment,
+            created_at=to_utc(view.created_at),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[ReviewView]) -> ReviewPageResponse:
+        return ReviewPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
+ReviewPageResponse = PageResponse[ReviewResponse]
 
 
 class LoginRequest(ApiModel):
@@ -900,6 +1050,35 @@ class BookingResponse(ApiModel):
         )
 
 
+class RecommendedCourseResponse(ApiModel):
+    """`RecommendedCourseView` 的 HTTP 表示；内嵌课次复用课次响应类型。"""
+
+    course_id: BusinessId
+    course_name: str
+    score: float
+    reason: str
+    upcoming_sessions: list[CourseSessionResponse]
+
+    @classmethod
+    def from_view(cls, view: RecommendedCourseView) -> "RecommendedCourseResponse":
+        return cls(
+            course_id=str(view.course_id),
+            course_name=view.course_name,
+            score=view.score,
+            reason=view.reason,
+            upcoming_sessions=[CourseSessionResponse.from_view(s) for s in view.upcoming_sessions],
+        )
+
+    @classmethod
+    def from_page(cls, page: Page["RecommendedCourseView"]) -> "RecommendedCoursePageResponse":
+        return RecommendedCoursePageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total,
+            page=page.page,
+            page_size=page.page_size,
+        )
+
+
 BookingPageResponse = PageResponse[BookingResponse]
 
 
@@ -1379,6 +1558,9 @@ class SaleOrderResponse(ApiModel):
             page=page.page,
             page_size=page.page_size,
         )
+
+
+RecommendedCoursePageResponse = PageResponse[RecommendedCourseResponse]
 
 
 SaleOrderPageResponse = PageResponse[SaleOrderResponse]
@@ -1929,3 +2111,148 @@ class WaitlistSummaryResponse(ApiModel):
     @classmethod
     def from_view(cls, view: WaitlistSummaryView) -> WaitlistSummaryResponse:
         return cls(session_id=str(view.session_id), waiting_count=view.waiting_count)
+# ================== 报表与导出 ==================
+
+
+def _parse_report_date(value: str) -> date:
+    """日期窗口参数：形状先由正则固定，再解析成日期；不存在的日历日期在这里失败。"""
+    return date.fromisoformat(value)
+
+
+ReportDate = Annotated[
+    str,
+    StringConstraints(strict=True, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    AfterValidator(_parse_report_date),
+]
+
+
+def _report_money(value: Decimal) -> str:
+    """金额固定两位小数（合同 17.3），不经过浮点。"""
+    return format(value, ".2f")
+
+
+def _report_rate(value: Decimal | None) -> str | None:
+    """到课率：比率字符串，固定 4 位小数，四舍五入到偶数；不能计算时为 None。"""
+    return None if value is None else format(value.quantize(Decimal("0.0001")), "f")
+
+
+class RevenueWindowResponse(ApiModel):
+    start: datetime
+    end: datetime
+
+
+class RevenueBreakdownResponse(ApiModel):
+    sale_kind: SaleKind
+    payment_count: int
+    total_amount: str
+
+
+class RevenueResponse(ApiModel):
+    """实收汇总：窗口回显（UTC）、总额与固定两类的分类小计。"""
+
+    window: RevenueWindowResponse
+    total_payment_count: int
+    total_amount: str
+    breakdowns: list[RevenueBreakdownResponse]
+
+    @classmethod
+    def from_view(cls, view: RevenueView) -> RevenueResponse:
+        return cls(
+            window=RevenueWindowResponse(start=to_utc(view.window.start), end=to_utc(view.window.end)),
+            total_payment_count=view.total_payment_count,
+            total_amount=_report_money(view.total_amount),
+            breakdowns=[
+                RevenueBreakdownResponse(sale_kind=item.sale_kind, payment_count=item.payment_count,
+                                         total_amount=_report_money(item.total_amount))
+                for item in view.breakdowns
+            ],
+        )
+
+
+class MembershipStatsResponse(ApiModel):
+    """`MembershipStats` 的 HTTP 表示；字段顺序与合同 13.8.1 一致。"""
+
+    as_of: datetime
+    business_date: date
+    active_member_profiles: int
+    archived_member_profiles: int
+    valid_duration_gym_card_count: int
+    usable_visit_gym_card_count: int
+    members_with_gym_access: int
+    future_duration_gym_cards: int
+    expired_duration_gym_cards: int
+    exhausted_visit_gym_cards: int
+    void_gym_cards: int
+    remaining_visit_entries: int
+    active_lesson_package_count: int
+    future_lesson_packages: int
+    expired_lesson_packages: int
+    void_lesson_packages: int
+    exhausted_lesson_packages: int
+    remaining_lessons: int
+    available_lessons: int
+    reserved_lessons: int
+
+    @classmethod
+    def from_view(cls, view: MembershipStats) -> MembershipStatsResponse:
+        return cls(as_of=to_utc(view.as_of), business_date=view.business_date, **{
+            field.name: getattr(view, field.name)
+            for field in fields(MembershipStats)
+            if field.name not in ("as_of", "business_date")
+        })
+
+
+class SessionStatsResponse(ApiModel):
+    """单节私教课的预约与到课统计；`attendance_rate` 不能计算时为 None。"""
+
+    session_id: BusinessId
+    starts_at: datetime
+    reserved_count: int
+    checked_in_count: int
+    completed_count: int
+    no_show_count: int
+    cancelled_count: int
+    attendance_rate: str | None
+
+    @classmethod
+    def from_view(cls, view: SessionStatsView) -> SessionStatsResponse:
+        return cls(
+            session_id=str(view.session_id), starts_at=to_utc(view.starts_at),
+            reserved_count=view.reserved_count, checked_in_count=view.checked_in_count,
+            completed_count=view.completed_count, no_show_count=view.no_show_count,
+            cancelled_count=view.cancelled_count, attendance_rate=_report_rate(view.attendance_rate),
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[SessionStatsView]) -> SessionStatsPageResponse:
+        return SessionStatsPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total, page=page.page, page_size=page.page_size,
+        )
+
+
+class CoachStatsResponse(ApiModel):
+    """单个教练在窗口内的完成课次与到课人次；包含零业绩教练。"""
+
+    coach_id: BusinessId
+    coach_name: str
+    completed_sessions: int
+    attended_members: int
+
+    @classmethod
+    def from_view(cls, view: CoachStatsView) -> CoachStatsResponse:
+        return cls(
+            coach_id=str(view.coach_id), coach_name=view.coach_name,
+            completed_sessions=view.completed_sessions, attended_members=view.attended_members,
+        )
+
+    @classmethod
+    def from_page(cls, page: Page[CoachStatsView]) -> CoachStatsPageResponse:
+        return CoachStatsPageResponse(
+            items=[cls.from_view(item) for item in page.items],
+            total=page.total, page=page.page, page_size=page.page_size,
+        )
+
+
+SessionStatsPageResponse = PageResponse[SessionStatsResponse]
+CoachStatsPageResponse = PageResponse[CoachStatsResponse]

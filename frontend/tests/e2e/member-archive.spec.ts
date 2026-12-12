@@ -155,3 +155,29 @@ test('mock：归档失败显示后端说明', async ({ page }) => {
   await expect(page.locator('.member-card .badge')).toHaveText('有效')
   await expect(page.getByRole('button', { name: '归档档案', exact: true })).toBeEnabled()
 })
+
+test('mock：320 宽下待核实提示条的两个按钮各自不超出提示条，最小宽 120、高 44', async ({ page }) => {
+  // 320 宽时提示条的可用宽度放不下并排的两枚 120px 按钮：动作组折行后各自保持最小宽与高度，不再伸出
+  // 提示条；390 宽并排放得下，同一用例里再量一遍确认折行没有改坏这一档。
+  await page.setViewportSize({ width: 320, height: 720 })
+  await openDetail(page, ACTIVE)
+  await page.route(STATUS_URL, route =>
+    route.fulfill({ status: 503, json: errorPayload('提交结果未知，请核实', 'verify', 'OutcomeUnknownError', '1043') }))
+  await page.getByRole('button', { name: '归档档案', exact: true }).click()
+  await page.locator('dialog').getByRole('button', { name: '归档档案', exact: true }).click()
+  const warn = page.locator('.member-status-pending')
+  await expect(warn).toContainText('暂时无法确认这次归档是否成功，请点“刷新核对”核对结果后再决定是否重新归档。')
+
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 720 })
+    const notice = (await warn.boundingBox())!
+    for (const name of ['刷新核对', '重新归档']) {
+      const button = (await warn.getByRole('button', { name, exact: true }).boundingBox())!
+      expect(button.x, `${width} 宽：「${name}」左边缘不小于提示条盒子的左边缘`).toBeGreaterThanOrEqual(notice.x)
+      expect(button.x + button.width, `${width} 宽：「${name}」右边缘不大于提示条盒子的右边缘`)
+        .toBeLessThanOrEqual(notice.x + notice.width)
+      expect(button.width, `${width} 宽：「${name}」的宽度 ≥ 120（量到 ${button.width}）`).toBeGreaterThanOrEqual(119.5)
+      expect(button.height, `${width} 宽：「${name}」的高度 ≥ 44（量到 ${button.height}）`).toBeGreaterThanOrEqual(43.5)
+    }
+  }
+})
