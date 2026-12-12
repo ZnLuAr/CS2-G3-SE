@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import axios, { AxiosError, type AxiosResponse } from 'axios'
 import { createMemoryHistory } from 'vue-router'
 import { createApplication } from '../../src/app/createApplication'
@@ -6,6 +6,7 @@ import { SESSION_KEY } from '../../src/features/auth/store'
 
 const actor = { accountId: '7', role: 'member', memberId: '12', coachId: null }
 beforeEach(() => sessionStorage.clear())
+afterEach(() => vi.unstubAllEnvs())
 
 describe('应用身份与缓存装配（模拟传输）', () => {
   it('空的API地址回退到同源/api前缀', async () => {
@@ -22,6 +23,23 @@ describe('应用身份与缓存装配（模拟传输）', () => {
     await runtime.client.request({ url: '/auth/me' })
     expect(createHttp).toHaveBeenCalledWith({ baseURL: '/api', timeout: 15_000 })
     expect(baseURL).toBe('/api')
+  })
+
+  it('子路径构建时空API地址回退到带前缀的/gym/api', async () => {
+    vi.stubEnv('BASE_URL', '/gym/')
+    let baseURL: string | undefined
+    const http = axios.create({ adapter: async config => {
+      baseURL = config.baseURL
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config }
+    } })
+    const createHttp = vi.spyOn(axios, 'create').mockImplementation(config => {
+      http.defaults.baseURL = config?.baseURL
+      return http
+    })
+    const runtime = createApplication({ history: createMemoryHistory(), storage: sessionStorage, baseURL: '' })
+    await runtime.client.request({ url: '/auth/me' })
+    expect(createHttp).toHaveBeenCalledWith({ baseURL: '/gym/api', timeout: 15_000 })
+    expect(baseURL).toBe('/gym/api')
   })
 
   it('登录切换清除已有账号查询缓存，401再次清理并转向登录', async () => {

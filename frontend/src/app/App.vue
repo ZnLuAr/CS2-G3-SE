@@ -12,15 +12,15 @@
     <!-- 抽屉打开期间主区 inert：鼠标点不到，Tab 也到不了被遮住的菜单按钮、退出按钮和页面控件。Vue 不把 inert 当布尔属性，关闭时传 undefined 才会移除。 -->
     <div class="app__main" :inert="menuOpen || undefined">
       <TopBar
-        :title="route.meta.title"
+        :title="route.meta.staffTitle && auth.actor?.role !== 'member' ? route.meta.staffTitle : route.meta.title"
         :role="auth.actor.role"
         :account-id="auth.actor.accountId"
         :menu-open="menuOpen"
         @toggle-menu="toggleMenu"
       />
-      <!-- 待核实横幅挂在内容区顶部，各业务页都能看到；操作自己的处理页有待核实面板，不再重复显示 -->
+      <!-- 待核实横幅挂在内容区顶部，各业务页都能看到；当前页面自己会接管的记录不重复显示，其余照常 -->
       <main id="main-content" class="content" tabindex="-1" :aria-labelledby="route.meta.title ? 'page-title' : undefined">
-        <PendingCommandsBanner v-if="!isPendingHandler(route)" />
+        <PendingCommandsBanner :is-handled="record => isHandledOnRoute(route, record)" />
         <RouterView />
       </main>
     </div>
@@ -35,7 +35,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppContext } from './context'
-import { isPendingHandler } from './pendingOperations'
+import { isHandledOnRoute } from './pendingOperations'
 import AppSidebar from '../shared/components/AppSidebar.vue'
 import PendingCommandsBanner from '../shared/components/PendingCommandsBanner.vue'
 import TopBar from './TopBar.vue'
@@ -80,8 +80,10 @@ async function closeMenu(returnFocus: boolean): Promise<void> {
   document.getElementById('menu-button')?.focus()
 }
 
-/** Esc 关闭抽屉；抽屉打开期间 Tab 在抽屉内从末尾绕回开头、从开头绕回末尾，中间的步进交给浏览器。 */
+/** Esc 关闭抽屉；抽屉打开期间 Tab 在抽屉内从末尾绕回开头、从开头绕回末尾，中间的步进交给浏览器。有打开的模态对话框时不处理：Esc 由浏览器关闭对话框并把焦点还给打开前的控件，抽屉不动。 */
 function onKeydown(event: KeyboardEvent): void {
+  // 页面上有打开的模态对话框时，键盘事件交给对话框处理（焦点留在对话框内，Esc 关闭对话框），外壳不再收抽屉。
+  if (document.querySelector('dialog[open]')) return
   if (event.key === 'Escape') {
     void closeMenu(true)
     return

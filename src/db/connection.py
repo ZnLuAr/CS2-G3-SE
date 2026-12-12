@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING
 
@@ -26,6 +26,10 @@ REQUIRED_SCHEMA_TABLES: tuple[str, ...] = (
     "gym_cards", "duration_gym_cards", "visit_gym_cards", "lesson_packages",
     "bookings", "consumption_records", "waitlist_entries", "gym_entries", "reviews",
 )
+
+# 结构脚本就地修改 CHECK 取值后，在这里登记新增的取值：结构检查据此识别用旧脚本建成的库。
+OPERATION_CHECK_CONSTRAINT = "ck_operation_records_operation"
+REQUIRED_OPERATION_CHECK_VALUES: tuple[str, ...] = ("report_fault", "create_coach")
 
 
 def create_engine(settings: AppSettings) -> Engine:
@@ -111,12 +115,34 @@ def version_mismatch_message(current_version: int, required_version: int) -> str
     return f"数据库结构版本为 {current_version}，要求版本为 {required_version}；请使用符合目标结构版本的数据库"
 
 
+def outdated_operation_check_message(missing: list[str]) -> str:
+    """操作记录表的操作约束缺少登记的操作名时的提示：列出缺少的操作名，并指向全新数据库重新初始化。"""
+    return f"数据库结构过期，操作记录表的操作约束不含 {', '.join(missing)}；{FRESH_DATABASE_HINT}"
+
+
+def missing_operation_check_values(check_clauses: Sequence[str]) -> tuple[str, ...]:
+    """返回操作约束定义里没有列出的必需操作名，全部列出时返回空元组。
+
+    输入是数据库报告的 CHECK 约束定义，没有取到定义时是空序列。数据库报告的定义里，
+    列名带反引号，字符串带字符集前缀，而且每个单引号前多一个转义用的反斜杠（例如
+    _utf8mb4 后面依次是反斜杠、单引号、report_fault、反斜杠、单引号）。这里先把
+    「反斜杠加单引号」还原成单引号，再只认单引号里的字面量；操作名里不含引号和反斜杠。
+    """
+    import re
+
+    listed: set[str] = set()
+    for clause in check_clauses:
+        listed.update(re.findall(r"'([^']*)'", clause.replace("\\'", "'")))
+    return tuple(value for value in REQUIRED_OPERATION_CHECK_VALUES if value not in listed)
+
+
 def read_schema_version(
     connection: Connection, required_version: int = CURRENT_SCHEMA_VERSION,
 ) -> int:
-    """在给定连接上核对必需表并返回最新结构版本；不改数据库。
+    """在给定连接上核对必需表、结构版本和操作记录表的操作约束，返回最新结构版本；不改数据库。
 
-    失败抛 InvalidState：数据库未初始化、缺少必需表、版本记录缺失或版本不是要求版本。
+    失败抛 InvalidState：数据库未初始化、缺少必需表、版本记录缺失、版本不是要求版本
+    或操作记录表的操作约束缺少登记的操作名。
     查询失败时原样抛出驱动异常，由调用方决定转换为哪种存储错误。
     """
     from sqlalchemy import text
@@ -154,11 +180,20 @@ def read_schema_version(
     current_version = int(current[0])
     if current_version != required_version:
         raise InvalidState(version_mismatch_message(current_version, required_version))
+    clauses = connection.execute(
+        text(
+            "SELECT check_clause FROM information_schema.check_constraints "
+            f"WHERE constraint_schema = DATABASE() AND constraint_name = '{OPERATION_CHECK_CONSTRAINT}'"
+        )
+    ).fetchall()
+    missing_values = missing_operation_check_values([row[0] for row in clauses])
+    if missing_values:
+        raise InvalidState(outdated_operation_check_message(list(missing_values)))
     return current_version
 
 
 def check_schema(engine: Engine, required_version: int = CURRENT_SCHEMA_VERSION) -> None:
-    """核对必需表与结构版本；不符合时拒绝普通启动，不自动改表。"""
+    """核对必需表、结构版本与操作记录表的操作约束；不符合时拒绝普通启动，不自动改表。"""
     from src.errors.business import InvalidState
     from src.errors.storage import StorageError
 

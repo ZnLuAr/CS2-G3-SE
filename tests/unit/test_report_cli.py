@@ -33,10 +33,12 @@ def test_payment_filters_are_validated_and_unchanged_between_pages(monkeypatch, 
         id=7,
         sale_order_id=3,
         member_id=4,
+        member_name="会员四号",
         amount=Decimal("199.00"),
         method="cash",
         paid_at=datetime(2026, 10, 20, tzinfo=timezone.utc),
         operator_id=1,
+        operator_name="front_desk",
     )
 
     def fetch(called_actor, query):

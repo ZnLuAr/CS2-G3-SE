@@ -28,11 +28,14 @@ def report_db():
         return statement, parameters
 
     definitions = (
-        "members (id INTEGER PRIMARY KEY, status TEXT NOT NULL)",
+        "members (id INTEGER PRIMARY KEY, name TEXT, status TEXT NOT NULL)",
         "sale_orders (id INTEGER PRIMARY KEY, member_id INTEGER, kind TEXT NOT NULL)",
         "payments (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_order_id INTEGER UNIQUE, "
         "member_id INTEGER, amount NUMERIC NOT NULL CHECK (amount > 0), method TEXT, "
         "paid_at DATETIME, operator_id INTEGER, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+        "accounts (id INTEGER PRIMARY KEY, username TEXT)",
+        "member_account_links (account_id INTEGER PRIMARY KEY, member_id INTEGER)",
+        "coach_account_links (account_id INTEGER PRIMARY KEY, coach_id INTEGER)",
         "gym_cards (id INTEGER PRIMARY KEY, member_id INTEGER, kind TEXT, status TEXT)",
         "duration_gym_cards (gym_card_id INTEGER PRIMARY KEY, valid_from DATE, valid_until DATE)",
         "visit_gym_cards (gym_card_id INTEGER PRIMARY KEY, remaining_entries INTEGER)",

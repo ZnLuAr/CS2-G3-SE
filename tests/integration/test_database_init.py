@@ -17,7 +17,8 @@ import pytest
 from sqlalchemy import text
 
 from src.cmd import db as db_command
-from src.db.connection import check_schema
+from src.db.connection import check_schema, missing_operation_check_values
+from src.errors.business import InvalidState
 from tests.support.mysql import EXPECTED_TABLES
 from tests.support.schema_script import (
     index_mismatches,
@@ -411,6 +412,126 @@ def test_version_mismatch_is_reported_by_check_and_startup_without_upgrade(
     assert "1 登录" not in started.stdout
     # 普通启动不改表也不改版本行：既不会把 3 升到 4，也不会把 5 降回 4。
     assert _schema_snapshot(engine) == (tuple(sorted(EXPECTED_TABLES)), (version,))
+
+
+OUTDATED_OPERATION_CHECK = (
+    "operation IN ('create_member', 'sell_gym_card', 'sell_lesson_package', 'create_session', "
+    "'cancel_session', 'book', 'cancel_booking', 'register_entry', 'join_waitlist')"
+)
+# 教练建档合入（#81）之前的脚本建成的库：约束取值里有报修操作名，没有教练建档操作名。
+COACH_MISSING_OPERATION_CHECK = (
+    "operation IN ('create_member', 'sell_gym_card', 'sell_lesson_package', 'create_session', "
+    "'cancel_session', 'book', 'cancel_booking', 'register_entry', 'join_waitlist', 'report_fault')"
+)
+# 只缺报修操作名的约束：取值里有教练建档操作名，没有报修操作名。教练建档特性分支的
+# 脚本先有 create_coach 而没有 report_fault，报修稍后在器械线加入，两条线合并后才同时
+# 有两个值；开发分支主线上没有产出过这种约束，这里构造它来覆盖只缺报修操作名的提示。
+REPORT_FAULT_MISSING_OPERATION_CHECK = (
+    "operation IN ('create_member', 'create_coach', 'sell_gym_card', 'sell_lesson_package', "
+    "'create_session', 'cancel_session', 'book', 'cancel_booking', 'register_entry', 'join_waitlist')"
+)
+
+# 结构检查拒绝旧约束的场景：约束定义与它实际缺少的登记操作名（按登记顺序排列）。
+# 与单元目录的守护用例共用同一份数据，样例与登记不同步时本地单元入口就能发现。
+OUTDATED_OPERATION_CHECK_SCENARIOS = [
+    # 开发分支主线上加入报修之前的旧脚本建成的库：两个登记操作名都缺。
+    (OUTDATED_OPERATION_CHECK, ("report_fault", "create_coach"), "missing-both"),
+    (REPORT_FAULT_MISSING_OPERATION_CHECK, ("report_fault",), "missing-report-fault"),
+    (COACH_MISSING_OPERATION_CHECK, ("create_coach",), "missing-create-coach"),
+]
+
+
+def expected_outdated_operation_check_message(missing: tuple[str, ...]) -> str:
+    """按字面文本拼出旧约束的期望提示，不调用生产函数；守护用例逐字比对两边。"""
+    return f"数据库结构过期，操作记录表的操作约束不含 {', '.join(missing)}；{FRESH_HINT}"
+
+
+def _current_operation_check_clause() -> str:
+    """从初始脚本取出操作约束当前的括号内定义，用来在用例结束时恢复约束。"""
+    match = re.search(
+        r"CONSTRAINT\s+ck_operation_records_operation\s+CHECK\s*\((.*?)\)\s*,\s*CONSTRAINT",
+        script_source(), re.S,
+    )
+    assert match is not None
+    return match.group(1)
+
+
+@pytest.mark.parametrize(
+    ("definition", "missing"),
+    [(definition, missing) for definition, missing, _ in OUTDATED_OPERATION_CHECK_SCENARIOS],
+    ids=[case_id for _, _, case_id in OUTDATED_OPERATION_CHECK_SCENARIOS],
+)
+def test_outdated_operation_check_is_reported_by_check_and_startup_without_repair(
+    empty_mysql_database, test_settings, tmp_path, run_module, run_cli, definition, missing,
+):
+    """用旧约束建成的 v4 库：表和版本都对，只有操作记录表的操作约束缺少登记的操作名；
+    check 与普通启动拒绝并提示换全新数据库，库不被改动。
+    三个场景：加入报修之前的旧脚本两个登记操作名都缺；合成的约束只缺报修操作名；
+    教练建档合入（#81）之前的脚本建成的库只缺教练建档操作名。
+    约束是 DDL，不能回滚，用 try/finally 保证断言失败时也恢复。
+    """
+    engine = empty_mysql_database
+    config = _write_config(test_settings, tmp_path)
+    env = _env_with_password(test_settings)
+    assert run_module("src.cmd.db", ["init", "--config", str(config)], env=env).returncode == 0
+    current = _current_operation_check_clause()
+    assert "'report_fault'" in current
+    assert "'create_coach'" in current
+    # 新建的库先通过结构检查，后面的拒绝才是换回旧定义造成的。
+    check_schema(engine, required_version=4)
+    try:
+        # 同一事务里把约束换回旧定义；MySQL 的 DDL 隐式提交，事务退出不影响结果。
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE operation_records DROP CHECK ck_operation_records_operation")
+            )
+            connection.execute(text(
+                "ALTER TABLE operation_records ADD CONSTRAINT ck_operation_records_operation "
+                f"CHECK ({definition})"
+            ))
+
+        message = expected_outdated_operation_check_message(missing)
+        with pytest.raises(InvalidState) as caught:
+            check_schema(engine, required_version=4)
+        assert str(caught.value) == message
+
+        checked = run_module("src.cmd.db", ["check", "--config", str(config)], env=env)
+        assert checked.returncode == 1
+        assert f"操作失败：{message}" in checked.stderr
+
+        started = run_cli(["--config", str(config)], env=env)
+        assert started.returncode == 1
+        assert f"启动失败：{message}" in started.stderr
+        assert "1 登录" not in started.stdout
+
+        # 只读核对没有被修复：约束定义里仍缺登记的操作名，表和版本行保持原样。
+        with engine.connect() as connection:
+            clause_rows = connection.execute(text(
+                "SELECT check_clause FROM information_schema.check_constraints "
+                "WHERE constraint_schema = DATABASE() "
+                "AND constraint_name = 'ck_operation_records_operation'"
+            )).all()
+        assert missing_operation_check_values([row[0] for row in clause_rows]) == missing
+        assert _schema_snapshot(engine) == (tuple(sorted(EXPECTED_TABLES)), (4,))
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE operation_records DROP CHECK ck_operation_records_operation")
+            )
+            connection.execute(text(
+                "ALTER TABLE operation_records ADD CONSTRAINT ck_operation_records_operation "
+                f"CHECK ({current})"
+            ))
+
+    # 恢复成功：结构检查重新通过，约束定义重新包含两个登记的操作名。
+    check_schema(engine, required_version=4)
+    with engine.connect() as connection:
+        clause_rows = connection.execute(text(
+            "SELECT check_clause FROM information_schema.check_constraints "
+            "WHERE constraint_schema = DATABASE() "
+            "AND constraint_name = 'ck_operation_records_operation'"
+        )).all()
+    assert missing_operation_check_values([row[0] for row in clause_rows]) == ()
 
 
 @pytest.mark.parametrize(

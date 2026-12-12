@@ -12,13 +12,16 @@ declare module 'vue-router' {
     public?: boolean
     roles: Role[]
     title?: string
+    staffTitle?: string
     description?: string
   }
 }
 
 export function createAppRouter(
   auth: AuthStore,
-  history: RouterHistory = createWebHistory(),
+  // 默认 history base 跟随构建 base（import.meta.env.BASE_URL），子路径
+  // 部署时页面地址与静态资源使用同一前缀；调用方显式传入时不受影响。
+  history: RouterHistory = createWebHistory(import.meta.env.BASE_URL),
   hasFatalError: () => boolean = () => false,
 ) {
   const router = createRouter({
@@ -26,8 +29,8 @@ export function createAppRouter(
     routes: [
       { path: '/', name: 'home', component: FeaturePage, meta: { roles: [] } },
       { path: '/login', name: 'login', component: LoginPage, meta: { public: true, roles: [] } },
-      ...featureRoutes.map(({ path, title, description, roles, page }) => ({
-        path, component: page ?? FeaturePage, meta: { title, description, roles },
+      ...featureRoutes.map(({ path, title, staffTitle, description, roles, page }) => ({
+        path, component: page ?? FeaturePage, meta: { title, staffTitle, description, roles },
       })),
       // 状态页也带标题：已登录时顶栏显示它，作为本页唯一的 h1。
       { path: '/forbidden', name: 'forbidden', component: StatusPage, props: { kind: 'forbidden' }, meta: { title: '无权访问', roles: [] } },
