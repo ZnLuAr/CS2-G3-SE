@@ -130,7 +130,7 @@ Logic 持有会话工厂，每次调用创建独立 Session，并在成功或失
 
 后端合同集中维护在本分册，总览入口为 `docs/architecture.md`，参与步骤维护在 `docs/README.md`，工程规范维护在 `docs/project-standards.md`。开发进度、设计决策和测试发现分别记录到 `docs/dev-materials-for-report/development-log.md`、`design-decisions.md` 和 `testing-notes.md`。
 
-日志公共名称由 `src/logging/__init__.py` 导出。生命周期接口在 `lifecycle.py`，操作枚举、脱敏事件与日志失败提示在 `events.py`，固定快照读取和查询在 `snapshots.py`。密码工具由 `src/security/passwords.py` 提供。日志生命周期、操作事件和日志快照已按第 11 章合同实现，CLI 与账号用例已接入；Web 入口的结构化错误日志待 Web/API 负责人接入。
+日志公共名称由 `src/logging/__init__.py` 导出。生命周期接口在 `lifecycle.py`，操作枚举、脱敏事件与日志失败提示在 `events.py`，固定快照读取和查询在 `snapshots.py`。密码工具由 `src/security/passwords.py` 提供。日志生命周期、操作事件和日志快照已按第 11 章合同实现，CLI 与账号用例已接入；用例层在成功路径写操作日志（如 `src/logic/review_logic.py` 的提交评价），CLI 与 TUI 的失败路径经 `src/errors/handler.py` 写入，Web 路由的失败请求由 `src/web/errors.py` 统一转为 17.5 节的合同错误响应，这条路径尚不写结构化应用日志（结果未知的细节只进服务端运行日志）。
 
 ## 4. 公共接口约定
 
@@ -5600,7 +5600,7 @@ src/tasks/worker.py  # 单线程周期调度与关停
 
 部署配置增加 Web 监听地址、允许的跨域来源、令牌签发者、受众、有效时长和签名密钥环境变量名。密钥从环境变量读取；配置文件只保存环境变量名。默认 CLI 使用 `requirements/core.txt`；Web API 的 FastAPI、Pydantic 2、Uvicorn 和 PyJWT 依赖由 `requirements/web.txt` 提供，并与核心依赖一起通过 `requirements/all.txt` 安装。测试工具由 `requirements/dev.txt` 安装。
 
-本地运行 API 时，先在仓库根目录安装 `requirements/all.txt`，或依次安装 `requirements/core.txt` 和 `requirements/web.txt`，准备包含 v4 结构的 MySQL 配置，并设置至少 32 字节的随机签名密钥，再执行 `python -m src.web.main`。启动成功后，Uvicorn 按 `web.host` 和 `web.port` 监听，API 文档位于 `/docs`。依赖缺失时安装 `requirements/all.txt`；签名密钥缺失或过短时设置 `web.jwt_secret_env_var` 指定的环境变量；数据库连接或结构检查失败时，先检查 `config.json` 和 v4 初始化结果。登录和当前身份路由调用 `AuthLogic`，退出路由校验令牌并返回客户端会话结束确认。`AuthLogic.login`、`AuthLogic.get_current_actor`、账号维护和日志查询已实现；账号路由族 `/api/accounts` 已接入；日志快照路由族（17.6）已实现并用替身路由测试覆盖，应用生命周期在启动时创建日志快照保存处；Web 路径的结构化错误日志仍由 Web/API 负责人接入。
+本地运行 API 时，先在仓库根目录安装 `requirements/all.txt`，或依次安装 `requirements/core.txt` 和 `requirements/web.txt`，准备包含 v4 结构的 MySQL 配置，并设置至少 32 字节的随机签名密钥，再执行 `python -m src.web.main`。启动成功后，Uvicorn 按 `web.host` 和 `web.port` 监听，API 文档位于 `/docs`。依赖缺失时安装 `requirements/all.txt`；签名密钥缺失或过短时设置 `web.jwt_secret_env_var` 指定的环境变量；数据库连接或结构检查失败时，先检查 `config.json` 和 v4 初始化结果。登录和当前身份路由调用 `AuthLogic`，退出路由校验令牌并返回客户端会话结束确认。`AuthLogic.login`、`AuthLogic.get_current_actor`、账号维护和日志查询已实现；账号路由族 `/api/accounts` 已接入；日志快照路由族（17.6）已实现并用替身路由测试覆盖，应用生命周期在启动时创建日志快照保存处；Web 路由的失败请求由 `src/web/errors.py` 统一转为 17.5 节的合同错误响应，结构化应用日志在用例层成功路径与 CLI 失败路径写入，Web 失败路径尚未接入。
 
 浏览器生产资源由静态服务器托管在站点根路径或统一的路径前缀下。同一构建 base 同时驱动资源地址、路由 history base 与默认 API 基址：根路径构建时 API 基址仍为 `/api`；带前缀构建（如 `/gym/`）时基址为 `/gym/api`，由前置网关剥掉前缀后转发，容器内静态服务与 API 收到的都是无前缀路径，`/api/` 请求反向代理到 API 并保留该路径；页面地址由静态服务器回退到 `index.html`。跨域直连时，`web.allowed_origins` 填写浏览器的准确来源，跨域配置允许 `Authorization` 和 `Content-Type` 请求头。静态服务与代理前提见[前端参与说明](../../frontend/README.md#生产部署)。
 
