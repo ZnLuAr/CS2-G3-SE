@@ -17,15 +17,27 @@
 - **踩坑**：第一版作业用 `ubuntu-latest`，该标签已指向 26.04，Playwright 1.57 的 `install --with-deps` 不支持给 ubuntu26.04 装系统依赖，作业 13 秒即失败（https://github.com/ZnLuAr/CS2-G3-SE/actions/runs/47749690158）；作业固定到 `ubuntu-24.04` 后通过。
 
 
+### [2026-12-13] 按独立审计补上账号表格的滚动间距与用例缺口后的验证
+
+- **环境与版本**：Windows 11，独立工作树（分支 `fix/web-e2e-linux-chromium`），浏览器用例走 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`，Edge 159.0.4402.55，Node v25.2.1）。被测的是两个修正提交 `867a3a43`（账号表格的滚动间距与浏览器用例）与 `560c2a87`（单元用例缺口与登记）。
+- **审计发现**：PR #89 的两路独立审计（代码与设计一路，测试与文档数字一路）对修正提交 `ac7b851b` 各提出应修 2 项，没有阻塞项。① 样式里带 `scroll-margin-top` 的选择器只有账号面板，没有账号表格（`.account-table`）：账号页在「触发行不在文档里」的收起路径上走到滚动分支时，表格上沿贴到视口顶端，表头被吸顶顶栏盖住，与前端合同和设计决策写的不符。单元用例把 `scrollIntoView` 打桩成空操作，账号页又没有浏览器用例，所以拦不住。② 教练、账号两页「把焦点交给表格」的接线没有页面级用例：删掉两页的 `focusTable()` 调用，相关单元用例照样全过。③ `frontend/tests/README.md` 没有登记 `focus.test.ts` 与 `list-table-focus.test.ts`。另有两条建议被采纳：`focusBelowTopbar` 的两个等号边界与「整个容器在视口上方」没有用例；三个表格组件没有「上沿已在顶栏下方时不滚动」的用例。
+- **修正**：`.account-table` 并入带 `scroll-margin-top` 的选择器。`accounts.spec.ts` 新增「mock：翻页后收起详情面板，焦点回到表格且表头不被吸顶顶栏盖住」：两页各 20 条、编号不重叠，滚到列表底部点最后一行打开详情，翻到第 2 页后滚回底部，用键盘收起面板，断言表格被聚焦且上沿不低于顶栏下沿。教练、账号两页各加一条页面级单元用例；`focus.test.ts` 的参数化用例加三行；`list-table-focus.test.ts` 给三张表各加「上沿已在顶栏下方时只聚焦、不动滚动位置」。
+- **修正前的失败**：新增的浏览器用例在补样式前失败在「表格上缘不低于吸顶顶栏的下缘」这一步，前面的「表格被聚焦」通过；补上样式后通过。账号页 17 项浏览器用例全部通过（19.0 秒）。
+- **单元与类型**：`npx vue-tsc --noEmit` 退出码 0；`npx vitest run` 129 个文件 1797 项通过，比修正前多 8 项。
+- **变异核对**（五个相关单元文件共 68 项，基线全部通过，每次改错后都把源码恢复成提交内容）：把 `top < topbar.bottom` 改成 `<=`、把 `top >= window.innerHeight` 改成 `>`，各 1 项失败，失败的是新增的两个等号行；把场地、教练、账号表格的 `focusTable` 换成无条件滚动再聚焦，各 1 项失败，失败的是新增的「只聚焦不滚动」；把教练、账号表格的 `focusTable` 改成不做事，6 项失败；删掉教练页、账号页的 `focusTable()` 调用，各 1 项失败，失败的是新增的两条页面级用例。
+- **Linux Chromium 上的确认**：上一条的修正提交 `ac7b851b` 经合并提交并入 #48 的分支后，持续集成运行 `49027797022`（头 `3fa99d48`，ubuntu-24.04、Chromium 143、4 个工作进程）的浏览器测试 481 项全部通过（3.1 分钟），其中上一条的两条修正用例都通过。
+- **专用测试环境**：沿用被测提交 `4828f326` 的全套结果（`3837 passed, 201 warnings`，24 分 02 秒，退出码 0）。从它到本分支最终头的两条核对都成立：后端导入闭包逐模块相同（158 个模块）；排除允许差异的目录（`frontend`、`docs`）后无差异。不在本分支另跑全套；合并前以并入 #48 的分支后另跑的全套为准。
+- **未验证**：本次新增的浏览器用例只在本机 Edge 通道上跑过，Linux Chromium 上的结果要等本分支的下一次推送。
+
 ### [2026-12-13] Linux Chromium 上两处浏览器用例失败的定位与修正后的验证
 
 - **环境与版本**：Windows 11，独立工作树（分支 `fix/web-e2e-linux-chromium`，基于开发分支头 `0bdf25f7`），被测的是修正提交 `eed7bd77`（焦点回落）与 `3d58788b`（记分牌高度上限）。本机没有 Playwright 1.57 对应的 Chromium 修订版，浏览器用例走 Edge 通道（`PLAYWRIGHT_CHANNEL=msedge`，Edge 159.0.4402.55，Node v25.2.1）。Linux 上的数字取自持续集成运行 `49014284623`（修正前的头 `52e24888`，ubuntu-24.04、Node 22、Chromium 143，无界面模式）。
 - **现象**：该次运行 481 项里 479 项通过、2 项失败。`design-system.spec.ts` 在 720 宽深色主题下报记分牌（列表页顶部的数据摘要条）高度 201 大于上限 200；`venues.spec.ts` 在 1440 宽走「确认收起」路径（建档结果待核实，点「取消」后在确认对话框点「仍然离开」）后报表格上沿 0 小于 71。两条在本机 Edge 通道上都通过。
 - **定位**：
   - 焦点一条：该面板从筛选条的按钮打开，不是从表格行打开的，收起时没有触发行，页面把焦点交给表格容器；表格组件原来只调用 `focus()`。本机 Edge 上聚焦前后表格上沿都留在吸顶顶栏下方；持续集成的 Chromium 上聚焦后把表格上沿滚到 0，没有应用表格的 `scroll-margin-top`。两个浏览器的内核版本与平台都不同，没有进一步区分是版本差异还是平台差异。`scrollIntoView({ block: 'start' })` 会应用 `scroll-margin-top`，所以改成由页面先滚动、再不带动滚动地聚焦。教练与账号两个表格组件在这条路径上是同一种写法，一并改掉。
-  - 记分牌一条：用临时探针在 Edge 上量 720、768、1023 三档宽度，浅色主题都是 195px（第一行 103px、第二行 92px），深色主题都是 197px；持续集成的失败信息里 Linux Chromium 在 720 档是浅色 199px（105 + 94）、深色 201px。两平台相差 4px，推断来自中文回退字体的行框高度，没有直接验证字体。
-- **修正后的本地结果**（Edge 通道）：`npx vitest run` 跑五个相关单元文件 60 项通过（`focus.test.ts` 6 项，`list-table-focus.test.ts` 3 项，`room-list-page.test.ts` 15 项，`coach-list-page.test.ts` 16 项，`accounts-list-page.test.ts` 20 项）。变异核对两项：把 `RoomTable.vue` 临时退回只调用 `focus()`，`room-list-page.test.ts` 新增的一项失败（连同 `focus.test.ts` 共 21 项里 1 failed / 20 passed），恢复后通过；把 `CoachTable.vue` 与 `AccountTable.vue` 临时退回只调用 `focus()`，`list-table-focus.test.ts` 的两项失败（2 failed / 1 passed），恢复后通过。`npx vue-tsc --noEmit` 退出码 0。浏览器用例两条通过（`--trace on`）：`venues.spec.ts` 的「mock：收起面板后表格与首卡的上沿不被吸顶顶栏盖住」（三条收起路径 × 1440、1024、390 三档宽度，1 passed，7.4 秒）与 `design-system.spec.ts` 的「布局 720～1023 宽：记分牌条两行排布，三格避开条纹列且高度紧凑」（1 passed，4.4 秒）。
-- **专用测试环境**：本分支只改 `frontend/`、前端合同与开发记录。开发分支上最近一次专用全套的被测提交是 `4828f326`（`3837 passed, 201 warnings`，24 分 02 秒，退出码 0）。从它到本分支最终头的两条核对：后端导入闭包逐模块相同；排除允许差异的目录（`frontend`、`docs`、`src/web`、`tests/api`、`tests/unit`、`tests/contracts`）后无差异，两条命令退出码均为 0。按后端测试说明的条文沿用该结果，不在本分支另跑全套。
+  - 记分牌一条：用临时探针在 Edge 上量 720、768、1023 三档宽度，浅色主题都是 195px（第一行 103px、第二行 92px），深色主题都是 197px；失败现场附件的追踪（trace，Playwright 录制的操作与断言参数）里，Linux Chromium 在 720 档是浅色 199px（105 + 94）、深色 201px。两平台相差 4px，推断来自中文回退字体的行框高度，没有直接验证字体。
+- **修正后的本地结果**（Edge 通道）：`npx vitest run` 跑五个相关单元文件 60 项通过（`focus.test.ts` 6 项，`list-table-focus.test.ts` 3 项，`room-list-page.test.ts` 15 项，`coach-list-page.test.ts` 16 项，`accounts-list-page.test.ts` 20 项）。变异核对两项：把 `RoomTable.vue` 临时退回只调用 `focus()`，`room-list-page.test.ts` 新增的一项失败（连同 `focus.test.ts` 共 21 项里 1 failed / 20 passed），恢复后通过；把 `CoachTable.vue` 与 `AccountTable.vue` 临时退回只调用 `focus()`，`list-table-focus.test.ts` 的两项失败（2 failed / 1 passed），恢复后通过。`npx vue-tsc --noEmit` 退出码 0。浏览器用例两条通过（`--trace on`）：`venues.spec.ts` 的「mock：收起面板后表格与首卡的上沿不被吸顶顶栏盖住」（三条收起路径 × 1440、1024、390 三档宽度）与 `design-system.spec.ts` 的「布局 720～1023 宽：记分牌条两行排布，三格避开条纹列且高度紧凑」，各 1 passed。
+- **专用测试环境**：本分支只改 `frontend/`、前端合同与开发记录。开发分支上最近一次专用全套的被测提交是 `4828f326`（`3837 passed, 201 warnings`，24 分 02 秒，退出码 0）。从它到本分支最终头的两条核对：后端导入闭包逐模块相同；排除允许差异的目录（`frontend`、`docs`、`src/web`、`tests/api`、`tests/unit`、`tests/contracts`）后无差异，两条命令退出码均为 0。沿用该结果，不在本分支另跑全套。
 - **未验证**：修正后的两条用例在 Linux Chromium 上的结果，要等本分支并入 #48 的分支后，在它的持续集成运行上确认；本机没有 Linux Chromium。教练列表与账号列表「触发行不在文档里」的收起路径没有浏览器用例，只有组件一级的单元用例。
 
 ### [2026-12-12] 统计单元独立审核意见落实后的验证
