@@ -1,4 +1,4 @@
-"""REPORT-02、REPORT-04、REPORT-05：真实 MySQL 上的会员权益、课次与教练统计及 CSV 导出。
+"""REPORT-02、REPORT-03、REPORT-04、REPORT-05：真实 MySQL 上的会员权益、课次与教练统计及 CSV 导出。
 
 卡、课包、课次和预约用 SQL 直接预置，外键、非空列和 CHECK 约束要求的上游行都按真实表结构
 补齐；这里验证的是报表读取这些行时的聚合结果：分类互斥与会员去重、到课率、筛选与稳定分页、
@@ -24,9 +24,11 @@ from src.logic.report_logic import ReportLogic
 from src.models.contracts import Actor, DateWindow, MembershipStats, PageRequest, SessionQuery
 from src.services.auth_service import AuthService
 from src.services.report_service import ReportService
+from tests.support.clock import utc_clock_at
 
 
-START = datetime(2026, 10, 20, tzinfo=timezone.utc)
+# 窗口的起点与课次 1、2 的开始时刻相同，终点与课次 3 的开始时刻相同。
+START = datetime(2026, 10, 20, 10, tzinfo=timezone.utc)
 WINDOW = DateWindow(start=START, end=START + timedelta(days=1))
 # 服务的统计时刻和业务日期取当前时间；固定的历史值只直接交给仓储，用来覆盖日期边界。
 TODAY = date(2026, 10, 21)
@@ -42,15 +44,17 @@ COACH_HEADER = ["coach_id", "coach_name", "completed_sessions", "attended_member
 # 课次：编号 → (教练, 场地, 状态)。
 SESSIONS = {
     1: (1, 1, "completed"), 2: (2, 2, "scheduled"), 3: (2, 1, "completed"),
-    4: (2, 1, "completed"), 5: (2, 1, "scheduled"),
+    4: (2, 1, "completed"), 5: (2, 1, "scheduled"), 6: (1, 1, "completed"),
 }
-# 课次起止时刻：按 UTC 写进不带时区的 DATETIME 列；课次 3 从窗口终点开始，不计入窗口。
+# 课次起止时刻：按 UTC 写进不带时区的 DATETIME 列。课次 1、2 从窗口起点开始，课次 3 从窗口
+# 终点开始，课次 6 在窗口开始之前；窗口内只有课次 1、2、4，起点计入、终点不计入。
 SESSION_TIMES = {
     1: (datetime(2026, 10, 20, 10, 0), datetime(2026, 10, 20, 11, 0)),
     2: (datetime(2026, 10, 20, 10, 0), datetime(2026, 10, 20, 11, 0)),
     3: (datetime(2026, 10, 21, 10, 0), datetime(2026, 10, 21, 11, 0)),
     4: (datetime(2026, 10, 20, 13, 0), datetime(2026, 10, 20, 14, 0)),
     5: (datetime(2026, 10, 22, 0, 0), datetime(2026, 10, 22, 1, 0)),
+    6: (datetime(2026, 10, 19, 10, 0), datetime(2026, 10, 19, 11, 0)),
 }
 # 预约：(预约, 会员, 课次, 状态)。每名会员一个课包，课包编号与会员编号相同。
 BOOKINGS = (
@@ -98,12 +102,12 @@ def _sold(connection, number, member_id, kind, product_id, name, price):
 
 
 def _seed_sessions(engine):
-    """预置三名教练、两个场地、四名各带课包的会员、五个课次和九条预约。
+    """预置三名教练、两个场地、四名各带课包的会员、六个课次和九条预约。
 
     预约的时间列按 bookings 表 CHECK 的状态组合填写：已签到和已完成的预约有签到时刻，
-    已预约和已签到以外的预约有结束时刻。
+    开放预约和已签到以外的预约有结束时刻。
     私教课次容量固定为 1，这里仍在课次 1 上放了四名会员的预约、课次 2 上放了三名会员的预约：
-    到课率要出现 0 和 1 以外的值，已取消和待到课的预约又要留在分子分母之外，都需要一个课次上
+    到课率要出现 0 和 1 以外的值，已取消和开放预约又要留在分子分母之外，都需要一个课次上
     有多条预约。订单的操作员是 _seed_accounts 预置的账号 1，要先调用它。
     """
     with engine.begin() as connection:
@@ -156,11 +160,12 @@ def _seed_sessions(engine):
 
 
 def _seed_entitlements(engine, business_date):
-    """按业务日期预置三名会员、八张卡和八个课包，报表的每种类别各有一个。
+    """按业务日期预置三名会员、八张卡和八个课包，报表的每种类别都有数据。
 
-    期限卡和课包的日期都相对 business_date 偏移：此前生效、次日截止的算有效或生效，次日生效的
-    算未生效，当天截止的算过期。期限卡的有效天数是 21 天，次卡的总次数和课包的总课节都是 10，
-    与各自的产品一致。订单的操作员是 _seed_accounts 预置的账号 1，要先调用它。
+    其中五类各放两个：可用次卡、作废卡、生效课包、未生效课包和已过期课包，用来验证同类多条
+    的计数。期限卡和课包的日期都相对 business_date 偏移：此前生效、次日截止的算有效或生效，次日
+    生效的算未生效，当天截止的算过期。期限卡的有效天数是 21 天，次卡的总次数和课包的总课节
+    都是 10，与各自的产品一致。订单的操作员是 _seed_accounts 预置的账号 1，要先调用它。
     """
     days = 21
     opening = business_date - timedelta(days=20)
@@ -301,7 +306,8 @@ def test_membership_stats_classifies_exclusively_and_deduplicates_members(initia
             stats.expired_duration_gym_cards) == (1, 1, 1)
     assert (stats.usable_visit_gym_card_count, stats.exhausted_visit_gym_cards,
             stats.void_gym_cards, stats.remaining_visit_entries) == (2, 1, 2, 5)
-    # 会员 1 有有效期限卡和可用次卡，只算一次；会员 2 只有已过期、已用完和已作废的卡，不算。
+    # 会员 1 有有效期限卡和可用次卡，只算一次；会员 2 只有已过期、已用完和已作废的卡，不算；
+    # 归档会员 3 名下有可用次卡，也计入。
     assert stats.members_with_gym_access == 2
     assert (stats.active_lesson_package_count, stats.future_lesson_packages,
             stats.expired_lesson_packages, stats.void_lesson_packages,
@@ -309,14 +315,15 @@ def test_membership_stats_classifies_exclusively_and_deduplicates_members(initia
     assert (stats.remaining_lessons, stats.reserved_lessons, stats.available_lessons) == (25, 8, 3)
 
 
-def test_export_memberships_matches_membership_stats(initialized_mysql_database):
+def test_export_memberships_matches_membership_stats(initialized_mysql_database, monkeypatch):
     """权益导出一行，表头与 MembershipStats 的字段一致，各数值等于同一业务日期下的统计。"""
     engine = initialized_mysql_database
     _seed_accounts(engine)
+    # 统计与导出的统计时刻和业务日期由服务按门店时区取当前时间。把服务的时钟固定在 AS_OF
+    # （上海时间 20:00），业务日期就是 TODAY，数据可以直接按 TODAY 预置，结果不随运行时刻变化。
+    monkeypatch.setattr("src.services.report_service.datetime", utc_clock_at(AS_OF))
+    _seed_entitlements(engine, TODAY)
     logic = _logic(engine)
-    # 统计与导出的业务日期由服务按门店时区取当前日期；先读一次拿到它，再按它预置数据。
-    business_date = logic.membership_stats(ADMIN).business_date
-    _seed_entitlements(engine, business_date)
 
     stats = logic.membership_stats(ADMIN)
     exported = logic.export_memberships(ADMIN)
@@ -324,8 +331,9 @@ def test_export_memberships_matches_membership_stats(initialized_mysql_database)
     header, rows = _csv(exported)
     assert header == [field.name for field in fields(MembershipStats)]
     assert (exported.row_count, len(rows)) == (1, 1)
-    assert rows[0]["business_date"] == stats.business_date.isoformat()
-    # 前两列是每次读取各自生成的统计时刻和业务日期，只比较其余数值列。
+    assert (stats.as_of, stats.business_date) == (AS_OF, TODAY)
+    assert rows[0]["business_date"] == TODAY.isoformat()
+    # 前两列是统计时刻和业务日期，已经单独断言；其余数值列逐个与统计比较。
     counts = header[2:]
     assert [int(rows[0][name]) for name in counts] == [getattr(stats, name) for name in counts]
     assert (int(rows[0]["valid_duration_gym_card_count"]), int(rows[0]["members_with_gym_access"]),
@@ -339,7 +347,7 @@ def test_export_memberships_matches_membership_stats(initialized_mysql_database)
 def test_session_stats_counts_statuses_and_pages_in_stable_order(initialized_mysql_database):
     """课次统计按预约当前状态计数；分页总数与数据同范围，同一时刻按编号降序。
 
-    到课率只在课次已结束、没有待到课或已签到的预约、分母大于 0 时计算。服务的统计时刻取
+    到课率只在课次已结束、没有开放预约或已签到的预约、分母大于 0 时计算。服务的统计时刻取
     当前时间，这里直接给仓储一个固定的统计时刻，才能验证课次结束前后到课率的变化。
     """
     engine = initialized_mysql_database
@@ -356,7 +364,7 @@ def test_session_stats_counts_statuses_and_pages_in_stable_order(initialized_mys
 
     assert (first.total, second.total) == (3, 3)
     assert [row.session_id for row in first.items] == [4, 2]
-    # 课次 4 没有预约，分母为 0；课次 2 还有已签到和待到课的预约，没有结算。
+    # 课次 4 没有预约，分母为 0；课次 2 还有已签到和开放预约，没有结算。
     assert [(row.completed_count, row.no_show_count, row.attendance_rate) for row in first.items] == [
         (0, 0, None), (1, 0, None),
     ]
@@ -374,7 +382,11 @@ def test_session_stats_counts_statuses_and_pages_in_stable_order(initialized_mys
     (SessionQuery(kind="private", coach_id=2, room_id=1, status="completed", window=WINDOW), [4]),
 ])
 def test_session_stats_filters_scope_count_and_data_together(initialized_mysql_database, query, expected):
-    """类型、教练、场地、状态和开始时刻窗口同时作用于总数和当前页。"""
+    """类型、教练、场地、状态和开始时刻窗口同时作用于总数和当前页。
+
+    课次表的 CHECK 约束把类型固定为私教课，带不带类型筛选结果相同；类型条件只在替身会话的
+    单元测试里验证，这里验证它与其他条件可以同时生效。
+    """
     engine = initialized_mysql_database
     _seed_accounts(engine)
     _seed_sessions(engine)
@@ -466,7 +478,8 @@ def test_coach_stats_counts_completed_sessions_and_completed_bookings(initialize
         (row.coach_id, row.coach_name, row.completed_sessions, row.attended_members)
         for row in first.items
     ] == [(1, "First", 1, 2), (2, "Second", 1, 0)]
-    # 教练 2 的课次 3 在窗口终点开始，课次 2 还没有结束，都不计入；教练 3 没有课次。
+    # 教练 2 只有课次 4 是窗口内的已完成课次：课次 2 的状态还是 `scheduled`，课次 3、5 不在窗口内；
+    # 教练 3 没有课次。
     assert [
         (row.coach_id, row.coach_name, row.completed_sessions, row.attended_members)
         for row in second.items

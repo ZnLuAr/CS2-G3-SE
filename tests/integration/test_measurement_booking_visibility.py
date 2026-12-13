@@ -249,7 +249,8 @@ def test_session_end_hides_new_records_and_rebooking_restores_history(initialize
 
     with pytest.raises(PermissionDenied):
         _record(engine, datetime.now(timezone.utc) - timedelta(seconds=1))
-    ended_id = _insert_measurement(engine, created_at=datetime.now(timezone.utc))
+    # 录入时刻取课次结束后的 1 微秒，不依赖时钟已经走过结束时刻。
+    ended_id = _insert_measurement(engine, created_at=ended_at + timedelta(microseconds=1))
 
     page = _coach_page(engine)
     assert page.total == 1 and [item.id for item in page.items] == [during_session.id]
@@ -268,10 +269,10 @@ def test_session_end_hides_new_records_and_rebooking_restores_history(initialize
 def test_backdated_measured_at_cannot_bypass_cancel_cutoff(initialized_mysql_database):
     """截止按实际录入时刻 created_at 判断：测量日期补到过去也绕不过取消截止。
 
-    预置同上；预约后立即取消。SQL 直插两条对照记录：一条 created_at 在
-    截止之后、measured_at 补到很早以前；一条 created_at 在截止之前。
-    断言列表只剩截止前写入的那条，补录旧测量日期的那条详情 NotFoundError，
-    证明起作用的是 created_at 而不是 measured_at。
+    预置同上；预约后立即取消。SQL 直插三条对照记录：一条 created_at 在
+    截止之后、measured_at 补到很早以前；一条 created_at 恰好等于截止时刻；一条 created_at
+    在截止之前。断言后两条可见（截止时刻当刻录入的仍可见）、补录旧测量日期的那条详情
+    NotFoundError，证明起作用的是 created_at 而不是 measured_at。
     """
     engine = initialized_mysql_database
     _seed(engine)
@@ -282,9 +283,29 @@ def test_backdated_measured_at_cannot_bypass_cancel_cutoff(initialized_mysql_dat
     backdated_id = _insert_measurement(
         engine, created_at=cutoff + timedelta(microseconds=1), measured_at=PAST,
     )
+    at_cutoff_id = _insert_measurement(engine, created_at=cutoff)
     before_cutoff_id = _insert_measurement(engine, created_at=cutoff - timedelta(microseconds=1))
 
     page = _coach_page(engine)
-    assert page.total == 1 and [item.id for item in page.items] == [before_cutoff_id]
+    assert page.total == 2
+    assert [item.id for item in page.items] == [at_cutoff_id, before_cutoff_id]
     with pytest.raises(NotFoundError):
         _measurement_logic(engine).get_measurement(COACH, backdated_id)
+
+
+def test_member_without_booking_has_no_visible_history(initialized_mysql_database):
+    """会员从未有过预约时，直插的体测对教练不可见：列表为空，详情 NotFoundError。
+
+    其余用例里不可见的记录都来自「已有预约、但不满足截止条件」；这里没有任何预约，
+    可见范围里按会员的预约判断的那一部分为假。经服务录入同样被拒。
+    """
+    engine = initialized_mysql_database
+    _seed(engine)
+    inserted_id = _insert_measurement(engine, created_at=datetime.now(timezone.utc) - timedelta(days=1))
+
+    page = _coach_page(engine)
+    assert page.total == 0 and page.items == []
+    with pytest.raises(NotFoundError):
+        _measurement_logic(engine).get_measurement(COACH, inserted_id)
+    with pytest.raises(PermissionDenied):
+        _record(engine, datetime.now(timezone.utc))
