@@ -23,7 +23,8 @@
 
 发布目录 dist/release/ 在构建前提满足后、每次运行开始时先删除上一次的，七步全部成功后由第 7 步重建。所以
 发布目录存在，就表示最近一次开始构建的运行成功，任何一步失败后它都不存在。退出码 2 或 3 时构建没有开始
-（解释器不符、构建前提不满足、工作树有未提交的改动），上一次的发布目录原样保留。
+（解释器不符、构建前提不满足、工作树有未提交的改动），上一次的发布目录原样保留。上一次的发布目录删除失败
+（例如里面的文件被占用）时同样以退出码 2 结束，不带着它往下构建；这时目录里可能已经删掉了一部分文件。
 
 --recreate-venv：先删除已有的构建虚拟环境再重建。
 --skip-build：跳过第 2 步，沿用 dist/ 里已有的产物，第 3 步起照常核对。沿用的产物不是当前提交构建的，
@@ -79,8 +80,17 @@ def main(argv: list[str]) -> int:
         )
         return common.EXIT_BAD_PRECONDITION
     context = common.context_or_exit(options.version, options.commit)
-    # 上一次运行留下的发布目录对应上一次的提交，先删掉；本次全部成功后由第 7 步重建。
-    shutil.rmtree(common.RELEASE, ignore_errors=True)
+    # 上一次运行留下的发布目录对应上一次的提交，先删掉；本次全部成功后由第 7 步重建。删不掉（例如里面的文件
+    # 被占用）时不开始构建：带着它往下走，任何一步失败后它都还在，会被当成本次构建成功的结果。
+    if common.RELEASE.is_dir():
+        try:
+            shutil.rmtree(common.RELEASE)
+        except OSError as error:
+            print(
+                f"构建没有开始：上一次的发布目录 {common.RELEASE} 删除失败（{error}）。关闭占用它的程序后重试。",
+                file=sys.stderr,
+            )
+            return common.EXIT_BAD_PRECONDITION
     print(f"构建提交：{context.commit}")
     print(f"产品版本：{context.version}（来源：{context.version_source}）", flush=True)
     scripts = common.PACKAGING_DIR

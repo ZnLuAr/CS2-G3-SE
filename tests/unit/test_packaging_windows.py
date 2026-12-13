@@ -2,13 +2,15 @@
 
 覆盖版本号与标签的解析（含构建所在提交上的标签按版本号排序）、提交号与版本号的取值规则、requirements 与
 约束文件的读取、版本资源文本的生成与读取、spec 的生成、构建方信息、解释器版本自检、入口名各处登记的一致性、
-打包清单的排除规则、build.py 交给各步的命令、第 7 步汇总用到的核对函数与发布目录的重建、冒烟的环境变量、
-用例判定、冒烟目录、子进程收尾与结果文件、发布目录的文件清单、文件名里的提交短号，以及发布构建工作流里的
-文件名、标签核对与构建脚本是否一致。
+单次构建的记录与核对结果的作废、打包清单的排除规则、清单核对对 import 的解析与整项核对、build.py 交给各步的
+命令、第 7 步汇总用到的核对函数与发布目录的重建、冒烟专用入口的两个探测项、冒烟的环境变量、用例判定、冒烟目录、
+子进程收尾与结果文件、发布目录的文件清单、文件名里的提交短号，以及发布构建工作流里的文件名、标签核对与构建
+脚本是否一致。
 
-不执行 git、不构建：读 Git 检出的函数用 monkeypatch 换成固定返回值，冒烟里查询进程和扫描解压目录的函数
-也换成固定返回值。起子进程的用例有三处，都是用当前解释器执行 python -c，共四次：解释器版本自检一次，
-已安装版本与约束文件的比较一次，冒烟的 run 一次用例里两次（一个超时被强制结束，一个正常结束）。
+不执行 git、不构建：读 Git 检出的函数用 monkeypatch 换成固定返回值；PyInstaller 与版本探测、PowerShell 查询
+进程和 taskkill 也换成固定返回值，读产物归档的 CArchiveReader 用替身；冒烟里扫描解压目录的函数同样换成固定
+返回值。起子进程的用例有三处，都是用当前解释器执行 python -c，共四次：解释器版本自检一次，已安装版本与约束
+文件的比较一次，冒烟的 run 一次用例里两次（一个超时被强制结束，一个正常结束）。
 """
 from __future__ import annotations
 
@@ -19,7 +21,11 @@ import json
 from pathlib import Path, PurePosixPath
 import platform
 import re
+import runpy
+import shutil
+import subprocess
 import sys
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -551,6 +557,41 @@ class TestBuildSteps:
         assert code == 1
         assert not previous.exists()
 
+    def test_nothing_is_removed_when_there_is_no_previous_release_directory(self, monkeypatch, tmp_path):
+        fake_git(monkeypatch, head=COMMIT, dirty=False)
+        monkeypatch.setattr(common, "RELEASE", tmp_path / "release")
+        monkeypatch.setattr(
+            build.shutil, "rmtree", lambda *arguments, **keywords: pytest.fail("没有上一次的发布目录时不该调用删除"),
+        )
+        numbers = []
+
+        def recording_step(number, title, command):
+            numbers.append(number)
+            return 1 if number == 3 else 0
+
+        monkeypatch.setattr(build, "step", recording_step)
+        assert build.main(["--skip-build"]) == 1
+        assert numbers == [1, 3]
+
+    def test_a_release_directory_that_cannot_be_removed_stops_the_run_before_it_starts(
+        self, monkeypatch, tmp_path, capsys,
+    ):
+        # 删不掉发布目录时带着它往下走，后面任何一步失败它都还在，会被当成本次构建成功的结果。
+        fake_git(monkeypatch, head=COMMIT, dirty=False)
+        previous = tmp_path / "release"
+        previous.mkdir()
+        monkeypatch.setattr(common, "RELEASE", previous)
+
+        def locked_rmtree(path, *arguments, **keywords):
+            raise PermissionError(13, "另一个程序正在使用此文件")
+
+        monkeypatch.setattr(build.shutil, "rmtree", locked_rmtree)
+        monkeypatch.setattr(build, "step", lambda *arguments: pytest.fail("发布目录删不掉时不该开始构建"))
+        assert build.main(["--skip-build"]) == common.EXIT_BAD_PRECONDITION
+        errors = capsys.readouterr().err
+        assert errors.startswith("构建没有开始：上一次的发布目录 ")
+        assert "删除失败（[Errno 13] 另一个程序正在使用此文件）。关闭占用它的程序后重试。\n" in errors
+
     def test_a_failed_precondition_leaves_the_previous_release_directory(self, monkeypatch, tmp_path):
         fake_git(monkeypatch, head=COMMIT, dirty=True)
         previous = tmp_path / "release"
@@ -586,6 +627,88 @@ class TestSpecGeneration:
             build_exe.render_spec("a = @@MODE@@ b = @@NAME@@", {"MODE": "onedir"})
 
 
+class TestBuildExeRun:
+    """build_exe.py 的一次构建：目录都指到临时仓库，版本探测和 PyInstaller 换成固定返回值，只看退出码与构建记录。"""
+
+    SAVED_CHECK_RESULTS = (
+        "version-consistency.json", "inspect-gym-cli-onefile.json", "inspect-gym-db-onedir.json", "smoke-results.json",
+    )
+
+    @pytest.fixture
+    def directories(self, repository, monkeypatch):
+        """把 build_exe.py 写到的目录都指到临时仓库里；版本探测返回固定的版本号。"""
+        fake_git(monkeypatch, head=COMMIT, dirty=False)
+        for name, folder in (
+            ("DIST", "dist"), ("WORK", "build/windows/work"), ("SPEC_DIR", "build/windows/spec"),
+            ("LOGS", "build/windows/logs"),
+        ):
+            monkeypatch.setattr(common, name, repository / folder)
+        monkeypatch.setattr(build_exe, "_versions", lambda: ("3.13.9", "6.22.3"))
+
+    @staticmethod
+    def pyinstaller_stand_in(monkeypatch, *, code=0, with_artifact=True):
+        """PyInstaller 的替身：with_artifact 为真时造出单文件产物；返回给定的退出码。"""
+        def run_logged(*arguments, **keywords):
+            if with_artifact:
+                exe = common.DIST / "onefile" / "gym-cli.exe"
+                exe.parent.mkdir(parents=True, exist_ok=True)
+                exe.write_bytes(b"exe")
+            return code, 1.5
+
+        monkeypatch.setattr(common, "run_logged", run_logged)
+
+    @staticmethod
+    def last_record():
+        """build-records.jsonl 的最后一条记录。"""
+        lines = (common.GEN / "build-records.jsonl").read_text(encoding="utf-8").splitlines()
+        return json.loads(lines[-1])
+
+    def test_a_missing_output_is_a_failed_build_even_when_pyinstaller_exited_zero(
+        self, directories, monkeypatch, capsys,
+    ):
+        self.pyinstaller_stand_in(monkeypatch, with_artifact=False)
+        assert build_exe.main(["cli", "onefile"]) == 1
+        record = self.last_record()
+        assert (record["exit_code"], record["missing"], "path" in record) == (1, True, False)
+        assert "产物路径不存在" in capsys.readouterr().err
+
+    def test_a_failed_pyinstaller_keeps_its_own_exit_code_when_the_output_is_missing_too(
+        self, directories, monkeypatch,
+    ):
+        self.pyinstaller_stand_in(monkeypatch, code=2, with_artifact=False)
+        assert build_exe.main(["cli", "onefile"]) == 2
+        assert self.last_record()["exit_code"] == 2
+
+    def test_an_existing_output_is_recorded_with_the_exit_code_of_pyinstaller(self, directories, monkeypatch):
+        self.pyinstaller_stand_in(monkeypatch)
+        assert build_exe.main(["cli", "onefile"]) == 0
+        record = self.last_record()
+        assert (record["exit_code"], record["form"], record["path"]) == (0, "onefile", "dist/onefile/gym-cli.exe")
+
+    @pytest.mark.parametrize("code", [0, 1], ids=["PyInstaller 退出码 0", "PyInstaller 退出码 1"])
+    def test_running_pyinstaller_discards_the_saved_check_results(self, directories, monkeypatch, code):
+        # 第 3～5 步的核对结果对应当前的产物。单独重建一个产物之后它们不再成立，而写构建信息时只按提交号
+        # 接受它们，所以运行过 PyInstaller 就删掉，由整条流水线的第 3～5 步重新生成。
+        for name in self.SAVED_CHECK_RESULTS:
+            common.GEN.joinpath(name).write_text("{}", encoding="utf-8")
+        self.pyinstaller_stand_in(monkeypatch, code=code)
+        assert build_exe.main(["cli", "onefile"]) == code
+        assert sorted(path.name for path in common.GEN.iterdir()) == [
+            "build-records.jsonl", "version_info-gym-cli-onefile.txt",
+        ]
+
+    def test_regenerating_the_spec_only_leaves_the_saved_check_results(self, directories):
+        # --spec-only 不运行 PyInstaller，产物没有变，已有的核对结果照旧成立。
+        for name in self.SAVED_CHECK_RESULTS:
+            common.GEN.joinpath(name).write_text("{}", encoding="utf-8")
+        record = build_record("cli", "onefile", python_version="3.13.9", pyinstaller="6.22.3")
+        (common.GEN / "build-records.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+        assert build_exe.main(["cli", "onefile", "--spec-only"]) == 0
+        assert sorted(path.name for path in common.GEN.iterdir()) == sorted([
+            "build-records.jsonl", "version_info-gym-cli-onefile.txt", *self.SAVED_CHECK_RESULTS,
+        ])
+
+
 class TestBundleExclusion:
     """清单核对（inspect_bundle.py）的排除规则。归档里的项是斜杠路径，PYZ 里的模块是点分名字，两种写法都要认出来。"""
 
@@ -610,6 +733,226 @@ class TestBundleExclusion:
     ])
     def test_everything_else_is_kept(self, name):
         assert inspect_bundle._excluded(name) is None
+
+
+class TestBundleImports:
+    """清单核对（inspect_bundle.py）对 import 语句的解析：被 import 的模块按点分名字找，绝对导入和相对导入都要解析对。"""
+
+    @staticmethod
+    def imported(repository, path, source):
+        """把 source 写成仓库里的 path，返回这个文件里被 import 的模块名。"""
+        file = repository / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(source, encoding="utf-8")
+        # 模块名的写法与 inspect_bundle._source_modules 相同：包入口 __init__ 不算一级。
+        parts = list(file.relative_to(repository).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        module = ".".join(parts)
+        return inspect_bundle._imported_names(file, module)
+
+    def test_an_absolute_import_names_the_imported_module_itself(self, repository):
+        # 在前面拼上所在的包会得到 src.web.src.web.security，包里没有这样的模块，引用关系就丢了。
+        names = self.imported(repository, "src/web/main.py", "from src.web.security import TokenManager\nimport json\n")
+        assert names == {"src.web.security", "src.web.security.TokenManager", "json"}
+
+    @pytest.mark.parametrize(("path", "source", "expected"), [
+        ("src/web/main.py", "from .security import TokenManager",
+         {"src.web.security", "src.web.security.TokenManager"}),
+        ("src/web/__init__.py", "from . import schemas", {"src.web", "src.web.schemas"}),
+        ("src/web/routes/auth.py", "from ..schemas import LoginRequest",
+         {"src.web.schemas", "src.web.schemas.LoginRequest"}),
+    ], ids=["单点导入同级的模块", "包入口里导入子模块", "两点导入上一级的模块"])
+    def test_a_relative_import_is_resolved_in_the_package_of_the_file(self, repository, path, source, expected):
+        assert self.imported(repository, path, source) == expected
+
+    def test_the_bundled_modules_that_import_a_missing_one_are_named(self, repository):
+        self.imported(repository, "src/web/main.py", "from src.web.security import TokenManager\n")
+        self.imported(repository, "src/web/routes/auth.py", "import json\n")
+        referencing = inspect_bundle._referencing_modules(
+            repository, "src.web.security", ["src.web.main", "src.web.routes.auth"],
+        )
+        assert referencing == ["src.web.main"]
+
+
+class FakeBundle:
+    """产物归档的替身，当作 PyInstaller 的 archive.readers 模块交给 inspect_bundle.py，读归档读的就是它。
+
+    归档项、PYZ 里的模块和各项的内容由用例登记。
+    """
+
+    PKG_ITEM_DATA = "x"
+    PKG_ITEM_PYZ = "z"
+
+    def __init__(self) -> None:
+        # 归档清单里每一项的写法与 CArchiveReader.toc 相同：(位置, 压缩后长度, 长度, 是否压缩, 类型码)。
+        self.toc: dict[str, tuple] = {}
+        self.options = ["utf8"]
+        self.contents: dict[str, bytes] = {}
+        self.modules: set[str] = set()
+
+    def add(self, name: str, typecode: str = PKG_ITEM_DATA, content: bytes = b"") -> None:
+        self.toc[name] = (len(self.toc), len(content), len(content), 0, typecode)
+        self.contents[name] = content
+
+    def remove(self, name: str) -> None:
+        del self.toc[name], self.contents[name]
+
+    def CArchiveReader(self, path: str) -> FakeBundle:
+        return self
+
+    def extract(self, name: str) -> bytes:
+        return self.contents[name]
+
+    def open_embedded_archive(self, name: str) -> SimpleNamespace:
+        return SimpleNamespace(toc=dict.fromkeys(sorted(self.modules)))
+
+
+class TestBundleInspection:
+    """清单核对（inspect_bundle.py）对整个产物的核对：不通过的项写进结果文件的 problems，退出码是 1。"""
+
+    @pytest.fixture
+    def complete(self, monkeypatch, tmp_path):
+        """一个齐全的产物和它的环境，返回的命名空间里有 bundle（归档替身）、repo（仓库）、exe、tzdata（构建
+        虚拟环境里 tzdata 包的时区目录）和 output（结果输出文件）。
+
+        结构脚本、PYZ（含仓库 src 下的全部模块）和时区数据都在包里，构建虚拟环境里的时区文件与包里的一致。
+        """
+        bundle = FakeBundle()
+        monkeypatch.setitem(sys.modules, "PyInstaller.archive.readers", bundle)
+        repo = tmp_path / "repo"
+        sources = {
+            "sql/001_initial_schema.sql": "schema", "src/__init__.py": "", "src/web/__init__.py": "",
+            "src/web/main.py": "from src.web.security import TokenManager\n", "src/web/security.py": "import json\n",
+        }
+        for name, text in sources.items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        tzdata = tmp_path / "Lib" / "site-packages" / "tzdata" / "zoneinfo"
+        for name in ("__init__.py", "Asia/Shanghai", "UTC"):
+            path = tzdata / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"")
+        monkeypatch.setattr(sys, "prefix", str(tmp_path))
+        bundle.add("sql/001_initial_schema.sql", content=b"schema")
+        bundle.add("tzdata/zoneinfo/Asia/Shanghai", content=b"TZif")
+        bundle.add("tzdata/zoneinfo/UTC", content=b"TZif")
+        bundle.add("main", "s", b"script")
+        bundle.add("PYZ.pyz", bundle.PKG_ITEM_PYZ)
+        bundle.modules |= {"main", "src", "src.web", "src.web.main", "src.web.security", "json"}
+        return SimpleNamespace(
+            bundle=bundle, repo=repo, exe=tmp_path / "dist" / "onefile" / "gym-cli.exe", tzdata=tzdata,
+            output=tmp_path / "inspect.json",
+        )
+
+    @staticmethod
+    def run(complete):
+        """inspect_bundle.main 的退出码和写出的结果。"""
+        arguments = [str(complete.exe), "--repo", str(complete.repo), "--json", str(complete.output)]
+        code = inspect_bundle.main(arguments)
+        return code, json.loads(complete.output.read_text(encoding="utf-8"))
+
+    def test_a_complete_bundle_passes(self, complete):
+        code, result = self.run(complete)
+        assert (code, result["problems"]) == (0, [])
+        assert (result["pyz_in_bundle"], result["timezone_data"]["inventory_available"]) == (True, True)
+
+    def test_a_bundle_without_the_pyz_archive_cannot_confirm_module_coverage(self, complete):
+        # 没有 PYZ 时读到的模块清单是空的；不记问题的话，模块覆盖这一项等于没有核对。
+        complete.bundle.remove("PYZ.pyz")
+        code, result = self.run(complete)
+        assert (code, result["pyz_in_bundle"], result["problems"]) == (1, False, ["归档里没有 PYZ，无法核对模块覆盖"])
+
+    @pytest.mark.parametrize("empty", [False, True], ids=["没有 tzdata 包", "tzdata 包里没有时区文件"])
+    def test_without_the_timezone_inventory_the_timezone_data_cannot_be_confirmed(self, complete, empty):
+        # 清单是空的时比较什么都比不出来：包里缺了时区文件（这里缺 UTC）也查不出来。
+        if empty:
+            for path in complete.tzdata.rglob("*"):
+                if path.is_file() and path.name != "__init__.py":
+                    path.unlink()
+        else:
+            shutil.rmtree(complete.tzdata)
+        complete.bundle.remove("tzdata/zoneinfo/UTC")
+        code, result = self.run(complete)
+        timezone = result["timezone_data"]
+        missing = timezone["zone_files_missing_from_bundle"]
+        assert (timezone["inventory_available"], timezone["bundled_files"], missing) == (False, 1, [])
+        assert (code, result["problems"]) == (1, ["取不到构建虚拟环境里 tzdata 包的时区文件清单，无法核对时区数据是否齐全"])
+
+    def test_a_zone_file_missing_from_the_bundle_is_reported_against_the_inventory(self, complete):
+        complete.bundle.remove("tzdata/zoneinfo/UTC")
+        code, result = self.run(complete)
+        assert (code, result["problems"]) == (1, ["时区数据不全"])
+        complete.bundle.add("tzdata/zoneinfo/UTC", content=b"TZif")
+        assert self.run(complete)[0] == 0
+
+    def test_a_source_module_imported_by_a_bundled_module_must_be_in_the_bundle(self, complete):
+        # main 的绝对导入 from src.web.security import TokenManager 要能指到 src.web.security。
+        complete.bundle.modules.discard("src.web.security")
+        code, result = self.run(complete)
+        assert result["src_coverage"]["missing_but_referenced"] == {"src.web.security": ["src.web.main"]}
+        assert (code, result["problems"]) == (1, ["已打包模块引用的 src 模块没有进包"])
+
+
+LAUNCHER = PACKAGING_WINDOWS / "launchers" / "testtool_launcher.py"
+
+
+class TestProbeChecks:
+    """冒烟专用入口（launchers/testtool_launcher.py）probe 里的两个探测项：它们检查打包进去的库的行为，结果
+    不对时抛错，这一项才记成不通过。库用真的，出错的结果靠替换校验函数和模型造出来。"""
+
+    @staticmethod
+    def launcher():
+        """按路径加载冒烟专用入口（launchers 目录不是包），返回它的全局名字。"""
+        return runpy.run_path(str(LAUNCHER), run_name="testtool_launcher")
+
+    def test_the_argon2_probe_passes_when_the_right_password_verifies_and_a_wrong_one_is_rejected(self):
+        assert self.launcher()["_argon2_roundtrip"]() == {
+            "hash_prefix": "argon2id", "verified": True, "wrong_password_rejected": True,
+        }
+
+    @pytest.mark.parametrize(("correct", "wrong"), [(False, True), (True, False), (False, False)], ids=[
+        "正确口令没有通过", "错误口令没有被拒绝", "两个结果都不对",
+    ])
+    def test_the_argon2_probe_raises_when_a_verification_result_is_wrong(self, monkeypatch, correct, wrong):
+        from src.security import passwords
+
+        # 只把结果写成 False 的话这一项会被记成通过：冒烟只看每一项的 ok，不看这一项里的值。
+        monkeypatch.setattr(
+            passwords, "verify_password",
+            lambda password, hashed: correct if password == "smoke-password" else not wrong,
+        )
+        with pytest.raises(AssertionError, match="argon2"):
+            self.launcher()["_argon2_roundtrip"]()
+
+    def test_the_pydantic_probe_passes_when_the_username_is_normalized_and_a_one_character_one_is_rejected(self):
+        result = self.launcher()["_pydantic_validate"]()
+        assert result["normalized_username"] == "demo_member" and result["invalid_username_error_count"] >= 1
+
+    @pytest.mark.parametrize("normalized_only", [False, True], ids=["没有规范化", "没有长度规则"])
+    def test_the_pydantic_probe_raises_when_the_model_does_not_apply_the_rules(self, monkeypatch, normalized_only):
+        from pydantic import BaseModel, Field, SecretStr, field_validator
+
+        from src.web import schemas
+
+        class NoNormalization(BaseModel):
+            username: str = Field(min_length=3, max_length=50)
+            password: SecretStr
+
+        class NoLengthRule(BaseModel):
+            username: str
+            password: SecretStr
+
+            @field_validator("username")
+            @classmethod
+            def normalize(cls, value: str) -> str:
+                return value.strip().lower()
+
+        # 前一种模型下带空格大小写的用户名照样通过，后一种下一个字符的用户名照样通过。
+        monkeypatch.setattr(schemas, "LoginRequest", NoLengthRule if normalized_only else NoNormalization)
+        with pytest.raises(AssertionError, match="pydantic"):
+            self.launcher()["_pydantic_validate"]()
 
 
 class TestEntryTables:
@@ -986,20 +1329,74 @@ class TestSmokePlumbing:
         listed = {"gym-web.exe": [{"pid": 11, "parent": 5}, {"pid": 12, "parent": 11}, {"pid": 90, "parent": 3}]}
         monkeypatch.setattr(smoke, "processes_named", lambda name: listed[name])
         killed = []
-        monkeypatch.setattr(smoke, "kill_pid", killed.append)
+        monkeypatch.setattr(smoke, "kill_pid", lambda pid: killed.append(pid) or True)
         assert smoke.stop_tree(launched, "gym-web.exe") == [12]
         assert (launched.killed, killed) == (True, [12])
 
+    def test_a_child_that_taskkill_did_not_end_is_not_reported_as_ended(self, monkeypatch):
+        class Launched:
+            pid = 11
+
+            def kill(self):
+                pass
+
+        listed = {"gym-web.exe": [{"pid": 11, "parent": 5}, {"pid": 12, "parent": 11}]}
+        monkeypatch.setattr(smoke, "processes_named", lambda name: listed[name])
+        attempts = []
+        monkeypatch.setattr(smoke, "kill_pid", lambda pid: attempts.append(pid) or False)
+        # 记成已结束的话，这个还在运行的进程不会再被报出来；不记，收尾的残留进程检查能查到它。
+        assert smoke.stop_tree(Launched(), "gym-web.exe") == []
+        assert attempts == [12]
+
     @staticmethod
-    def stopped_server(monkeypatch, listings, killed=None):
+    def subprocess_stand_in(monkeypatch, *, returncode=0, stdout=b"", stderr=b""):
+        """smoke.py 里 subprocess.run 的替身，返回收下的命令；调用一次时命令在返回列表的第一项。"""
+        commands = []
+
+        def run(command, **keywords):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+        monkeypatch.setattr(smoke.subprocess, "run", run)
+        return commands
+
+    def test_a_failed_process_query_raises_instead_of_returning_an_empty_list(self, monkeypatch):
+        # Get-CimInstance 出错时 PowerShell 不输出结果。返回空列表的话会被当成没有进程，用例照样通过。
+        self.subprocess_stand_in(
+            monkeypatch, returncode=1, stderr="Get-CimInstance : 拒绝访问\r\n".encode("utf-8"),
+        )
+        with pytest.raises(subprocess.SubprocessError, match="gym-web.exe.*拒绝访问"):
+            smoke.processes_named("gym-web.exe")
+        assert smoke.listed_processes("gym-web.exe") is None
+
+    def test_the_process_query_stops_at_its_first_error_and_an_empty_answer_means_no_process(self, monkeypatch):
+        commands = self.subprocess_stand_in(monkeypatch)
+        assert smoke.processes_named("gym-web.exe") == []
+        assert commands[0][:3] == ["powershell.exe", "-NoProfile", "-Command"]
+        assert commands[0][3].startswith("$ErrorActionPreference = 'Stop'; ")
+
+    @pytest.mark.parametrize(("returncode", "ended"), [(0, True), (128, False)], ids=["退出码 0", "退出码 128"])
+    def test_killing_by_pid_reports_whether_taskkill_ended_the_process(self, monkeypatch, returncode, ended):
+        commands = self.subprocess_stand_in(monkeypatch, returncode=returncode)
+        assert smoke.kill_pid(12) is ended
+        assert commands == [["taskkill", "/PID", "12", "/F"]]
+
+    @staticmethod
+    def stopped_server(monkeypatch, listings, killed=None, ended=True):
         """stop_server 在给定的一串进程清单下的结果：清单按取用顺序给出，None 表示取不到。
 
-        killed 是一个列表，收被结束的进程号；不给时不收。
+        killed 是一个列表，收被结束的进程号；不给时不收。ended 是 taskkill 的替身的结果，为假时进程没有被确认结束。
         """
         answers = iter(listings)
         monkeypatch.setattr(smoke, "processes_named", lambda name: next(answers))
         monkeypatch.setattr(smoke, "stop_process", lambda process: None)
-        monkeypatch.setattr(smoke, "kill_pid", (killed if killed is not None else []).append)
+        target = killed if killed is not None else []
+
+        def kill(pid):
+            target.append(pid)
+            return ended
+
+        monkeypatch.setattr(smoke, "kill_pid", kill)
         monkeypatch.setattr(smoke, "wait_until", lambda predicate, timeout: True)
         monkeypatch.setattr(smoke.time, "sleep", lambda seconds: None)
 
@@ -1023,10 +1420,38 @@ class TestSmokePlumbing:
         # 它没有被结束，收尾时还在，所以这次运行因残留进程不通过。
         assert stopped["leftovers"] == [stranger]
 
+    def test_a_child_that_taskkill_did_not_end_is_not_counted_as_a_survivor(self, monkeypatch):
+        parent, child = {"pid": 1, "parent": 10}, {"pid": 2, "parent": 1}
+        killed = []
+        # taskkill 没有以退出码 0 结束：这个进程不能记成已经结束。收尾的残留进程检查还会列出它，这次运行不通过。
+        stopped = self.stopped_server(monkeypatch, [[parent, child], [child], [child]], killed, ended=False)
+        assert (stopped["survivors"], killed, stopped["leftovers"]) == ([], [2], [child])
+
     def test_a_missing_process_list_never_passes_as_no_leftover(self, monkeypatch):
         stopped = self.stopped_server(monkeypatch, [None, None, None])
         assert stopped["leftovers"] == [{"listing": "failed"}]
         assert (stopped["family"], stopped["survivors"]) == ([], [])
+
+    @pytest.mark.parametrize(("comments", "unmet"), [
+        # 文件属性里没有备注时 PowerShell 输出 null：当作没有备注，这个用例不通过。拆分字段的函数遇到 None
+        # 会出错，冒烟在收尾时中止，同一个用例里排在后面的产物不再核对。
+        (None, ["备注含提交号", "备注含构建时间", "备注里的形态与产物一致"]),
+        (f"commit={COMMIT}; built=2026-12-13T00:00:00Z; python=3.13.9; pyinstaller=6.22.3; form=onefile", []),
+    ], ids=["备注是 null", "备注齐全"])
+    def test_a_version_query_without_a_comment_fails_the_case_instead_of_aborting_the_run(
+        self, runner, monkeypatch, tmp_path, comments, unmet,
+    ):
+        monkeypatch.setattr(common, "DIST", tmp_path / "dist")
+        exe = smoke.exe_path("cli", "onefile")
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"exe")
+        monkeypatch.setattr(smoke, "version_info", lambda path: {
+            "Comments": comments, "FileVersion": "1.0.0", "PrivateBuild": f"commit {COMMIT}",
+            "OriginalFilename": exe.name, "FileDescription": smoke.ENTRIES["cli"][2],
+        })
+        case = runner()
+        case.versions("onefile", ["cli"])
+        assert [name for name, ok in case.cases[0]["checks"].items() if not ok] == unmet
 
     @pytest.fixture
     def runner(self, monkeypatch, tmp_path):
@@ -1073,13 +1498,17 @@ class TestSmokePlumbing:
 
 
 class TestSmokeRoot:
-    """smoke.py 开始时对 --root 目录的删除只针对冒烟自己的目录。用例不真的执行，只记下交给 Smoke 的目录。"""
+    """smoke.py 开始时的两项检查：--forms、--entries 的取值，和对 --root 目录的删除只针对冒烟自己的目录。
+
+    用例不真的执行，只记下交给 Smoke 的目录与选项。
+    """
 
     @staticmethod
-    def start(monkeypatch, tmp_path, capsys, root):
-        """带着 --root root 运行 smoke.main（默认的冒烟目录指到 tmp_path/default-root）。
+    def start(monkeypatch, tmp_path, capsys, root, *arguments, selectors=None):
+        """带着 --root root 运行 smoke.main，arguments 是其余的命令行参数（默认的冒烟目录指到 tmp_path/default-root）。
 
-        返回（退出码, 标准错误, 交给 Smoke 的目录）；Smoke 没有被创建时目录是 None。
+        返回（退出码, 标准错误, 交给 Smoke 的目录）；Smoke 没有被创建时目录是 None。selectors 是一个列表时，
+        Smoke 被创建时收下交给它的（形态列表, 入口列表）。
         """
         fake_git(monkeypatch, head=COMMIT, dirty=False)
         monkeypatch.setattr(smoke, "DEFAULT_ROOT", tmp_path / "default-root")
@@ -1087,11 +1516,40 @@ class TestSmokeRoot:
 
         def run(self):
             handed.append(self.root)
+            if selectors is not None:
+                selectors.append((self.forms, self.entries))
             return 0
 
         monkeypatch.setattr(smoke.Smoke, "run", run)
-        code = smoke.main(["--root", str(root)])
+        code = smoke.main(["--root", str(root), *arguments])
         return code, capsys.readouterr().err, handed[0] if handed else None
+
+    @pytest.mark.parametrize("arguments", [
+        ["--forms", "clii"], ["--entries", "clii"], ["--forms", "onedir,clii"],
+        ["--forms", ""], ["--entries", ""], ["--forms", ","],
+    ], ids=["形态不认识", "入口不认识", "形态里混有不认识的值", "形态为空", "入口为空", "形态只有一个逗号"])
+    def test_unknown_or_empty_selectors_stop_the_smoke_before_any_directory_is_prepared(
+        self, tmp_path, capsys, monkeypatch, arguments,
+    ):
+        # 不拒绝的话冒烟目录照样被清空重建，跑出 0 个用例并以 0 结束。
+        target = tmp_path / "smoke-here"
+        target.mkdir()
+        (target / "case-from-last-run").mkdir()
+        target.joinpath(smoke.ROOT_MARKER).write_text("last run", encoding="utf-8")
+        code, errors, handed = self.start(monkeypatch, tmp_path, capsys, target, *arguments)
+        assert (code, handed) == (common.EXIT_BAD_PRECONDITION, None)
+        assert [path.name for path in target.iterdir()] == [smoke.ROOT_MARKER, "case-from-last-run"]
+        assert errors.startswith(
+            "冒烟没有开始：--forms 只能取 onedir、onefile，--entries 只能取 cli,web,db,logs,testtool；"
+        )
+
+    def test_the_selected_forms_and_entries_reach_the_smoke(self, tmp_path, capsys, monkeypatch):
+        selectors = []
+        target = tmp_path / "smoke-here"
+        code, _, handed = self.start(
+            monkeypatch, tmp_path, capsys, target, "--forms", "onedir", "--entries", "cli,web", selectors=selectors,
+        )
+        assert (code, handed, selectors) == (0, target, [(["onedir"], ["cli", "web"])])
 
     def test_a_directory_without_the_marker_is_left_alone_and_reported(self, tmp_path, capsys, monkeypatch):
         target = tmp_path / "somewhere-else"

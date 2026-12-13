@@ -10,6 +10,7 @@
 空闲端口）。Web 用的签名密钥是随机生成的假值，只传给被测进程的环境变量，不输出。
 每次运行先删除整个 --root 目录再新建。已有的目录只在它是默认目录、或带着上一次冒烟写的标记文件
 （.gym-smoke-root）时才删除；--root 指向别的已有目录时不删除，以退出码 2 结束，用例没有开始。
+--forms、--entries 里有不认识的值或为空时同样以退出码 2 结束，冒烟目录没有动。
 子进程的环境里去掉 DB_PASSWORD、TEST_DB_PASSWORD、GYM_JWT_SECRET 和 PYTHON* 变量，避免本机环境干扰。
 
 CLI、数据库工具的输出与退出码，和同一目录下用构建虚拟环境运行源码入口的结果逐项比较：
@@ -219,9 +220,15 @@ def wait_until(predicate, timeout: float) -> bool:
 
 
 def processes_named(name: str) -> list[dict[str, object]]:
-    """列出某个程序名下的进程：PID、父进程 PID、命令行（路径里的构建目录换成占位符）。"""
+    """列出某个程序名下的进程：PID、父进程 PID、命令行（路径里的构建目录换成占位符）。
+
+    查询出错时 PowerShell 以非零退出码结束，这里抛 subprocess.SubprocessError；查询成功而没有匹配的进程时返回
+    空列表。
+    """
     script = (
-        # 第一句把 PowerShell 的输出编码设为 UTF-8：命令行里有中文路径，英文系统的默认代码页写不出这些字。
+        # 出错即停：Get-CimInstance 出错时脚本以非零退出码结束，不输出空的结果（空输出会被当成没有进程）。
+        "$ErrorActionPreference = 'Stop'; "
+        # 把 PowerShell 的输出编码设为 UTF-8：命令行里有中文路径，英文系统的默认代码页写不出这些字。
         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
         "Get-CimInstance Win32_Process -Filter \"Name='" + name + "'\" | "
         "ForEach-Object { [pscustomobject]@{pid=$_.ProcessId; parent=$_.ParentProcessId; "
@@ -230,6 +237,11 @@ def processes_named(name: str) -> list[dict[str, object]]:
     completed = subprocess.run(
         ["powershell.exe", "-NoProfile", "-Command", script], capture_output=True, timeout=60,
     )
+    if completed.returncode != 0:
+        raise subprocess.SubprocessError(
+            f"PowerShell 查询程序名 {name} 的进程时以退出码 {completed.returncode} 结束："
+            f"{decode_output(completed.stderr)[0].strip()}"
+        )
     text, _ = decode_output(completed.stdout)
     if not text.strip():
         return []
@@ -252,15 +264,17 @@ def stop_process(process: subprocess.Popen) -> None:
         process.wait(timeout=20)
 
 
-def kill_pid(pid: int) -> None:
-    subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+def kill_pid(pid: int) -> bool:
+    """用 taskkill 按 PID 强制结束进程，返回它是否以退出码 0 结束；非 0 表示进程没有结束（已经不在，或没有权限）。"""
+    completed = subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+    return completed.returncode == 0
 
 
 LISTING_ERRORS = (OSError, ValueError, subprocess.SubprocessError)
 
 
 def listed_processes(name: str) -> list[dict[str, object]] | None:
-    """processes_named 的结果；取不到进程清单（没有 PowerShell、查询超时或输出不是 JSON）时是 None。"""
+    """processes_named 的结果；取不到进程清单（没有 PowerShell、查询出错、超时或输出不是 JSON）时是 None。"""
     try:
         return processes_named(name)
     except LISTING_ERRORS:
@@ -268,10 +282,11 @@ def listed_processes(name: str) -> list[dict[str, object]] | None:
 
 
 def stop_tree(process: subprocess.Popen, name: str) -> list[int]:
-    """强制结束一个进程，连同以它为父进程、程序名相同的子进程；返回被结束的子进程号。
+    """强制结束一个进程，连同以它为父进程、程序名相同的子进程；返回确认已经结束的子进程号。
 
     单文件产物的引导程序被结束后，真正运行 Python 的子进程还在运行，它的程序名与引导程序相同。
-    先取子进程清单再结束进程本身，不依赖进程结束后还能按父进程号找到它。
+    先取子进程清单再结束进程本身，不依赖进程结束后还能按父进程号找到它。taskkill 没有以退出码 0 结束的
+    子进程不算已结束，不放进返回值；它还在的话由收尾的残留进程检查报出来。
     """
     children = [item for item in listed_processes(name) or [] if item["parent"] == process.pid]
     try:
@@ -280,8 +295,8 @@ def stop_tree(process: subprocess.Popen, name: str) -> list[int]:
         pass  # 取清单的这段时间里它自己结束了。
     ended = []
     for item in children:
-        kill_pid(int(item["pid"]))
-        ended.append(int(item["pid"]))
+        if kill_pid(int(item["pid"])):
+            ended.append(int(item["pid"]))
     return ended
 
 
@@ -290,9 +305,9 @@ def stop_server(process: subprocess.Popen, name: str, port: int) -> dict[str, ob
 
     onefile 形态有两个进程：引导程序（启动时拿到的 PID）和它启动的、真正运行 Python 的同名子进程；只结束
     引导程序时子进程会继续占着端口，所以先记下只结束引导程序后端口有没有释放（released_by_parent_stop），
-    再结束父进程号等于启动时拿到的 PID 的同名进程。同名的其他进程不是这次启动的（另一次冒烟，或事先就在
-    运行的程序），不动。取不到进程清单时仍然结束启动时拿到的进程；最后查残留进程时取不到清单按有残留处理
-    （leftovers 里放一项说明），不当作没有。
+    再结束父进程号等于启动时拿到的 PID 的同名进程，taskkill 确认已经结束的记进 survivors。同名的其他进程
+    不是这次启动的（另一次冒烟，或事先就在运行的程序），不动。取不到进程清单时仍然结束启动时拿到的进程；
+    最后查残留进程时取不到清单按有残留处理（leftovers 里放一项说明），不当作没有。
     """
     launched = process.pid
     before = listed_processes(name)
@@ -303,10 +318,11 @@ def stop_server(process: subprocess.Popen, name: str, port: int) -> dict[str, ob
         released_by_parent_stop = wait_until(lambda: not port_open(port), 10)
     finally:
         after = listed_processes(name)
-        # 只结束这次启动留下的子进程（父进程号是启动时拿到的 PID）。
-        survivors = [item for item in after or [] if item["parent"] == launched]
-        for item in survivors:
-            kill_pid(int(item["pid"]))
+        # 只结束这次启动留下的子进程（父进程号是启动时拿到的 PID）；没有结束的不记进 survivors。
+        survivors = []
+        for item in after or []:
+            if item["parent"] == launched and kill_pid(int(item["pid"])):
+                survivors.append(item)
     released = wait_until(lambda: not port_open(port), 20)
     time.sleep(0.5)
     leftovers = listed_processes(name)
@@ -646,7 +662,11 @@ class Smoke:
                             {"产物存在": False})
                 continue
             info = version_info(exe)
-            comments = info.get("Comments", "")
+            comments = info.get("Comments")
+            if not isinstance(comments, str):
+                # 文件属性里没有备注时 PowerShell 输出 null：当作没有备注，让下面的检查项判这个用例不通过，
+                # 不在拆分字段时出错而中止后面的用例。
+                comments = ""
             fields = make_version_info.comment_fields(comments)
             checks = {
                 "备注含提交号": fields.get("commit") == self.commit,
@@ -790,6 +810,17 @@ def main(argv: list[str]) -> int:
     options = parser.parse_args(argv)
     forms = [form for form in options.forms.split(",") if form]
     entries = [entry for entry in options.entries.split(",") if entry]
+    # 不认识的值或空的列表会准备冒烟目录、跑出 0 个用例并以 0 结束；在准备目录之前就拒绝。
+    unknown = [form for form in forms if form not in ("onedir", "onefile")]
+    unknown += [entry for entry in entries if entry not in ALL_ENTRIES]
+    if unknown or not forms or not entries:
+        allowed_entries = ",".join(ALL_ENTRIES)
+        print(
+            f"冒烟没有开始：--forms 只能取 onedir、onefile，--entries 只能取 {allowed_entries}；"
+            f"收到 --forms {options.forms!r}、--entries {options.entries!r}",
+            file=sys.stderr,
+        )
+        return common.EXIT_BAD_PRECONDITION
     context = common.context_or_exit(options.version, options.commit)
     try:
         prepare_root(options.root, DEFAULT_ROOT)

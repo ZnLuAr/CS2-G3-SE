@@ -12,6 +12,41 @@ from __future__ import annotations
 import sys
 
 
+def _argon2_roundtrip() -> dict[str, object]:
+    """探测打包进去的 argon2 能算能验：正确口令要通过校验，错误口令要被拒绝，否则抛错。"""
+    from src.security.passwords import hash_password, verify_password
+
+    hashed = hash_password("smoke-password")
+    verified = verify_password("smoke-password", hashed)
+    wrong_password_rejected = not verify_password("smoke-password-2", hashed)
+    if not (verified and wrong_password_rejected):
+        # 只把结果写成 False 的话这一项会被记成通过：冒烟只看每一项的 ok，不看这一项的值。
+        raise AssertionError("打包进去的 argon2 校验口令的结果不对：正确口令没有通过，或错误口令没有被拒绝")
+    return {
+        "hash_prefix": hashed.split("$")[1],
+        "verified": verified,
+        "wrong_password_rejected": wrong_password_rejected,
+    }
+
+
+def _pydantic_validate() -> dict[str, object]:
+    """探测打包进去的 pydantic 按模型里的校验规则处理输入：用户名被规范化、非法用户名被拒绝，否则抛错。"""
+    from pydantic import ValidationError
+
+    from src.web.schemas import LoginRequest
+
+    accepted = LoginRequest(username=" Demo_Member ", password="secret-pass-1")
+    try:
+        LoginRequest(username="x", password="secret-pass-1")
+        rejected = None
+    except ValidationError as exc:
+        rejected = exc.error_count()
+    if accepted.username != "demo_member" or rejected is None:
+        # 用户名的规范化没有生效时带空格大小写的输入照样通过，不抛错的话这一项会被记成通过。
+        raise AssertionError("打包进去的 pydantic 校验登录请求的结果不对：用户名没有被规范化，或非法的用户名没有被拒绝")
+    return {"normalized_username": accepted.username, "invalid_username_error_count": rejected}
+
+
 def _serve_without_lifespan() -> None:
     import uvicorn
 
@@ -66,35 +101,12 @@ def _probe() -> int:
             for name in names
         }
 
-    def argon2_roundtrip() -> dict[str, object]:
-        from src.security.passwords import hash_password, verify_password
-
-        hashed = hash_password("smoke-password")
-        return {
-            "hash_prefix": hashed.split("$")[1],
-            "verified": verify_password("smoke-password", hashed),
-            "wrong_password_rejected": not verify_password("smoke-password-2", hashed),
-        }
-
     def jwt_roundtrip() -> dict[str, str]:
         import jwt
 
         secret = "smoke-secret-" * 4
         token = jwt.encode({"sub": "1"}, secret, algorithm="HS256")
         return {"decoded_sub": jwt.decode(token, secret, algorithms=["HS256"])["sub"]}
-
-    def pydantic_validate() -> dict[str, object]:
-        from pydantic import ValidationError
-
-        from src.web.schemas import LoginRequest
-
-        accepted = LoginRequest(username=" Demo_Member ", password="secret-pass-1")
-        try:
-            LoginRequest(username="x", password="secret-pass-1")
-            rejected = None
-        except ValidationError as exc:
-            rejected = exc.error_count()
-        return {"normalized_username": accepted.username, "invalid_username_error_count": rejected}
 
     def cryptography_rsa() -> dict[str, object]:
         from cryptography.hazmat.primitives import hashes
@@ -192,9 +204,9 @@ def _probe() -> int:
         return "acquired_and_released"
 
     check("native_imports", native_imports)
-    check("argon2_roundtrip", argon2_roundtrip)
+    check("argon2_roundtrip", _argon2_roundtrip)
     check("jwt_roundtrip", jwt_roundtrip)
-    check("pydantic_validate", pydantic_validate)
+    check("pydantic_validate", _pydantic_validate)
     check("cryptography_rsa", cryptography_rsa)
     check("zoneinfo_lookup", zoneinfo_lookup)
     check("sqlalchemy_dialect", sqlalchemy_dialect)

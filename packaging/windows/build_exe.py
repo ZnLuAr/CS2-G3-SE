@@ -16,6 +16,10 @@ exe 里的 Python 以 UTF-8 模式运行（spec 里的 X utf8 选项，相当于
 提交号、版本号：--commit、--version 给出的；不给时按 common.resolve_context 的规则确定（Git 检出的
 HEAD、构建所在的标签；都没有时版本号是 1.0.0）。工作树有未提交的改动时拒绝构建。
 --spec-only：不构建，只按 build-records.jsonl 里该产物最后一条成功记录重新生成版本文件和 spec。
+
+运行过 PyInstaller 之后（不论退出码），build/windows/gen/ 下第 3～5 步留下的核对结果被删除
+（version-consistency.json、inspect-*.json、smoke-results.json）：产物重新构建后它们不再对应当前的产物，
+而写构建信息时只按提交号接受它们。
 """
 from __future__ import annotations
 
@@ -213,6 +217,19 @@ def regenerate_from_record(entry: str, mode: str) -> int:
     return 0
 
 
+def discard_check_results() -> None:
+    """删除第 3～5 步留在 build/windows/gen/ 的核对结果，不存在的忽略。
+
+    运行过 PyInstaller 之后，不论退出码，这些结果对应当前的产物都不再成立。写构建信息时只按提交号接受它们：
+    单独用本脚本重建某个产物后再运行 write_build_info.py，旧结果原样留着就会被当成本次的核对结果。
+    """
+    for stale in (
+        common.GEN / "version-consistency.json", common.GEN / "smoke-results.json",
+        *common.GEN.glob("inspect-*.json"),
+    ):
+        stale.unlink(missing_ok=True)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("entry", choices=sorted(ENTRIES))
@@ -255,6 +272,7 @@ def main(argv: list[str]) -> int:
         log_path,
         cwd=common.REPO,
     )
+    discard_check_results()
 
     # PyInstaller 把缺失模块的清单写在工作目录下的 warn-*.txt，复制一份到日志目录。
     work_dir = common.WORK / f"{name}-{mode}"
@@ -264,7 +282,15 @@ def main(argv: list[str]) -> int:
         shutil.copyfile(warn_paths[0], warn_copy)
 
     dist_path = dist_mode_dir / (name if mode == "onedir" else f"{name}.exe")
-    stats = artifact_stats(dist_path) if dist_path.exists() else {"missing": True}
+    if dist_path.exists():
+        stats = artifact_stats(dist_path)
+    else:
+        # PyInstaller 退出码是 0 却没有产物时按失败处理：调用方拿到 0 会当作有了产物往下走，而这条记录没有
+        # path 和 form，后面的核对无从进行。
+        if code == 0:
+            print(f"PyInstaller 正常结束，但产物路径不存在：{dist_path}", file=sys.stderr)
+            code = 1
+        stats = {"missing": True}
     record = {
         "step": "build_exe",
         "entry": entry,

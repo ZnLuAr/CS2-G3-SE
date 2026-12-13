@@ -14,9 +14,10 @@
 核对项：
 1. 清单里没有 config*.json、.env*、tests/、tmp/、logs/ 这类名称，也没有 tests.*、tmp.*、logs.* 模块；
 2. sql/001_initial_schema.sql 在包里，且与工作树里的文件逐字节一致；
-3. 时区数据 tzdata/zoneinfo/ 在包里（Windows 没有系统时区库，zoneinfo 只能靠它）；
+3. 时区数据 tzdata/zoneinfo/ 在包里（Windows 没有系统时区库，zoneinfo 只能靠它），与构建虚拟环境里
+   tzdata 包的时区文件清单比较；取不到清单或是空的时记为问题；
 4. 工作树 src/ 下的模块都在 PYZ 里；缺的逐个查是否被已打包的 src 模块 import，
-   被引用却缺的才算问题，没被任何打包模块引用的不需要进包；
+   被引用却缺的才算问题，没被任何打包模块引用的不需要进包；归档里没有 PYZ 时记为问题；
 5. 包里的数据文件（非 DLL、PYD、EXE 的文件）逐个列出，并扫描其中的密码、密钥、私钥样式的内容。
 
 onefile 里数据文件和二进制在归档中同为 b 类（PyInstaller 6.22.3 的 building/api.py 在 Windows 上把数据文件
@@ -101,12 +102,15 @@ def _imported_names(path: Path, module: str) -> set[str]:
         if isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            is_package = path.name == "__init__.py"
-            parts = module.split(".")
-            package = parts if is_package else parts[:-1]
-            if node.level:
+            if node.level == 0:
+                # 绝对导入：被导入的就是 node.module 本身，前面不拼所在的包。
+                base = node.module or ""
+            else:
+                is_package = path.name == "__init__.py"
+                parts = module.split(".")
+                package = parts if is_package else parts[:-1]
                 package = package[: len(package) - (node.level - 1)]
-            base = ".".join([*package, *([node.module] if node.module else [])])
+                base = ".".join([*package, *([node.module] if node.module else [])])
             if base:
                 names.add(base)
                 names.update(f"{base}.{alias.name}" for alias in node.names)
@@ -184,7 +188,8 @@ def inspect(exe: Path, repo: Path) -> dict[str, object]:
         schema["identical_to_source"] = bundled_bytes == schema_source.read_bytes()
 
     # 3. 时区数据。tzdata 包的 zoneinfo 目录里除了时区文件还有包标记（各层的 __init__.py 和字节码缓存），
-    #    它们不是时区数据；只比较时区文件是否全部在包里。
+    #    它们不是时区数据；只比较时区文件是否全部在包里。清单取不到或是空的时，这个比较什么都比不出来，
+    #    所以记下清单是否取到，problem_names 据此记问题。
     tz_entries = [entry for entry in entries if _logical(entry["name"]).startswith("tzdata/zoneinfo/")]
     tz_package = Path(sys.prefix) / "Lib" / "site-packages" / "tzdata" / "zoneinfo"
     tz_package_files = [path for path in tz_package.rglob("*") if path.is_file()]
@@ -198,6 +203,7 @@ def inspect(exe: Path, repo: Path) -> dict[str, object]:
         "bundled_files": len(tz_entries),
         "source_zone_files_in_tzdata_package": len(tz_zone_files),
         "source_package_marker_files": len(tz_package_files) - len(tz_zone_files),
+        "inventory_available": bool(tz_zone_files),
         "zone_files_missing_from_bundle": sorted(tz_zone_files - bundled_names),
     }
     timezone["asia_shanghai_in_bundle"] = any(
@@ -261,6 +267,7 @@ def inspect(exe: Path, repo: Path) -> dict[str, object]:
                 sum(1 for entry in entries if entry["type"] == kind)
             for kind in sorted({entry["type"] for entry in entries})
         },
+        "pyz_in_bundle": pyz_name is not None,
         "pyz_modules": len(modules),
         "excluded_names_found": flagged,
         "schema_script": schema,
@@ -285,8 +292,12 @@ def problem_names(result: dict[str, object]) -> list[str]:
         failed.append("包里有被排除的文件或模块")
     if not result["schema_script"].get("identical_to_source"):
         failed.append("结构脚本缺失或与源码不同")
+    if not result["timezone_data"]["inventory_available"]:
+        failed.append("取不到构建虚拟环境里 tzdata 包的时区文件清单，无法核对时区数据是否齐全")
     if not result["timezone_data"]["bundled_files"] or result["timezone_data"]["zone_files_missing_from_bundle"]:
         failed.append("时区数据不全")
+    if not result["pyz_in_bundle"]:
+        failed.append("归档里没有 PYZ，无法核对模块覆盖")
     if result["src_coverage"]["missing_but_referenced"]:
         failed.append("已打包模块引用的 src 模块没有进包")
     if result["secret_pattern_findings"]:
