@@ -1,0 +1,342 @@
+# 发布构建：在 v* 标签上构建 Windows 可执行文件与 Docker 镜像包，并创建草稿 Release。
+# 三个作业：
+# - exe：在 windows-latest 上按 docs/packaging.md 的同一条命令构建、核对、冒烟，上传发布目录 dist/release/；
+# - images：在 ubuntu-latest 上构建 gym-api、gym-web 两个镜像，导出成镜像包并回读核对；
+# - release：前两个作业都成功后，只在标签推送事件上创建草稿 Release 并附上全部文件。
+#   发布由维护者在 Releases 页面手动完成；手动运行（workflow_dispatch）只产出构建产物，不创建 Release。
+# 不需要 secrets：创建草稿用的是工作流自带的 GITHUB_TOKEN。
+name: 发布构建
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  exe:
+    name: Windows 可执行文件（onedir 与 onefile）
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Windows runner 的 git 默认把文本文件检出成 CRLF；这里让检出的内容与仓库里存的字节一致（LF）。
+      - name: 检出前固定文本文件的换行符为 LF
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+      - name: 构建、核对、冒烟并写构建信息
+        run: python -B -X utf8 packaging/windows/build.py
+      - name: 核对构建信息里的提交并列出发布文件
+        run: |
+          python - <<'EOF'
+          import json
+          import os
+          from pathlib import Path
+
+          release = Path("dist/release")
+          info = json.loads((release / "BUILD-INFO.json").read_text(encoding="utf-8"))
+          if info["commit"] != os.environ["GITHUB_SHA"]:
+              raise SystemExit(f"构建信息里的提交 {info['commit']} 与 GITHUB_SHA 不同")
+          if info["tracked_tree_dirty_at_build"] is not False:
+              raise SystemExit("构建信息没有记录「工作树没有未提交的改动」")
+          # 发布目录里的文件就是上传和附到 Release 上的文件，要与构建信息里的清单一致。
+          listed = set(info["release_files"]) | {"BUILD-INFO.txt", "BUILD-INFO.json", "SHA256SUMS.txt"}
+          present = {path.name for path in release.iterdir() if path.is_file()}
+          if present != listed or any(path.is_dir() for path in release.iterdir()):
+              raise SystemExit(f"发布目录的文件与清单不一致：目录里 {sorted(present)}，清单 {sorted(listed)}")
+          print(f"构建信息里的提交与 GITHUB_SHA 一致：{info['commit']}；产品版本 {info['product_version']}")
+          print(f"发布目录 {release}：{len(present)} 个文件")
+          EOF
+          ls -l dist/release
+          cat dist/release/SHA256SUMS.txt
+          cat dist/release/BUILD-INFO.txt
+      - name: 失败时保留日志与核对结果
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-logs
+          path: |
+            build/windows/logs/
+            build/windows/gen/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          # 发布目录只放发布附件（4 个单文件 exe、4 个 zip 和 3 个信息文件），文件都在同一层；
+          # 产物里也是这个结构，Release 作业直接把它当作附件目录。冒烟专用的 gym-testtool 和目录形态的
+          # 产物不上传（目录形态的主程序在 zip 里）。
+          path: dist/release
+          if-no-files-found: error
+          retention-days: 14
+
+  images:
+    name: Docker 镜像包（gym-api 与 gym-web）
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: 计算镜像标签用的版本号
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # 与可执行文件作业取版本号的规则相同：标签 v1.2.3 对应 1.2.3，其余情况是 1.0.0。
+          if [ "$REF_TYPE" = "tag" ]; then version="${REF_NAME#v}"; else version="1.0.0"; fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}$'; then
+            echo "标签名要形如 v1.2.3（v 加 1 到 4 段数字），收到：$REF_NAME" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "版本号：$version"
+      - name: 构建镜像
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REVISION: ${{ github.sha }}
+        run: |
+          # web 镜像按根路径部署构建（VITE_BASE=/）；经前置网关以 /gym/ 部署的形态要重新构建。
+          docker build \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            -t "gym-api:$VERSION" .
+          docker build \
+            --build-arg VITE_BASE=/ \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            -t "gym-web:$VERSION" frontend
+      - name: 导出镜像包
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -o pipefail
+          docker save "gym-api:$VERSION" | gzip > "gym-api-$VERSION-linux-amd64.tar.gz"
+          docker save "gym-web:$VERSION" | gzip > "gym-web-$VERSION-linux-amd64.tar.gz"
+          ls -l ./*.tar.gz
+      - name: 删除本机镜像后回读镜像包并核对
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REVISION: ${{ github.sha }}
+        run: |
+          api_id_before=$(docker image inspect "gym-api:$VERSION" --format '{{.Id}}')
+          web_id_before=$(docker image inspect "gym-web:$VERSION" --format '{{.Id}}')
+          docker image rm "gym-api:$VERSION" "gym-web:$VERSION"
+          docker load -i "gym-api-$VERSION-linux-amd64.tar.gz"
+          docker load -i "gym-web-$VERSION-linux-amd64.tar.gz"
+          check() {
+            local image="$1" before="$2" after platform revision
+            after=$(docker image inspect "$image:$VERSION" --format '{{.Id}}')
+            platform=$(docker image inspect "$image:$VERSION" --format '{{.Os}}/{{.Architecture}}')
+            revision=$(docker image inspect "$image:$VERSION" \
+              --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+            if [ "$after" != "$before" ]; then
+              echo "$image 回读后的镜像 ID 与导出前不同" >&2
+              exit 1
+            fi
+            if [ "$platform" != "linux/amd64" ]; then
+              echo "$image 的平台是 $platform，应为 linux/amd64" >&2
+              exit 1
+            fi
+            if [ "$revision" != "$REVISION" ]; then
+              echo "$image 的 revision 标签是 $revision，与 $REVISION 不同" >&2
+              exit 1
+            fi
+            echo "$image:$VERSION 回读一致（$platform，revision $revision）"
+          }
+          check gym-api "$api_id_before"
+          check gym-web "$web_id_before"
+      - name: 核对 compose.yml 使用的镜像名，并确认不构建就能创建容器
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cp .env.example .env
+          cp config.json.example config.json
+          # compose.yml 的 api、web 服务只写了构建方式，没有写 image；Compose 按「项目名-服务名」使用
+          # gym-api、gym-web 这两个镜像名，不带标签时找的是 :latest。
+          images=$(docker compose config --images | sort)
+          echo "compose.yml 使用的镜像："
+          echo "$images"
+          for image in gym-api gym-web; do
+            if ! grep -Eqx "$image(:latest)?" <<< "$images"; then
+              echo "compose.yml 没有使用镜像名 $image" >&2
+              exit 1
+            fi
+          done
+          # 导入的镜像带的是版本标签，再给 Compose 要找的名字打一个标签。
+          docker tag "gym-api:$VERSION" gym-api:latest
+          docker tag "gym-web:$VERSION" gym-web:latest
+          # --no-build：镜像必须已经在本机，缺失时直接报错而不是现场构建。只创建容器、不启动，不等数据库。
+          docker compose create --no-build
+          for image in gym-api gym-web; do
+            used=$(docker inspect "$image" --format '{{.Image}}')
+            expected=$(docker image inspect "$image:latest" --format '{{.Id}}')
+            if [ "$used" != "$expected" ]; then
+              echo "容器 $image 用的不是导入的镜像" >&2
+              exit 1
+            fi
+            echo "容器 $image 使用导入的镜像（$expected）"
+          done
+          docker compose down --volumes
+      - name: 上传镜像包
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-images
+          path: |
+            gym-api-${{ steps.version.outputs.version }}-linux-amd64.tar.gz
+            gym-web-${{ steps.version.outputs.version }}-linux-amd64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: 草稿 Release
+    needs: [exe, images]
+    # 只在推送 v 开头的标签时创建；从分支手动运行时两个构建作业照常执行，本作业跳过。
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      # 两个产物各自解到一个目录：windows 目录就是附件目录（文件都在同一层），images 里是两个镜像包。
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: release-assets/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-images
+          path: release-assets/images
+      - name: 核对构建信息与校验和，写发布说明
+        env:
+          VERSION: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          version="${VERSION#v}"
+          windows=release-assets/windows
+          built_commit=$(jq -r .commit "$windows/BUILD-INFO.json")
+          built_version=$(jq -r .product_version "$windows/BUILD-INFO.json")
+          if [ "$built_commit" != "$GH_SHA" ]; then
+            echo "构建信息里的提交 $built_commit 与本次运行的 $GH_SHA 不同" >&2
+            exit 1
+          fi
+          if [ "$built_version" != "$version" ]; then
+            echo "构建信息里的版本 $built_version 与标签 $VERSION 不对应" >&2
+            exit 1
+          fi
+          (cd "$windows" && sha256sum --quiet -c SHA256SUMS.txt)
+          # 附件目录里应当只有 SHA256SUMS.txt 列出的 8 个分发文件和 3 个信息文件，都在同一层。
+          expected=$(( $(wc -l < "$windows/SHA256SUMS.txt") + 3 ))
+          actual=$(find "$windows" -mindepth 1 -maxdepth 1 -type f | wc -l)
+          if [ "$actual" -ne "$expected" ] || [ -n "$(find "$windows" -mindepth 1 -type d)" ]; then
+            echo "附件目录的文件数是 $actual，应为 $expected，或有子目录；产物结构与预期不同" >&2
+            find "$windows" -mindepth 1
+            exit 1
+          fi
+          images=$(find release-assets/images -maxdepth 1 -type f | wc -l)
+          if [ "$images" -ne 2 ]; then
+            echo "镜像包应当是 2 个，实际 $images 个" >&2
+            exit 1
+          fi
+          echo "构建信息与校验和核对通过：提交 $built_commit，版本 $version，附件 $((expected + images)) 个"
+          cat > notes.md <<EOF
+          ## 构建信息
+
+          - 版本：$VERSION（产品版本 $version）
+          - 构建提交：$GH_SHA（完整提交号，同时写在 BUILD-INFO.txt 和每个 exe 的文件属性里）
+          - 构建环境、构建时间与逐项核对结果：见附件 BUILD-INFO.txt，结构化形式是 BUILD-INFO.json
+          - 工作流运行：$RUN_URL
+          - 源码包：本页底部由 GitHub 按标签自动提供的 Source code（zip 与 tar.gz），内容即上面的构建提交
+
+          ## Windows 可执行文件（x64）
+
+          | 附件 | 用途 |
+          |---|---|
+          | gym-cli.exe | 命令行界面，对应仓库里的 python main.py |
+          | gym-web.exe | Web API 服务，对应 python -m src.web.main |
+          | gym-db.exe | 数据库工具（init、check、seed），对应 python -m src.cmd.db |
+          | gym-logs.exe | 本机日志查询，对应 python -m src.cmd.logs |
+          | gym-cli-$version-windows-x64.zip 等 4 个 zip | 同一程序的目录形态（onedir）：解压后运行其中的 exe |
+
+          四个 .exe 是单文件形态（onefile），可以单独复制运行，每次启动先解压，比目录形态慢；两种形态功能相同。
+
+          使用前的准备：
+
+          1. 配置文件 config.json 放在启动时的当前目录，或用 --config 指定路径，写法见仓库里的 config.json.example；gym-logs.exe 必须带 --config。
+          2. gym-web.exe 需要环境变量 GYM_JWT_SECRET（访问令牌的签名密钥）。
+          3. 第一次使用先用 gym-db.exe init 建表。
+          4. 可执行文件没有代码签名，首次运行会出现 Windows SmartScreen 提示。
+          5. 前端页面不随 exe 提供：gym-web.exe 只提供 Web API。要在浏览器里使用系统，用下面的容器部署。
+
+          核对下载的文件：SHA256SUMS.txt 每行是一个附件的 SHA-256 和文件名，与上面的 4 个 exe、4 个 zip 一一对应。把附件下载到同一目录后，在 Linux、macOS 或 Git Bash 里执行 sha256sum -c SHA256SUMS.txt；Windows 上用 certutil -hashfile 文件名 SHA256 计算后对照。
+
+          ## Docker 镜像包（linux/amd64）
+
+          | 附件 | 内容 |
+          |---|---|
+          | gym-api-$version-linux-amd64.tar.gz | 后端 API 镜像 gym-api:$version，由仓库根目录的 Dockerfile 构建 |
+          | gym-web-$version-linux-amd64.tar.gz | 前端站点镜像 gym-web:$version，由 frontend/Dockerfile 构建，按根路径部署（VITE_BASE=/） |
+
+          在检出同一提交的仓库根目录执行；.env 与 config.json 按 docs/deployment.md 准备。
+
+          ~~~bash
+          docker load -i gym-api-$version-linux-amd64.tar.gz
+          docker load -i gym-web-$version-linux-amd64.tar.gz
+          docker compose config --images
+          docker tag gym-api:$version gym-api:latest
+          docker tag gym-web:$version gym-web:latest
+          docker compose up -d --no-build
+          ~~~
+
+          - compose.yml 的 api、web 两个服务只写了构建方式，没有写镜像名；Compose 按「项目名-服务名」使用 gym-api 与 gym-web 这两个镜像名，所以导入后要先打标签。
+          - 数据库容器使用官方镜像 mysql:8.4，由 Compose 自动拉取，不在镜像包里。
+          - 经前置网关以 /gym/ 路径部署时，前端镜像要带 VITE_BASE=/gym/ 重新构建，本镜像包不适用，做法见 docs/deployment.md。
+          EOF
+          echo "发布说明："
+          cat notes.md
+      - name: 创建草稿 Release 并附上文件
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json name,isDraft,url; then
+            echo "标签 $TAG 已经有 Release（上面列出的是它），不自动修改或删除；处理后在 Releases 页面手动补传，或删除它后重新运行本工作流。" >&2
+            exit 1
+          fi
+          gh release create "$TAG" \
+            --draft --title "$TAG" --notes-file notes.md \
+            release-assets/windows/* \
+            release-assets/images/*.tar.gz
+      - name: 确认 Release 是草稿并列出附件
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != "true" ]; then
+            echo "标签 $TAG 的 Release 不是草稿" >&2
+            exit 1
+          fi
+          gh release view "$TAG" --json name,isDraft,url,assets \
+            --jq '{name, isDraft, url, assets: [.assets[].name]}'
+          echo "标签 $TAG 的 Release 是草稿，发布需要在 Releases 页面手动完成。"
