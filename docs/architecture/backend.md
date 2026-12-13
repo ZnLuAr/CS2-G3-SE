@@ -70,13 +70,11 @@ flowchart TB
     DB["连接、事务与仓储<br/>src/db/"]
     Database[(MySQL)]
     App -. 装配 .-> CLI
-    App -. 装配 .-> TUI
     App -. 装配 .-> API
     App -. 装配 .-> Worker
     App -. 装配 .-> Logic
     App -. 装配 .-> Services
     CLI --> Logic
-    TUI --> Logic
     API --> Logic
     Worker --> Logic
     Logic --> Services
@@ -85,7 +83,7 @@ flowchart TB
     DB --> Database
 ```
 
-实线表示业务调用，虚线表示应用装配。终端界面（TUI）节点是占位的入口合同：`src/ui/tui/` 只声明入口方法，方法未实现，当前没有装配，传入 `--tui` 时只输出提示并以退出码 1 结束。全部业务用例，包括写入、详情、列表和结果核实，统一从 Logic 进入。数据库维护命令使用第 7 章的专用连接和维护接口。
+实线表示业务调用，虚线表示应用装配。终端界面（TUI）节点是占位的入口合同，图上没有连线：`src/ui/tui/` 只声明入口方法，方法未实现，没有装配也不调用 Logic，传入 `--tui` 时只输出提示并以退出码 1 结束。全部业务用例，包括写入、详情、列表和结果核实，统一从 Logic 进入。数据库维护命令使用第 7 章的专用连接和维护接口。
 
 ### 会员买健身房卡
 
@@ -566,9 +564,9 @@ class App:
 
 #### `App.run`
 
-- 输入：`tui` 指定交互模式。
-- 返回：界面进程退出码。
-- 异常：应用尚未启动抛 `InvalidState`；交互运行异常向主入口传播并由主入口转换。
+- 输入：`tui` 指定入口：`False`（默认）运行默认 CLI；`True` 对应的终端界面没有实现。
+- 返回：`tui=False` 时是界面进程退出码；`tui=True` 时向标准输出打印「TUI 尚未就绪，请使用默认 CLI 启动。」并返回 1。
+- 异常：`tui=False` 且应用尚未启动时抛 `InvalidState`，交互运行异常向主入口传播并由主入口转换；`tui=True` 时不检查应用是否已启动，不抛出。
 - 数据变更：业务数据变更由界面调用的 Logic 用例完成；`App.run` 只管理交互流程。
 
 #### `App.close`
@@ -576,7 +574,7 @@ class App:
 - 输入：无。
 - 返回：`None`。
 - 异常：Worker 在 30 秒内未停止或数据库连接池释放失败抛 `ResourceError` 或 `StorageError`；中断异常向主入口传播。
-- 数据变更：先请求 Worker 停止接收周期任务并等待当前任务结束，再清除身份、界面、Logic 和服务引用，清除会话工厂引用并释放数据库引擎。Worker 超时仍在使用会话工厂时保留 Logic、服务、会话工厂和引擎引用，记录日志并允许再次调用 `close`；引擎成功释放后清空引用。
+- 数据变更：先请求 Worker 停止接收周期任务并等待当前任务结束，再清除身份、界面、Logic 和服务引用，清除会话工厂引用并释放数据库引擎。Worker 超时仍在使用会话工厂时保留 Logic、服务、会话工厂和引擎引用并允许再次调用 `close`，这条路径不写应用日志，由主入口向标准错误打印「关闭应用资源失败，请检查后再启动。」并以退出码 1 结束；引擎成功释放后清空引用。
 - 日志：按引擎释放结果记录一条 `app.exit` 事件（释放成功记成功，释放抛出异常记失败），随后关闭操作日志；Worker 停止超时抛出 `ResourceError` 时不记录 `app.exit`，已保留的资源由再次调用 `close` 释放。
 
 #### `App.get_actor`
@@ -4205,7 +4203,7 @@ class RoomService:
 
 教练名称为 1～100 字，电话为 `None` 或 1～32 字；课程名称为 1～100 字、说明为 `None` 或 1～1000 字、类型固定为 `private`、时长为 1～150 分钟；场地名称为 1～100 字、位置为 `None` 或 1～200 字。三个列表的 `keyword` 去首尾空白后不超过 100 字，超出抛 `InvalidInputError`。`create_coach` 的 `request_id` 为规范 UUID，格式在进入事务前校验（见 4.2）。写方法由对应 Logic 开启事务，修改和启停锁定目标行并记录脱敏审计。异常覆盖 `PermissionDenied`、`InvalidInputError`、`NotFoundError`、`InvalidState`、`StorageError` 和 `OutcomeUnknownError`；其中 `InvalidState` 在 Web 层对应 409（见 17.5）。`create_coach` 带请求编号幂等：相同操作者、操作名和输入重试返回原 `CoachView`，同号不同内容或不同操作者抛 `ConflictError`，提交结果不明抛 `OutcomeUnknownError`（提交结果未知时用原 `request_id` 调用 `get_coach_by_request` 核实，核实接口允许原操作者和管理员，不存在或不可见抛 `NotFoundError`，操作类型不符抛 `ConflictError`），外加 `ConflictError` 与 `StorageError`。创建教练的预查、锁定复核、插入教练行和操作记录在同一事务内完成，教练档案没有可锁定的业务行，重复提交由 `uq_operation_request` 唯一约束兜底。
 
-写入口带死锁重试一次与提交未知上报（创建的未知结果携带新记录编号，修改与启停把目标编号传入事务），CLI 课程菜单对管理员提供全部维护入口、对其他角色提供查询入口。`get_coach_by_request` 核实 `create_coach` 一类操作记录并回放结果。MySQL 集成用例见 `tests/integration/test_course_catalog.py` 与 `tests/integration/test_coach_request.py`。
+写入口带死锁重试一次与提交未知上报（创建的未知结果携带新记录编号，修改与启停把目标编号传入事务），CLI 课程菜单对管理员提供全部维护入口（含「结束课次」，菜单键 24），对本课教练另提供「结束课次」（菜单键 9），会员与前台只有查询入口。`get_coach_by_request` 核实 `create_coach` 一类操作记录并回放结果。MySQL 集成用例见 `tests/integration/test_course_catalog.py` 与 `tests/integration/test_coach_request.py`。
 
 #### 13.2.2 `CourseService.create_session`
 
@@ -5662,7 +5660,7 @@ HTTP 编号类型 `BusinessId` 校验十进制格式和 BIGINT 上界，前端�
 | 教练 `COACH-01`～`COACH-05` | `/coaches` 列表、创建（请求体带 `requestId`：规范 UUID，同一请求编号重复提交返回首次创建的档案）、详情、编辑、`/{id}/active`（请求体 `{isActive: boolean}`，返回 CoachView）；`GET /coaches/{id}/sessions` | CoachView、SessionView、Page |
 | 课程与场地 `COURSE-01`、`COURSE-04`～`COURSE-09`、`COURSE-11` | `/courses`（状态动作 `POST /{id}/active`，请求体 `{isActive: boolean}`，返回 CourseView，仅管理员）、`/rooms`（状态动作 `POST /rooms/{room_id}/active`，请求体 `{isActive: boolean}`，返回 RoomView，仅管理员）列表、创建、详情、编辑、状态动作 | CourseView、RoomView、Page |
 | 课次 `COURSE-02`、`COURSE-03`、`COURSE-10` | `/sessions` 列表、创建、详情；`POST /sessions/{id}/cancel`、`/complete`；`GET /sessions/by-request/{requestId}` | SessionView、Page |
-| 预约 `BOOK-01`～`BOOK-05` | `/bookings` 创建、列表、详情；`POST /bookings/{id}/cancel`；`GET /bookings/by-request/{requestId}`；`GET /sessions/{id}/attendees` | BookingView、Page |
+| 预约 `BOOK-01`～`BOOK-05` | `/bookings` 创建、列表、详情；`POST /bookings/{id}/cancel`；`GET /bookings/by-request/{requestId}` | BookingView、Page |
 | 到课 `ATT-01`～`ATT-04` | `GET /sessions/{id}/bookings`；`POST /bookings/{id}/check-in`、`/attendance`、`/complete`、`/no-show` | BookingView 或 ConsumptionView，按操作固定 |
 | 评价 `REVIEW-01`、`REVIEW-02` | `/reviews` 创建、按角色范围查询；`/{review_id}` 详情 | ReviewView、Page |
 | 体测 `MEASURE-01`～`MEASURE-03` | `/measurements` 创建、列表、详情；`GET /measurements/compare` | MeasurementView、MeasurementComparison、Page |

@@ -88,7 +88,7 @@ python -m src.web.main
 
 启动成功后，Uvicorn 按 `config.json` 的 `web.host` 和 `web.port` 监听，`/docs` 提供 OpenAPI 页面。Ctrl+C 关闭 Worker 与数据库连接池。缺少签名密钥或密钥过短时，检查当前终端的 `GYM_JWT_SECRET`；连接失败、结构版本不符或操作记录表的操作约束过期时，检查数据库配置，库是按旧脚本初始化的就换全新数据库重新执行 v4 初始化。
 
-启动时在 `config.json` 的 `log.directory`（默认 `logs/`，相对路径以 `config.json` 所在目录为基准）生成操作日志 `app.log` 与锁文件 `app.log.lock`；日志超过 `log.max_bytes` 时轮转为 `app.log.1` 至 `app.log.<backup_count>`。`logs/` 不进入版本库，CLI 与 Web API 共用同一份日志。管理员在本机用 `python -m src.cmd.logs --config config.json` 按文件权限读取并查询日志。
+启动时在 `config.json` 的 `log.directory`（默认 `logs/`，相对路径以 `config.json` 所在目录为基准）生成操作日志 `app.log` 与锁文件 `app.log.lock`；日志超过 `log.max_bytes` 时轮转为 `app.log.1` 至 `app.log.<backup_count>`。`logs/` 不进入版本库，CLI 与 Web API 共用同一份日志。管理员在本机用 `python -m src.cmd.logs --config config.json` 读取并查询日志；命令不校验角色，能否读取取决于当前系统用户对日志文件的权限。
 
 改用容器部署（MySQL、Web API 与前端站点一起由 Docker Compose 拉起）时，步骤见[容器部署](./deployment.md)。
 
@@ -108,7 +108,7 @@ npm run dev
 
 ### 安装与测试命令
 
-前提：已安装 Python 3.10 以上版本。连接真实数据库时另需可访问的 MySQL 8.4、一个全新的空数据库（例如 `gym_system`）和一个对该库有 `CREATE`、`ALTER`、`INDEX`、`INSERT`、`SELECT`、`UPDATE`、`DELETE` 权限的账号（建外键另需 `REFERENCES`）：`init` 建表、追加索引与外键并写入结构版本记录，只有建表权限的账号会在追加索引或写版本记录时失败；`check` 只读取结构，`SELECT` 即可；`seed` 写入演示账号与档案，需要 `INSERT`；应用运行期间的登记、约课、消课等操作还要 `UPDATE`、`DELETE`。以下命令除特别说明外都在仓库根目录（能看到 `main.py` 的目录）执行；带 `-B -X utf8` 的写法让 Python 不写字节码并按 UTF-8 输出中文。
+前提：已安装 Python 3.10 以上版本。连接真实数据库时另需可访问的 MySQL 8.4、一个全新的空数据库（例如 `gym_system`）和一个对该库有 `CREATE`、`ALTER`、`INDEX`、`INSERT`、`SELECT`、`UPDATE`、`DELETE` 权限的账号（建外键另需 `REFERENCES`）：`init` 建表（索引与外键都写在建表语句里）并写入结构版本记录，只有建表权限的账号会在建带外键的表或写版本记录时失败；`check` 只读取结构，`SELECT` 即可；`seed` 写入演示账号与档案，需要 `INSERT`；应用运行期间的登记、约课、消课等操作还要 `UPDATE`、`DELETE`。以下命令除特别说明外都在仓库根目录（能看到 `main.py` 的目录）执行；带 `-B -X utf8` 的写法让 Python 不写字节码并按 UTF-8 输出中文。
 
 #### 准备虚拟环境并安装依赖
 

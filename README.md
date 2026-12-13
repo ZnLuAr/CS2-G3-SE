@@ -64,6 +64,12 @@
 ```
 .
 ├── main.py                         # 程序入口，解析参数并启动
+├── config.json.example             # 配置模板：数据库、日志、时区与 Web
+├── config.test.json.example        # MySQL 集成测试的配置模板
+├── pytest.ini                      # pytest 配置：测试目录与 mysql 标记
+├── Dockerfile                      # 后端运行镜像，CLI 与 Web API 共用
+├── compose.yml                     # 容器编排：数据库、后端 API 与前端站点
+├── deploy/                         # 容器部署：启动引导 bootstrap.py 与入口脚本 entrypoint.sh
 ├── src/                            # 应用代码包
 │   ├── app.py                      # 应用生命周期与资源装配
 │   ├── config.py                   # 配置读取：数据库、日志、时区与 Web
@@ -116,15 +122,20 @@
 │   ├── web.txt                     # Web API 运行依赖
 │   ├── dev.txt                     # 开发与测试工具
 │   └── all.txt                     # 全部运行依赖，不含测试工具
+├── examples/                       # 可运行示例：README.md 与器械体测统计 statistics_demo.py
 ├── docs/                           # 文档目录
 │   ├── README.md                   # 文档索引
 │   ├── architecture.md             # 系统架构总览
 │   ├── architecture/backend.md     # 后端架构与接口合同
 │   ├── architecture/frontend.md    # 前端架构与交互合同
+│   ├── deployment.md               # 容器部署（Docker Compose）
 │   ├── project-standards.md        # 代码与文档规范
+│   ├── project-introduction.md     # 课程实践讲义的中文翻译
+│   ├── pr-workflow-examples.md     # PR 工作流示例
 │   ├── feature-list.csv            # 功能清单与实现状态
 │   └── dev-materials-for-report/   # 报告素材（开发日志、决策记录等）
 ├── LICENSE                         # MIT 许可全文
+├── .env.example                    # 容器部署的环境变量模板
 ├── .gitignore
 ├── AGENTS.md                       # Agent 协作规范
 └── README.md                       # 本文件
@@ -442,4 +453,4 @@ CLI 在可信教学终端连接 MySQL；Web 前端通过服务器提供的 API �
 
 ## 许可
 
-本项目采用 MIT 许可（MIT License）：任何人可以免费取得本软件及其副本，并使用、复制、修改、合并、发布、分发、再许可和销售，条件是在所有副本或实质部分中保留版权声明和许可声明；软件按“原样”提供，不附带任何形式的担保。许可全文见仓库根目录的 [LICENSE](./LICENSE)。
+本项目采用 MIT 许可（MIT License）：任何人可以免费取得本软件及其副本，并使用、复制、修改、合并、发布、分发、再许可和销售，条件是在所有副本或实质部分中保留版权声明和许可声明；软件按“原样”提供，不附带任何形式的担保，作者与版权持有人不承担任何因软件或对其使用产生的索赔、损害或其他责任。许可全文见仓库根目录的 [LICENSE](./LICENSE)。
