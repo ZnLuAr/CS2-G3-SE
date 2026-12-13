@@ -12,7 +12,8 @@ version-consistency.json、清单核对 inspect-*.json、冒烟 smoke-results.js
 - 用到的每份记录和结果都属于本次构建的提交和版本号；
 - 产物文件还在，体积和 exe 的 SHA-256 与记录一致；
 - 三种核对覆盖了全部产物并且全部通过。
-所以发布目录 dist/release/ 存在，就表示产物通过了流水线里的全部核对。
+所以发布目录 dist/release/ 存在，就表示产物通过了流水线里的全部核对。重建发布目录的中途出错（磁盘满、
+没有权限、复制后的校验和与记录不同）时，发布目录同样被删除。
 
 发布目录 dist/release/ 每次整个重建，只放随发布包分发的文件，都在同一层：持续集成上传和 Release 附件用的
 就是它的全部内容。
@@ -154,19 +155,27 @@ def bundle_check(context: common.BuildContext, builds: list[dict[str, object]]) 
 
 
 def smoke_check(context: common.BuildContext, builds: list[dict[str, object]]) -> dict[str, object]:
-    """第 5 步的结果：全部用例通过、没有中途出错，提交号是本次构建的提交，入口和形态覆盖全部产物。"""
+    """第 5 步的结果：用例数对得上且全部通过、没有中途出错、没有残留进程、解压目录都已删除，提交号和版本号
+    是本次构建的，入口和形态覆盖全部产物。"""
     item = read_json(common.GEN / "smoke-results.json")
     if not isinstance(item, dict):
         item = {}
     entries = {record["entry"] for record in builds}
     forms = {record["mode"] for record in builds}
+    cases, passed, failed = (item.get(key) for key in ("cases", "passed", "failed"))
     complete = (
-        bool(item.get("cases")) and item.get("failed") == 0 and item.get("commit") == context.commit
+        # 用例数、通过数、失败数是整数，至少有一个用例，通过数加失败数等于用例数，没有失败的用例。
+        type(cases) is int and cases > 0 and type(passed) is int and type(failed) is int
+        and passed + failed == cases and failed == 0
+        and item.get("commit") == context.commit and item.get("product_version") == context.version
         and item.get("aborted") is None
+        # 冒烟的收尾没有发现问题：取到了进程清单并且没有残留进程，本次新出现的解压目录都已删除。
+        # 这三项缺任何一项都算不完整，它不是现行 smoke.py 写出的结果。
+        and item.get("leftover_processes") == {} and "leftover_scan_error" in item
+        and item["leftover_scan_error"] is None and item.get("mei_delete_failed") == []
         and entries <= set(item.get("entries") or []) and forms <= set(item.get("forms") or [])
     )
-    return {"cases": item.get("cases"), "passed": item.get("passed"), "failed": item.get("failed"),
-            "complete": complete}
+    return {"cases": cases, "passed": passed, "failed": failed, "complete": complete}
 
 
 def _dependencies(name: str, extras: tuple[str, ...]) -> list[tuple[str, tuple[str, ...]]]:
@@ -248,6 +257,27 @@ def checksum_lines(files: list[dict[str, object]]) -> list[str]:
     return [f"{item['sha256']}  {item['name']}" for item in files]
 
 
+def rebuild_release(files: list[dict[str, str]], documents: dict[str, str]) -> None:
+    """重建发布目录：复制分发文件并核对校验和，再写三个信息文件（documents：文件名 -> 内容）。
+
+    任何一步出错都先删除发布目录，再把异常抛给调用方：只写了一部分的发布目录会被当作一次成功构建的结果。
+    复制后的校验和与记录不同时抛出 BuildInfoError；磁盘满、没有权限时抛出 OSError。
+    """
+    try:
+        shutil.rmtree(common.RELEASE, ignore_errors=True)
+        common.RELEASE.mkdir(parents=True)
+        for item in files:
+            target = common.RELEASE / item["name"]
+            shutil.copy2(common.REPO / item["path"], target)
+            if common.sha256_file(target) != item["sha256"]:
+                raise common.BuildInfoError(f"复制后的校验和与记录不同：{item['name']}")
+        for name, text in documents.items():
+            common.RELEASE.joinpath(name).write_text(text, encoding="utf-8", newline="\n")
+    except BaseException:
+        shutil.rmtree(common.RELEASE, ignore_errors=True)
+        raise
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--version", help="产物构建时的产品版本号；不给时按 common.resolve_context 的规则确定")
@@ -290,8 +320,8 @@ def main(argv: list[str]) -> int:
             problems.append(f"{check['title']}：{check['passed']} / {check['artifacts']} 个产物通过，要求全部通过")
     if not smoke["complete"]:
         problems.append(
-            f"冒烟：{smoke['passed']} 个用例通过、{smoke['failed']} 个失败，"
-            "要求没有失败的用例并且覆盖全部入口和形态"
+            f"冒烟：{smoke['passed']} 个用例通过、{smoke['failed']} 个失败，要求用例全部通过、没有残留进程、"
+            "本次新出现的解压目录都已删除，并且覆盖全部入口和形态"
         )
     if problems:
         for line in problems:
@@ -359,21 +389,6 @@ def main(argv: list[str]) -> int:
         "not_bundled": NOT_BUNDLED,
         "dependencies": dependencies,
     }
-
-    # 发布目录每次整个重建，只放这一次构建的分发文件。复制后重新计算校验和，与构建和压缩时的记录比较。
-    shutil.rmtree(common.RELEASE, ignore_errors=True)
-    common.RELEASE.mkdir(parents=True)
-    for item in files:
-        target = common.RELEASE / item["name"]
-        shutil.copy2(common.REPO / item["path"], target)
-        if common.sha256_file(target) != item["sha256"]:
-            print(f"发布目录没有写出：复制后的校验和与记录不同：{item['name']}", file=sys.stderr)
-            shutil.rmtree(common.RELEASE, ignore_errors=True)
-            return 1
-
-    common.RELEASE.joinpath("BUILD-INFO.json").write_text(
-        json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n",
-    )
 
     def artifact_lines(item: dict[str, object]) -> list[str]:
         lines = [
@@ -452,11 +467,18 @@ def main(argv: list[str]) -> int:
     ]
     lines += [f"  {item['name']}=={item['version']}  {item['category']}" for item in dependencies]
     lines.append("")
-    common.RELEASE.joinpath("BUILD-INFO.txt").write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
-    common.RELEASE.joinpath(checksum_name).write_text(
-        "\n".join(checksum_lines(files)) + "\n", encoding="utf-8", newline="\n",
-    )
+    # 发布目录每次整个重建，只放这一次构建的分发文件。复制后重新计算校验和，与构建和压缩时的记录比较。
+    # 三个信息文件的内容到这时都已组装完；重建中途出错时发布目录被删除，不留下一部分。
+    try:
+        rebuild_release(files, {
+            "BUILD-INFO.json": json.dumps(info, ensure_ascii=False, indent=2),
+            "BUILD-INFO.txt": "\n".join(lines),
+            checksum_name: "\n".join(checksum_lines(files)) + "\n",
+        })
+    except (OSError, common.BuildInfoError) as error:
+        print(f"发布目录没有写出：{error}", file=sys.stderr)
+        return 1
 
     print(json.dumps({
         "commit": context.commit, "product_version": context.version,

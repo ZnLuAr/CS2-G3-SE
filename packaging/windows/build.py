@@ -8,7 +8,8 @@
 1. create_venv.py            建 build/windows/venv，按 constraints.txt 安装运行依赖和 PyInstaller
 2. build_exe.py 入口 形态    5 个入口 × onedir、onefile 各构建一次，产物在 dist/onedir/、dist/onefile/
 3. check_version_files.py    每个产物的版本文件与 exe 文件属性里的版本信息一致
-4. inspect_bundle.py <exe>   每个产物的打包清单核对（排除规则、结构脚本、时区数据、模块覆盖）
+4. inspect_bundle.py <exe>   每个产物的打包清单核对（排除规则、结构脚本、时区数据、模块覆盖、数据文件里没有
+                             疑似密码或密钥的内容）
 5. smoke.py                  不连数据库的冒烟，每个用例在两种形态上各跑一遍
 6. make_archives.py          onedir 目录压成 dist/zip/<名称>-<版本>-windows-x64.zip
 7. write_build_info.py       核对结果齐全且全部通过后重建发布目录 dist/release/：复制 4 个单文件 exe 和 4 个 zip，
@@ -20,8 +21,9 @@
 或设置环境变量 GITHUB_SHA（持续集成 runner 自动设置）。
 工作树有未提交的改动时拒绝构建。
 
-发布目录 dist/release/ 每次运行开始时先删除，七步全部成功后由第 7 步重建。所以发布目录存在，就表示最近
-一次运行成功；任何一步失败，它都不存在。
+发布目录 dist/release/ 在构建前提满足后、每次运行开始时先删除上一次的，七步全部成功后由第 7 步重建。所以
+发布目录存在，就表示最近一次开始构建的运行成功，任何一步失败后它都不存在。退出码 2 或 3 时构建没有开始
+（解释器不符、构建前提不满足、工作树有未提交的改动），上一次的发布目录原样保留。
 
 --recreate-venv：先删除已有的构建虚拟环境再重建。
 --skip-build：跳过第 2 步，沿用 dist/ 里已有的产物，第 3 步起照常核对。沿用的产物不是当前提交构建的，

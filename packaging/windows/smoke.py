@@ -8,6 +8,8 @@
 每个用例在一个独立的临时目录里运行，默认目录名带中文和空格（build/windows/smoke/冒烟 运行/），
 目录里只放自写的假配置（数据库指向 127.0.0.1 的 1 端口、假账号密码；Web 监听 127.0.0.1 上一个系统分配的
 空闲端口）。Web 用的签名密钥是随机生成的假值，只传给被测进程的环境变量，不输出。
+每次运行先删除整个 --root 目录再新建。已有的目录只在它是默认目录、或带着上一次冒烟写的标记文件
+（.gym-smoke-root）时才删除；--root 指向别的已有目录时不删除，以退出码 2 结束，用例没有开始。
 子进程的环境里去掉 DB_PASSWORD、TEST_DB_PASSWORD、GYM_JWT_SECRET 和 PYTHON* 变量，避免本机环境干扰。
 
 CLI、数据库工具的输出与退出码，和同一目录下用构建虚拟环境运行源码入口的结果逐项比较：
@@ -286,9 +288,10 @@ def stop_tree(process: subprocess.Popen, name: str) -> list[int]:
 def stop_server(process: subprocess.Popen, name: str, port: int) -> dict[str, object]:
     """结束本次启动的服务进程，返回用例结果里要记的几项。
 
-    onefile 形态有两个进程：引导程序的父进程（启动时拿到的 PID）和真正运行 Python 的子进程；只结束父进程时
-    子进程会继续占着端口，所以先记下只结束父进程后端口有没有释放（released_by_parent_stop），再把同名的
-    其余进程结束掉。取不到进程清单时仍然结束启动时拿到的进程；最后查残留进程取不到清单时按有残留处理
+    onefile 形态有两个进程：引导程序（启动时拿到的 PID）和它启动的、真正运行 Python 的同名子进程；只结束
+    引导程序时子进程会继续占着端口，所以先记下只结束引导程序后端口有没有释放（released_by_parent_stop），
+    再结束父进程号等于启动时拿到的 PID 的同名进程。同名的其他进程不是这次启动的（另一次冒烟，或事先就在
+    运行的程序），不动。取不到进程清单时仍然结束启动时拿到的进程；最后查残留进程时取不到清单按有残留处理
     （leftovers 里放一项说明），不当作没有。
     """
     launched = process.pid
@@ -300,7 +303,8 @@ def stop_server(process: subprocess.Popen, name: str, port: int) -> dict[str, ob
         released_by_parent_stop = wait_until(lambda: not port_open(port), 10)
     finally:
         after = listed_processes(name)
-        survivors = [item for item in after or [] if item["pid"] != launched]
+        # 只结束这次启动留下的子进程（父进程号是启动时拿到的 PID）。
+        survivors = [item for item in after or [] if item["parent"] == launched]
         for item in survivors:
             kill_pid(int(item["pid"]))
     released = wait_until(lambda: not port_open(port), 20)
@@ -750,21 +754,48 @@ class Smoke:
         return 0 if succeeded else 1
 
 
+# 冒烟目录里的标记文件：smoke.py 新建冒烟目录时写入它；下次 --root 指向一个带着它的已有目录时，才先删除再重建。
+ROOT_MARKER = ".gym-smoke-root"
+DEFAULT_ROOT = common.BUILD_ROOT / "smoke" / "冒烟 运行"
+
+
+def prepare_root(root: Path, default: Path) -> None:
+    """让冒烟目录就绪：删除已有的目录，新建空目录并写入标记文件 ROOT_MARKER。
+
+    已有的目录只在两种情况下删除：它就是默认的冒烟目录，或者带着标记文件。--root 指向别的目录时不删除，
+    抛出 BuildInfoError：把 --root 误写成仓库根目录或用户目录时，递归删除会清空那里的文件。
+    """
+    if root.is_dir():
+        if root.resolve() != default.resolve() and not root.joinpath(ROOT_MARKER).is_file():
+            raise common.BuildInfoError(
+                f"--root 指向的目录 {root} 里没有冒烟写的标记文件 {ROOT_MARKER}，不删除它。"
+                "换一个还不存在的目录，或先手动删除这个目录再运行。"
+            )
+        shutil.rmtree(root)
+    # --root 指向一个已有的文件时，这一句报错退出，用例还没有开始跑。
+    root.mkdir(parents=True)
+    root.joinpath(ROOT_MARKER).write_text(
+        "这个目录由 packaging/windows/smoke.py 使用：再次用 --root 指向它时会先删除整个目录再重建。\n",
+        encoding="utf-8", newline="\n",
+    )
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--forms", default="onedir,onefile")
     parser.add_argument("--entries", default=",".join(ALL_ENTRIES))
-    parser.add_argument("--root", type=Path, default=common.BUILD_ROOT / "smoke" / "冒烟 运行")
+    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="冒烟目录；已有的目录只在是默认目录或带着冒烟写的标记文件时才删除")
     parser.add_argument("--version", help="产物构建时的产品版本号；不给时按 common.resolve_context 的规则确定")
     parser.add_argument("--commit", help="产物构建时的完整提交号；不给时按 common.resolve_context 的规则确定")
     options = parser.parse_args(argv)
     forms = [form for form in options.forms.split(",") if form]
     entries = [entry for entry in options.entries.split(",") if entry]
     context = common.context_or_exit(options.version, options.commit)
-    if options.root.is_dir():
-        shutil.rmtree(options.root)
-    # --root 指向一个已有的文件时，这一句报错退出，用例还没有开始跑。
-    options.root.mkdir(parents=True)
+    try:
+        prepare_root(options.root, DEFAULT_ROOT)
+    except common.BuildInfoError as error:
+        print(f"冒烟没有开始：{error}", file=sys.stderr)
+        return common.EXIT_BAD_PRECONDITION
     return Smoke(options.root, forms, entries, context).run()
 
 

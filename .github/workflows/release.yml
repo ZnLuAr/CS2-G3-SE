@@ -2,8 +2,8 @@
 # 三个作业：
 # - exe：在 windows-latest 上按 docs/packaging.md 的同一条命令构建、核对、冒烟，上传发布目录 dist/release/；
 # - images：在 ubuntu-24.04 上构建 gym-api、gym-web 两个镜像，导出成镜像包并回读核对；
-# - release：前两个作业都成功后，只在标签推送事件上创建草稿 Release 并附上全部文件。
-#   发布由维护者在 Releases 页面手动完成。
+# - release：前两个作业都成功后，只在标签推送事件上核对标签仍指向本次运行构建的提交，再创建草稿 Release
+#   并附上全部文件。发布由维护者在 Releases 页面手动完成。
 # 触发方式与各作业是否执行：
 # - 推送 v 开头的标签：三个作业都执行；
 # - 向 dev 提交、改动涉及 packaging/、本文件、Dockerfile、frontend/Dockerfile 或 compose.yml 的 PR：
@@ -133,10 +133,30 @@ jobs:
           # 标签 v1.2.3 对应 1.2.3，其余情况（PR 与分支上的手动运行）是 1.0.0。可执行文件作业在没有标签事件时
           # 取构建提交上 v 开头的版本标签；两个作业的检出都是只取触发用引用的浅检出，里面没有别的标签，
           # 所以这时它得到的也是 1.0.0，两个作业的版本号一致。
-          if [ "$REF_TYPE" = "tag" ]; then version="${REF_NAME#v}"; else version="1.0.0"; fi
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}$'; then
-            echo "标签名要形如 v1.2.3（v 加 1 到 4 段数字），收到：$REF_NAME" >&2
-            exit 1
+          # 标签名合不合要求由构建脚本的同一条规则判断（packaging/windows/common.py 的 parse_version_tag 和
+          # version_tuple）：v 加 1 到 4 段数字，每一段不超过 65535。不合格时下面的 Python 输出空串，
+          # 作业在构建镜像之前停下。
+          if [ "$REF_TYPE" = "tag" ]; then
+            version=$(python3 - packaging/windows "$REF_NAME" <<'EOF'
+          import sys
+          sys.path.insert(0, sys.argv[1])
+          import common
+
+          version = common.parse_version_tag(sys.argv[2])
+          if version is not None:
+              try:
+                  common.version_tuple(version)
+              except ValueError:
+                  version = None
+          print(version or "")
+          EOF
+            )
+            if [ -z "$version" ]; then
+              echo "标签名要形如 v1.2.3（v 加 1 到 4 段数字，每一段不超过 65535），收到：$REF_NAME" >&2
+              exit 1
+            fi
+          else
+            version="1.0.0"
           fi
           # 镜像包的文件名末尾带构建提交的短号（完整提交号开头的 8 位），与可执行文件作业写在校验和文件名里的一致。
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -373,13 +393,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          GH_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --json name,isDraft,url; then
-            echo "标签 $TAG 已经有 Release（上面列出的是它），不自动修改或删除；处理后在 Releases 页面手动补传，或删除它后重新运行本工作流。" >&2
+          # 构建和上传期间标签可能被移到别的提交或被删除。标签下的源码包跟着标签走，附件却对不上移动后的
+          # 提交，所以创建之前核对标签仍指向本次运行构建的提交。
+          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG") || {
+            echo "标签 $TAG 已经不存在（可能被删除），不创建 Release。重新推送这个标签会触发新的运行。" >&2
+            exit 1
+          }
+          # 轻量标签直接指向提交；附注标签（git tag -a）指向一个标签对象，要再取这个对象指向的提交。
+          tag_commit=$(jq -r .object.sha <<< "$ref")
+          if [ "$(jq -r .object.type <<< "$ref")" = "tag" ]; then
+            tag_commit=$(gh api "repos/$GH_REPO/git/tags/$tag_commit" --jq .object.sha)
+          fi
+          if [ "$tag_commit" != "$GH_SHA" ]; then
+            echo "标签 $TAG 现在指向 $tag_commit，与本次运行构建的提交 $GH_SHA 不同，不创建 Release。" >&2
             exit 1
           fi
-          gh release create "$TAG" \
+          if gh release view "$TAG" --json name,isDraft,url; then
+            echo "标签 $TAG 已经有 Release（上面列出的是它），不自动修改或删除；只缺个别附件时在 Releases 页面手动补传。" >&2
+            echo "要重新生成，先在 Releases 页面删掉它：标签仍指向本次运行构建的提交时，重新运行本工作流；标签已经移到别的提交时，重新运行会在核对标签那一步停下，改为重新推送标签，由新的运行生成。" >&2
+            exit 1
+          fi
+          # --verify-tag：标签在这次核对之后又被删除时不创建 Release，gh 也就不会替这次运行新建标签。
+          gh release create "$TAG" --verify-tag \
             --draft --title "$TAG" --notes-file notes.md \
             release-assets/windows/* \
             release-assets/images/*.tar.gz

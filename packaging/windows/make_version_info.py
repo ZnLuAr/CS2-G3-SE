@@ -15,6 +15,7 @@ spec 按路径引用，单独重跑 spec 时读到的还是同一个文件。
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import re
 import sys
@@ -23,6 +24,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common
 
 PRODUCT_NAME = "健身房管理系统"
+
+
+def _literal(value: str) -> str:
+    """字符串在版本文件里的写法：带 u 前缀的双引号字符串字面量。
+
+    写法由 json.dumps(value, ensure_ascii=False) 给出：值里的双引号、反斜杠和换行都写成转义序列，生成的文件
+    始终是合法的 Python 表达式，求值得到的还是原来的字符串。值直接拼进 u'...' 时，一个单引号或结尾的
+    反斜杠就让文件语法错误，而 --name、--description 可以带任何文字。
+    """
+    return "u" + json.dumps(value, ensure_ascii=False)
 
 
 def comment_fields(comments: str) -> dict[str, str]:
@@ -49,10 +60,26 @@ def render(
         f"pyinstaller={pyinstaller_version}; form={mode}"
     )
     private_build = f"commit {commit}"
+    table_id = _literal("080404b0")
+    string_structs = ",\n".join(
+        f"         StringStruct({_literal(key)}, {_literal(value)})"
+        for key, value in (
+            ("CompanyName", ""),
+            ("FileDescription", description),
+            ("FileVersion", product_version),
+            ("InternalName", name),
+            ("LegalCopyright", ""),
+            ("OriginalFilename", f"{name}.exe"),
+            ("ProductName", PRODUCT_NAME),
+            ("ProductVersion", product_version),
+            ("PrivateBuild", private_build),
+            ("Comments", comments),
+        )
+    )
     return f"""# UTF-8
 #
-# {description}（{name}.exe）的版本信息，由 packaging/windows/make_version_info.py 生成。
-# 提交号是这次构建对应的 Git 提交，构建时间是世界时。
+# 可执行文件文件属性里的版本信息，由 packaging/windows/make_version_info.py 生成：文件说明、内部名称等
+# 字符串字段见下面的 StringStruct。提交号是这次构建对应的 Git 提交，构建时间是世界时。
 VSVersionInfo(
   ffi=FixedFileInfo(
     # filevers 和 prodvers 是四段整数版本号。
@@ -70,17 +97,8 @@ VSVersionInfo(
     StringFileInfo(
       [
       StringTable(
-        u'080404b0',
-        [StringStruct(u'CompanyName', u''),
-         StringStruct(u'FileDescription', u'{description}'),
-         StringStruct(u'FileVersion', u'{product_version}'),
-         StringStruct(u'InternalName', u'{name}'),
-         StringStruct(u'LegalCopyright', u''),
-         StringStruct(u'OriginalFilename', u'{name}.exe'),
-         StringStruct(u'ProductName', u'{PRODUCT_NAME}'),
-         StringStruct(u'ProductVersion', u'{product_version}'),
-         StringStruct(u'PrivateBuild', u'{private_build}'),
-         StringStruct(u'Comments', u'{comments}')])
+        {table_id},
+        [{string_structs}])
       ]),
     VarFileInfo([VarStruct(u'Translation', [2052, 1200])])
   ]

@@ -32,6 +32,7 @@ import build_exe
 import check_version_files
 import common
 import create_venv
+import inspect_bundle
 import make_archives
 import make_version_info
 import smoke
@@ -332,6 +333,14 @@ class TestReleaseWorkflowFileNames:
 
     WORKFLOW = PACKAGING_WINDOWS.parents[1] / ".github" / "workflows" / "release.yml"
 
+    @classmethod
+    def step(cls, name):
+        """工作流里某一步的文本：从它的 name 到下一步（最后一步到作业结束）。"""
+        text = cls.WORKFLOW.read_text(encoding="utf-8")
+        start = text.index(f"- name: {name}\n")
+        end = text.find("\n      - name: ", start)
+        return text[start:end if end != -1 else len(text)]
+
     def test_checksum_file_and_image_packages_carry_the_short_commit(self):
         text = self.WORKFLOW.read_text(encoding="utf-8")
         assert "SHA256SUMS.txt" not in text
@@ -340,6 +349,23 @@ class TestReleaseWorkflowFileNames:
         assert text.count("-linux-amd64-$SHORT.tar.gz") == 4
         assert text.count("-linux-amd64-${{ steps.version.outputs.short }}.tar.gz") == 2
         assert text.count("-linux-amd64-$short.tar.gz") >= 5
+
+    def test_draft_release_is_created_only_while_the_tag_points_at_the_built_commit(self):
+        # 标签在构建期间可能被移到别的提交或被删除；创建 Release 的那一步先取标签指向的提交（附注标签指向的是
+        # 标签对象，再取它指向的提交），与本次运行的比较后再带着 --verify-tag 创建（标签不存在时不创建，gh 也
+        # 不替它新建标签）。
+        step = self.step("创建草稿 Release 并附上文件")
+        assert "GH_SHA: ${{ github.sha }}" in step
+        looks_up = step.index('gh api "repos/$GH_REPO/git/ref/tags/$TAG"')
+        dereferences = step.index('gh api "repos/$GH_REPO/git/tags/$tag_commit" --jq .object.sha')
+        compares = step.index('[ "$tag_commit" != "$GH_SHA" ]')
+        assert looks_up < dereferences < compares < step.index("gh release create")
+        assert 'gh release create "$TAG" --verify-tag' in step
+
+    def test_image_job_judges_the_tag_by_the_rule_of_the_build_scripts(self):
+        step = self.step("计算镜像标签用的版本号与提交短号")
+        assert "common.parse_version_tag(" in step and "common.version_tuple(" in step
+        assert "每一段不超过 65535" in step
 
     def test_workflow_takes_as_many_characters_for_the_short_commit_as_the_build_scripts(self):
         text = self.WORKFLOW.read_text(encoding="utf-8")
@@ -372,21 +398,37 @@ class TestVersionResource:
         )
         return make_version_info.render(**{**values, **changes})
 
-    def test_comments_carry_build_identity_and_read_back(self):
-        match = re.search(r"StringStruct\(u'Comments', u'([^']*)'\)", self.render())
-        assert match is not None
-        assert make_version_info.comment_fields(match.group(1)) == {
+    @staticmethod
+    def written(tmp_path, **changes):
+        """render 的结果写成版本文件，返回文件路径。"""
+        path = tmp_path / "version_info.txt"
+        path.write_text(TestVersionResource.render(**changes), encoding="utf-8")
+        return path
+
+    def test_comments_carry_build_identity_and_read_back(self, tmp_path):
+        comments = check_version_files.version_file_strings(self.written(tmp_path))["Comments"]
+        assert make_version_info.comment_fields(comments) == {
             "commit": COMMIT, "built": "2026-12-13T00:00:00Z", "python": "3.13.9",
             "pyinstaller": "6.22.3", "form": "onefile",
         }
 
-    def test_version_numbers_fill_fixed_file_info_and_strings(self):
-        text = self.render()
-        assert "filevers=(1, 2, 3, 0)" in text
-        assert "StringStruct(u'FileVersion', u'1.2.3')" in text
+    def test_version_numbers_fill_fixed_file_info_and_strings(self, tmp_path):
+        assert "filevers=(1, 2, 3, 0)" in self.render()
+        assert check_version_files.version_file_strings(self.written(tmp_path))["FileVersion"] == "1.2.3"
 
-    def test_private_build_carries_the_full_commit(self):
-        assert f"StringStruct(u'PrivateBuild', u'commit {COMMIT}')" in self.render()
+    def test_private_build_carries_the_full_commit(self, tmp_path):
+        strings = check_version_files.version_file_strings(self.written(tmp_path))
+        assert strings["PrivateBuild"] == f"commit {COMMIT}"
+
+    @pytest.mark.parametrize("text", ["Tom's tool", "C:\\tools\\", '带"双引号"\n和换行'])
+    def test_name_and_description_may_carry_any_text(self, tmp_path, text):
+        # --name、--description 直接拼进 u'...' 时，一个引号或结尾的反斜杠就让文件语法错误。
+        path = self.written(tmp_path, name=text, description=text)
+        compile(path.read_text(encoding="utf-8"), str(path), "eval")
+        strings = check_version_files.version_file_strings(path)
+        assert (strings["FileDescription"], strings["InternalName"], strings["OriginalFilename"]) == (
+            text, text, f"{text}.exe",
+        )
 
     @pytest.mark.parametrize("changes", [{"commit": "abc"}, {"product_version": "1.2.x"}])
     def test_invalid_commit_or_version_is_rejected(self, changes):
@@ -483,11 +525,37 @@ class TestSpecGeneration:
         assert 'mode = "onefile"' in spec
         assert f'version=r"{version_file.as_posix()}"' in spec
         assert "python_options = [('X utf8', None, 'OPTION')]" in spec
-        assert f"StringStruct(u'PrivateBuild', u'commit {COMMIT}')" in version_file.read_text(encoding="utf-8")
+        assert check_version_files.version_file_strings(version_file)["PrivateBuild"] == f"commit {COMMIT}"
 
     def test_a_leftover_placeholder_stops_generation(self):
         with pytest.raises(SystemExit, match="占位符"):
             build_exe.render_spec("a = @@MODE@@ b = @@NAME@@", {"MODE": "onedir"})
+
+
+class TestBundleExclusion:
+    """清单核对（inspect_bundle.py）的排除规则。归档里的项是斜杠路径，PYZ 里的模块是点分名字，两种写法都要认出来。"""
+
+    @pytest.mark.parametrize("name", [
+        "tests/conftest.py", "_internal/tests/x.dll", "tmp/cache.bin", "logs/app.log", "tests",
+        "tests.conftest", "logs.app", "tmp.x",
+    ])
+    def test_names_in_the_excluded_directories_are_flagged(self, name):
+        assert inspect_bundle._excluded(name) == "路径在排除目录里"
+
+    @pytest.mark.parametrize(("name", "reason"), [
+        ("config.json", "config*.json"), ("_internal/config.dev.json", "config*.json"),
+        (".env", ".env*"), ("_internal/.env.example", ".env*"),
+        ("src.cmd.test", "显式排除的模块"), ("src.ui.tui", "显式排除的模块"),
+    ])
+    def test_config_files_and_modules_excluded_on_purpose_are_flagged(self, name, reason):
+        assert inspect_bundle._excluded(name) == reason
+
+    @pytest.mark.parametrize("name", [
+        "src/main.py", "src.config", "main", "sql/001_initial_schema.sql", "_internal/python313.dll",
+        "base_library.zip", "_internal/tzdata/zoneinfo/__init__.py", "tzdata/zoneinfo/Asia/Shanghai",
+    ])
+    def test_everything_else_is_kept(self, name):
+        assert inspect_bundle._excluded(name) is None
 
 
 class TestEntryTables:
@@ -544,6 +612,17 @@ def write_json(path, data):
 
 
 class TestStepSevenChecks:
+    # 冒烟一份完整的结果：16 个用例全部通过，收尾时没有残留进程、取到了进程清单、解压目录都已删除。
+    builds = [build_record("cli", "onefile"), build_record("testtool", "onedir")]
+
+    @staticmethod
+    def complete_smoke_result():
+        return {
+            "cases": 16, "passed": 16, "failed": 0, "aborted": None, "commit": COMMIT, "product_version": "1.0.0",
+            "entries": ["cli", "testtool"], "forms": ["onedir", "onefile"],
+            "leftover_processes": {}, "leftover_scan_error": None, "mei_delete_failed": [],
+        }
+
     def test_latest_build_is_taken_per_artifact_ignoring_failures_and_order(self):
         old = build_record("cli", "onefile")
         new = build_record("cli", "onefile")
@@ -622,12 +701,9 @@ class TestStepSevenChecks:
         assert write_build_info.bundle_check(build_context(), builds)["complete"] is False
 
     def test_smoke_check_needs_all_cases_passed_and_every_entry_and_form(self, repository):
-        builds = [build_record("cli", "onefile"), build_record("testtool", "onedir")]
+        builds = self.builds
         result_path = common.GEN / "smoke-results.json"
-        result = {
-            "cases": 16, "passed": 16, "failed": 0, "aborted": None, "commit": COMMIT,
-            "entries": ["cli", "testtool"], "forms": ["onedir", "onefile"],
-        }
+        result = self.complete_smoke_result()
         assert write_build_info.smoke_check(build_context(), builds)["complete"] is False
         write_json(result_path, result)
         assert write_build_info.smoke_check(build_context(), builds)["complete"] is True
@@ -639,6 +715,84 @@ class TestStepSevenChecks:
         assert write_build_info.smoke_check(build_context(), builds)["complete"] is False
         write_json(result_path, {**result, "commit": OTHER_COMMIT})
         assert write_build_info.smoke_check(build_context(), builds)["complete"] is False
+
+    @pytest.mark.parametrize("changes", [
+        pytest.param({"product_version": "2.0.0"}, id="不是这次构建的版本号"),
+        pytest.param({"leftover_processes": {"gym-web.exe": [{"pid": 7}]}}, id="有残留进程"),
+        pytest.param({"leftover_scan_error": "OSError: no powershell"}, id="没有取到进程清单"),
+        pytest.param({"mei_delete_failed": ["_MEI123"]}, id="有解压目录没有删掉"),
+        # 没有用例；通过数加失败数不等于用例数；有失败的用例。
+        pytest.param({"cases": 0, "passed": 0}, id="没有用例"),
+        pytest.param({"passed": 15}, id="通过数与用例数不对应"),
+        pytest.param({"passed": 15, "failed": 1}, id="有失败的用例"),
+        pytest.param({"cases": "16"}, id="用例数不是整数"),
+        pytest.param({"passed": "15"}, id="通过数不是整数"),
+        pytest.param({"failed": "0"}, id="失败数不是整数"),
+    ])
+    def test_smoke_check_needs_this_builds_version_a_clean_finish_and_matching_counts(
+        self, repository, changes,
+    ):
+        write_json(common.GEN / "smoke-results.json", {**self.complete_smoke_result(), **changes})
+        assert write_build_info.smoke_check(build_context(), self.builds)["complete"] is False
+
+    @pytest.mark.parametrize("field", ["product_version", "leftover_processes", "leftover_scan_error", "mei_delete_failed"])
+    def test_a_smoke_result_that_lacks_one_of_these_items_is_not_complete(self, repository, field):
+        # 缺了任何一项，说明它不是现行 smoke.py 写出的结果，不能当作这一项没有问题。
+        result = self.complete_smoke_result()
+        del result[field]
+        write_json(common.GEN / "smoke-results.json", result)
+        assert write_build_info.smoke_check(build_context(), self.builds)["complete"] is False
+
+
+class TestReleaseDirectory:
+    """第 7 步重建发布目录：只放分发文件和三个信息文件，中途出错时不留下一部分。"""
+
+    @pytest.fixture
+    def sources(self, repository, monkeypatch):
+        """在临时仓库里造出两个分发文件，发布目录指到仓库里的 release/；返回（文件清单, 发布目录）。"""
+        release = repository / "release"
+        monkeypatch.setattr(common, "RELEASE", release)
+        files = []
+        for name in ("gym-cli.exe", "gym-cli-1.0.0-windows-x64.zip"):
+            (repository / "dist").mkdir(exist_ok=True)
+            (repository / "dist" / name).write_bytes(name.encode("ascii"))
+            files.append({"path": f"dist/{name}", "sha256": hashlib.sha256(name.encode("ascii")).hexdigest(),
+                          "name": name})
+        return files, release
+
+    def test_the_previous_directory_is_replaced_by_the_files_and_documents(self, sources):
+        files, release = sources
+        release.mkdir()
+        (release / "previous-run.exe").write_bytes(b"old")
+        write_build_info.rebuild_release(files, {"BUILD-INFO.txt": f"提交：{COMMIT}\n"})
+        assert sorted(path.name for path in release.iterdir()) == [
+            "BUILD-INFO.txt", "gym-cli-1.0.0-windows-x64.zip", "gym-cli.exe",
+        ]
+        assert (release / "BUILD-INFO.txt").read_bytes() == f"提交：{COMMIT}\n".encode("utf-8")
+
+    def test_a_copy_that_differs_from_its_record_removes_the_directory_and_raises(self, sources):
+        files, release = sources
+        files[0]["sha256"] = "0" * 64
+        with pytest.raises(common.BuildInfoError, match="校验和"):
+            write_build_info.rebuild_release(files, {})
+        assert not release.exists()
+
+    @pytest.mark.parametrize("failing", ["BUILD-INFO.txt", "SHA256SUMS-01234567.txt"])
+    def test_a_document_that_cannot_be_written_removes_the_directory_and_raises(
+        self, sources, monkeypatch, failing,
+    ):
+        files, release = sources
+        write_text = Path.write_text
+
+        def failing_write(self, data, *arguments, **keywords):
+            if self.name == failing:
+                raise OSError(28, "No space left on device")
+            return write_text(self, data, *arguments, **keywords)
+
+        monkeypatch.setattr(Path, "write_text", failing_write)
+        with pytest.raises(OSError, match="No space left"):
+            write_build_info.rebuild_release(files, {"BUILD-INFO.txt": "x\n", "SHA256SUMS-01234567.txt": "y\n"})
+        assert not release.exists()
 
 
 class TestVersionFileFailureReasons:
@@ -673,11 +827,17 @@ class TestVersionFileFailureReasons:
         spec.write_text(f'version=r"{version_file}"\nversion=r"D:/other.txt"\n', encoding="utf-8")
         with pytest.raises(SystemExit, match="version 参数"):
             check_version_files.spec_version_file(spec)
+        # 版本文件是一个 Python 表达式，取值按语法树读，不取决于字符串字面量写成 u'...' 还是 u"..."。
         strings = tmp_path / "version_info.txt"
         strings.write_text(
-            "StringStruct(u'Comments', u'commit abc')\nStringStruct(u'FileVersion', u'1.0.0')\n", encoding="utf-8",
+            "[StringStruct(u'Comments', u'commit abc'), StringStruct(u'FileVersion', u'1.0.0')]", encoding="utf-8",
         )
         assert check_version_files.version_file_strings(strings) == {"Comments": "commit abc", "FileVersion": "1.0.0"}
+        strings.write_text('StringStruct(u"Comments", u"a \\"quoted\\" C:\\\\ value")', encoding="utf-8")
+        assert check_version_files.version_file_strings(strings) == {"Comments": 'a "quoted" C:\\ value'}
+        strings.write_text("StringStruct(u'Comments', u'a 'quote' value)", encoding="utf-8")
+        with pytest.raises(SyntaxError):
+            check_version_files.version_file_strings(strings)
 
 
 def fake_cases(monkeypatch, *, passed=True, abort=None):
@@ -743,12 +903,15 @@ class TestSmokePlumbing:
         assert (launched.killed, killed) == (True, [12])
 
     @staticmethod
-    def stopped_server(monkeypatch, listings):
-        """stop_server 在给定的一串进程清单下的结果：清单按取用顺序给出，None 表示取不到。"""
+    def stopped_server(monkeypatch, listings, killed=None):
+        """stop_server 在给定的一串进程清单下的结果：清单按取用顺序给出，None 表示取不到。
+
+        killed 是一个列表，收被结束的进程号；不给时不收。
+        """
         answers = iter(listings)
         monkeypatch.setattr(smoke, "processes_named", lambda name: next(answers))
         monkeypatch.setattr(smoke, "stop_process", lambda process: None)
-        monkeypatch.setattr(smoke, "kill_pid", lambda pid: None)
+        monkeypatch.setattr(smoke, "kill_pid", (killed if killed is not None else []).append)
         monkeypatch.setattr(smoke, "wait_until", lambda predicate, timeout: True)
         monkeypatch.setattr(smoke.time, "sleep", lambda seconds: None)
 
@@ -761,6 +924,16 @@ class TestSmokePlumbing:
         parent, child = {"pid": 1, "parent": 10}, {"pid": 2, "parent": 1}
         stopped = self.stopped_server(monkeypatch, [[parent, child], [child], []])
         assert (stopped["family"], stopped["survivors"], stopped["leftovers"]) == ([parent, child], [child], [])
+
+    def test_only_the_children_of_the_launched_process_are_killed(self, monkeypatch):
+        parent, child = {"pid": 1, "parent": 10}, {"pid": 2, "parent": 1}
+        # 同名的另一个进程的父进程号不是启动时拿到的 PID：它属于另一次冒烟或事先就在运行的程序。
+        stranger = {"pid": 90, "parent": 3}
+        killed = []
+        stopped = self.stopped_server(monkeypatch, [[parent, child, stranger], [child, stranger], [stranger]], killed)
+        assert (stopped["survivors"], killed) == ([child], [2])
+        # 它没有被结束，收尾时还在，所以这次运行因残留进程不通过。
+        assert stopped["leftovers"] == [stranger]
 
     def test_a_missing_process_list_never_passes_as_no_leftover(self, monkeypatch):
         stopped = self.stopped_server(monkeypatch, [None, None, None])
@@ -809,3 +982,54 @@ class TestSmokePlumbing:
         assert runner().run() == 1
         results = self.results()
         assert results["leftover_scan_error"] == "OSError: no powershell" and results["aborted"] is None
+
+
+class TestSmokeRoot:
+    """smoke.py 开始时对 --root 目录的删除只针对冒烟自己的目录。用例不真的执行，只记下交给 Smoke 的目录。"""
+
+    @staticmethod
+    def start(monkeypatch, tmp_path, capsys, root):
+        """带着 --root root 运行 smoke.main（默认的冒烟目录指到 tmp_path/default-root）。
+
+        返回（退出码, 标准错误, 交给 Smoke 的目录）；Smoke 没有被创建时目录是 None。
+        """
+        fake_git(monkeypatch, head=COMMIT, dirty=False)
+        monkeypatch.setattr(smoke, "DEFAULT_ROOT", tmp_path / "default-root")
+        handed = []
+
+        def run(self):
+            handed.append(self.root)
+            return 0
+
+        monkeypatch.setattr(smoke.Smoke, "run", run)
+        code = smoke.main(["--root", str(root)])
+        return code, capsys.readouterr().err, handed[0] if handed else None
+
+    def test_a_directory_without_the_marker_is_left_alone_and_reported(self, tmp_path, capsys, monkeypatch):
+        target = tmp_path / "somewhere-else"
+        target.mkdir()
+        (target / "keep.txt").write_text("x", encoding="utf-8")
+        code, errors, handed = self.start(monkeypatch, tmp_path, capsys, target)
+        assert (code, handed) == (common.EXIT_BAD_PRECONDITION, None)
+        assert (target / "keep.txt").read_text(encoding="utf-8") == "x"
+        assert not target.joinpath(smoke.ROOT_MARKER).exists()
+        assert "不删除它" in errors
+
+    @pytest.mark.parametrize("marked", [False, True], ids=["还不存在的目录", "上一次冒烟留下的目录"])
+    def test_a_new_or_marked_directory_becomes_an_empty_marked_one(self, tmp_path, capsys, monkeypatch, marked):
+        target = tmp_path / "smoke-here"
+        if marked:
+            target.mkdir()
+            (target / "case-from-last-run").mkdir()
+            target.joinpath(smoke.ROOT_MARKER).write_text("last run", encoding="utf-8")
+        code, _, handed = self.start(monkeypatch, tmp_path, capsys, target)
+        assert (code, handed) == (0, target)
+        assert [path.name for path in target.iterdir()] == [smoke.ROOT_MARKER]
+
+    def test_the_default_directory_is_replaced_without_the_marker(self, tmp_path, capsys, monkeypatch):
+        target = tmp_path / "default-root"
+        target.mkdir()
+        (target / "leftover").write_text("x", encoding="utf-8")
+        code, _, handed = self.start(monkeypatch, tmp_path, capsys, target)
+        assert (code, handed) == (0, target)
+        assert [path.name for path in target.iterdir()] == [smoke.ROOT_MARKER]

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 from pathlib import Path
 import re
@@ -39,8 +40,20 @@ def spec_version_file(spec_path: Path) -> Path:
 
 
 def version_file_strings(version_file: Path) -> dict[str, str]:
-    text = version_file.read_text(encoding="utf-8")
-    return dict(re.findall(r"StringStruct\(u'(\w+)', u'([^']*)'\)", text))
+    """版本文件里每个 StringStruct 的项名和取值。
+
+    文件是一个 Python 表达式，PyInstaller 也把它当作表达式求值；这里按语法树读，取值是转义序列还原后的
+    字符串，不依赖字符串字面量在文件里的写法。
+    """
+    strings: dict[str, str] = {}
+    for node in ast.walk(ast.parse(version_file.read_text(encoding="utf-8"), mode="eval")):
+        if (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "StringStruct"
+            and len(node.args) == 2 and all(isinstance(argument, ast.Constant) for argument in node.args)
+            and all(isinstance(argument.value, str) for argument in node.args)
+        ):
+            strings[node.args[0].value] = node.args[1].value
+    return strings
 
 
 def failure_reasons(item: dict[str, object]) -> list[str]:

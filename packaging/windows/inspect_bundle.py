@@ -31,8 +31,6 @@ from pathlib import Path
 import re
 import sys
 
-from PyInstaller.archive.readers import CArchiveReader, PKG_ITEM_DATA, PKG_ITEM_PYZ
-
 TYPE_NAMES = {
     "b": "二进制", "d": "运行时选项", "z": "PYZ 归档", "Z": "zip 归档", "M": "包入口",
     "m": "模块", "s": "启动脚本", "x": "数据", "l": "启动画面", "o": "运行时钩子选项",
@@ -56,9 +54,16 @@ def _logical(name: str) -> str:
 
 
 def _excluded(name: str) -> str | None:
+    """清单里的一项在排除范围内时返回原因，否则返回 None。
+
+    name 是归档里的路径（config.json、_internal/tests/x.py），或 PYZ 里的点分模块名（tests.conftest、logs.app）。
+    """
     normalized = _logical(name).lower()
     base = normalized.rsplit("/", 1)[-1]
-    if normalized.startswith(EXCLUDED_PREFIXES) or normalized in ("tests", "tmp", "logs"):
+    # 排除目录按斜杠路径比较，模块名里的点先换成斜杠（与 gym.spec.tpl 里的 _excluded 是同一条规则）；
+    # config*.json 和 .env* 看的是文件名，用没有换点的路径。
+    path = normalized.replace(".", "/")
+    if path.startswith(EXCLUDED_PREFIXES) or path in ("tests", "tmp", "logs"):
         return "路径在排除目录里"
     if base.startswith("config") and base.endswith(".json"):
         return "config*.json"
@@ -131,6 +136,9 @@ def _top_levels(names) -> list[str]:
 
 
 def inspect(exe: Path, repo: Path) -> dict[str, object]:
+    # PyInstaller 只装在构建虚拟环境里，在用到它的函数里导入：不装它的解释器也能导入本文件、单独用 _excluded。
+    from PyInstaller.archive.readers import CArchiveReader, PKG_ITEM_DATA, PKG_ITEM_PYZ
+
     archive = CArchiveReader(str(exe))
     onedir = (exe.parent / "_internal").is_dir()
     internal = exe.parent / "_internal" if onedir else None
@@ -299,6 +307,8 @@ def main(argv: list[str]) -> int:
     exe = options.exe.resolve()
     result = inspect(exe, options.repo.resolve())
     if options.listing:
+        from PyInstaller.archive.readers import CArchiveReader, PKG_ITEM_PYZ
+
         lines = ["类型\t字节\t名称"]
         archive = CArchiveReader(str(exe))
         lines.extend(f"运行时选项\t\t{option}" for option in sorted(archive.options))
