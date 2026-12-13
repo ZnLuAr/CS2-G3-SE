@@ -8,8 +8,8 @@
 |---|---|---|
 | 单文件程序 | `gym-cli.exe`、`gym-web.exe`、`gym-db.exe`、`gym-logs.exe` | 单个文件即可运行 |
 | 目录形态压缩包 | `gym-cli-<版本>-windows-x64.zip` 等 4 个 | 解压后运行目录里的同名 exe |
-| 镜像包 | `gym-api-<版本>-linux-amd64.tar.gz`、`gym-web-<版本>-linux-amd64.tar.gz` | 用 `docker load` 导入 |
-| 构建信息 | `BUILD-INFO.txt`、`BUILD-INFO.json`、`SHA256SUMS.txt` | 提交号、版本、构建环境、逐项核对结果和附件的 SHA-256 |
+| 镜像包 | `gym-api-<版本>-linux-amd64-<提交短号>.tar.gz`、`gym-web-<版本>-linux-amd64-<提交短号>.tar.gz` | 用 `docker load` 导入 |
+| 构建信息 | `BUILD-INFO.txt`、`BUILD-INFO.json`、`SHA256SUMS-<提交短号>.txt` | 提交号、版本、构建环境、逐项核对结果和附件的 SHA-256 |
 | 源码包 | Source code (zip)、Source code (tar.gz) | GitHub 按标签自动提供，在 Release 页面底部 |
 
 四个可执行文件与源码入口的参数和输出相同：
@@ -23,7 +23,16 @@
 
 ## 构建信息怎么对应到提交
 
-Release 的说明和 `BUILD-INFO.txt` 的「提交」一行写的是构建所用的 40 位完整提交号。每个可执行文件也带着它：打开 exe 的「属性 → 详细信息」，「备注」以 `commit=` 开头，后面是提交号、构建时间（世界时）、Python 与 PyInstaller 版本；「文件版本」和「产品版本」是版本号。
+提交短号是构建所用的 40 位完整提交号开头的 8 位。Release 里的每个附件按下面的对应关系找到它基于哪次提交：
+
+| 附件 | 提交号记在哪里 |
+|---|---|
+| 4 个单文件 exe、4 个 zip | 校验和文件 `SHA256SUMS-<提交短号>.txt` 的文件名。每个 exe 还带着完整提交号：打开「属性 → 详细信息」，「备注」以 `commit=` 开头，后面是提交号、构建时间（世界时）、Python 与 PyInstaller 版本；「文件版本」和「产品版本」是版本号 |
+| 2 个镜像包 | 文件名末尾的提交短号。镜像里名为 `org.opencontainers.image.revision` 的标签（label）是完整提交号，导入后用 `docker image inspect gym-api:<版本> --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'` 查看 |
+| 源码包 | 标签指向的提交 |
+| `BUILD-INFO.txt`、`BUILD-INFO.json` | `BUILD-INFO.txt` 的「提交」一行和 `BUILD-INFO.json` 的 `commit` 字段是完整提交号，「提交短号」一行和 `commit_short` 字段是短号 |
+
+Release 的说明里也写着构建提交的完整提交号和短号。
 
 `BUILD-INFO.txt` 在下面三种核对全部通过、并且覆盖全部产物之后才写出，所以 Release 里有这三个文件，就表示每个产物都通过了核对：
 
@@ -33,10 +42,10 @@ Release 的说明和 `BUILD-INFO.txt` 的「提交」一行写的是构建所用
 
 每种核对通过了多少个产物记在 `BUILD-INFO.txt` 的「核对结果」一节，明细在 `BUILD-INFO.json` 的 `checks`。
 
-`SHA256SUMS.txt` 每行是一个附件的 SHA-256 和文件名，对应 4 个单文件 exe 和 4 个 zip。把附件下载到同一目录后核对：
+`SHA256SUMS-<提交短号>.txt` 每行是一个附件的 SHA-256 和文件名，对应 4 个单文件 exe 和 4 个 zip（镜像包不在这份清单里）。把附件下载到同一目录后核对：
 
 ```bash
-sha256sum -c SHA256SUMS.txt      # Linux、macOS 或 Git Bash，在放有附件的目录里执行
+sha256sum -c SHA256SUMS-<提交短号>.txt      # Linux、macOS 或 Git Bash，在放有附件的目录里执行
 ```
 
 Windows 上没有 `sha256sum` 时，用 `certutil -hashfile 文件名 SHA256`（或 PowerShell 的 `Get-FileHash 文件名`）逐个计算后对照。同一提交重复构建得到的 exe 校验和并不相同（文件属性里记着构建时间），校验和用来确认下载的文件没有损坏；产物对应哪次提交以提交号为准。
@@ -50,7 +59,7 @@ Windows 上没有 `sha256sum` 时，用 `certutil -hashfile 文件名 SHA256`（
 - Windows 10 或 11 的 64 位系统。
 - Python 3.13 的 64 位解释器：`py -3.13 --version` 能输出版本。其他版本或 32 位的解释器不能用来构建。
 - 能访问 PyPI，构建时要在 `build/windows/venv` 新建一个专用虚拟环境并下载依赖。
-- 磁盘剩余空间至少 2 GB；一次完整构建在本机约 15 分钟。
+- 磁盘剩余空间至少 2 GB；一次完整构建约 15 分钟。
 - 源码目录是干净的：Git 检出没有未提交的改动（被 `.gitignore` 忽略的目录不算）；或者是从 GitHub 下载的源码包，这种目录没有 `.git`，要用 `--commit` 给出提交号。
 
 构建不需要 MySQL、Node 或 Docker。冒烟只在本机回环地址上运行，不连数据库。
@@ -79,7 +88,7 @@ python -B -X utf8 packaging/windows/build.py --commit <40 位提交号>
 4. 核对每个产物的打包清单（排除规则、结构脚本、时区数据、模块覆盖）。
 5. 冒烟：44 个用例，每个用例在自己的临时目录里运行产物，不连数据库。
 6. 把 4 个程序的目录形态各压成一个 zip，放在 `dist/zip/`。
-7. 三种核对覆盖了全部产物并且全部通过时，重建发布目录 `dist/release/`：把 4 个单文件 exe 和 4 个 zip 复制进去，写 `BUILD-INFO.txt`、`BUILD-INFO.json`、`SHA256SUMS.txt`。
+7. 三种核对覆盖了全部产物并且全部通过时，重建发布目录 `dist/release/`：把 4 个单文件 exe 和 4 个 zip 复制进去，写 `BUILD-INFO.txt`、`BUILD-INFO.json` 和校验和文件 `SHA256SUMS-<提交短号>.txt`。
 
 每次运行开始时先删除上一次的发布目录，七步全部成功后由第 7 步重建。所以 `dist/release/` 存在，就表示最近一次运行成功；任何一步失败后它都不存在，不会留着上一次的文件。
 
@@ -91,8 +100,8 @@ python -B -X utf8 packaging/windows/build.py --commit <40 位提交号>
 
 - 退出码 0，输出以「产物清单」结束：先列发布目录 `dist/release/` 的 11 个文件（4 个单文件 exe、4 个 zip、3 个信息文件），再列不随发布包分发的 5 个目录形态主程序和 `gym-testtool.exe`。
 - 冒烟一步列出 44 个用例，全部是「通过」。
-- `dist/release/BUILD-INFO.txt` 的「提交」一行等于 `git rev-parse HEAD`（或 `--commit` 给的值）；在 Git 检出里构建时，「源码与提交的对应关系」写明工作树没有未提交的改动。
-- 在 `dist/release/` 里执行 `sha256sum -c SHA256SUMS.txt`，8 个文件都是 `OK`。
+- `dist/release/BUILD-INFO.txt` 的「提交」一行等于 `git rev-parse HEAD`（或 `--commit` 给的值），「提交短号」一行是它的前 8 位，校验和文件的文件名是 `SHA256SUMS-<提交短号>.txt`；在 Git 检出里构建时，「源码与提交的对应关系」写明工作树没有未提交的改动。
+- 在 `dist/release/` 里执行 `sha256sum -c SHA256SUMS-*.txt`，8 个文件都是 `OK`。
 
 **常见失败处理**：
 
@@ -117,7 +126,7 @@ python -B -X utf8 packaging/windows/build.py --commit <40 位提交号>
 **步骤**（PowerShell）：
 
 ```powershell
-# 计划中，尚未验证：冒烟只覆盖到连不上数据库为止，连上真实数据库后的流程对可执行文件没有运行过
+# 计划中，尚未验证
 .\gym-db.exe init --config config.json      # 在空数据库里建表
 $env:GYM_JWT_SECRET = "<至少 32 字节的随机值>"
 .\gym-web.exe                               # Web API，监听 config.json 的 web.host 与 web.port
@@ -137,7 +146,7 @@ $env:GYM_JWT_SECRET = "<至少 32 字节的随机值>"
 | 进程数 | 1 | 2（引导程序和实际运行的子进程） |
 | 强制结束 | 结束该进程 | 只结束引导程序时，子进程会继续运行 |
 | 被杀毒软件误报的可能 | 较低 | 较高 |
-| 启动耗时 | 短 | 长：命令行界面 `--help` 的耗时是目录形态的约 2.4 倍（本机实测中位数 2.1 秒对 0.9 秒） |
+| 启动耗时 | 短 | 长：命令行界面 `--help` 的耗时是目录形态的约 2.4 倍（中位数 2.1 秒对 0.9 秒） |
 
 **运行时需要知道的几件事**：
 
@@ -157,23 +166,23 @@ $env:GYM_JWT_SECRET = "<至少 32 字节的随机值>"
 
 工作流文件是 `.github/workflows/release.yml`，在仓库的 Actions 页面里名为「发布构建」。三种触发方式：
 
-- 推送 `v` 开头的标签：执行全部三个作业，构建全部产物并创建草稿 Release。
+- 推送 `v` 开头的标签：执行全部三个作业，构建标签指向的提交上的全部产物并创建草稿 Release。
 - 向 `dev` 提交的 PR 改动了 `packaging/`、这个工作流文件、`Dockerfile`、`frontend/Dockerfile` 或 `compose.yml`：只执行 `exe` 和 `images` 两个作业，用来验证构建本身。路径过滤看的是整个 PR 相对 `dev` 的差异，不看单个提交改了什么，所以这样的 PR 每次推送都会重新运行。产物只作为该次运行的工作流产物保留，镜像不推送到任何仓库，不创建 Release。
-- 手动运行：在 Actions 页面选「发布构建」后点 Run workflow，或执行 `gh workflow run release.yml --ref <分支或标签>`。只执行前两个作业，不创建 Release。GitHub 只允许手动触发默认分支（本仓库是 `main`）上已有的工作流，所以这个文件合入默认分支之后才能手动运行；按 GitHub 的说明，用分支或标签手动运行还要求这个工作流此前运行过一次（未实测）。推送标签和 PR 触发的运行不受这些限制。
+- 手动运行：选一个分支或标签（不能直接填提交号），只执行前两个作业，不创建 Release。GitHub 只允许手动触发默认分支（本仓库是 `main`）上已有的工作流，所以这个文件合入默认分支之后才能手动运行，命令见下文「在指定提交上重新构建」。
 
 | 作业 | 运行环境与时限 | 做什么 | 产物 |
 |---|---|---|---|
 | `exe` | `windows-latest`，60 分钟 | 执行与本机相同的一条构建命令 | `windows-x64`：发布目录 `dist/release/` 的 11 个文件 |
-| `images` | `ubuntu-24.04`，40 分钟 | 构建 `gym-api:<版本>`、`gym-web:<版本>` 并导出成镜像包；删除本机镜像后回读镜像包，核对镜像 ID、平台 `linux/amd64` 和记录提交号的标签；再按 `compose.yml` 创建容器，核对容器用的是导入的镜像 | `docker-images`：2 个镜像包 |
-| `release` | `ubuntu-24.04`，20 分钟 | 核对构建信息里的提交号等于本次运行的提交、附件与 `SHA256SUMS.txt` 一致；写发布说明；创建草稿 Release 并附上全部产物 | 草稿 Release |
+| `images` | `ubuntu-24.04`，40 分钟 | 构建 `gym-api:<版本>`、`gym-web:<版本>` 并导出成镜像包；删除本机镜像后回读镜像包，核对镜像 ID、平台 `linux/amd64` 和记录提交号的标签；再按 `compose.yml` 创建容器，核对容器用的是导入的镜像 | `docker-images`：`gym-api-<版本>-linux-amd64-<提交短号>.tar.gz`、`gym-web-<版本>-linux-amd64-<提交短号>.tar.gz` |
+| `release` | `ubuntu-24.04`，20 分钟 | 核对构建信息里的提交号等于本次运行的提交、校验和文件与镜像包文件名里的提交短号与之一致、附件与校验和文件一致；写发布说明；创建草稿 Release 并附上全部产物 | 草稿 Release |
 
 `release` 作业只在推送标签时执行，用的是工作流自带的 `GITHUB_TOKEN`，不需要另外配置 secrets。`images` 和 `release` 两个作业固定在 `ubuntu-24.04` 上。
 
-PR 与分支上的手动运行里，版本号是 `1.0.0`；构建信息里的提交号是 GitHub 为这次运行检出的提交：PR 是 PR 的头提交并入 `dev` 后的合并提交，手动运行是所选分支指向的提交。构建产物在该次运行页面的 Artifacts 里保留 14 天。
+PR 与分支上的手动运行里，版本号是 `1.0.0`；构建信息里的提交号是 GitHub 为这次运行检出的提交：PR 是 PR 的头提交并入 `dev` 后的合并提交，手动运行是所选分支或标签指向的提交。文件名里的提交短号也是这个提交的短号，所以 PR 触发的运行里，它是合并提交的短号，不是 PR 头提交的短号。构建产物在该次运行页面的 Artifacts 里保留 14 天。
 
 **打标签并生成草稿 Release**：
 
-**前提**：要发布的提交已经合入并通过专用测试环境的全套测试；标签名是 `v` 加 1 到 4 段数字，例如 `v1.0.0`；本机装了 `gh` 并已登录（只在查看结果时需要）。
+**前提**：要发布的提交已经合入 `main` 并通过专用测试环境的全套测试，版本号与发布内容已经确认；标签名是 `v` 加 1 到 4 段数字，例如 `v1.0.0`；本机装了 `gh` 并已登录（只在查看结果时需要）。
 
 **所在目录**：仓库根目录。
 
@@ -188,9 +197,9 @@ gh run view <运行编号>                            # 查看三个作业的结
 gh release view v1.0.0                           # 查看草稿与附件
 ```
 
-用轻量标签，不加 `-a` 或 `-s`。附注标签下持续集成提供的提交号可能是标签对象而不是它指向的提交，可执行文件作业会报「环境变量 GITHUB_SHA … 与构建提交 … 不同」并失败（未实测）。
+用轻量标签，不加 `-a` 或 `-s`。附注标签下持续集成提供的提交号可能是标签对象而不是它指向的提交，这时构建报「环境变量 GITHUB_SHA（…）与构建提交（…）不同」并失败。
 
-**预期结果**：该次运行的三个作业都成功。Releases 页面出现标题为 `v1.0.0` 的草稿，带 13 个附件（4 个 exe、4 个 zip、`BUILD-INFO.txt`、`BUILD-INFO.json`、`SHA256SUMS.txt` 和 2 个镜像包），说明里写着构建提交的完整提交号、各附件的用途和镜像包的导入方法。核对后在 Releases 页面点 Publish release 发布；源码包在发布后由 GitHub 自动提供。
+**预期结果**：该次运行的三个作业都成功。Releases 页面出现标题为 `v1.0.0` 的草稿，带 13 个附件：4 个 exe、4 个 zip、`BUILD-INFO.txt`、`BUILD-INFO.json`、校验和文件 `SHA256SUMS-<提交短号>.txt` 和 2 个镜像包；说明里写着构建提交的完整提交号和短号、各附件的用途和镜像包的导入方法。核对后在 Releases 页面点 Publish release 发布；源码包由 GitHub 按标签自动提供。
 
 **常见失败处理**：
 
@@ -199,6 +208,21 @@ gh release view v1.0.0                           # 查看草稿与附件
 - **两个构建作业都报「标签名要形如 v1.2.3」**：标签名不符合约定。换一个 `v` 加数字的标签名重新打，推送后会重新触发。
 - **一次推送了多个标签，没有触发运行**：GitHub 规定一次推送超过 3 个标签时不生成事件。把标签分几次推送，每次不超过 3 个。
 - **`gh workflow run` 报 `workflow release.yml not found on the default branch`**：手动运行只能触发默认分支（`main`）上已有的工作流，这个文件还没有合入默认分支。合入后再手动运行。
+
+**在指定提交上重新构建**：工作流没有单独指定提交的参数，构建的是标签指向的提交；要让哪一个提交产出这一套附件，就把标签打在它上面。分三种情况：
+
+- 换一个提交、沿用同一个标签名：这个标签上已有草稿 Release 时先在 Releases 页面删除它，再删掉远端和本地的标签，然后按上面的步骤在新提交上打标签并推送。
+- 同一个提交再生成一次附件：这个标签上已有草稿 Release 时先删除它，再在该次运行的页面点 Re-run all jobs。重跑用的还是原来那次运行的提交，附件的文件名不变。
+- 只验证构建、不生成 Release：手动运行。产物只作为该次运行的工作流产物保留，没有源码包。
+
+```bash
+# 计划中，尚未验证
+git push origin :refs/tags/v1.0.0      # 删除远端标签
+git tag -d v1.0.0                      # 删除本地标签
+gh workflow run release.yml --ref dev  # 手动运行；--ref 后换成分支或标签名
+```
+
+已发布的 Release 不删除它的标签：换一个版本号另打标签。
 
 ## 用镜像包部署
 
@@ -210,8 +234,8 @@ gh release view v1.0.0                           # 查看草稿与附件
 
 ```bash
 # 计划中，尚未验证
-docker load -i gym-api-1.0.0-linux-amd64.tar.gz
-docker load -i gym-web-1.0.0-linux-amd64.tar.gz
+docker load -i gym-api-1.0.0-linux-amd64-<提交短号>.tar.gz
+docker load -i gym-web-1.0.0-linux-amd64-<提交短号>.tar.gz
 docker tag gym-api:1.0.0 gym-api:latest
 docker tag gym-web:1.0.0 gym-web:latest
 docker compose up -d --no-build
@@ -226,13 +250,6 @@ docker compose up -d --no-build
 - 镜像包里的 `gym-web` 按根路径（`VITE_BASE=/`）构建，对应独立运行形态。经前置网关以 `/gym/` 路径发布时，按[容器部署](./deployment.md)的说明重新构建 `web` 镜像，不用镜像包里的。
 - 数据库容器用官方镜像 `mysql:8.4`，由 Compose 拉取，不在镜像包里。
 
-## 命令的验证状态
-
-- 已验证（提交 `dd9726a0`，Windows 11 本机）：按 Git for Windows 的默认换行符设置（`core.autocrlf=true`，文本文件检出为 CRLF）把提交克隆到全新目录，用全新的 Python 3.13 虚拟环境执行 `python -B -X utf8 packaging/windows/build.py`（不带 `--commit`，提交号取当前 HEAD）。860 秒完成，44 个冒烟用例通过，发布目录 11 个文件，`SHA256SUMS.txt` 核对 8 个文件全部一致，`BUILD-INFO.txt` 的提交号等于 `git rev-parse HEAD`，构建后工作树仍然没有未提交的改动；在全新的空目录里运行 `gym-cli.exe --help`，退出码 0。
-- 已验证（同一提交，Windows 11 本机）：用 `git archive` 把提交导出到没有 `.git` 的全新目录，用全新的 Python 3.13 虚拟环境执行 `python -B -X utf8 packaging/windows/build.py --commit <提交号>`。836 秒完成，44 个冒烟用例通过，发布目录 11 个文件，`SHA256SUMS.txt` 核对 8 个文件全部一致，`BUILD-INFO.txt` 的提交号等于给出的提交号。
-- 已验证（持续集成，PR 触发的运行 49068927805）：可执行文件作业在 `windows-latest`（Python 3.13.17，PyInstaller 6.22.3）上执行同一条构建命令，7 分 54 秒完成，44 个冒烟用例通过；镜像包作业在 `ubuntu-24.04` 上通过（85 秒）。取回 `windows-x64` 产物后核对：11 个文件，`SHA256SUMS.txt` 的 8 个文件全部一致，`BUILD-INFO.txt` 的提交号等于这次运行检出的提交，四个单文件 exe 的文件属性里文件版本是 `1.0.0`、提交号与之一致；在全新的空目录里运行 `gym-cli.exe --help`，退出码 0。
-- 尚未验证：推送 `v*` 标签后 `release` 作业创建草稿 Release；在 Actions 页面手动运行（要等工作流文件合入默认分支）；用可执行文件连上真实数据库后的业务流程；在目标机器上导入镜像包后执行 `docker compose up -d --no-build`；可执行文件按 Ctrl+C、关闭窗口时的退出方式；下载后首次运行的 SmartScreen 提示；Windows 10 上的运行。
-
 ## 脚本一览
 
 `packaging/windows/` 下的文件：
@@ -240,7 +257,7 @@ docker compose up -d --no-build
 | 文件 | 职责 |
 |---|---|
 | `build.py` | 入口，按顺序调用下面的脚本 |
-| `common.py` | 共用的路径、提交号与版本号的取值规则、构建方信息 |
+| `common.py` | 共用的路径、提交号与版本号的取值规则、提交短号与校验和文件名、构建方信息 |
 | `constraints.txt` | 构建虚拟环境里全部依赖的固定版本 |
 | `create_venv.py` | 新建构建虚拟环境并安装依赖 |
 | `build_exe.py`、`gym.spec.tpl` | 生成版本文件与 spec，调用 PyInstaller 打包一个入口 |
