@@ -9,6 +9,9 @@
 # - 向 dev 提交、改动涉及 packaging/、本文件、Dockerfile、frontend/Dockerfile 或 compose.yml 的 PR：
 #   只执行前两个作业，用来验证构建本身；产物只作为工作流产物保留，镜像不推送到任何仓库；
 # - 在分支或标签上手动运行（workflow_dispatch）：同上，不创建 Release。
+# 附件对应哪次提交：完整提交号写在 BUILD-INFO.txt、BUILD-INFO.json、发布说明和镜像标签里，也在每个 exe 的
+# 文件属性里；提交短号（完整提交号开头的 8 位）写在两处文件名里——校验和文件 SHA256SUMS-<提交短号>.txt
+# （exe 和 zip 的文件名不带提交号，以它为准）和两个镜像包的文件名末尾。
 # 不需要 secrets：创建草稿用的是工作流自带的 GITHUB_TOKEN。
 name: 发布构建
 
@@ -73,16 +76,20 @@ jobs:
               raise SystemExit(f"构建信息里的提交 {info['commit']} 与 GITHUB_SHA 不同")
           if info["tracked_tree_dirty_at_build"] is not False:
               raise SystemExit("构建信息没有记录「工作树没有未提交的改动」")
+          # 校验和文件的文件名带构建提交的短号（完整提交号开头的 8 位）。
+          short = info["commit"][:8]
+          if info["checksum_file"] != f"SHA256SUMS-{short}.txt":
+              raise SystemExit(f"校验和文件的文件名 {info['checksum_file']} 与构建提交的短号 {short} 不对应")
           # 发布目录里的文件就是上传和附到 Release 上的文件，要与构建信息里的清单一致。
-          listed = set(info["release_files"]) | {"BUILD-INFO.txt", "BUILD-INFO.json", "SHA256SUMS.txt"}
+          listed = set(info["release_files"]) | {"BUILD-INFO.txt", "BUILD-INFO.json", info["checksum_file"]}
           present = {path.name for path in release.iterdir() if path.is_file()}
           if present != listed or any(path.is_dir() for path in release.iterdir()):
               raise SystemExit(f"发布目录的文件与清单不一致：目录里 {sorted(present)}，清单 {sorted(listed)}")
           print(f"构建信息里的提交与 GITHUB_SHA 一致：{info['commit']}；产品版本 {info['product_version']}")
-          print(f"发布目录 {release}：{len(present)} 个文件")
+          print(f"发布目录 {release}：{len(present)} 个文件；校验和文件 {info['checksum_file']}")
           EOF
           ls -l dist/release
-          cat dist/release/SHA256SUMS.txt
+          cat dist/release/SHA256SUMS-*.txt
           cat dist/release/BUILD-INFO.txt
       - name: 失败或被取消时保留日志与核对结果
         # 作业超时后的状态是被取消（cancelled），不是失败；这种情况下同样要留下日志。
@@ -99,9 +106,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-x64
-          # 发布目录只放发布附件（4 个单文件 exe、4 个 zip 和 3 个信息文件），文件都在同一层；
-          # 产物里也是这个结构，Release 作业直接把它当作附件目录。冒烟专用的 gym-testtool 和目录形态的
-          # 产物不上传（目录形态的主程序在 zip 里）。
+          # 发布目录只放发布附件（4 个单文件 exe、4 个 zip 和 3 个信息文件，其中校验和文件的文件名带提交短号），
+          # 文件都在同一层；产物里也是这个结构，Release 作业直接把它当作附件目录。冒烟专用的 gym-testtool 和
+          # 目录形态的产物不上传（目录形态的主程序在 zip 里）。
           path: dist/release
           if-no-files-found: error
           retention-days: 14
@@ -116,11 +123,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: 计算镜像标签用的版本号
+      - name: 计算镜像标签用的版本号与提交短号
         id: version
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
           # 标签 v1.2.3 对应 1.2.3，其余情况（PR 与分支上的手动运行）是 1.0.0。可执行文件作业在没有标签事件时
           # 取构建提交上 v 开头的版本标签；两个作业的检出都是只取触发用引用的浅检出，里面没有别的标签，
@@ -130,8 +138,10 @@ jobs:
             echo "标签名要形如 v1.2.3（v 加 1 到 4 段数字），收到：$REF_NAME" >&2
             exit 1
           fi
+          # 镜像包的文件名末尾带构建提交的短号（完整提交号开头的 8 位），与可执行文件作业写在校验和文件名里的一致。
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "版本号：$version"
+          echo "short=${GITHUB_SHA:0:8}" >> "$GITHUB_OUTPUT"
+          echo "版本号：$version；提交短号：${GITHUB_SHA:0:8}"
       - name: 构建镜像
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -152,21 +162,23 @@ jobs:
       - name: 导出镜像包
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          SHORT: ${{ steps.version.outputs.short }}
         run: |
           set -o pipefail
-          docker save "gym-api:$VERSION" | gzip > "gym-api-$VERSION-linux-amd64.tar.gz"
-          docker save "gym-web:$VERSION" | gzip > "gym-web-$VERSION-linux-amd64.tar.gz"
+          docker save "gym-api:$VERSION" | gzip > "gym-api-$VERSION-linux-amd64-$SHORT.tar.gz"
+          docker save "gym-web:$VERSION" | gzip > "gym-web-$VERSION-linux-amd64-$SHORT.tar.gz"
           ls -l ./*.tar.gz
       - name: 删除本机镜像后回读镜像包并核对
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          SHORT: ${{ steps.version.outputs.short }}
           REVISION: ${{ github.sha }}
         run: |
           api_id_before=$(docker image inspect "gym-api:$VERSION" --format '{{.Id}}')
           web_id_before=$(docker image inspect "gym-web:$VERSION" --format '{{.Id}}')
           docker image rm "gym-api:$VERSION" "gym-web:$VERSION"
-          docker load -i "gym-api-$VERSION-linux-amd64.tar.gz"
-          docker load -i "gym-web-$VERSION-linux-amd64.tar.gz"
+          docker load -i "gym-api-$VERSION-linux-amd64-$SHORT.tar.gz"
+          docker load -i "gym-web-$VERSION-linux-amd64-$SHORT.tar.gz"
           check() {
             local image="$1" before="$2" after platform revision
             after=$(docker image inspect "$image:$VERSION" --format '{{.Id}}')
@@ -225,9 +237,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: docker-images
+          # 两个镜像包的文件名：镜像名-版本-linux-amd64-提交短号.tar.gz。
           path: |
-            gym-api-${{ steps.version.outputs.version }}-linux-amd64.tar.gz
-            gym-web-${{ steps.version.outputs.version }}-linux-amd64.tar.gz
+            gym-api-${{ steps.version.outputs.version }}-linux-amd64-${{ steps.version.outputs.short }}.tar.gz
+            gym-web-${{ steps.version.outputs.version }}-linux-amd64-${{ steps.version.outputs.short }}.tar.gz
           if-no-files-found: error
           retention-days: 14
 
@@ -258,9 +271,11 @@ jobs:
         run: |
           set -euo pipefail
           version="${VERSION#v}"
+          short="${GH_SHA:0:8}"
           windows=release-assets/windows
           built_commit=$(jq -r .commit "$windows/BUILD-INFO.json")
           built_version=$(jq -r .product_version "$windows/BUILD-INFO.json")
+          sums=$(jq -r .checksum_file "$windows/BUILD-INFO.json")
           if [ "$built_commit" != "$GH_SHA" ]; then
             echo "构建信息里的提交 $built_commit 与本次运行的 $GH_SHA 不同" >&2
             exit 1
@@ -269,19 +284,24 @@ jobs:
             echo "构建信息里的版本 $built_version 与标签 $VERSION 不对应" >&2
             exit 1
           fi
-          (cd "$windows" && sha256sum --quiet -c SHA256SUMS.txt)
-          # 附件目录里应当只有 SHA256SUMS.txt 列出的 8 个分发文件和 3 个信息文件，都在同一层。
-          expected=$(( $(wc -l < "$windows/SHA256SUMS.txt") + 3 ))
+          # 校验和文件的文件名带构建提交的短号（完整提交号开头的 8 位），镜像包的文件名末尾也是它。
+          if [ "$sums" != "SHA256SUMS-$short.txt" ]; then
+            echo "构建信息里记的校验和文件 $sums 与构建提交的短号 $short 不对应" >&2
+            exit 1
+          fi
+          (cd "$windows" && sha256sum --quiet -c "$sums")
+          # 附件目录里应当只有校验和文件列出的 8 个分发文件和 3 个信息文件，都在同一层。
+          expected=$(( $(wc -l < "$windows/$sums") + 3 ))
           actual=$(find "$windows" -mindepth 1 -maxdepth 1 -type f | wc -l)
           if [ "$actual" -ne "$expected" ] || [ -n "$(find "$windows" -mindepth 1 -type d)" ]; then
             echo "附件目录的文件数是 $actual，应为 $expected，或有子目录；产物结构与预期不同" >&2
             find "$windows" -mindepth 1
             exit 1
           fi
-          # 镜像包按版本号命名，必须是本标签版本的那两个，并且只有这两个。
+          # 镜像包按版本号和提交短号命名，必须是本标签版本、本次运行提交的那两个，并且只有这两个。
           for image in gym-api gym-web; do
-            if [ ! -f "release-assets/images/$image-$version-linux-amd64.tar.gz" ]; then
-              echo "缺少镜像包 $image-$version-linux-amd64.tar.gz" >&2
+            if [ ! -f "release-assets/images/$image-$version-linux-amd64-$short.tar.gz" ]; then
+              echo "缺少镜像包 $image-$version-linux-amd64-$short.tar.gz" >&2
               exit 1
             fi
           done
@@ -295,7 +315,7 @@ jobs:
           ## 构建信息
 
           - 版本：$VERSION（产品版本 $version）
-          - 构建提交：$GH_SHA（完整提交号，同时写在 BUILD-INFO.txt 和每个 exe 的文件属性里）
+          - 构建提交：$GH_SHA（完整提交号，同时写在 BUILD-INFO.txt 和每个 exe 的文件属性里）；提交短号 $short 写在校验和文件 $sums 和两个镜像包的文件名里
           - 构建环境、构建时间与逐项核对结果：见附件 BUILD-INFO.txt，结构化形式是 BUILD-INFO.json
           - 工作流运行：$RUN_URL
           - 源码包：本页底部由 GitHub 按标签自动提供的 Source code（zip 与 tar.gz），内容即上面的构建提交
@@ -320,20 +340,22 @@ jobs:
           4. 可执行文件没有代码签名，首次运行会出现 Windows SmartScreen 提示。
           5. 前端页面不随 exe 提供：gym-web.exe 只提供 Web API。要在浏览器里使用系统，用下面的容器部署。
 
-          核对下载的文件：SHA256SUMS.txt 每行是一个附件的 SHA-256 和文件名，与上面的 4 个 exe、4 个 zip 一一对应。把附件下载到同一目录后，在 Linux、macOS 或 Git Bash 里执行 sha256sum -c SHA256SUMS.txt；Windows 上用 certutil -hashfile 文件名 SHA256 计算后对照。
+          核对下载的文件：$sums 每行是一个附件的 SHA-256 和文件名，与上面的 4 个 exe、4 个 zip 一一对应。把附件下载到同一目录后，在 Linux、macOS 或 Git Bash 里执行 sha256sum -c $sums；Windows 上用 certutil -hashfile 文件名 SHA256 计算后对照。
 
           ## Docker 镜像包（linux/amd64）
 
           | 附件 | 内容 |
           |---|---|
-          | gym-api-$version-linux-amd64.tar.gz | 后端 API 镜像 gym-api:$version，由仓库根目录的 Dockerfile 构建 |
-          | gym-web-$version-linux-amd64.tar.gz | 前端站点镜像 gym-web:$version，由 frontend/Dockerfile 构建，按根路径部署（VITE_BASE=/） |
+          | gym-api-$version-linux-amd64-$short.tar.gz | 后端 API 镜像 gym-api:$version，由仓库根目录的 Dockerfile 构建 |
+          | gym-web-$version-linux-amd64-$short.tar.gz | 前端站点镜像 gym-web:$version，由 frontend/Dockerfile 构建，按根路径部署（VITE_BASE=/） |
+
+          镜像包的文件名末尾是构建提交的短号；镜像标签 org.opencontainers.image.revision 里是完整提交号。
 
           在检出同一提交的仓库根目录执行；.env 与 config.json 按 docs/deployment.md 准备。
 
           ~~~bash
-          docker load -i gym-api-$version-linux-amd64.tar.gz
-          docker load -i gym-web-$version-linux-amd64.tar.gz
+          docker load -i gym-api-$version-linux-amd64-$short.tar.gz
+          docker load -i gym-web-$version-linux-amd64-$short.tar.gz
           docker compose config --images
           docker tag gym-api:$version gym-api:latest
           docker tag gym-web:$version gym-web:latest
@@ -366,12 +388,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          GH_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          version="${TAG#v}"
+          short="${GH_SHA:0:8}"
           if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != "true" ]; then
             echo "标签 $TAG 的 Release 不是草稿" >&2
             exit 1
           fi
           gh release view "$TAG" --json name,isDraft,url,assets \
             --jq '{name, isDraft, url, assets: [.assets[].name]}'
-          echo "标签 $TAG 的 Release 是草稿，发布需要在 Releases 页面手动完成。"
+          # 附件一共 13 个，其中带提交短号的三个（校验和文件与两个镜像包）都在。
+          names=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          for asset in "SHA256SUMS-$short.txt" "gym-api-$version-linux-amd64-$short.tar.gz" "gym-web-$version-linux-amd64-$short.tar.gz"; do
+            if ! grep -qx "$asset" <<< "$names"; then
+              echo "附件里没有 $asset" >&2
+              exit 1
+            fi
+          done
+          count=$(wc -l <<< "$names")
+          if [ "$count" -ne 13 ]; then
+            echo "附件应当是 13 个，实际 $count 个" >&2
+            exit 1
+          fi
+          echo "标签 $TAG 的 Release 是草稿，附件 $count 个；发布需要在 Releases 页面手动完成。"

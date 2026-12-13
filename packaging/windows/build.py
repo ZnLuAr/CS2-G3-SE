@@ -12,7 +12,8 @@
 5. smoke.py                  不连数据库的冒烟，每个用例在两种形态上各跑一遍
 6. make_archives.py          onedir 目录压成 dist/zip/<名称>-<版本>-windows-x64.zip
 7. write_build_info.py       核对结果齐全且全部通过后重建发布目录 dist/release/：复制 4 个单文件 exe 和 4 个 zip，
-                             写 BUILD-INFO.txt、BUILD-INFO.json、SHA256SUMS.txt；持续集成上传的就是这个目录
+                             写 BUILD-INFO.txt、BUILD-INFO.json 和校验和文件 SHA256SUMS-<提交短号>.txt；
+                             持续集成上传的就是这个目录
 
 版本号：--version 给出的；没给时取构建所在的标签（v1.2.3 对应 1.2.3）；都没有时是 1.0.0。
 提交号：Git 检出的 HEAD。从 Git 导出的源码目录没有 .git，要用 --commit 给出 40 位提交号，

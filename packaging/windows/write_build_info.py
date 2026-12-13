@@ -20,8 +20,10 @@ version-consistency.json、清单核对 inspect-*.json、冒烟 smoke-results.js
   （dist/zip/），从原位置复制，复制后重新计算 SHA-256 与记录比较；
 - BUILD-INFO.txt：提交、版本、构建时间、构建方、工具版本、核对结果、各产物的体积与校验和（给人看）；
 - BUILD-INFO.json：同样内容的结构化形式；
-- SHA256SUMS.txt：上面 8 个分发文件的 SHA-256 和文件名，与发布附件一一对应，在该目录里执行
-  sha256sum -c SHA256SUMS.txt 核对。目录形态的主程序只在 zip 里，它的校验和记在 BUILD-INFO.json。
+- SHA256SUMS-<提交短号>.txt：上面 8 个分发文件的 SHA-256 和文件名，与发布附件一一对应，在该目录里执行
+  sha256sum -c SHA256SUMS-<提交短号>.txt 核对。提交短号是构建提交开头的 8 位（例如 SHA256SUMS-01234567.txt）：
+  exe 和 zip 的文件名不带提交号，它们基于哪次提交以这个文件名为准。目录形态的主程序只在 zip 里，它的校验和
+  记在 BUILD-INFO.json。
 
 冒烟专用的 gym-testtool 和目录形态的产物不进发布目录。
 
@@ -242,7 +244,7 @@ def release_files(artifacts: list[dict[str, object]], zips: list[dict[str, objec
 
 
 def checksum_lines(files: list[dict[str, object]]) -> list[str]:
-    """SHA256SUMS.txt 的各行：sha256sum -c 的写法，校验和、两个空格、同一目录下的文件名。"""
+    """校验和文件 SHA256SUMS-<提交短号>.txt 的各行：sha256sum -c 的写法，校验和、两个空格、同一目录下的文件名。"""
     return [f"{item['sha256']}  {item['name']}" for item in files]
 
 
@@ -317,6 +319,7 @@ def main(argv: list[str]) -> int:
 
     artifacts = [artifact(record) for record in builds]
     files = release_files(artifacts, zips)
+    checksum_name = common.checksum_file_name(context.commit)
 
     # 构建信息先在内存里组装完（其中要读构建虚拟环境的包元数据），之后再去动发布目录：组装出错时
     # 不会留下只有分发文件、没有信息文件的发布目录。
@@ -329,6 +332,8 @@ def main(argv: list[str]) -> int:
         "version_source": context.version_source,
         "tag": context.tag,
         "commit": context.commit,
+        "commit_short": common.short_commit(context.commit),
+        "checksum_file": checksum_name,
         "commit_subject": common.commit_subject(context.commit),
         "tracked_tree_dirty_at_build": context.tracked_tree_dirty,
         "source_tree_state": context.tree_state,
@@ -401,6 +406,7 @@ def main(argv: list[str]) -> int:
         f"产品版本：{info['product_version']}（来源：{info['version_source']}）",
         f"标签：{context.tag or '无'}",
         f"提交：{info['commit']}",
+        f"提交短号：{info['commit_short']}（写在校验和文件的文件名里）",
         f"提交说明：{info['commit_subject'] or '（查不到）'}",
         f"源码与提交的对应关系：{info['source_tree_state']}",
         f"构建方：{builder_text}",
@@ -424,9 +430,9 @@ def main(argv: list[str]) -> int:
         lines.append(f"  {item['path']}\n      体积：{_mib(int(item['total_bytes']))}\n      SHA-256：{item['sha256']}")
     lines += [
         "",
-        "发布目录 dist/release/ 里是随发布包分发的全部文件：4 个单文件 exe、4 个压缩包和本文件、"
-        "BUILD-INFO.json、SHA256SUMS.txt。SHA256SUMS.txt 每行是一个分发文件的 SHA-256 和文件名，"
-        "在该目录里执行 sha256sum -c SHA256SUMS.txt 核对；目录形态的主程序在 zip 里，"
+        f"发布目录 dist/release/ 里是随发布包分发的全部文件：4 个单文件 exe、4 个压缩包和本文件、"
+        f"BUILD-INFO.json、{checksum_name}。{checksum_name} 每行是一个分发文件的 SHA-256 和文件名，"
+        f"在该目录里执行 sha256sum -c {checksum_name} 核对；目录形态的主程序在 zip 里，"
         "它的校验和是上面各产物的「主程序 SHA-256」。",
     ]
     lines += ["", "冒烟专用产物（不随发布包分发）"]
@@ -448,12 +454,13 @@ def main(argv: list[str]) -> int:
     lines.append("")
     common.RELEASE.joinpath("BUILD-INFO.txt").write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
-    common.RELEASE.joinpath("SHA256SUMS.txt").write_text(
+    common.RELEASE.joinpath(checksum_name).write_text(
         "\n".join(checksum_lines(files)) + "\n", encoding="utf-8", newline="\n",
     )
 
     print(json.dumps({
         "commit": context.commit, "product_version": context.version,
+        "checksum_file": checksum_name,
         "artifacts": len(artifacts), "release_files": len(files), "zips": len(zips),
         "dependencies": len(dependencies), "checks": info["checks"],
         "release_directory": info["release_directory"],

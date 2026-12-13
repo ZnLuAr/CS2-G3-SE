@@ -2,7 +2,8 @@
 
 覆盖版本号与标签的解析、提交号与版本号的取值规则、requirements 与约束文件的读取、版本资源文本的
 生成、spec 的生成、构建方信息、解释器版本自检、入口名各处登记的一致性、build.py 交给各步的命令、
-第 7 步汇总用到的核对函数、冒烟的环境变量、子进程收尾与结果文件，以及发布目录的文件清单。不执行
+第 7 步汇总用到的核对函数、冒烟的环境变量、子进程收尾与结果文件、发布目录的文件清单、文件名里的提交短号，
+以及发布构建工作流里的文件名与构建脚本是否一致。不执行
 git、不构建：读 Git 检出的函数用 monkeypatch 换成固定返回值，冒烟里查询进程和扫描解压目录的函数
 也换成固定返回值。子进程只有两个：解释器版本自检里对当前解释器的一次 python -c，和超时用例里一个
 被强制结束的 python -c。
@@ -311,6 +312,41 @@ class TestReleaseFiles:
     def test_checksum_lines_are_writable_for_sha256sum_check(self):
         lines = write_build_info.checksum_lines(write_build_info.release_files(*release_records()))
         assert lines == [f"{'a' * 64}  gym-cli.exe", f"{'d' * 64}  gym-cli-1.0.0-windows-x64.zip"]
+
+    def test_short_commit_is_the_first_eight_characters_of_the_commit(self):
+        assert common.SHORT_COMMIT_LENGTH == 8
+        assert common.short_commit(COMMIT) == "01234567"
+        assert common.short_commit(OTHER_COMMIT) == "89abcdef"
+
+    def test_checksum_file_name_carries_the_short_commit_of_the_build(self):
+        assert common.checksum_file_name(COMMIT) == "SHA256SUMS-01234567.txt"
+        assert common.checksum_file_name(OTHER_COMMIT) == "SHA256SUMS-89abcdef.txt"
+
+
+class TestReleaseWorkflowFileNames:
+    """发布构建工作流的文件名与构建脚本是否一致。
+
+    创建草稿 Release 的作业只在推送标签时执行，PR 触发的运行里跑不到它；校验和文件和镜像包的文件名在那里
+    是另外拼出来的，与构建脚本给出的名字不一致时要到打标签时才会暴露，所以在这里对照工作流文件的文字。
+    """
+
+    WORKFLOW = PACKAGING_WINDOWS.parents[1] / ".github" / "workflows" / "release.yml"
+
+    def test_checksum_file_and_image_packages_carry_the_short_commit(self):
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        assert "SHA256SUMS.txt" not in text
+        assert 'info["checksum_file"] != f"SHA256SUMS-{short}.txt"' in text
+        assert '"$sums" != "SHA256SUMS-$short.txt"' in text
+        assert text.count("-linux-amd64-$SHORT.tar.gz") == 4
+        assert text.count("-linux-amd64-${{ steps.version.outputs.short }}.tar.gz") == 2
+        assert text.count("-linux-amd64-$short.tar.gz") >= 5
+
+    def test_workflow_takes_as_many_characters_for_the_short_commit_as_the_build_scripts(self):
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        length = common.SHORT_COMMIT_LENGTH
+        assert f'echo "short=${{GITHUB_SHA:0:{length}}}" >> "$GITHUB_OUTPUT"' in text
+        assert f'short="${{GH_SHA:0:{length}}}"' in text
+        assert f'short = info["commit"][:{length}]' in text
 
 
 class TestBuilderInfo:

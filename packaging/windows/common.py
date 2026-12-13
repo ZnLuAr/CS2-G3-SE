@@ -45,6 +45,8 @@ TAG_PATTERN = re.compile(r"v([0-9]+(?:\.[0-9]+){0,3})")
 DEFAULT_PRODUCT_VERSION = "1.0.0"
 # Windows 的固定版本信息里版本号的四段各占 16 位，超过 65535 的部分在写进 exe 时被丢弃。
 MAX_VERSION_PART = 0xFFFF
+# 提交短号是完整提交号开头的 8 位，写进校验和文件和镜像包的文件名：发布页上一眼能看出产物基于哪次提交。
+SHORT_COMMIT_LENGTH = 8
 
 # 退出码：2 是参数或构建前提不满足，3 是工作树有未提交的改动。
 EXIT_BAD_PRECONDITION = 2
@@ -71,6 +73,16 @@ def parse_version_tag(name: str) -> str | None:
     """标签名形如 v1.2.3 时返回版本号 1.2.3，其余返回 None。"""
     match = TAG_PATTERN.fullmatch(name)
     return match.group(1) if match else None
+
+
+def short_commit(commit: str) -> str:
+    """完整提交号开头的 SHORT_COMMIT_LENGTH 位。"""
+    return commit[:SHORT_COMMIT_LENGTH]
+
+
+def checksum_file_name(commit: str) -> str:
+    """发布目录里校验和文件的文件名：SHA256SUMS-<提交短号>.txt，例如 SHA256SUMS-01234567.txt。"""
+    return f"SHA256SUMS-{short_commit(commit)}.txt"
 
 
 def _git(*args: str) -> str | None:
