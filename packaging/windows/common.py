@@ -43,6 +43,8 @@ COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
 TAG_PATTERN = re.compile(r"v([0-9]+(?:\.[0-9]+){0,3})")
 # 没有标签也没有 --version 时用的版本号，与 src/web/main.py 里 FastAPI(title=..., version="1.0.0") 一致。
 DEFAULT_PRODUCT_VERSION = "1.0.0"
+# Windows 的固定版本信息里版本号的四段各占 16 位，超过 65535 的部分在写进 exe 时被丢弃。
+MAX_VERSION_PART = 0xFFFF
 
 # 退出码：2 是参数或构建前提不满足，3 是工作树有未提交的改动。
 EXIT_BAD_PRECONDITION = 2
@@ -54,10 +56,12 @@ class BuildInfoError(Exception):
 
 
 def version_tuple(product_version: str) -> tuple[int, int, int, int]:
-    """把 1.2.3 这样的版本号变成 Windows 版本资源要的四段整数元组，缺的段补 0。"""
+    """把 1.2.3 这样的版本号变成 Windows 版本资源要的四段整数元组，缺的段补 0；每段不超过 65535。"""
     parts = product_version.strip().split(".")
     if not 1 <= len(parts) <= 4 or not all(re.fullmatch(r"[0-9]+", part) for part in parts):
         raise ValueError(f"版本号只能由 1 到 4 段非负整数组成：{product_version}")
+    if any(int(part) > MAX_VERSION_PART for part in parts):
+        raise ValueError(f"版本号的每一段不能超过 {MAX_VERSION_PART}：{product_version}")
     numbers = [int(part) for part in parts]
     padded = (numbers + [0, 0, 0, 0])[:4]
     return padded[0], padded[1], padded[2], padded[3]
@@ -97,20 +101,33 @@ def git_head() -> str | None:
 
 
 def tracked_tree_dirty() -> bool | None:
-    """Git 检出里有未提交的改动（含未跟踪的文件）时为 True；被忽略的目录不算。不是 Git 检出时返回 None。"""
+    """Git 检出里有未提交的改动（含未跟踪的文件）时为 True；被忽略的目录不算。不是 Git 检出时返回 None。
+
+    未跟踪的文件按 Git 的默认口径列出，不受本机配置 status.showUntrackedFiles 的影响；git 执行失败时
+    无法判断，按构建前提不满足处理，不当作干净的树。
+    """
     if not in_git_checkout():
         return None
-    return bool(_git("status", "--porcelain"))
+    output = _git("status", "--porcelain", "--untracked-files=normal")
+    if output is None:
+        raise BuildInfoError("无法确认工作树有没有未提交的改动：git status 执行失败。")
+    return bool(output)
 
 
 def version_tags_at_head() -> list[str]:
-    """HEAD 上的发布标签（v 加数字），按版本号从低到高排列；不是 Git 检出时是空列表。"""
+    """HEAD 上的发布标签（v 加数字），按版本号从低到高排列；不是 Git 检出时是空列表。
+
+    段数或大小不合要求的标签（例如某一段超过 65535）取不出版本号，不参与排列。
+    """
     output = _git("tag", "--points-at", "HEAD") if in_git_checkout() else None
     tagged: list[tuple[tuple[int, int, int, int], str]] = []
     for tag in (output or "").splitlines():
         tagged_version = parse_version_tag(tag)
         if tagged_version:
-            tagged.append((version_tuple(tagged_version), tag))
+            try:
+                tagged.append((version_tuple(tagged_version), tag))
+            except ValueError:
+                continue
     return [tag for _, tag in sorted(tagged)]
 
 
@@ -193,6 +210,11 @@ def resolve_context(version: str | None = None, commit: str | None = None) -> Bu
         tags = version_tags_at_head()
         known_tag = tags[-1] if tags else None
     tag_version = parse_version_tag(known_tag) if known_tag else None
+    if tag_version is not None:
+        try:
+            version_tuple(tag_version)
+        except ValueError as error:
+            raise BuildInfoError(f"标签 {known_tag} 对应的版本号无效：{error}") from None
     if version is None:
         if known_tag is not None and tag_version is None:
             raise BuildInfoError(f"标签名要形如 v1.2.3（v 加 1 到 4 段数字），收到：{known_tag!r}")
@@ -274,10 +296,6 @@ def sha256_file(path: Path) -> str:
 
 def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def now_local() -> str:
-    return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
 
 
 def run_logged(

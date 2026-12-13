@@ -1,16 +1,23 @@
-"""Windows 打包脚本（packaging/windows/）里不依赖 Windows 和构建环境的单元测试。
+"""Windows 打包脚本（packaging/windows/）里不依赖 Windows 构建环境的单元测试。
 
 覆盖版本号与标签的解析、提交号与版本号的取值规则、requirements 与约束文件的读取、版本资源文本的
-生成、构建方信息、解释器版本自检和发布目录的文件清单。不执行 git、不构建：读 Git 检出的函数用
-monkeypatch 换成固定返回值；唯一的子进程是解释器版本自检里对当前解释器的一次 python -c。
+生成、spec 的生成、构建方信息、解释器版本自检、入口名各处登记的一致性、build.py 交给各步的命令、
+第 7 步汇总用到的核对函数、冒烟的环境变量、子进程收尾与结果文件，以及发布目录的文件清单。不执行
+git、不构建：读 Git 检出的函数用 monkeypatch 换成固定返回值，冒烟里查询进程和扫描解压目录的函数
+也换成固定返回值。子进程只有两个：解释器版本自检里对当前解释器的一次 python -c，和超时用例里一个
+被强制结束的 python -c。
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import importlib.metadata
+import json
 from pathlib import Path
 import platform
 import re
 import sys
+from unittest import mock
 
 import pytest
 
@@ -19,14 +26,26 @@ PACKAGING_WINDOWS = Path(__file__).resolve().parents[2] / "packaging" / "windows
 # 这些脚本按文件名互相导入（目录名 packaging 与 PyInstaller 依赖的同名第三方包重名，不能按包名导入），
 # 这里用同样的方式加载它们。
 sys.path.insert(0, str(PACKAGING_WINDOWS))
+import build
+import build_exe
+import check_version_files
 import common
 import create_venv
 import make_archives
 import make_version_info
+import smoke
 import write_build_info
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 OTHER_COMMIT = "89abcdef0123456789abcdef0123456789abcdef"
+
+
+def build_context(**changes):
+    values = dict(
+        commit=COMMIT, version="1.0.0", tag=None, version_source="标签",
+        tracked_tree_dirty=False, git_checkout=True,
+    )
+    return common.BuildContext(**{**values, **changes})
 
 
 def release_records():
@@ -73,6 +92,14 @@ class TestVersionParsing:
         with pytest.raises(ValueError):
             common.version_tuple(text)
 
+    @pytest.mark.parametrize("text", ["70000", "1.65536.0", "1.2.3.65536"])
+    def test_version_parts_are_limited_to_what_the_fixed_version_info_holds(self, text):
+        with pytest.raises(ValueError, match="65535"):
+            common.version_tuple(text)
+
+    def test_largest_storable_version_is_accepted(self):
+        assert common.version_tuple("65535.65535.65535.65535") == (65535, 65535, 65535, 65535)
+
     @pytest.mark.parametrize(("tag", "expected"), [
         ("v1.0.0", "1.0.0"), ("v2", "2"), ("v1.2.3.4", "1.2.3.4"),
         ("1.0.0", None), ("v", None), ("v1.0.0-rc1", None), ("release-v1.0.0", None), ("V1.0.0", None),
@@ -112,6 +139,50 @@ class TestResolveContext:
         fake_git(monkeypatch)
         monkeypatch.setenv("GITHUB_SHA", COMMIT)
         assert common.resolve_context().commit == COMMIT
+
+    @pytest.mark.parametrize("sha", ["abc", "0" * 39, "g" * 40, COMMIT[:-1]])
+    def test_malformed_github_sha_is_rejected(self, monkeypatch, sha):
+        fake_git(monkeypatch)
+        monkeypatch.setenv("GITHUB_SHA", sha)
+        with pytest.raises(common.BuildInfoError, match="GITHUB_SHA"):
+            common.resolve_context()
+
+    def test_github_sha_is_trimmed_and_lowercased(self, monkeypatch):
+        fake_git(monkeypatch)
+        monkeypatch.setenv("GITHUB_SHA", f"  {COMMIT.upper()}\n")
+        assert common.resolve_context().commit == COMMIT
+
+    def test_tag_whose_version_cannot_be_stored_is_rejected(self, monkeypatch):
+        fake_git(monkeypatch, head=COMMIT, dirty=False)
+        monkeypatch.setenv("GITHUB_REF_TYPE", "tag")
+        monkeypatch.setenv("GITHUB_REF_NAME", "v1.70000.0")
+        with pytest.raises(common.BuildInfoError, match="v1.70000.0.*无效"):
+            common.resolve_context()
+
+    def test_tag_whose_version_cannot_be_stored_is_left_out_of_head_tags(self, monkeypatch):
+        monkeypatch.setattr(common, "in_git_checkout", lambda: True)
+        monkeypatch.setattr(common, "_git", lambda *args: "v1.0.0\nv70000.0\n")
+        assert common.version_tags_at_head() == ["v1.0.0"]
+
+    def test_dirty_check_asks_git_for_untracked_files(self, monkeypatch):
+        calls = []
+
+        def recording_git(*arguments):
+            calls.append(arguments)
+            return "?? new.py"
+
+        monkeypatch.setattr(common, "in_git_checkout", lambda: True)
+        monkeypatch.setattr(common, "_git", recording_git)
+        assert common.tracked_tree_dirty() is True
+        assert calls == [("status", "--porcelain", "--untracked-files=normal")]
+
+    def test_dirty_check_fails_when_git_does_not_answer(self, monkeypatch):
+        monkeypatch.setattr(common, "in_git_checkout", lambda: True)
+        monkeypatch.setattr(common, "_git", lambda *arguments: None)
+        with pytest.raises(common.BuildInfoError, match="git status"):
+            common.tracked_tree_dirty()
+        monkeypatch.setattr(common, "_git", lambda *arguments: "")
+        assert common.tracked_tree_dirty() is False
 
     def test_exported_tree_without_commit_is_rejected(self, monkeypatch):
         fake_git(monkeypatch)
@@ -209,6 +280,25 @@ class TestInterpreterProbe:
         assert described == f"Python {sys.version_info[0]}.{sys.version_info[1]} {platform.architecture()[0]}"
         assert supported is expected
 
+    def test_installed_versions_are_checked_against_the_constraints_except_pip(self, monkeypatch, tmp_path):
+        # setuptools 在这个解释器里可能没有安装，两种情况都要报出与约束不同。
+        constraints = tmp_path / "constraints.txt"
+        constraints.write_text(
+            f"packaging=={importlib.metadata.version('packaging')}\nsetuptools==0.0.1\npytest==0.0.1\n"
+            "pip==0.0.1\ngym-no-such-package==1.0\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(common, "CONSTRAINTS", constraints)
+        try:
+            installed_setuptools = importlib.metadata.version("setuptools")
+        except importlib.metadata.PackageNotFoundError:
+            installed_setuptools = "未安装"
+        assert create_venv.installed_mismatches(Path(sys.executable)) == [
+            f"setuptools：约束 0.0.1，已安装 {installed_setuptools}",
+            f"pytest：约束 0.0.1，已安装 {pytest.__version__}",
+            "gym-no-such-package：约束 1.0，已安装 未安装",
+        ]
+
 
 class TestReleaseFiles:
     def test_release_files_keep_single_file_exes_and_archives_under_their_own_names(self):
@@ -259,6 +349,9 @@ class TestVersionResource:
         assert "filevers=(1, 2, 3, 0)" in text
         assert "StringStruct(u'FileVersion', u'1.2.3')" in text
 
+    def test_private_build_carries_the_full_commit(self):
+        assert f"StringStruct(u'PrivateBuild', u'commit {COMMIT}')" in self.render()
+
     @pytest.mark.parametrize("changes", [{"commit": "abc"}, {"product_version": "1.2.x"}])
     def test_invalid_commit_or_version_is_rejected(self, changes):
         with pytest.raises(ValueError):
@@ -278,10 +371,405 @@ class TestZipTimestamp:
         assert make_archives.zip_timestamp(context) == (2026, 12, 12, 10, 59, 52)
 
     def test_falls_back_to_now_without_git_checkout(self):
-        context = common.BuildContext(
-            commit=COMMIT, version="1.0.0", tag=None, version_source="--version",
-            tracked_tree_dirty=None, git_checkout=False,
-        )
+        context = build_context(version_source="--version", tracked_tree_dirty=None, git_checkout=False)
         timestamp = make_archives.zip_timestamp(context)
         now = datetime.now(timezone.utc)
         assert timestamp[:3] == (now.year, now.month, now.day) and len(timestamp) == 6
+
+
+needs_build_interpreter = pytest.mark.skipif(
+    sys.version_info[:2] != common.PYTHON_VERSION or platform.architecture()[0] != "64bit",
+    reason="build.py 只在 Python 3.13 的 64 位解释器上走到后面的步骤",
+)
+
+
+@needs_build_interpreter
+class TestBuildSteps:
+    """build.py 交给各步脚本的命令。各步不真的执行，只记下命令；发布目录指到临时目录。"""
+
+    @staticmethod
+    def recorded_commands(monkeypatch, tmp_path, *arguments):
+        fake_git(monkeypatch, head=COMMIT, dirty=False)
+        previous = tmp_path / "release"
+        previous.mkdir()
+        (previous / "gym-cli.exe").write_bytes(b"previous run")
+        monkeypatch.setattr(common, "RELEASE", previous)
+        commands = []
+
+        def recording_step(number, title, command):
+            commands.append((number, command))
+            return 1 if number == 3 else 0
+
+        monkeypatch.setattr(build, "step", recording_step)
+        return build.main(list(arguments)), commands, previous
+
+    @staticmethod
+    def argument(command, flag):
+        return command[command.index(flag) + 1]
+
+    def test_version_is_passed_down_only_when_it_was_given(self, monkeypatch, tmp_path):
+        code, commands, _ = self.recorded_commands(monkeypatch, tmp_path, "--skip-build")
+        step_three = next(command for number, command in commands if number == 3)
+        assert code == 1
+        assert "--version" not in step_three
+        assert self.argument(step_three, "--commit") == COMMIT
+        _, commands, _ = self.recorded_commands(monkeypatch, tmp_path, "--skip-build", "--version", "1.2.3")
+        step_three = next(command for number, command in commands if number == 3)
+        assert self.argument(step_three, "--version") == "1.2.3"
+
+    def test_previous_release_directory_is_removed_when_a_run_starts(self, monkeypatch, tmp_path):
+        code, _, previous = self.recorded_commands(monkeypatch, tmp_path, "--skip-build")
+        assert code == 1
+        assert not previous.exists()
+
+    def test_a_failed_precondition_leaves_the_previous_release_directory(self, monkeypatch, tmp_path):
+        fake_git(monkeypatch, head=COMMIT, dirty=True)
+        previous = tmp_path / "release"
+        previous.mkdir()
+        monkeypatch.setattr(common, "RELEASE", previous)
+        monkeypatch.setattr(build, "step", lambda *arguments: pytest.fail("前提不满足时不该开始构建"))
+        with pytest.raises(SystemExit) as stopped:
+            build.main(["--skip-build"])
+        assert stopped.value.code == common.EXIT_DIRTY_TREE
+        assert previous.exists()
+
+
+class TestSpecGeneration:
+    def test_generated_spec_has_every_placeholder_filled(self, tmp_path):
+        version_file, spec_path = build_exe.generate(
+            "cli", "onefile", product_version="1.2.3", commit=COMMIT,
+            built_at_utc="2026-12-13T00:00:00Z", python_version="3.13.9", pyinstaller_version="6.22.3",
+            python_options=["utf8"],
+            spec_path=tmp_path / "gym-cli-onefile.spec", version_file=tmp_path / "version_info-gym-cli-onefile.txt",
+        )
+        spec = spec_path.read_text(encoding="utf-8")
+        assert not re.findall(r"@@[A-Z_]+@@", spec)
+        assert 'mode = "onefile"' in spec
+        assert f'version=r"{version_file.as_posix()}"' in spec
+        assert "python_options = [('X utf8', None, 'OPTION')]" in spec
+        assert f"StringStruct(u'PrivateBuild', u'commit {COMMIT}')" in version_file.read_text(encoding="utf-8")
+
+    def test_a_leftover_placeholder_stops_generation(self):
+        with pytest.raises(SystemExit, match="占位符"):
+            build_exe.render_spec("a = @@MODE@@ b = @@NAME@@", {"MODE": "onedir"})
+
+
+class TestEntryTables:
+    def test_entry_names_are_registered_consistently_across_scripts(self):
+        names = {entry: values[0] for entry, values in build_exe.ENTRIES.items()}
+        assert smoke.EXE_NAMES == names
+        unreleased = [entry for entry in build_exe.ENTRIES if entry not in write_build_info.RELEASE_ENTRIES]
+        assert unreleased == ["testtool"]
+        assert make_archives.SKIPPED == tuple(names[entry] for entry in unreleased)
+
+
+def build_record(entry, mode, *, commit=COMMIT, version="1.0.0", exit_code=0, **changes):
+    """一条构建记录，字段与 build_exe.py 追加到 build-records.jsonl 的一致。"""
+    name = f"gym-{entry}"
+    onedir = mode == "onedir"
+    record = {
+        "step": "build_exe", "entry": entry, "mode": mode, "form": mode, "name": name,
+        "description": f"{name} 的说明", "commit": commit, "product_version": version,
+        "path": f"dist/{mode}/{name}" + ("" if onedir else ".exe"),
+        "started_at_utc": "2026-12-13T00:00:00Z", "build_seconds": 1.5, "exit_code": exit_code,
+    }
+    if onedir:
+        record.update(file_count=2, largest_file="_internal/data.bin", largest_bytes=5, exe_bytes=3)
+    return {**record, **changes}
+
+
+@pytest.fixture
+def repository(tmp_path, monkeypatch):
+    """把仓库根目录和中间文件目录指到临时目录，返回它。"""
+    monkeypatch.setattr(common, "REPO", tmp_path)
+    monkeypatch.setattr(common, "GEN", tmp_path / "build" / "windows" / "gen")
+    common.GEN.mkdir(parents=True)
+    return tmp_path
+
+
+def make_artifact(repository, record):
+    """按一条构建记录在临时仓库里造出对应的产物文件，并把校验和与体积填回记录。"""
+    artifact = repository / record["path"]
+    if record["form"] == "onedir":
+        (artifact / "_internal").mkdir(parents=True)
+        (artifact / "_internal" / "data.bin").write_bytes(b"12345")
+        (artifact / f"{record['name']}.exe").write_bytes(b"exe")
+        record.update(total_bytes=8)
+    else:
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_bytes(b"exe")
+        record.update(total_bytes=3)
+    record["exe_sha256"] = hashlib.sha256(b"exe").hexdigest()
+    return artifact
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+class TestStepSevenChecks:
+    def test_latest_build_is_taken_per_artifact_ignoring_failures_and_order(self):
+        old = build_record("cli", "onefile")
+        new = build_record("cli", "onefile")
+        failed_after = build_record("cli", "onefile", exit_code=1)
+        web = build_record("web", "onedir")
+        never_built = build_record("db", "onedir", exit_code=1)
+        records = [web, old, failed_after, new, never_built]
+        assert write_build_info.latest_builds(records) == [new, web]
+        records = [web, new, failed_after]
+        assert write_build_info.latest_builds(records) == [new, web]
+
+    def test_only_the_records_in_use_are_judged(self):
+        stale = build_record("cli", "onefile", commit=OTHER_COMMIT, version="0.9.0")
+        current = build_record("cli", "onefile")
+        old_archives = {"step": "make_archives", "commit": OTHER_COMMIT, "product_version": "0.9.0", "archives": []}
+        archives = {"step": "make_archives", "commit": COMMIT, "product_version": "1.0.0", "archives": []}
+        builds, archive_record = write_build_info.used_records([stale, old_archives, current, archives])
+        assert builds == [current] and archive_record is archives
+        assert write_build_info.foreign_record_problems([*builds, archive_record], COMMIT, "1.0.0") == []
+
+    def test_a_record_in_use_from_another_commit_or_version_is_reported(self):
+        builds, _ = write_build_info.used_records([build_record("cli", "onefile", commit=OTHER_COMMIT)])
+        assert write_build_info.foreign_record_problems(builds, COMMIT, "1.0.0") == [
+            f"有记录属于别的提交：['{OTHER_COMMIT}']",
+        ]
+        builds, _ = write_build_info.used_records([build_record("cli", "onefile", version="2.0.0")])
+        assert write_build_info.foreign_record_problems(builds, COMMIT, "1.0.0") == [
+            "有记录属于别的版本号：['2.0.0']",
+        ]
+
+    def test_verify_recomputes_size_and_checksum_of_the_artifact(self, repository):
+        record = build_record("cli", "onefile")
+        artifact = make_artifact(repository, record)
+        assert write_build_info.verify(record) is True
+        artifact.write_bytes(b"changed")
+        assert write_build_info.verify(record) is False
+        artifact.unlink()
+        assert write_build_info.verify(record) is False
+
+    def test_verify_counts_every_file_of_a_directory_artifact(self, repository):
+        record = build_record("web", "onedir")
+        artifact = make_artifact(repository, record)
+        assert write_build_info.verify(record) is True
+        (artifact / "_internal" / "data.bin").unlink()
+        assert write_build_info.verify(record) is False
+
+    def test_version_file_check_needs_every_artifact_passed_for_this_commit(self, repository):
+        first, second = build_record("cli", "onefile"), build_record("web", "onefile")
+        builds = [first, second]
+        result_path = common.GEN / "version-consistency.json"
+        assert write_build_info.version_file_check(build_context(), builds)["complete"] is False
+        write_json(result_path, [
+            {"exe": first["path"], "mode": "onefile", "passed": True, "commit": COMMIT},
+            {"exe": second["path"], "mode": "onefile", "passed": True, "commit": OTHER_COMMIT},
+        ])
+        check = write_build_info.version_file_check(build_context(), builds)
+        assert (check["artifacts"], check["passed"], check["complete"]) == (2, 1, False)
+        write_json(result_path, [
+            {"exe": first["path"], "mode": "onefile", "passed": True, "commit": COMMIT},
+            {"exe": second["path"], "mode": "onefile", "passed": True, "commit": COMMIT},
+        ])
+        assert write_build_info.version_file_check(build_context(), builds)["complete"] is True
+        assert write_build_info.version_file_check(build_context(), [])["complete"] is False
+
+    def test_bundle_check_needs_a_clean_report_for_every_artifact(self, repository):
+        first, second = build_record("cli", "onefile"), build_record("db", "onedir")
+        builds = [first, second]
+        assert write_build_info.bundle_check(build_context(), builds)["complete"] is False
+        write_json(common.GEN / "inspect-gym-cli-onefile.json", {"problems": [], "commit": COMMIT})
+        write_json(common.GEN / "inspect-gym-db-onedir.json", {"problems": ["缺少 sql/001_initial_schema.sql"],
+                                                             "commit": COMMIT})
+        assert write_build_info.bundle_check(build_context(), builds)["complete"] is False
+        write_json(common.GEN / "inspect-gym-db-onedir.json", {"problems": [], "commit": COMMIT})
+        assert write_build_info.bundle_check(build_context(), builds)["complete"] is True
+        write_json(common.GEN / "inspect-gym-db-onedir.json", {"problems": [], "commit": OTHER_COMMIT})
+        assert write_build_info.bundle_check(build_context(), builds)["complete"] is False
+
+    def test_smoke_check_needs_all_cases_passed_and_every_entry_and_form(self, repository):
+        builds = [build_record("cli", "onefile"), build_record("testtool", "onedir")]
+        result_path = common.GEN / "smoke-results.json"
+        result = {
+            "cases": 16, "passed": 16, "failed": 0, "aborted": None, "commit": COMMIT,
+            "entries": ["cli", "testtool"], "forms": ["onedir", "onefile"],
+        }
+        assert write_build_info.smoke_check(build_context(), builds)["complete"] is False
+        write_json(result_path, result)
+        assert write_build_info.smoke_check(build_context(), builds)["complete"] is True
+        write_json(result_path, {**result, "failed": 1, "passed": 15})
+        assert write_build_info.smoke_check(build_context(), builds)["complete"] is False
+        write_json(result_path, {**result, "aborted": "RuntimeError: boom"})
+        assert write_build_info.smoke_check(build_context(), builds)["complete"] is False
+        write_json(result_path, {**result, "entries": ["cli"], "forms": ["onedir"]})
+        assert write_build_info.smoke_check(build_context(), builds)["complete"] is False
+        write_json(result_path, {**result, "commit": OTHER_COMMIT})
+        assert write_build_info.smoke_check(build_context(), builds)["complete"] is False
+
+
+class TestVersionFileFailureReasons:
+    @staticmethod
+    def item(**changes):
+        values = {
+            "matches": {"Comments": True, "PrivateBuild": True, "FileDescription": True, "FileVersion": True,
+                        "OriginalFilename": True},
+            "version_file_is_per_artifact": True, "exe_commit_is_build_commit": True, "exe_commit": COMMIT,
+        }
+        return {**values, **changes}
+
+    def test_a_passing_item_has_no_reasons(self):
+        assert check_version_files.failure_reasons(self.item()) == []
+
+    def test_each_kind_of_failure_is_named(self):
+        assert check_version_files.failure_reasons(self.item(matches={"Comments": True, "FileVersion": False})) == [
+            "FileVersion 与版本文件不同",
+        ]
+        assert check_version_files.failure_reasons(self.item(version_file_is_per_artifact=False)) == [
+            "spec 引用的版本文件不是这个产物自己的",
+        ]
+        assert check_version_files.failure_reasons(
+            self.item(exe_commit_is_build_commit=False, exe_commit=OTHER_COMMIT)
+        ) == [f"exe 文件属性里的提交号（{OTHER_COMMIT}）不是本次构建的提交"]
+
+    def test_spec_version_file_and_strings_are_read(self, tmp_path):
+        version_file = "D:/build/gen/version_info-gym-cli-onefile.txt"
+        spec = tmp_path / "gym-cli-onefile.spec"
+        spec.write_text(f'version=r"{version_file}"\nversion=r"{version_file}"\n', encoding="utf-8")
+        assert check_version_files.spec_version_file(spec) == Path(version_file)
+        spec.write_text(f'version=r"{version_file}"\nversion=r"D:/other.txt"\n', encoding="utf-8")
+        with pytest.raises(SystemExit, match="version 参数"):
+            check_version_files.spec_version_file(spec)
+        strings = tmp_path / "version_info.txt"
+        strings.write_text(
+            "StringStruct(u'Comments', u'commit abc')\nStringStruct(u'FileVersion', u'1.0.0')\n", encoding="utf-8",
+        )
+        assert check_version_files.version_file_strings(strings) == {"Comments": "commit abc", "FileVersion": "1.0.0"}
+
+
+def fake_cases(monkeypatch, *, passed=True, abort=None):
+    """把 Smoke 的各个用例方法换成只往 self.cases 追加一条假记录的函数，进程查询与解压目录扫描也换成固定结果。"""
+    def case(self, *arguments):
+        if abort is not None:
+            raise abort
+        self.cases.append({"id": "case", "checks": {}, "passed": passed})
+
+    for name in (
+        "cli", "web_startup", "web_http", "probe", "db", "logs", "versions", "cold_start",
+    ):
+        monkeypatch.setattr(smoke.Smoke, name, case)
+    monkeypatch.setattr(smoke, "processes_named", lambda name: [])
+    monkeypatch.setattr(smoke, "mei_dirs", lambda: {})
+
+
+class TestSmokePlumbing:
+    def test_environment_drops_secrets_and_every_python_setting(self):
+        environment = {
+            "PATH": "kept", "DB_PASSWORD": "x", "TEST_DB_PASSWORD": "x", "GYM_JWT_SECRET": "x",
+            "PYTHONWARNINGS": "error", "pythonhome": "x", "PYTHONPATH": "y",
+        }
+        with mock.patch.dict(smoke.os.environ, environment, clear=True):
+            assert smoke.clean_env() == {"PATH": "kept"}
+
+    def test_paths_are_written_relative_to_the_repository_or_in_full(self, tmp_path):
+        assert smoke.display_path(common.REPO / "build" / "windows" / "x") == "build/windows/x"
+        shown = smoke.display_path(tmp_path / "冒烟 运行")
+        assert shown.endswith("冒烟 运行") and "\\" not in shown
+
+    def test_output_is_normalized_and_a_timed_out_run_has_no_exit_code(self):
+        exit_code, out, err = smoke.normalize({
+            "exit": None, "stdout": "usage: gym-cli.exe [options]\n", "stderr": "a.py: error: x\nserver process [12]\n",
+        })
+        assert exit_code is None
+        assert out == "usage: <prog> [options]\n"
+        assert err == "<prog>: error: x\nserver process [<pid>]\n"
+        assert smoke.normalize({"exit": "3", "stdout": "", "stderr": ""}) == (3, "", "")
+
+    def test_a_subprocess_that_does_not_finish_in_time_is_a_failed_result(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(smoke, "processes_named", lambda name: [])
+        result = smoke.run([sys.executable, "-c", "import time; time.sleep(30)"], tmp_path, timeout=1)
+        assert (result["timed_out"], result["exit"], result["ended_children"]) == (True, None, [])
+        assert "没有结束" in result["stderr"]
+        finished = smoke.run([sys.executable, "-c", "print('done')"], tmp_path, timeout=60)
+        assert "timed_out" not in finished and finished["exit"] == 0 and finished["stdout"].strip() == "done"
+
+    def test_stopping_a_process_tree_ends_the_child_that_runs_the_python_code(self, monkeypatch):
+        class Launched:
+            pid = 11
+            killed = False
+
+            def kill(self):
+                self.killed = True
+
+        launched = Launched()
+        listed = {"gym-web.exe": [{"pid": 11, "parent": 5}, {"pid": 12, "parent": 11}, {"pid": 90, "parent": 3}]}
+        monkeypatch.setattr(smoke, "processes_named", lambda name: listed[name])
+        killed = []
+        monkeypatch.setattr(smoke, "kill_pid", killed.append)
+        assert smoke.stop_tree(launched, "gym-web.exe") == [12]
+        assert (launched.killed, killed) == (True, [12])
+
+    @staticmethod
+    def stopped_server(monkeypatch, listings):
+        """stop_server 在给定的一串进程清单下的结果：清单按取用顺序给出，None 表示取不到。"""
+        answers = iter(listings)
+        monkeypatch.setattr(smoke, "processes_named", lambda name: next(answers))
+        monkeypatch.setattr(smoke, "stop_process", lambda process: None)
+        monkeypatch.setattr(smoke, "kill_pid", lambda pid: None)
+        monkeypatch.setattr(smoke, "wait_until", lambda predicate, timeout: True)
+        monkeypatch.setattr(smoke.time, "sleep", lambda seconds: None)
+
+        class Launched:
+            pid = 1
+
+        return smoke.stop_server(Launched(), "gym-testtool.exe", 5000)
+
+    def test_stopping_the_server_ends_the_child_that_keeps_the_port(self, monkeypatch):
+        parent, child = {"pid": 1, "parent": 10}, {"pid": 2, "parent": 1}
+        stopped = self.stopped_server(monkeypatch, [[parent, child], [child], []])
+        assert (stopped["family"], stopped["survivors"], stopped["leftovers"]) == ([parent, child], [child], [])
+
+    def test_a_missing_process_list_never_passes_as_no_leftover(self, monkeypatch):
+        stopped = self.stopped_server(monkeypatch, [None, None, None])
+        assert stopped["leftovers"] == [{"listing": "failed"}]
+        assert (stopped["family"], stopped["survivors"]) == ([], [])
+
+    @pytest.fixture
+    def runner(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(common, "GEN", tmp_path / "gen")
+        return lambda root=None: smoke.Smoke(
+            root or tmp_path / "冒烟 运行", ["onedir", "onefile"], list(smoke.ALL_ENTRIES), build_context(),
+        )
+
+    def results(self):
+        return json.loads((common.GEN / "smoke-results.json").read_text(encoding="utf-8"))
+
+    def test_run_writes_the_results_file_outside_the_repository(self, runner, monkeypatch):
+        fake_cases(monkeypatch)
+        assert runner().run() == 0
+        results = self.results()
+        assert (results["cases"], results["passed"], results["failed"], results["aborted"]) == (16, 16, 0, None)
+        assert len(results["details"]) == 16
+        assert results["started_root"].endswith("冒烟 运行")
+        assert results["commit"] == COMMIT and results["product_version"] == "1.0.0"
+
+    def test_a_failed_case_makes_the_run_fail(self, runner, monkeypatch):
+        fake_cases(monkeypatch, passed=False)
+        assert runner().run() == 1
+        assert (self.results()["passed"], self.results()["failed"]) == (0, 16)
+
+    def test_an_error_in_a_case_still_finishes_and_reports_it(self, runner, monkeypatch):
+        fake_cases(monkeypatch, abort=RuntimeError("boom"))
+        assert runner().run() == 1
+        results = self.results()
+        assert results["aborted"] == "RuntimeError: boom" and results["details"] == []
+
+    def test_leftover_processes_make_the_run_fail(self, runner, monkeypatch):
+        fake_cases(monkeypatch)
+        monkeypatch.setattr(smoke, "processes_named", lambda name: [{"pid": 7}] if name == "gym-web.exe" else [])
+        assert runner().run() == 1
+        assert self.results()["leftover_processes"] == {"gym-web.exe": [{"pid": 7}]}
+
+    def test_a_process_scan_that_fails_is_recorded_and_fails_the_run(self, runner, monkeypatch):
+        fake_cases(monkeypatch)
+        monkeypatch.setattr(smoke, "processes_named", lambda name: (_ for _ in ()).throw(OSError("no powershell")))
+        assert runner().run() == 1
+        results = self.results()
+        assert results["leftover_scan_error"] == "OSError: no powershell" and results["aborted"] is None

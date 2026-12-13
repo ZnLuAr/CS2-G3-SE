@@ -6,7 +6,8 @@
 运行时依赖取 requirements/all.txt（它引用 core.txt 与 web.txt），不含 dev.txt 的测试工具。
 全部版本由同目录的 constraints.txt 固定，构建虚拟环境里 PyInstaller、它的依赖和运行依赖的版本不随
 时间变化。已有的虚拟环境沿用，只补装缺的包；--recreate 先删除再重建。
-安装后逐个核对 constraints.txt 列出的包，已安装的版本与约束不同时以非零退出码结束。
+安装后逐个核对 constraints.txt 列出的包，已安装的版本与约束不同时以非零退出码结束。pip 不核对：
+它是创建虚拟环境时解释器自带的，不由这里的安装决定版本。
 """
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
     if marker.strip() and not Marker(marker).evaluate():
         continue
     name, _, expected = (part.strip() for part in requirement.partition("=="))
-    if name.lower() in ("pip", "setuptools"):
+    if name.lower() == "pip":
         continue
     try:
         installed = metadata.version(name)

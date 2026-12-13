@@ -6,8 +6,10 @@
 
 读 build/windows/gen/ 下的构建记录 build-records.jsonl 和三份核对结果（版本文件核对
 version-consistency.json、清单核对 inspect-*.json、冒烟 smoke-results.json），每个产物取最后一条成功的
-构建记录。下面几条都成立才写文件，否则列出原因、删除发布目录并以非零退出码结束：
-- 每份记录和结果都属于本次构建的提交和版本号；
+构建记录。构建记录文件只追加，同一个源码目录里换提交再构建时文件里会有以前提交的记录，这里只看本次
+汇总用到的记录：每个产物最后一条成功的构建记录，和最后一条压缩记录。下面几条都成立才写文件，否则列出
+原因、删除发布目录并以非零退出码结束：
+- 用到的每份记录和结果都属于本次构建的提交和版本号；
 - 产物文件还在，体积和 exe 的 SHA-256 与记录一致；
 - 三种核对覆盖了全部产物并且全部通过。
 所以发布目录 dist/release/ 存在，就表示产物通过了流水线里的全部核对。
@@ -88,6 +90,27 @@ def latest_builds(records: list[dict[str, object]]) -> list[dict[str, object]]:
     return [latest[key] for key in sorted(latest)]
 
 
+def used_records(records: list[dict[str, object]]) -> tuple[list[dict[str, object]], dict[str, object] | None]:
+    """第 7 步汇总时用到的记录：每个产物最后一条成功的构建记录，和最后一条压缩记录（没有时是 None）。"""
+    builds = latest_builds(records)
+    archives = [record for record in records if record.get("step") == "make_archives"]
+    return builds, (archives[-1] if archives else None)
+
+
+def foreign_record_problems(
+    used: list[dict[str, object]], commit: str, version: str,
+) -> list[str]:
+    """这些记录里属于别的提交或别的版本号的问题说明；没有时是空列表。"""
+    commits = {str(record["commit"]) for record in used if "commit" in record} - {commit}
+    versions = {str(record["product_version"]) for record in used if "product_version" in record} - {version}
+    problems = []
+    if commits:
+        problems.append(f"有记录属于别的提交：{sorted(commits)}")
+    if versions:
+        problems.append(f"有记录属于别的版本号：{sorted(versions)}")
+    return problems
+
+
 def verify(record: dict[str, object]) -> bool:
     """重新计算产物的体积与 exe 的校验和，和构建时的记录比较。"""
     artifact = common.REPO / str(record["path"])
@@ -129,7 +152,7 @@ def bundle_check(context: common.BuildContext, builds: list[dict[str, object]]) 
 
 
 def smoke_check(context: common.BuildContext, builds: list[dict[str, object]]) -> dict[str, object]:
-    """第 5 步的结果：全部用例通过，提交号是本次构建的提交，入口和形态覆盖全部产物。"""
+    """第 5 步的结果：全部用例通过、没有中途出错，提交号是本次构建的提交，入口和形态覆盖全部产物。"""
     item = read_json(common.GEN / "smoke-results.json")
     if not isinstance(item, dict):
         item = {}
@@ -137,6 +160,7 @@ def smoke_check(context: common.BuildContext, builds: list[dict[str, object]]) -
     forms = {record["mode"] for record in builds}
     complete = (
         bool(item.get("cases")) and item.get("failed") == 0 and item.get("commit") == context.commit
+        and item.get("aborted") is None
         and entries <= set(item.get("entries") or []) and forms <= set(item.get("forms") or [])
     )
     return {"cases": item.get("cases"), "passed": item.get("passed"), "failed": item.get("failed"),
@@ -230,19 +254,15 @@ def main(argv: list[str]) -> int:
     context = common.context_or_exit(options.version, options.commit)
 
     records = load_records()
-    builds = latest_builds(records)
-    commits = {record["commit"] for record in records if "commit" in record}
-    versions = {record["product_version"] for record in records if "product_version" in record}
-    archive_records = [record for record in records if record.get("step") == "make_archives"]
-    archive_items = archive_records[-1]["archives"] if archive_records else []
+    builds, archive_record = used_records(records)
+    archive_items = archive_record["archives"] if archive_record else []
 
     problems: list[str] = []
     if not builds:
         problems.append("没有成功的构建记录")
-    if commits - {context.commit}:
-        problems.append(f"有记录属于别的提交：{sorted(commits - {context.commit})}")
-    if versions - {context.version}:
-        problems.append(f"有记录属于别的版本号：{sorted(versions - {context.version})}")
+    problems += foreign_record_problems(
+        [*builds, *([archive_record] if archive_record else [])], context.commit, context.version,
+    )
     for record in builds:
         if not verify(record):
             problems.append(f"产物缺失，或体积、校验和与构建记录不同：{record['path']}")
@@ -298,17 +318,8 @@ def main(argv: list[str]) -> int:
     artifacts = [artifact(record) for record in builds]
     files = release_files(artifacts, zips)
 
-    # 发布目录每次整个重建，只放这一次构建的分发文件。复制后重新计算校验和，与构建和压缩时的记录比较。
-    shutil.rmtree(common.RELEASE, ignore_errors=True)
-    common.RELEASE.mkdir(parents=True)
-    for item in files:
-        target = common.RELEASE / item["name"]
-        shutil.copy2(common.REPO / item["path"], target)
-        if common.sha256_file(target) != item["sha256"]:
-            print(f"发布目录没有写出：复制后的校验和与记录不同：{item['name']}", file=sys.stderr)
-            shutil.rmtree(common.RELEASE, ignore_errors=True)
-            return 1
-
+    # 构建信息先在内存里组装完（其中要读构建虚拟环境的包元数据），之后再去动发布目录：组装出错时
+    # 不会留下只有分发文件、没有信息文件的发布目录。
     requirements = common.RUNTIME_REQUIREMENTS.relative_to(common.REPO).as_posix()
     constraints = common.CONSTRAINTS.relative_to(common.REPO).as_posix()
     dependencies = classify_dependencies()
@@ -343,6 +354,18 @@ def main(argv: list[str]) -> int:
         "not_bundled": NOT_BUNDLED,
         "dependencies": dependencies,
     }
+
+    # 发布目录每次整个重建，只放这一次构建的分发文件。复制后重新计算校验和，与构建和压缩时的记录比较。
+    shutil.rmtree(common.RELEASE, ignore_errors=True)
+    common.RELEASE.mkdir(parents=True)
+    for item in files:
+        target = common.RELEASE / item["name"]
+        shutil.copy2(common.REPO / item["path"], target)
+        if common.sha256_file(target) != item["sha256"]:
+            print(f"发布目录没有写出：复制后的校验和与记录不同：{item['name']}", file=sys.stderr)
+            shutil.rmtree(common.RELEASE, ignore_errors=True)
+            return 1
+
     common.RELEASE.joinpath("BUILD-INFO.json").write_text(
         json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n",
     )

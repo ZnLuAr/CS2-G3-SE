@@ -19,15 +19,19 @@
 或设置环境变量 GITHUB_SHA（持续集成 runner 自动设置）。
 工作树有未提交的改动时拒绝构建。
 
+发布目录 dist/release/ 每次运行开始时先删除，七步全部成功后由第 7 步重建。所以发布目录存在，就表示最近
+一次运行成功；任何一步失败，它都不存在。
+
 --recreate-venv：先删除已有的构建虚拟环境再重建。
---skip-build：跳过第 2 步，沿用 dist/ 里已有的产物，第 3 步起照常核对；已有的产物不是当前提交和版本号
-构建的，第 7 步会失败（它同时删除上一次的发布目录）。
+--skip-build：跳过第 2 步，沿用 dist/ 里已有的产物，第 3 步起照常核对。沿用的产物不是当前提交构建的，
+第 3 步失败；版本号不同的，第 5 步失败。
 """
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 
@@ -72,6 +76,8 @@ def main(argv: list[str]) -> int:
         )
         return common.EXIT_BAD_PRECONDITION
     context = common.context_or_exit(options.version, options.commit)
+    # 上一次运行留下的发布目录对应上一次的提交，先删掉；本次全部成功后由第 7 步重建。
+    shutil.rmtree(common.RELEASE, ignore_errors=True)
     print(f"构建提交：{context.commit}")
     print(f"产品版本：{context.version}（来源：{context.version_source}）", flush=True)
     scripts = common.PACKAGING_DIR
@@ -85,11 +91,16 @@ def main(argv: list[str]) -> int:
         return code
 
     def later(number: int, title: str, script: str, *arguments: str) -> int:
-        """第 2 步起的脚本都用构建虚拟环境的解释器运行，并带上本次构建的版本号和提交号。"""
+        """第 2 步起的脚本都用构建虚拟环境的解释器运行，并带上本次构建的提交号。
+
+        用户给了 --version 时把它一起传下去；没给时不传，各步按 common.resolve_context 的同一条规则
+        （构建所在的标签，没有标签时是 1.0.0）自己取，构建信息里记的版本来源才是实际的来源。
+        """
         return step(
             number, title,
             [str(common.VENV_PY), "-X", "utf8", str(scripts / script), *arguments,
-             "--version", context.version, "--commit", context.commit],
+             *(["--version", context.version] if options.version is not None else []),
+             "--commit", context.commit],
         )
 
     if not options.skip_build:

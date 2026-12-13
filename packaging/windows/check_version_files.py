@@ -43,6 +43,18 @@ def version_file_strings(version_file: Path) -> dict[str, str]:
     return dict(re.findall(r"StringStruct\(u'(\w+)', u'([^']*)'\)", text))
 
 
+def failure_reasons(item: dict[str, object]) -> list[str]:
+    """一项核对没有通过的原因；通过时是空列表。"""
+    reasons = [
+        f"{key} 与版本文件不同" for key, ok in item["matches"].items() if not ok  # type: ignore[union-attr]
+    ]
+    if not item["version_file_is_per_artifact"]:
+        reasons.append("spec 引用的版本文件不是这个产物自己的")
+    if not item["exe_commit_is_build_commit"]:
+        reasons.append(f"exe 文件属性里的提交号（{item['exe_commit']}）不是本次构建的提交")
+    return reasons
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--version", help="产物构建时的产品版本号；不给时按 common.resolve_context 的规则确定")
@@ -68,6 +80,7 @@ def main(argv: list[str]) -> int:
                 "version_file": version_file.relative_to(common.REPO).as_posix(),
                 "version_file_is_per_artifact": per_artifact,
                 "matches": matches,
+                "exe_commit": exe_commit,
                 "exe_commit_is_build_commit": exe_commit == context.commit,
                 "expected": expected, "actual": {key: actual.get(key) for key in COMPARED},
                 "passed": all(matches.values()) and per_artifact and exe_commit == context.commit,
@@ -77,8 +90,9 @@ def main(argv: list[str]) -> int:
         json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n",
     )
     for item in results:
-        print(f"[{'通过' if item['passed'] else '失败'}] {item['exe']} <- {item['version_file']} "
-              f"{[key for key, ok in item['matches'].items() if not ok]}")
+        reasons = failure_reasons(item)
+        print(f"[{'通过' if item['passed'] else '失败'}] {item['exe']} <- {item['version_file']}"
+              + (f" 未满足：{'；'.join(reasons)}" if reasons else ""))
     return 0 if all(item["passed"] for item in results) else 1
 
 

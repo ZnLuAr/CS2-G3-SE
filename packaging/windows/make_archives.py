@@ -44,7 +44,8 @@ def zip_directory(directory: Path, target: Path, timestamp: tuple[int, ...]) -> 
         for path in files:
             info = zipfile.ZipInfo(path.relative_to(directory.parent).as_posix(), date_time=timestamp)
             info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o644 << 16  # 常规文件，不带可执行位以外的特殊标记
+            # 权限位固定写成常规文件（0o644），不取本机文件的属性，同样的内容压出同样的压缩包。
+            info.external_attr = 0o644 << 16
             archive.writestr(info, path.read_bytes())
     # 重新打开核对：文件清单一致，exe 内容一致。
     with zipfile.ZipFile(target) as archive:
