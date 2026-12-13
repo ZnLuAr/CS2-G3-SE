@@ -4,20 +4,16 @@
 
 ## 从这里开始
 
-**当前状态：** SYS 基础层、v4 数据库初始化与检查、CLI 装配、Web 认证与会员资料路由及后台任务（Worker）骨架已接入。体测、收款查询、经营报表和五类 CSV 导出的仓储、领域服务、用例层（Service/Logic）及 CLI 已实现；会员与权益报表使用当前读取快照。身份复核和体测所需的档案锁定、预约授权查询已实现，并有单元测试覆盖。会员档案的建档、按请求核实、详情、列表与资料修改已在后端三层实现，并接入 Web 路由（`/api/members`，用 Logic 替身做了适配测试，真实联调待执行）与命令行会员菜单（建档、详情、列表、修改、归档恢复、按请求编号核实）。登录、账号维护、档案关联和操作日志已接入后端与 CLI，并有单元测试覆盖；Web 结构化错误日志和日志查询路由待接入。
+命令行界面（CLI）和浏览器应用共用后端用例。会员建档、产品销售、订单查询、预约与候补、签到与消课、课程评价都有操作入口。办理销售时，订单、收款和权益在同一事务中写入。会员只能评价本人已完成的预约。
 
-课程签到和到场更正已接入后端与 CLI。下课后由本课教练或管理员在结算前补签。真实预约、消课与 MySQL 并发待联调。
+浏览器端还提供账号与档案管理、门禁入场、课表与排课、器械、体测、通知、课程推荐、经营报表、CSV 导出和管理员操作日志查询。收款记录在命令行的「报表」菜单查询；Web 请求失败时不写结构化应用日志。
 
-课程评价提交、详情和分页已接入后端与 CLI。会员可评价本人已完成的预约，查询范围按会员、教练和管理员身份限定。已使用预置预约通过本地 MySQL 持久化和并发验证，真实消课待联调。
-
-登录、账号维护、档案关联与操作日志已实现，真实登录和 Web 路径联调待接入；销售订单查询与销售事务等业务方法仍为占位。浏览器端 `frontend/` 已建立登录、按设计系统实现的外壳（分组侧栏与顶栏）、身份与 API 客户端、会员列表、详情与建档页（建档结果未知时按请求编号核实）、我的体测页、会员体测页（教练侧）、课程安排页、课次详情页、我的课表页、课程管理页、场地管理页、我的预约页、预约办理页、我的候补页、课次候补人数页、候补办理页、到课记录页、到课管理页、学员名单页、前台入场登记页、健身卡与课包的权益列表页和详情页、赠卡规则列表、新建、详情与替换页及测试入口，课程推荐、报表与日志、评价、收款记录与排课管理仍为占位。各模块的 MySQL 事务与并发验证结果见[测试笔记](dev-materials-for-report/testing-notes.md)。`architecture.md` 是系统总览，详细合同见前后端分册。
-
-默认 CLI 和 Web API 都启动候补核对、推荐刷新的周期任务；应用关闭时先等待任务停止，再释放数据库资源。两个任务的业务方法已实现：候补核对每 300 秒一轮，推荐刷新每 30 秒检查刷新请求；状态见功能清单 `JOB-01`、`JOB-02`。
+默认 CLI 和 Web API 都启动候补核对、推荐刷新的周期任务；应用关闭时先等待任务停止，再释放数据库资源。候补核对每 300 秒一轮，推荐刷新每 30 秒检查刷新请求。
 
 第一次参与不需要一次读完所有设计，按这个顺序即可：
 
 1. 看[项目简介与成员表](../README.md)，了解我们做的是健身房管理，谁在参与。
-2. 看 [README 后部的技术栈](../README.md#技术栈)，了解所用工具。默认先完成 CLI，TUI 是时间允许时再做的可选界面。
+2. 看 [README 后部的技术栈](../README.md#技术栈)，了解所用工具。默认入口是命令行界面，浏览器应用在 `frontend/`；终端界面入口（`--tui`）没有实现。
 3. 按 [README 的成员分工](../README.md#小组成员排名不分先后)，在[功能清单](./feature-list.csv)筛选自己的名字；共同负责的条目先商量谁实现、谁配合，并写到开发备注。P0 是核心，P1 是配套，P2 是候选。
 4. 从[架构任务导航](./architecture.md#找到自己要做的功能)按负责人、功能 ID 找到领域章节和代码入口，再按任务进入[后端架构](./architecture/backend.md)或[前端架构](./architecture/frontend.md)。后端分册包含公共接口、目标 SQL、事务和领域合同；前端分册包含角色入口、页面、状态和 API 使用。
 5. 看[项目规范](./project-standards.md)和 [Git 操作教程](../README.md#小组协作规范)。拿不准字段、接口或规则时先记录问题，和相关模块的组员对齐。
@@ -76,7 +72,7 @@ python -X utf8 -m src.cmd.test
 
 ### 启动 Web API
 
-以下真实数据库启动步骤待 MySQL 环境验证。前提：Python 3.10 以上、Web 运行依赖、根目录的 `config.json` 和已初始化为 v4 的 MySQL 数据库。Web API 使用 `GYM_JWT_SECRET` 环境变量保存至少 32 字节的随机签名密钥；密钥只保留在当前终端环境。
+前提：Python 3.10 以上、Web 运行依赖、根目录的 `config.json` 和已初始化为 v4 的 MySQL 数据库。Web API 使用 `GYM_JWT_SECRET` 环境变量保存至少 32 字节的随机签名密钥；密钥只保留在当前终端环境。
 
 在仓库根目录使用 PowerShell 执行：
 
@@ -90,9 +86,9 @@ $rng.Dispose()
 python -m src.web.main
 ```
 
-启动成功后，Uvicorn 按 `config.json` 的 `web.host` 和 `web.port` 监听，`/docs` 提供 OpenAPI 页面。Ctrl+C 关闭 Worker 与数据库连接池。缺少签名密钥或密钥过短时，检查当前终端的 `GYM_JWT_SECRET`；连接失败、结构版本不符或操作记录表的操作约束过期时，检查数据库配置，库是按旧脚本初始化的就换全新数据库重新执行 v4 初始化。登录用例已实现；启动结果不代表真实数据库和 Web 错误日志路径已验证。
+启动成功后，Uvicorn 按 `config.json` 的 `web.host` 和 `web.port` 监听，`/docs` 提供 OpenAPI 页面。Ctrl+C 关闭 Worker 与数据库连接池。缺少签名密钥或密钥过短时，检查当前终端的 `GYM_JWT_SECRET`；连接失败、结构版本不符或操作记录表的操作约束过期时，检查数据库配置，库是按旧脚本初始化的就换全新数据库重新执行 v4 初始化。
 
-启动时在 `config.json` 的 `log.directory`（默认 `logs/`，相对路径以 `config.json` 所在目录为基准）生成操作日志 `app.log` 与锁文件 `app.log.lock`；日志超过 `log.max_bytes` 时轮转为 `app.log.1` 至 `app.log.<backup_count>`。`logs/` 不进入版本库，CLI 与 Web API 共用同一份日志。管理员在本机用 `python -m src.cmd.logs --config config.json` 按文件权限读取并查询日志。
+启动时在 `config.json` 的 `log.directory`（默认 `logs/`，相对路径以 `config.json` 所在目录为基准）生成操作日志 `app.log` 与锁文件 `app.log.lock`；日志超过 `log.max_bytes` 时轮转为 `app.log.1` 至 `app.log.<backup_count>`。`logs/` 不进入版本库，CLI 与 Web API 共用同一份日志。管理员在本机用 `python -m src.cmd.logs --config config.json` 读取并查询日志；命令不校验角色，能否读取取决于当前系统用户对日志文件的权限。
 
 改用容器部署（MySQL、Web API 与前端站点一起由 Docker Compose 拉起）时，步骤见[容器部署](./deployment.md)。
 
@@ -108,11 +104,11 @@ npm ci
 npm run dev
 ```
 
-开发服务器启动后访问 `http://127.0.0.1:5173`，可以看到登录页；真实登录依赖可连接的 MySQL 与已实现的认证 Logic。自定义地址时，先复制 `.env.example` 为 `.env.local`，修改公开连接配置并重启开发服务器。安装失败时核对 Node 版本和 npm 源；代理连接失败时检查后端进程及地址。构建、单元与浏览器测试步骤见[前端说明](../frontend/README.md)。
+开发服务器启动后访问 `http://127.0.0.1:5173`，可以看到登录页；登录需要可连接的 MySQL 和已启动的 Web API。自定义地址时，先复制 `.env.example` 为 `.env.local`，修改公开连接配置并重启开发服务器。安装失败时核对 Node 版本和 npm 源；代理连接失败时检查后端进程及地址。构建、单元与浏览器测试步骤见[前端说明](../frontend/README.md)。
 
 ### 安装与测试命令
 
-前提：已安装 Python 3.10 以上版本。连接真实数据库时另需可访问的 MySQL 8.4、一个全新的空数据库（例如 `gym_system`）和一个对该库有 `CREATE`、`ALTER`、`INDEX`、`INSERT`、`SELECT`、`UPDATE`、`DELETE` 权限的账号（建外键另需 `REFERENCES`）：`init` 建表、追加索引与外键并写入结构版本记录，只有建表权限的账号会在追加索引或写版本记录时失败；`check` 只读取结构，`SELECT` 即可；`seed` 写入演示账号与档案，需要 `INSERT`；应用运行期间的登记、约课、消课等操作还要 `UPDATE`、`DELETE`。以下命令除特别说明外都在仓库根目录（能看到 `main.py` 的目录）执行；带 `-B -X utf8` 的写法让 Python 不写字节码并按 UTF-8 输出中文。
+前提：已安装 Python 3.10 以上版本。连接真实数据库时另需可访问的 MySQL 8.4、一个全新的空数据库（例如 `gym_system`）和一个对该库有 `CREATE`、`ALTER`、`INDEX`、`INSERT`、`SELECT`、`UPDATE`、`DELETE` 权限的账号（建外键另需 `REFERENCES`）：`init` 建表（索引与外键都写在建表语句里）并写入结构版本记录，只有建表权限的账号会在建带外键的表或写版本记录时失败；`check` 只读取结构，`SELECT` 即可；`seed` 写入演示账号与档案，需要 `INSERT`；应用运行期间的登记、约课、消课等操作还要 `UPDATE`、`DELETE`。以下命令除特别说明外都在仓库根目录（能看到 `main.py` 的目录）执行；带 `-B -X utf8` 的写法让 Python 不写字节码并按 UTF-8 输出中文。
 
 #### 准备虚拟环境并安装依赖
 
@@ -145,7 +141,7 @@ python -B -X utf8 -m src.cmd.test all --config config.test.json    # 全部测�
 
 默认测试成功返回 0，最后一行列出通过数和 `deselected` 数（按模式排除的 MySQL 用例），形如 `548 passed, 46 deselected`，数字随用例数变化；测试失败、未收集到测试或测试环境不可用返回 1。`mysql` 和 `all` 模式需要复制 `config.test.json.example` 为 `config.test.json`，数据库名保持为 `_test` 结尾，并设置 `TEST_DB_PASSWORD`；日常密码变量 `DB_PASSWORD` 不会被测试命令传入子进程。这两个模式在缺少配置、测试库名不以 `_test` 结尾或数据库命名锁被占用时，在清理前返回 1；测试会清理专用库的结构或业务数据，完整前提和失败处理见[后端测试说明](../tests/README.md#mysql-集成测试)。终端界面 `--tui` 的依赖不需要安装：执行 `python -B -X utf8 main.py --tui` 只会输出 `TUI 尚未就绪，请使用默认 CLI 启动。` 并返回 1。
 
-在 Git Bash 这类以管道接收输出的终端里看到中文乱码时，保留命令中的 `-X utf8`，或设置环境变量 `PYTHONUTF8=1`；两者都让 Python 按 UTF-8 输出。依赖安装、默认测试和契约检查已有执行记录；`all` 模式已随 CI（持续集成）在 MySQL 8.4 上运行，结果记入测试笔记。
+在 Git Bash 这类以管道接收输出的终端里看到中文乱码时，保留命令中的 `-X utf8`，或设置环境变量 `PYTHONUTF8=1`；两者都让 Python 按 UTF-8 输出。
 
 #### 配置数据库连接
 
@@ -155,7 +151,7 @@ python -B -X utf8 -m src.cmd.test all --config config.test.json    # 全部测�
 
 #### 初始化、检查数据库并生成演示数据
 
-三个数据库命令由集成测试 `tests/integration/test_database_init.py` 在 MySQL 8.4 上运行验证，结果见[测试笔记](dev-materials-for-report/testing-notes.md)；其中 `seed` 隐藏输入密码的过程由测试替换输入函数验证，尚未在真实终端手工执行。
+三个数据库命令的集成用例在 `tests/integration/test_database_init.py`，其中 `seed` 的密码输入在用例里由测试提供。
 
 ```bash
 python -B -X utf8 -m src.cmd.db init --config config.json
@@ -205,13 +201,14 @@ python -B -X utf8 main.py --config config.json
 | 文件 | 用途 | 对应交付物 |
 |------|------|--------------|
 | [`feature-list.csv`](./feature-list.csv) | 功能范围、优先级、负责人、状态与验收要点 | Project Proposal / 开发与测试 |
-| [根 README 的技术栈](../README.md#技术栈) | 已确定的技术方向与建议选型 | 技术报告 |
+| [根 README 的技术栈](../README.md#技术栈) | 技术栈（Python、MySQL 与前端选型） | 技术报告 |
 | [`project-standards.md`](./project-standards.md) | 代码规范、质量要求、协作与完成标准 | 开发与测试 |
 | [`architecture.md`](./architecture.md) | 系统架构总览、公共约定和前后端分册入口 | 技术报告 / PoC |
 | [`architecture/backend.md`](./architecture/backend.md) | Logic、Service、DB、类型、SQL、权限、事务、后台任务和后端验证 | 技术报告 / PoC |
-| [`architecture/frontend.md`](./architecture/frontend.md) | Web 页面、路由、角色入口、状态、API 使用和前端验收 | 技术报告 / PoC |
+| [`architecture/frontend.md`](./architecture/frontend.md) | Web 页面、路由、角色入口、状态、API 使用和前端测试 | 技术报告 / PoC |
 | [`deployment.md`](./deployment.md) | Docker Compose 容器部署：镜像、编排、初始化与常见失败 | 开发与测试 |
 | [`packaging.md`](./packaging.md) | Windows 可执行文件的本机构建、发布构建工作流、可执行文件与镜像包的用法 | PoC |
+| [`pr-workflow-examples.md`](./pr-workflow-examples.md) | PR 工作流示例：描述模板、自查清单与代码审阅要点 | 开发与测试 |
 
 系统总览集中在 `architecture.md`；后端和前端详细设计分别集中在两个架构分册。
 
