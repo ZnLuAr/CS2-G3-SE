@@ -60,7 +60,7 @@ Windows 上没有 `sha256sum` 时，用 `certutil -hashfile 文件名 SHA256`（
 **步骤**：
 
 ```bash
-# 尚未验证：在 Git 检出里构建，提交号取当前 HEAD
+# 已验证可执行：在 Git 检出里构建，提交号取当前 HEAD
 python -B -X utf8 packaging/windows/build.py
 ```
 
@@ -228,8 +228,9 @@ docker compose up -d --no-build
 
 ## 命令的验证状态
 
-- 已验证（提交 `611eb377`，Windows 11 本机）：把提交用 `git archive` 导出到全新目录，用全新的 Python 3.13 虚拟环境执行 `python -B -X utf8 packaging/windows/build.py --commit <提交号>`，约 15 分钟完成，44 个冒烟用例通过，发布目录 11 个文件，`SHA256SUMS.txt` 核对 8 个文件全部一致，`BUILD-INFO.txt` 的提交号与导出的提交一致。
-- 尚未验证：在 Git 检出里不带 `--commit` 构建（提交号取当前 HEAD）；持续集成上 `exe` 与 `images` 两个作业的实际运行（PR 触发的运行还没有取得结果）；推送 `v*` 标签后 `release` 作业创建草稿 Release；用可执行文件连上真实数据库后的业务流程；在目标机器上导入镜像包后执行 `docker compose up -d --no-build`；可执行文件按 Ctrl+C、关闭窗口时的退出方式；下载后首次运行的 SmartScreen 提示；Windows 10 上的运行。
+- 已验证（提交 `dd9726a0`，Windows 11 本机）：按 Git for Windows 的默认换行符设置（`core.autocrlf=true`，文本文件检出为 CRLF）把提交克隆到全新目录，用全新的 Python 3.13 虚拟环境执行 `python -B -X utf8 packaging/windows/build.py`（不带 `--commit`，提交号取当前 HEAD）。860 秒完成，44 个冒烟用例通过，发布目录 11 个文件，`SHA256SUMS.txt` 核对 8 个文件全部一致，`BUILD-INFO.txt` 的提交号等于 `git rev-parse HEAD`，构建后工作树仍然没有未提交的改动；在全新的空目录里运行 `gym-cli.exe --help`，退出码 0。
+- 已验证（同一提交，Windows 11 本机）：用 `git archive` 把提交导出到没有 `.git` 的全新目录，用全新的 Python 3.13 虚拟环境执行 `python -B -X utf8 packaging/windows/build.py --commit <提交号>`。836 秒完成，44 个冒烟用例通过，发布目录 11 个文件，`SHA256SUMS.txt` 核对 8 个文件全部一致，`BUILD-INFO.txt` 的提交号等于给出的提交号。
+- 尚未验证：持续集成上 `exe` 与 `images` 两个作业的实际运行（PR 触发的运行还没有取得结果）；推送 `v*` 标签后 `release` 作业创建草稿 Release；用可执行文件连上真实数据库后的业务流程；在目标机器上导入镜像包后执行 `docker compose up -d --no-build`；可执行文件按 Ctrl+C、关闭窗口时的退出方式；下载后首次运行的 SmartScreen 提示；Windows 10 上的运行。
 
 ## 脚本一览
 
