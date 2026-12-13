@@ -60,8 +60,9 @@ jobs:
       - name: 构建、核对、冒烟并写构建信息
         run: python -B -X utf8 packaging/windows/build.py
       - name: 核对构建信息里的提交并列出发布文件
+        # 这里的 python 带 -X utf8：Windows 运行机的控制台代码页写不出中文，核对结论里有中文。
         run: |
-          python - <<'EOF'
+          python -X utf8 - <<'EOF'
           import json
           import os
           from pathlib import Path
@@ -107,7 +108,8 @@ jobs:
 
   images:
     name: Docker 镜像包（gym-api 与 gym-web）
-    # 固定用 24.04：它自带的 Docker 28 没有启用 containerd 镜像存储，回读核对里比较的镜像 ID 是同一个口径。
+    # 固定用 24.04（Docker 28）：回读核对比较导出前后的镜像 ID，这个核对只在它的 Docker 28 上运行过；
+    # ubuntu-latest 已指向 26.04（Docker 29），没有在那里验证过。
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -135,6 +137,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           REVISION: ${{ github.sha }}
         run: |
+          docker version --format 'Docker {{.Server.Version}}'
+          docker compose version
           # web 镜像按根路径部署构建（VITE_BASE=/）；经前置网关以 /gym/ 部署的形态要重新构建。
           docker build \
             --label "org.opencontainers.image.revision=$REVISION" \
