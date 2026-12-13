@@ -47,15 +47,15 @@
 
 | 姓名 | 负责部分 | GitHub ID |
 |------|----------|-----------|
-| MINGJIN LI | 体测、收款、报表 | Matthew-0223 |
-| XINGZHOU PENG | 会员、会员卡 | xing-520 |
-| YIHAO QIAN | 签到、评价 | - |
-| TUAO SONG | 器械、体测 | - |
-| JIAFENG YE | 账号与权限、异常与日志 | Kelvinvoyage |
-| WEIJIE ZHOU | 教练、课程、预约 | Q123422 |
-| YUXI ZHU | 课程、预约 | shaun070119 |
-| Guanyu ZHOU | 文档报告编写 | - |
-| Lvzhen ZHOU | 浏览器前端、整体测试与其余部分 | ZnLuAr |
+| MINGJIN LI | 体测、收款、报表 | [Matthew-0223](https://github.com/Matthew-0223) |
+| XINGZHOU PENG | 会员、会员卡 | [xing-520](https://github.com/xing-520) |
+| YIHAO QIAN | 签到、评价 | [QYH662](https://github.com/QYH662) |
+| TUAO SONG | 器械、体测 | [stastasta777](https://github.com/stastasta777) |
+| JIAFENG YE | 账号与权限、异常与日志 | [Kelvinvoyage](https://github.com/Kelvinvoyage) |
+| WEIJIE ZHOU | 教练、课程、预约 | [Q123422](https://github.com/Q123422) |
+| YUXI ZHU | 课程、预约 | [shaun070119](https://github.com/shaun070119) |
+| Guanyu ZHOU | 文档报告编写 | [JOJOgy](https://github.com/JOJOgy) |
+| Lvzhen ZHOU | 浏览器前端、整体测试与其余部分 | [ZnLuAr](https://github.com/ZnLuAr) |
 
 ## 仓库结构
 
@@ -141,26 +141,28 @@
 └── README.md                       # 本文件
 ```
 
-`__init__.py` 标识 Python 包，异常包还统一导出公共类型。共用的数据类型在 [contracts.py](./src/models/contracts.py)；[会员档案服务](./src/services/member_service.py)展示公开方法签名和中文说明的写法。后端测试分类与运行步骤见 [tests/README.md](./tests/README.md)，浏览器应用与测试见 [frontend/README.md](./frontend/README.md)。
+> 共用的数据类型在 [contracts.py](./src/models/contracts.py)；[会员档案服务](./src/services/member_service.py)展示公开方法签名和中文说明的写法。后端测试分类与运行步骤见 [tests/README.md](./tests/README.md)，浏览器应用与测试见 [frontend/README.md](./frontend/README.md)。
+>
+> 会员、教练、前台和管理员四类身份的业务按「购买产品 → 约私教 → 签到 → 消课 → 评价」接入后端三层，另有器械管理、体测记录、门禁入场、候补、赠卡规则、通知、操作日志与经营报表。产品与销售（含会员卡与课包权益、赠卡规则、订单查询和门禁入场）、账号维护与操作日志查询、预约、签到消课、课程评价、会员档案、课程与排课、器械、体测、通知、推荐和报表提供命令行入口；浏览器端 `frontend/` 是 Vue 单页应用，提供登录、会员、教练、前台与管理员页面及前端测试入口。各功能的编号、负责人与验收要求见[功能清单](./docs/feature-list.csv)。
+>
+> 架构入口见 `docs/architecture.md`，详细合同分别见前后端分册。`--help` 和 `python -m src.cmd.test` 不连接 MySQL。
+>
+> 默认 CLI 与 Web API 都会启动候补核对和推荐刷新的周期任务；关闭应用时先等待任务退出，再释放数据库连接池。候补核对每 300 秒一轮，推荐刷新每 30 秒检查一次有没有新的刷新请求。
+>
+> 帮助与默认测试命令（先按[安装步骤](./docs/README.md#安装与测试命令)准备依赖，在仓库根目录执行）：
+>
+> ```bash
+> python main.py --help
+> python -m src.cmd.test
+> ```
+>
+> 数据库命令 `init`（建立 v4 表结构）、`check`（核对必需表和结构版本）和 `seed`（交互输入四类演示密码）的 MySQL 集成用例在 `tests/integration/test_database_init.py`，用例里的密码输入由测试提供。
+>
+> 从源码运行时，先创建空数据库，将连接信息填入本地 `config.json`，再按[安装与测试命令](./docs/README.md#安装与测试命令)中的步骤执行；命令、预期输出和常见失败的处理都写在该节。用 Docker Compose 一次性部署 MySQL、后端接口与前端站点的步骤见[容器部署](./docs/deployment.md)。专用测试库准备与清理规则见[后端测试说明](./tests/README.md#mysql-集成测试)。
+>
+> 文档组织、协作步骤和技术合同见本项目的参与指引、项目规范与架构分册。
 
-会员、教练、前台和管理员四类身份的业务按「购买产品 → 约私教 → 签到 → 消课 → 评价」接入后端三层，另有器械管理、体测记录、门禁入场、候补、赠卡规则、通知、操作日志与经营报表。产品与销售（含会员卡与课包权益、赠卡规则、订单查询和门禁入场）、账号维护与操作日志查询、预约、签到消课、课程评价、会员档案、课程与排课、器械、体测、通知、推荐和报表提供命令行入口；浏览器端 `frontend/` 是 Vue 单页应用，提供登录、会员、教练、前台与管理员页面及前端测试入口。各功能的编号、负责人与验收要求见[功能清单](./docs/feature-list.csv)。
-
-架构入口见 `docs/architecture.md`，详细合同分别见前后端分册。`--help` 和 `python -m src.cmd.test` 不连接 MySQL。
-
-默认 CLI 与 Web API 都会启动候补核对和推荐刷新的周期任务；关闭应用时先等待任务退出，再释放数据库连接池。候补核对每 300 秒一轮，推荐刷新每 30 秒检查一次有没有新的刷新请求。
-
-帮助与默认测试命令（先按[安装步骤](./docs/README.md#安装与测试命令)准备依赖，在仓库根目录执行）：
-
-```bash
-python main.py --help
-python -m src.cmd.test
-```
-
-数据库命令 `init`（建立 v4 表结构）、`check`（核对必需表和结构版本）和 `seed`（交互输入四类演示密码）的 MySQL 集成用例在 `tests/integration/test_database_init.py`，用例里的密码输入由测试提供。
-
-从源码运行时，先创建空数据库，将连接信息填入本地 `config.json`，再按[安装与测试命令](./docs/README.md#安装与测试命令)中的步骤执行；命令、预期输出和常见失败的处理都写在该节。用 Docker Compose 一次性部署 MySQL、后端接口与前端站点的步骤见[容器部署](./docs/deployment.md)。专用测试库准备与清理规则见[后端测试说明](./tests/README.md#mysql-集成测试)。
-
-文档组织、协作步骤和技术合同见本项目的参与指引、项目规范与架构分册。
+---
 
 ## 小组协作规范
 
@@ -453,4 +455,4 @@ CLI 在可信教学终端连接 MySQL；Web 前端通过服务器提供的 API �
 
 ## 许可
 
-本项目采用 MIT 许可（MIT License）：任何人可以免费取得本软件及其副本，并使用、复制、修改、合并、发布、分发、再许可和销售，条件是在所有副本或实质部分中保留版权声明和许可声明；软件按“原样”提供，不附带任何形式的担保，作者与版权持有人不承担任何因软件或对其使用产生的索赔、损害或其他责任。许可全文见仓库根目录的 [LICENSE](./LICENSE)。
+项目采用 MIT 许可（MIT License）：任何人可以免费取得本软件及其副本，并使用、复制、修改、合并、发布、分发、再许可和销售，条件是在所有副本或实质部分中保留版权声明和许可声明；软件按“原样”提供，不附带任何形式的担保，作者与版权持有人不承担任何因软件或对其使用产生的索赔、损害或其他责任。许可全文见仓库根目录的 [LICENSE](./LICENSE)。
