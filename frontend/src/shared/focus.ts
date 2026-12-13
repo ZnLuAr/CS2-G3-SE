@@ -18,11 +18,23 @@ export function revealThenFocus(container: HTMLElement, target: HTMLElement): vo
  * 本机的 Edge 159 与 Chromium 149 会留。
  */
 export function focusBelowTopbar(container: HTMLElement): void {
-  const topbar = document.querySelector('.topbar')?.getBoundingClientRect()
+  // 页面上没有吸顶顶栏时，顶栏下沿按视口上沿算。
+  const barBottom = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
   const top = container.getBoundingClientRect().top
-  if ((topbar && top < topbar.bottom) || top >= window.innerHeight) {
+  if (top < barBottom || top >= window.innerHeight) {
     const margin = parseFloat(getComputedStyle(container).scrollMarginTop) || 0
-    window.scrollTo({ top: window.scrollY + top - margin, behavior: 'instant' })
+    scrollWindowTo(window.scrollY + top - margin)
   }
   container.focus({ preventScroll: true })
+}
+
+/** 立即滚动窗口到给定位置。取 `instant` 是为了不受样式表里 `scroll-behavior` 的影响；
+ *  这个取值是后来才加进 ScrollBehavior 的，较早的内核对它抛 TypeError，那时退回不指定滚动行为的调用。 */
+function scrollWindowTo(top: number): void {
+  try {
+    window.scrollTo({ top, behavior: 'instant' })
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error
+    window.scrollTo({ top })
+  }
 }
