@@ -109,7 +109,7 @@ python -B -X utf8 packaging/windows/build.py --commit <40 位提交号>
 - **`构建前提不满足：无法确定构建提交`**：源码目录没有 `.git`，加 `--commit <40 位提交号>`。
 - **`构建前提不满足：--commit 给出的提交（…）与这里检出的 HEAD（…）不同`**：构建的是检出的源码，先检出要构建的提交再运行。
 - **`工作树有未提交的改动，构建信息无法对应到提交`**（退出码 3）：先提交或还原改动。未跟踪的文件也算改动，被 `.gitignore` 忽略的不算。
-- **`构建前提不满足：标签名要形如 v1.2.3`**：构建所在的标签不是 `v` 加数字，用 `--version` 给出版本号。
+- **`构建前提不满足：标签名要形如 v1.2.3`**：环境变量 `GITHUB_REF_TYPE` 是 `tag`、`GITHUB_REF_NAME` 不是 `v` 加 1 到 4 段数字时出现，用 `--version` 给出版本号。本机的 Git 检出里，HEAD 上不合约定的标签会被忽略，版本号是默认值 `1.0.0`，`BUILD-INFO.txt` 的「产品版本」一行写着来源是「默认值」。
 - **`pip 安装：退出码 1`**：多与网络有关。看 `build/windows/logs/02-pip-install.log`，恢复网络后重跑同一条命令。
 - **`已安装的版本与约束不同：…`**：约束文件里的某个版本在当前的 Python 上没有装上。按 `packaging/windows/constraints.txt` 顶部注释的说明更新约束，再加 `--recreate-venv` 重跑。
 - **第 4 步（清单核对）停下，输出里的 `secret_pattern_findings` 不是空列表**：产物的数据文件里查到了密码、密钥的样式。每一项的 `file` 是命中的文件，`pattern` 是样式名，`matched_length` 是命中片段的长度（不记录内容）；同样的内容保存在该产物的核对结果 `build/windows/gen/inspect-<名称>-<形态>.json` 里，它的 `problems` 一项是「数据文件里有疑似密码或密钥的内容」。样式名有四种：`json_password_field` 是 JSON 里取值非空的 `password` 字段，`password_env_assignment` 是 `DB_PASSWORD`、`TEST_DB_PASSWORD`、`GYM_JWT_SECRET` 三个变量的赋值，`private_key_block` 是私钥块，`database_url_with_credentials` 是带账号密码的数据库地址。命中的是不该进包的配置或密钥时，去掉它的来源后重新构建；是第三方包的数据文件被误报时，调整 `packaging/windows/inspect_bundle.py` 里 `SECRET_PATTERNS` 对应的样式，提交后加 `--skip-build` 重跑。
