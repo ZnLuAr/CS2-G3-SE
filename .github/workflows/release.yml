@@ -1,9 +1,14 @@
 # 发布构建：在 v* 标签上构建 Windows 可执行文件与 Docker 镜像包，并创建草稿 Release。
 # 三个作业：
 # - exe：在 windows-latest 上按 docs/packaging.md 的同一条命令构建、核对、冒烟，上传发布目录 dist/release/；
-# - images：在 ubuntu-latest 上构建 gym-api、gym-web 两个镜像，导出成镜像包并回读核对；
+# - images：在 ubuntu-24.04 上构建 gym-api、gym-web 两个镜像，导出成镜像包并回读核对；
 # - release：前两个作业都成功后，只在标签推送事件上创建草稿 Release 并附上全部文件。
-#   发布由维护者在 Releases 页面手动完成；手动运行（workflow_dispatch）只产出构建产物，不创建 Release。
+#   发布由维护者在 Releases 页面手动完成。
+# 触发方式与各作业是否执行：
+# - 推送 v 开头的标签：三个作业都执行；
+# - 向 dev 提交、改动涉及 packaging/、本文件、Dockerfile、frontend/Dockerfile 或 compose.yml 的 PR：
+#   只执行前两个作业，用来验证构建本身；产物只作为工作流产物保留，镜像不推送到任何仓库；
+# - 在分支或标签上手动运行（workflow_dispatch）：同上，不创建 Release。
 # 不需要 secrets：创建草稿用的是工作流自带的 GITHUB_TOKEN。
 name: 发布构建
 
@@ -11,11 +16,21 @@ on:
   push:
     tags:
       - "v*"
+  pull_request:
+    branches:
+      - dev
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+      - "Dockerfile"
+      - "frontend/Dockerfile"
+      - "compose.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# 同一个标签或 PR 的两次运行不并发，后一次排队而不是取消前一次（标签上的运行不能留下半成品）。
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -34,7 +49,10 @@ jobs:
         run: |
           git config --global core.autocrlf false
           git config --global core.eol lf
+      # 检出后不在本地 Git 配置里保留令牌：后面的步骤只读源码、不上传回仓库。
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -65,8 +83,9 @@ jobs:
           ls -l dist/release
           cat dist/release/SHA256SUMS.txt
           cat dist/release/BUILD-INFO.txt
-      - name: 失败时保留日志与核对结果
-        if: failure()
+      - name: 失败或被取消时保留日志与核对结果
+        # 作业超时后的状态是被取消（cancelled），不是失败；这种情况下同样要留下日志。
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: windows-x64-logs
@@ -88,17 +107,22 @@ jobs:
 
   images:
     name: Docker 镜像包（gym-api 与 gym-web）
-    runs-on: ubuntu-latest
+    # 固定用 24.04：它自带的 Docker 28 没有启用 containerd 镜像存储，回读核对里比较的镜像 ID 是同一个口径。
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: 计算镜像标签用的版本号
         id: version
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          # 与可执行文件作业取版本号的规则相同：标签 v1.2.3 对应 1.2.3，其余情况是 1.0.0。
+          # 标签 v1.2.3 对应 1.2.3，其余情况（PR 与分支上的手动运行）是 1.0.0。可执行文件作业在没有标签事件时
+          # 取构建提交上 v 开头的版本标签；两个作业的检出都是只取触发用引用的浅检出，里面没有别的标签，
+          # 所以这时它得到的也是 1.0.0，两个作业的版本号一致。
           if [ "$REF_TYPE" = "tag" ]; then version="${REF_NAME#v}"; else version="1.0.0"; fi
           if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}$'; then
             echo "标签名要形如 v1.2.3（v 加 1 到 4 段数字），收到：$REF_NAME" >&2
@@ -206,9 +230,9 @@ jobs:
   release:
     name: 草稿 Release
     needs: [exe, images]
-    # 只在推送 v 开头的标签时创建；从分支手动运行时两个构建作业照常执行，本作业跳过。
+    # 只在推送 v 开头的标签时创建；PR 与分支上的手动运行两个构建作业照常执行，本作业跳过。
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
@@ -250,6 +274,13 @@ jobs:
             find "$windows" -mindepth 1
             exit 1
           fi
+          # 镜像包按版本号命名，必须是本标签版本的那两个，并且只有这两个。
+          for image in gym-api gym-web; do
+            if [ ! -f "release-assets/images/$image-$version-linux-amd64.tar.gz" ]; then
+              echo "缺少镜像包 $image-$version-linux-amd64.tar.gz" >&2
+              exit 1
+            fi
+          done
           images=$(find release-assets/images -maxdepth 1 -type f | wc -l)
           if [ "$images" -ne 2 ]; then
             echo "镜像包应当是 2 个，实际 $images 个" >&2
