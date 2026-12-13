@@ -207,6 +207,7 @@ python -B -X utf8 main.py --config config.json
 | [`architecture/backend.md`](./architecture/backend.md) | Logic、Service、DB、类型、SQL、权限、事务、后台任务和后端验证 | 技术报告 / PoC |
 | [`architecture/frontend.md`](./architecture/frontend.md) | Web 页面、路由、角色入口、状态、API 使用和前端测试 | 技术报告 / PoC |
 | [`deployment.md`](./deployment.md) | Docker Compose 容器部署：镜像、编排、初始化与常见失败 | 开发与测试 |
+| [`packaging.md`](./packaging.md) | Windows 可执行文件的本机构建、发布构建工作流、可执行文件与镜像包的用法 | PoC |
 | [`pr-workflow-examples.md`](./pr-workflow-examples.md) | PR 工作流示例：描述模板、自查清单与代码审阅要点 | 开发与测试 |
 
 系统总览集中在 `architecture.md`；后端和前端详细设计分别集中在两个架构分册。

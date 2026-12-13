@@ -28,6 +28,7 @@
 | 学习怎么用 Git / PR 协作 | 本 README 的[小组协作规范](#小组协作规范) |
 | 查看功能细项与分工 | [`docs/feature-list.csv`](./docs/feature-list.csv) |
 | 了解技术栈 | 本 README 后部的[技术栈](#技术栈)（Python、MySQL、FastAPI 和 Vue，默认命令行界面） |
+| 构建 Windows 可执行文件，或查看发布包里有什么、怎么用 | [`docs/packaging.md`](./docs/packaging.md)（本机构建、发布构建工作流、可执行文件与镜像包的用法） |
 
 > ⚠️ **报告素材（决策记录、开发日志、测试笔记、会议记录）应该边开发边写**，不应拖到 ddl 才回忆。课程评分看的是**过程**——素材从哪积累、最终报告就有多少话可说。
 
@@ -123,6 +124,7 @@
 │   ├── dev.txt                     # 开发与测试工具
 │   └── all.txt                     # 全部运行依赖，不含测试工具
 ├── examples/                       # 可运行示例：README.md 与器械体测统计 statistics_demo.py
+├── packaging/                      # Windows 可执行文件的构建脚本
 ├── docs/                           # 文档目录
 │   ├── README.md                   # 文档索引
 │   ├── architecture.md             # 系统架构总览
