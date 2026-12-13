@@ -90,7 +90,7 @@ python -B -X utf8 packaging/windows/build.py --commit <40 位提交号>
 6. 把 4 个程序的目录形态各压成一个 zip，放在 `dist/zip/`。
 7. 三种核对覆盖了全部产物并且全部通过时，重建发布目录 `dist/release/`：把 4 个单文件 exe 和 4 个 zip 复制进去，写 `BUILD-INFO.txt`、`BUILD-INFO.json` 和校验和文件 `SHA256SUMS-<提交短号>.txt`。
 
-构建前提满足后，每次运行开始时先删除上一次的发布目录，七步全部成功后由第 7 步重建。所以 `dist/release/` 存在，就表示最近一次开始构建的运行成功，任何一步失败后它都不存在，不会留着上一次的文件或只写了一部分。解释器不符、构建前提不满足（退出码 2）或工作树有未提交的改动（退出码 3）时构建没有开始，上一次的发布目录原样保留；这时它对应上一次的提交，以 `BUILD-INFO.txt` 的「提交」一行为准。
+构建前提满足后，每次运行开始时先删除上一次的发布目录，七步全部成功后由第 7 步重建。所以 `dist/release/` 存在，就表示最近一次开始构建的运行成功，任何一步失败后它都不存在，不会留着上一次的文件或只写了一部分。解释器不符、构建前提不满足（退出码 2）或工作树有未提交的改动（退出码 3）时构建没有开始，上一次的发布目录原样保留；这时它对应上一次的提交，以 `BUILD-INFO.txt` 的「提交」一行为准。上一次的发布目录删除失败时（退出码 2）构建同样没有开始，但目录里可能已经删掉了一部分，不能再当作上一次构建的结果使用。
 
 发布目录 `dist/release/` 里是随发布包分发的全部文件，持续集成上传和 Release 附件用的就是它。`dist/onedir/`、`dist/onefile/` 是完整的构建产物（含冒烟专用的 `gym-testtool`），`dist/zip/` 是压缩包；中间文件在 `build/windows/`：构建虚拟环境、生成的 spec（PyInstaller 的打包描述文件）、日志、核对结果。两个目录都被 `.gitignore` 忽略。
 
@@ -109,10 +109,11 @@ python -B -X utf8 packaging/windows/build.py --commit <40 位提交号>
 - **`构建前提不满足：无法确定构建提交`**：源码目录没有 `.git`，加 `--commit <40 位提交号>`。
 - **`构建前提不满足：--commit 给出的提交（…）与这里检出的 HEAD（…）不同`**：构建的是检出的源码，先检出要构建的提交再运行。
 - **`工作树有未提交的改动，构建信息无法对应到提交`**（退出码 3）：先提交或还原改动。未跟踪的文件也算改动，被 `.gitignore` 忽略的不算。
+- **`构建没有开始：上一次的发布目录 … 删除失败（…）`**（退出码 2）：`dist/release/` 里有文件被占用，例如打开着里面的 `BUILD-INFO.txt`，或杀毒软件正在扫描刚生成的 exe。关闭占用它的程序后重跑同一条命令。
 - **`构建前提不满足：标签名要形如 v1.2.3`**：环境变量 `GITHUB_REF_TYPE` 是 `tag`、`GITHUB_REF_NAME` 不是 `v` 加 1 到 4 段数字时出现，用 `--version` 给出版本号。本机的 Git 检出里，HEAD 上不合约定的标签会被忽略，版本号是默认值 `1.0.0`，`BUILD-INFO.txt` 的「产品版本」一行写着来源是「默认值」。
 - **`pip 安装：退出码 1`**：多与网络有关。看 `build/windows/logs/02-pip-install.log`，恢复网络后重跑同一条命令。
 - **`已安装的版本与约束不同：…`**：约束文件里的某个版本在当前的 Python 上没有装上。按 `packaging/windows/constraints.txt` 顶部注释的说明更新约束，再加 `--recreate-venv` 重跑。
-- **第 4 步（清单核对）停下，输出里的 `secret_pattern_findings` 不是空列表**：产物的数据文件里查到了密码、密钥的样式。每一项的 `file` 是命中的文件，`pattern` 是样式名，`matched_length` 是命中片段的长度（不记录内容）；同样的内容保存在该产物的核对结果 `build/windows/gen/inspect-<名称>-<形态>.json` 里，它的 `problems` 一项是「数据文件里有疑似密码或密钥的内容」。样式名有四种：`json_password_field` 是 JSON 里取值非空的 `password` 字段，`password_env_assignment` 是 `DB_PASSWORD`、`TEST_DB_PASSWORD`、`GYM_JWT_SECRET` 三个变量的赋值，`private_key_block` 是私钥块，`database_url_with_credentials` 是带账号密码的数据库地址。命中的是不该进包的配置或密钥时，去掉它的来源后重新构建；是第三方包的数据文件被误报时，调整 `packaging/windows/inspect_bundle.py` 里 `SECRET_PATTERNS` 对应的样式，提交后加 `--skip-build` 重跑。
+- **第 4 步（清单核对）停下，输出里的 `secret_pattern_findings` 不是空列表**：产物的数据文件里查到了密码、密钥的样式。每一项的 `file` 是命中的文件，`pattern` 是样式名，`matched_length` 是命中片段的长度（不记录内容）；同样的内容保存在该产物的核对结果 `build/windows/gen/inspect-<名称>-<形态>.json` 里，它的 `problems` 一项是「数据文件里有疑似密码或密钥的内容」。样式名有四种：`json_password_field` 是 JSON 里取值非空的 `password` 字段，`password_env_assignment` 是 `DB_PASSWORD`、`TEST_DB_PASSWORD`、`GYM_JWT_SECRET` 三个变量的赋值，`private_key_block` 是私钥块，`database_url_with_credentials` 是带账号密码的数据库地址。命中的是不该进包的配置或密钥时，去掉它的来源后重新构建；是第三方包的数据文件被误报时，调整 `packaging/windows/inspect_bundle.py` 里 `SECRET_PATTERNS` 对应的样式，提交后重新构建（不加 `--skip-build`：已有 exe 的文件属性里还是旧的提交号，第 3 步会因此停下）。
 - **冒烟有用例失败**：结果明细在 `build/windows/gen/smoke-results.json` 的 `details`，每个用例有检查项和命令输出。可能的原因有：杀毒软件拦截或隔离了单文件 exe；上一次运行留下的同名进程（在任务管理器里查 `gym-web.exe`、`gym-testtool.exe`）。某个用例的进程超过限定时间没有结束时，它和它的子进程被强制结束，这个用例记为失败，后面的用例照常运行。处理后加 `--skip-build` 重跑，只重做第 3 步起的部分。
 - **第 3 步报 `exe 文件属性里的提交号（…）不是本次构建的提交`**，或**第 7 步报 `构建信息没有写出：有记录属于别的提交`**：`--skip-build` 沿用的产物（或压缩包）不是当前提交、当前版本号构建的。去掉 `--skip-build` 重新构建。
 
@@ -122,9 +123,9 @@ python -B -X utf8 packaging/windows/build.py --commit <40 位提交号>
 
 **配置文件**：把 `config.json.example` 复制为 `config.json` 并填写数据库连接。可执行文件从启动时的当前目录读 `config.json`，不是从 exe 所在目录读。`gym-cli.exe`、`gym-db.exe`、`gym-logs.exe` 可以用 `--config` 指定路径，`gym-logs.exe` 必须带 `--config`；`gym-web.exe` 没有这个参数，要在放有 `config.json` 的目录里启动。操作日志写在 `config.json` 所在目录的 `logs/` 下。
 
-**所在目录**：一个专门的工作目录，里面放 `config.json` 和可执行文件。单文件形态放 exe 本身；目录形态先解压 zip，整个目录一起放，不能只拿主程序。
+**所在目录**：一个专门的工作目录，里面放 `config.json` 和可执行文件。单文件形态放 exe 本身；目录形态先解压 zip，整个目录一起放，不能只拿主程序。两种形态下 Web API 都要在放有 `config.json` 的目录里启动。
 
-**步骤**（PowerShell）：
+**步骤**（PowerShell，以单文件形态为例）：
 
 ```powershell
 # 计划中，尚未验证
@@ -133,6 +134,8 @@ $env:GYM_JWT_SECRET = "<至少 32 字节的随机值>"
 .\gym-web.exe                               # Web API，监听 config.json 的 web.host 与 web.port
 .\gym-cli.exe --config config.json          # 命令行界面
 ```
+
+目录形态的主程序在解压出来的目录里，命令里的 `.\gym-<名称>.exe` 换成 `.\gym-<名称>\gym-<名称>.exe`，例如 `.\gym-db\gym-db.exe init --config config.json`、`.\gym-web\gym-web.exe`、`.\gym-cli\gym-cli.exe --config config.json`。
 
 `GYM_JWT_SECRET` 是访问令牌的签名密钥，Web API 必需，只对设置它的那个窗口有效，生成方法见[启动 Web API](./README.md#启动-web-api)。数据库密码可以写在 `config.json` 的 `database.password`，也可以留空后用环境变量 `DB_PASSWORD` 提供。
 
@@ -147,7 +150,7 @@ $env:GYM_JWT_SECRET = "<至少 32 字节的随机值>"
 | 进程数 | 1 | 2（引导程序和实际运行的子进程） |
 | 强制结束 | 结束该进程 | 只结束引导程序时，子进程会继续运行 |
 | 被杀毒软件误报的可能 | 较低 | 较高 |
-| 启动耗时 | 短 | 长：命令行界面 `--help` 的耗时是目录形态的约 2.4 倍（中位数 2.1 秒对 0.9 秒） |
+| 启动耗时 | 短 | 长：每次运行先解压，再启动 |
 
 **运行时需要知道的几件事**：
 

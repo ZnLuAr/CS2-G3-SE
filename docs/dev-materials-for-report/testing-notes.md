@@ -8,6 +8,19 @@
 
 ## 测试思路与策略
 
+### [2026-12-14] PR #91 自动审计修正后的单元测试：打包单元测试 202 项全部通过，新增用例对修正的钉住核对
+
+- **环境与版本**：Windows 11 本机，仓库虚拟环境的解释器 Python 3.13.9、pytest 8.4.2，没有安装 PyInstaller；不连数据库。被测的是提交 `a73f9ae6` 里的脚本与用例，本条所在的提交只改文档和记录。
+- **用例变化**：`tests/unit/test_packaging_windows.py` 由 161 项补到 202 项，测试函数 92 个补到 119 个；新增用例分在三个已有的类（`TestBuildSteps`、`TestSmokePlumbing`、`TestSmokeRoot`）和四个新建的类（`TestBuildExeRun`、`TestBundleImports`、`TestBundleInspection`、`TestProbeChecks`）里。
+  - `build_exe.py`（`TestBuildExeRun`，构建目录都指到临时仓库，版本探测与 PyInstaller 换成固定返回值）：PyInstaller 退出码 0 而产物路径不存在时，脚本的退出码与构建记录里的 `exit_code` 都是 1，记录里没有 `path`，标准错误里有「产物路径不存在」；PyInstaller 自己的退出码是 2 时照原样保留；产物存在时记下 PyInstaller 的退出码、形态和路径。运行过 PyInstaller（退出码 0 和 1 各一项）之后，事先放在 `build/windows/gen/` 的 `version-consistency.json`、两个 `inspect-*.json` 和 `smoke-results.json` 都被删除，构建记录和版本文件还在；`--spec-only` 不删。
+  - `build.py`（`TestBuildSteps`）：没有上一次的发布目录时不调用删除，各步照常进行；删除抛 `PermissionError` 时退出码 2、任何一步都没有开始，标准错误以「构建没有开始：上一次的发布目录」开头，带原因和「关闭占用它的程序后重试」。
+  - `inspect_bundle.py`（`TestBundleImports`、`TestBundleInspection`）：`src/web/main.py` 里的绝对导入解析成 `src.web.security` 与 `src.web.security.TokenManager`；相对导入的三种写法（单点导入同级模块、包入口里导入子模块、两点导入上一级模块）仍按所在的包解析；引用缺失模块的打包模块只列出 `src.web.main`。整项核对照常走 `main`：归档用替身（归档项、PYZ 模块与各项内容由用例登记，当作 PyInstaller 的 `archive.readers` 模块放进 `sys.modules`），仓库和构建虚拟环境里的时区目录指到临时目录。齐全的产物通过；归档里没有 PYZ 时 `problems` 是「归档里没有 PYZ，无法核对模块覆盖」；没有 tzdata 包、或包里没有时区文件时 `problems` 是「取不到构建虚拟环境里 tzdata 包的时区文件清单，无法核对时区数据是否齐全」，这两种情形下包里还缺着 UTC，原来查不出来；清单齐全而包里缺 UTC 时是「时区数据不全」，补上后通过；包里缺 `src.web.security` 而 `src.web.main` 引用它时是「已打包模块引用的 src 模块没有进包」。
+  - `launchers/testtool_launcher.py`（`TestProbeChecks`）：按路径加载冒烟专用入口后直接调用两个探测函数，库用真的。argon2 一项：正确口令通过、错误口令被拒绝时返回哈希算法名 `argon2id` 和两个 True；把校验函数换成「正确口令没有通过」「错误口令没有被拒绝」「两个结果都不对」三种替身时都抛 `AssertionError`。pydantic 一项：带空格大小写的用户名被规范化成 `demo_member`、一个字符的用户名被拒绝；把模型换成只有长度规则、不做规范化的，或只做规范化、没有长度规则的，都抛 `AssertionError`。
+  - `smoke.py`（`TestSmokePlumbing`、`TestSmokeRoot`，`subprocess.run` 换成替身）：PowerShell 以退出码 1 结束时 `processes_named` 抛 `SubprocessError`（信息里带程序名和标准错误的第一行），`listed_processes` 返回 None；脚本第一句是 `$ErrorActionPreference = 'Stop'; `；退出码 0、输出为空时返回空列表。`kill_pid` 在 taskkill 退出码 0、128 时分别返回 True、False，命令是 `taskkill /PID 12 /F`；taskkill 没有确认结束时 `stop_tree` 返回空列表，`stop_server` 的 `survivors` 为空而收尾的 `leftovers` 仍列出这个进程。文件属性里的 `Comments` 是 null 时版本信息用例记为不通过，未满足的是「备注含提交号」「备注含构建时间」「备注里的形态与产物一致」三项；备注齐全时通过。`--forms`、`--entries` 的六种不合法写法（不认识的值、混有不认识的值、空串、只有一个逗号）都返回退出码 2、没有创建冒烟用例对象、带着标记文件的冒烟目录原样保留；合法的取值原样交给冒烟用例对象。
+- **本机结果**：`python -B -X utf8 -m pytest tests/unit/test_packaging_windows.py -p no:cacheprovider` 收集 202 项，202 通过、失败 0、跳过 0，多次运行的用时在 4 到 9 秒之间，最后一次 8.47 秒；`python -B -X utf8 -m pytest tests/contracts -q` 43 项通过，1.22 秒；六个改动过的 Python 文件用 `python -B -X utf8 -m py_compile` 都能编译；`git diff --check` 没有输出；改动过的七个文件回车符都是 0。
+- **反向核对**：把五个脚本临时换回提交 `4d6a9e5a` 的版本再跑同一份用例，32 项失败、170 项通过，失败的都是本条新增的用例，每条修正至少对应一项；换回修正后的版本后 202 项全部通过。另在本机用 PowerShell 实际执行过两种查询：出错即停的设置下，`Get-CimInstance` 出错时进程以退出码 1 结束、没有标准输出；查询成功而没有匹配的进程时退出码 0、标准输出为空。这与用例里替身的假定一致。
+- **遗留问题**：涉及 PyInstaller 的改动（产物路径缺失时的判定、核对结果的作废、归档里有没有 PYZ、时区清单的比较）只凭替身与阅读核对，没有跑真实构建；taskkill 没有确认结束、PowerShell 查询出错这两条失败路径只在用例里用替身走过；本条所在的提交推送后的持续集成结果要等推送后才有。
+
 ### [2026-12-14] 发布文件名带提交短号与审计修正后的单元测试、变异核对、专用测试环境全套结果与持续集成运行
 
 - **环境与版本**：本机 Windows 11，仓库虚拟环境的解释器 Python 3.13.9、pytest 8.4.2，没有安装 PyInstaller。专用测试环境（真实 MySQL 8.4，Linux，Python 3.13.5，pytest 8.4.2），全套用 `all` 模式、没有筛选参数；服务器报告文件名里的时间按测试主机自己的本地时区，比本条写的起止时间早 13 小时。持续集成在 GitHub 托管的运行机上：可执行文件作业在 `windows-latest`、镜像包作业在 `ubuntu-24.04`，运行机的解释器 Python 3.13.17、PyInstaller 6.22.3；运行记录里的时间是 UTC，比本条写的早 8 小时。
