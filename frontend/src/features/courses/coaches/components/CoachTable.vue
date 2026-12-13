@@ -23,6 +23,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { formatDateTime, maskPhone } from '../../../../shared/format'
+import { focusBelowTopbar } from '../../../../shared/focus'
 import type { CoachView } from '../api'
 import CoachStatusBadge from './CoachStatusBadge.vue'
 
@@ -34,10 +35,10 @@ function rowOpen(coach: CoachView, event: Event): void {
   emit('open', coach.id, event.currentTarget as HTMLTableRowElement)
 }
 
-/** 详情面板收起而触发行已不在文档里（翻页、筛选变化）时，焦点退回到表格容器。 */
+/** 详情面板收起而触发行已不在文档里（翻页、筛选变化）时，焦点退回到表格容器，表头与第一行留在吸顶顶栏下方。 */
 const root = ref<HTMLTableElement | null>(null)
 function focusTable(): void {
-  root.value?.focus()
+  if (root.value) focusBelowTopbar(root.value)
 }
 defineExpose({ focusTable })
 </script>

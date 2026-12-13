@@ -271,8 +271,11 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) {
 
 // 平板宽度（720～1023px）下记分牌折成两行网格：条纹跑道贯穿两行，成员格独占第一行，
 // 「每页」与「筛选」并排在第二行；三格都落在第 2 列起，修复前「每页」曾被自动放置进
-// 16px 的第 1 列逐字换行、整条被撑到 369px 高。高度上限 200px 与格宽下限 320px 的依据
-// 见实现时的实测：两行合计 195px（第一行 103px、第二行 92px），720 档第二行每格 336px。
+// 16px 的第 1 列逐字换行、整条被撑到 369px 高。格宽下限 320px 与高度上限 210px 的依据
+// 是实测，三档宽度的数值相同：Windows 的 Edge 上两行合计 195px（第一行 103px、第二行
+// 92px），深色主题多一圈 1px 边框是 197px，720 档第二行每格 336px；持续集成的 Linux
+// Chromium 上行框略高，720 档两行合计 199px、深色主题 201px。上限给字体差异留出余量，
+// 369px 的回归值仍会被拦下。
 // 条纹占位必须与整条同高：网格没有显式的行模板时，`grid-row: 1 / -1` 的 `-1` 只到第
 // 1 条行线，条纹会退成只盖第一行、第二行左侧露出底色，所以样式用 `1 / span 2` 并在这里核对。
 test('布局 720～1023 宽：记分牌条两行排布，三格避开条纹列且高度紧凑', async ({ page }) => {
@@ -292,7 +295,7 @@ test('布局 720～1023 宽：记分牌条两行排布，三格避开条纹列�
 
       const board = (await page.locator('.board').boundingBox())!
       boardHeights[theme] = board.height
-      expect(board.height, `${width} 宽${theme} 记分牌高度`).toBeLessThanOrEqual(200)
+      expect(board.height, `${width} 宽${theme} 记分牌高度`).toBeLessThanOrEqual(210)
       const stripeHeight = await page.locator('.board').evaluate(element =>
         parseFloat(getComputedStyle(element, '::before').height))
       expect(stripeHeight, `${width} 宽${theme} 条纹占位贯穿两行`).toBeGreaterThanOrEqual(board.height - 2)
