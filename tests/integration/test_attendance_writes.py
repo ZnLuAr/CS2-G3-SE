@@ -1,7 +1,7 @@
 """ATT-01/04：在 MySQL v4 结构验证签到与到场更正的写入路径、时间窗口与并发签到只写一次。"""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timezone
+from datetime import datetime, timezone
 from threading import Barrier
 
 import pytest
@@ -26,8 +26,8 @@ ADMIN = Actor(account_id=3, role="admin", member_id=None, coach_id=None)
 def logic(initialized_mysql_database):
     """造数：会员 10 的课包 1（剩 5 节、占用 4 节）在四个课次上各有一条 reserved 预约。
 
-    课次时间相对数据库当前时间生成：30 与 31 正在上课，32 在两小时后开课，
-    33 已下课半小时；预约 40 到 43 分别落在这些课次上。"""
+    课次时间相对数据库当前时间生成：30 与 31 正在上课，教练与教室各不相同；32 在两小时后开课，
+    33 已下课半小时。预约 40 到 43 分别落在这些课次上。"""
     engine = initialized_mysql_database
     statements = [
         """INSERT INTO accounts (id, username, password_hash, role) VALUES
@@ -35,19 +35,19 @@ def logic(initialized_mysql_database):
            (2, 'attw_coach1', 'unused', 'coach'),
            (3, 'attw_admin', 'unused', 'admin')""",
         "INSERT INTO members (id, name) VALUES (10, 'Attwrite member')",
-        "INSERT INTO coaches (id, name) VALUES (20, 'Attwrite coach')",
+        "INSERT INTO coaches (id, name) VALUES (20, 'Attwrite coach'), (21, 'Attwrite coach 2')",
         "INSERT INTO member_account_links (account_id, member_id, linked_at, linked_by) "
         "VALUES (1, 10, NOW(6), 3)",
         "INSERT INTO coach_account_links (account_id, coach_id, linked_at, linked_by) "
         "VALUES (2, 20, NOW(6), 3)",
         "INSERT INTO courses (id, name, duration_minutes) VALUES (1, 'Private session', 60)",
-        "INSERT INTO rooms (id, name) VALUES (1, 'Attwrite room')",
+        "INSERT INTO rooms (id, name) VALUES (1, 'Attwrite room'), (2, 'Attwrite room 2')",
         """INSERT INTO course_sessions
            (id, course_id, coach_id, room_id, course_name, kind, starts_at, ends_at, capacity, status)
            VALUES
            (30, 1, 20, 1, 'Private session', 'private',
             DATE_SUB(NOW(6), INTERVAL 10 MINUTE), DATE_ADD(NOW(6), INTERVAL 50 MINUTE), 1, 'scheduled'),
-           (31, 1, 20, 1, 'Private session', 'private',
+           (31, 1, 21, 2, 'Private session', 'private',
             DATE_SUB(NOW(6), INTERVAL 15 MINUTE), DATE_ADD(NOW(6), INTERVAL 45 MINUTE), 1, 'scheduled'),
            (32, 1, 20, 1, 'Private session', 'private',
             DATE_ADD(NOW(6), INTERVAL 2 HOUR), DATE_ADD(NOW(6), INTERVAL 3 HOUR), 1, 'scheduled'),
@@ -82,6 +82,20 @@ def logic(initialized_mysql_database):
     )
 
 
+@pytest.fixture
+def state_writes(monkeypatch):
+    """记录签到与到场更正调用 BookingRepository.set_state 的预约编号，用来判断有没有发生写入。"""
+    writes = []
+    original = BookingRepository.set_state
+
+    def counting_set_state(self, booking_id, **kwargs):
+        writes.append(booking_id)
+        return original(self, booking_id, **kwargs)
+
+    monkeypatch.setattr(BookingRepository, "set_state", counting_set_state)
+    return writes
+
+
 def _booking_state(engine, booking_id):
     """返回预约行的状态、签到时刻与结束时刻。"""
     with engine.connect() as connection:
@@ -109,16 +123,22 @@ def _run_together(calls):
         return [future.result(timeout=30) for future in [workers.submit(run, call) for call in calls]]
 
 
-def test_check_in_persists_status_and_time(initialized_mysql_database, logic):
+def test_check_in_persists_status_and_time(initialized_mysql_database, logic, state_writes):
     engine = initialized_mysql_database
+    before = datetime.now(timezone.utc)
     first = logic.check_in(MEMBER, 40)
+    after = datetime.now(timezone.utc)
     assert first.status == "checked_in"
-    assert first.checked_in_at is not None and first.checked_in_at.tzinfo is timezone.utc
+    # 签到时刻是本次操作的时刻：落在调用前后两次取时之间，也落在课次的起止时刻内。
+    assert before <= first.checked_in_at <= after
+    assert first.session.starts_at <= first.checked_in_at < first.session.ends_at
     assert first.member_name == "Attwrite member"
+    # 占用数按 reserved 与 checked_in 两种状态统计，签到前后都是 1，余量随之为 0。
     assert (first.session.occupied_count, first.session.available_count) == (1, 0)
-    # 重复签到走幂等分支：两次调用之间隔着数据库往返，若覆盖写入，微秒位必然不同。
+    # 重复签到返回当前预约，不再写入：签到时刻保持第一次的值，set_state 只被调用一次。
     repeated = logic.check_in(MEMBER, 40)
     assert repeated == first
+    assert state_writes == [40]
     status, checked_in_at, closed_at = _booking_state(engine, 40)
     assert (status, closed_at) == ("checked_in", None)
     assert checked_in_at == first.checked_in_at.replace(tzinfo=None)
@@ -142,38 +162,41 @@ def test_check_in_rejects_outside_window_and_keeps_rows(initialized_mysql_databa
     assert tuple(_package_state(engine)) == (5, 4)
 
 
-def test_correction_marks_present_and_absent_after_class(initialized_mysql_database, logic):
+def test_correction_marks_present_and_reverts_after_class(initialized_mysql_database, logic, state_writes):
     engine = initialized_mysql_database
+    before = datetime.now(timezone.utc)
     added = logic.correct_attendance(COACH, 43, True)
+    after = datetime.now(timezone.utc)
     assert (added.status, added.closed_at) == ("checked_in", None)
-    assert added.checked_in_at is not None and added.checked_in_at.tzinfo is timezone.utc
-    # 重复更正返回当前预约，不改动已记录的签到时刻。
+    # 课后补签记录的是实际操作时刻：落在调用前后两次取时之间，不早于下课。
+    assert before <= added.checked_in_at <= after
+    assert added.checked_in_at >= added.session.ends_at
+    assert state_writes == [43]
+    # 已签到的预约在课后重试签到，走幂等分支：返回当前预约，签到时刻不变，不写入。
+    assert logic.check_in(MEMBER, 43) == added
+    assert state_writes == [43]
+    # 相同选择的重复更正同样返回当前预约，不写入。
     assert logic.correct_attendance(ADMIN, 43, True) == added
+    assert state_writes == [43]
     removed = logic.correct_attendance(COACH, 43, False)
     assert (removed.status, removed.checked_in_at, removed.closed_at) == ("reserved", None, None)
     assert logic.correct_attendance(ADMIN, 43, False) == removed
+    assert state_writes == [43, 43]
     assert tuple(_booking_state(engine, 43)) == ("reserved", None, None)
     # 到场更正保持课包余额不变。
     assert tuple(_package_state(engine)) == (5, 4)
 
 
-def test_concurrent_check_in_writes_once(initialized_mysql_database, logic, monkeypatch):
+def test_concurrent_check_in_writes_once(initialized_mysql_database, logic, state_writes):
     engine = initialized_mysql_database
-    writes = []
-    original = BookingRepository.set_state
-
-    def counting_set_state(self, booking_id, **kwargs):
-        writes.append(booking_id)
-        return original(self, booking_id, **kwargs)
-
-    monkeypatch.setattr(BookingRepository, "set_state", counting_set_state)
-    # 会员本人与管理员并发签到同一预约；两个账号行不同，不会先在身份锁上排队。
+    # 会员本人与管理员并发签到同一预约。两个事务的账号行不同，身份复核时不在账号行上排队；签到业务
+    # 按锁顺序都先锁会员行（会员的身份复核也会锁这一行），所以两个事务在会员行上排队：先到者写入并
+    # 提交，后到者取得锁后用锁定读看到已签到，走幂等分支，不再调用 set_state。
     first, second = _run_together([
         lambda: logic.check_in(MEMBER, 41), lambda: logic.check_in(ADMIN, 41),
     ])
     assert first == second
-    assert first.checked_in_at == second.checked_in_at
-    assert writes == [41]
+    assert state_writes == [41]
     status, checked_in_at, closed_at = _booking_state(engine, 41)
     assert (status, closed_at) == ("checked_in", None)
     assert checked_in_at == first.checked_in_at.replace(tzinfo=None)

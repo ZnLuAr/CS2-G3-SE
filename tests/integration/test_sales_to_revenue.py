@@ -32,7 +32,7 @@ PACKAGE_PRICE = Decimal("3000.00")
 def _seed(engine):
     """前台与管理员账号、一个会员、一张期限卡产品和一个课包产品。
 
-    不预置赠卡规则，售课包只产生一笔课包付款；各列对照
+    不预置赠卡规则，销售结果里没有赠卡；每笔销售产生一行订单和一行付款。各列对照
     sql/001_initial_schema.sql。
     """
     with engine.begin() as connection:
@@ -102,12 +102,21 @@ def test_sales_payments_roll_up_in_revenue(initialized_mysql_database):
     assert [(item.sale_kind, item.payment_count, item.total_amount) for item in summary.breakdowns] == [
         ("gym_card", 1, CARD_PRICE), ("lesson_package", 1, PACKAGE_PRICE),
     ]
-    # 每笔销售恰好一行订单和一行付款，汇总数的是这些付款而不是订单快照。
+    # 每笔销售恰好一行订单和一行付款，汇总数的是付款而不是订单。补一行没有付款的订单后，
+    # 订单数变成 3、付款数仍是 2，窗口内的汇总与补入之前相同。
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO sale_orders (member_id, kind, total_amount, sold_at, operator_id) "
+            "VALUES (7, 'gym_card', 500.00, :sold_at, 2)"
+        ), {"sold_at": (earliest + timedelta(hours=1)).replace(tzinfo=None)})
+    assert _revenue_logic(engine).revenue(
+        ADMIN, DateWindow(start=earliest, end=earliest + timedelta(days=1)),
+    ) == summary
     with engine.connect() as connection:
         orders, payments = connection.execute(text(
             "SELECT (SELECT COUNT(*) FROM sale_orders), (SELECT COUNT(*) FROM payments)"
         )).one()
-    assert orders == 2 and payments == 2
+    assert orders == 3 and payments == 2
 
 
 def test_revenue_window_includes_start_and_excludes_end(initialized_mysql_database):
@@ -116,6 +125,10 @@ def test_revenue_window_includes_start_and_excludes_end(initialized_mysql_databa
     _seed(engine)
     card, package = _sell_both(engine)
     earliest = min(card.payment.paid_at, package.payment.paid_at)
+    # 窗口端点取自销售结果里的付款时刻；它等于库中最早的付款时刻，下面的边界才是精确相等。
+    with engine.connect() as connection:
+        stored = connection.execute(text("SELECT MIN(paid_at) FROM payments")).scalar_one()
+    assert stored == earliest.replace(tzinfo=None)
     logic = _revenue_logic(engine)
 
     ending_at_earliest = logic.revenue(

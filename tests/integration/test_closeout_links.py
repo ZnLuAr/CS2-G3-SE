@@ -27,7 +27,7 @@ ZONE = "Asia/Shanghai"
 
 @pytest.fixture
 def links(initialized_mysql_database):
-    """造数：会员 10 的课包 1（剩 5 节、占用 1 节）带着已签到预约 40 与仍为已预约的 41；
+    """造数：会员 10 的课包 1（剩 5 节、占用 2 节）带着已签到预约 40 与仍为已预约的 41；
     会员 11 的预约 42 由 SQL 预置为已完成。三个课次均已下课，时间相对数据库当前时间生成。"""
     engine = initialized_mysql_database
     statements = [
@@ -64,7 +64,7 @@ def links(initialized_mysql_database):
         """INSERT INTO lesson_packages
            (id, member_id, product_id, purchase_sale_item_id, name, total_lessons,
             remaining_lessons, reserved_lessons, valid_from)
-           VALUES (1, 10, 1, 1, 'Closeout lessons', 10, 5, 1, DATE_SUB(CURDATE(), INTERVAL 10 DAY)),
+           VALUES (1, 10, 1, 1, 'Closeout lessons', 10, 5, 2, DATE_SUB(CURDATE(), INTERVAL 10 DAY)),
                   (2, 11, 1, 2, 'Closeout lessons', 10, 8, 0, DATE_SUB(CURDATE(), INTERVAL 10 DAY))""",
         """INSERT INTO bookings
            (id, member_id, session_id, lesson_package_id, status, booked_at, checked_in_at, closed_at)
@@ -101,15 +101,17 @@ def _booking_state(engine, booking_id):
 def test_complete_then_entitlement_reads_deducted_balance(initialized_mysql_database, links):
     engine = initialized_mysql_database
     before = links.entitlement.get_lesson_package(MEMBER10, 1)
-    assert (before.remaining_lessons, before.reserved_lessons, before.available_lessons) == (5, 1, 4)
+    # 两条开放预约各占 1 节：剩 5 节、占用 2 节，可用 3 节。
+    assert (before.remaining_lessons, before.reserved_lessons, before.available_lessons) == (5, 2, 3)
     consumption = links.attendance.complete(COACH, 40)
     assert (consumption.booking_id, consumption.lesson_package_id, consumption.lessons_used) == (40, 1, 1)
     assert consumption.completed_at.tzinfo is timezone.utc
+    # 消课把剩余与占用各减 1：预约 41 仍占用 1 节，可用课节数不变。
     detail = links.entitlement.get_lesson_package(MEMBER10, 1)
-    assert (detail.remaining_lessons, detail.reserved_lessons, detail.available_lessons) == (4, 0, 4)
+    assert (detail.remaining_lessons, detail.reserved_lessons, detail.available_lessons) == (4, 1, 3)
     page = links.entitlement.list_lesson_packages(MEMBER10, LessonPackageQuery(paging=PageRequest()))
     assert page.total == 1
-    assert (page.items[0].id, page.items[0].remaining_lessons, page.items[0].reserved_lessons) == (1, 4, 0)
+    assert (page.items[0].id, page.items[0].remaining_lessons, page.items[0].reserved_lessons) == (1, 4, 1)
     status, closed_at = _booking_state(engine, 40)
     assert status == "completed"
     assert closed_at is not None
@@ -117,7 +119,7 @@ def test_complete_then_entitlement_reads_deducted_balance(initialized_mysql_data
         stored = connection.execute(text(
             "SELECT available_lessons FROM lesson_packages WHERE id = 1"
         )).scalar_one()
-    assert stored == 4 == detail.available_lessons
+    assert stored == 3 == detail.available_lessons
 
 
 def test_complete_then_review_submits_and_reads_back(initialized_mysql_database, links):

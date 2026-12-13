@@ -92,13 +92,16 @@ def test_login_coach_records_and_reads_back_measurement(initialized_mysql_databa
     assert recorded.height_cm == Decimal("170.05")
     assert recorded.weight_kg == Decimal("60.15")
     assert recorded.body_fat_pct is None
-    assert logic.get_measurement(actor, recorded.id).weight_kg == Decimal("60.15")
+    # 读回的整条记录与录入返回值相同：时刻保留微秒，数值保留两位小数。
+    assert logic.get_measurement(actor, recorded.id) == recorded
     with engine.connect() as connection:
         assert connection.execute(text("SELECT COUNT(*) FROM body_measurements")).scalar_one() == 1
 
 
 def test_compare_orders_by_measured_at_then_id_and_computes_deltas(initialized_mysql_database):
-    """同会员两条记录按 (measured_at, id) 稳定排序，差值为后一条减前一条，体脂可空。"""
+    """同会员两条记录按 (measured_at, id) 稳定排序，差值为后一条减前一条，体脂可空。
+
+    测量时刻更早的记录即使编号更大也排在前；测量时刻相同的两条按编号排序。"""
     engine = initialized_mysql_database
     now = _seed(engine)
     actor = _auth_logic(engine).login(USERNAME, PASSWORD)
@@ -130,11 +133,24 @@ def test_compare_orders_by_measured_at_then_id_and_computes_deltas(initialized_m
         height_cm=Decimal("171.00"), weight_kg=Decimal("61.00"), body_fat_pct=Decimal("21.00"),
     ))
     tie = logic.compare(actor, tie_first.id, tie_second.id)
+    assert (tie.before.id, tie.after.id) == (tie_first.id, tie_second.id)
     assert tie.height_delta_cm == 0 and tie.weight_delta_kg == 0
-    # 顺序颠倒或两条同号都按输入错误拒绝。
-    with pytest.raises(InvalidInputError):
+
+    # 晚录入但测量时刻更早：编号更大却排在前，先后由测量时刻决定而不是编号。
+    backdated = logic.record(actor, MeasurementInput(
+        member_id=10, measured_at=now - timedelta(days=5),
+        height_cm=Decimal("169.00"), weight_kg=Decimal("62.00"), body_fat_pct=Decimal("22.00"),
+    ))
+    earlier = logic.compare(actor, backdated.id, before.id)
+    assert (earlier.before.id, earlier.after.id) == (backdated.id, before.id)
+    assert earlier.weight_delta_kg == Decimal("-2.00")
+
+    # 顺序颠倒或两条同号都按输入错误拒绝，两种拒绝的理由不同。
+    with pytest.raises(InvalidInputError, match="从早到晚"):
         logic.compare(actor, after.id, before.id)
-    with pytest.raises(InvalidInputError):
+    with pytest.raises(InvalidInputError, match="从早到晚"):
         logic.compare(actor, tie_second.id, tie_first.id)
-    with pytest.raises(InvalidInputError):
+    with pytest.raises(InvalidInputError, match="从早到晚"):
+        logic.compare(actor, before.id, backdated.id)
+    with pytest.raises(InvalidInputError, match="请选择两条不同的体测记录"):
         logic.compare(actor, before.id, before.id)
