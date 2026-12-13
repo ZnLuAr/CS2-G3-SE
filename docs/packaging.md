@@ -230,7 +230,8 @@ docker compose up -d --no-build
 
 - 已验证（提交 `dd9726a0`，Windows 11 本机）：按 Git for Windows 的默认换行符设置（`core.autocrlf=true`，文本文件检出为 CRLF）把提交克隆到全新目录，用全新的 Python 3.13 虚拟环境执行 `python -B -X utf8 packaging/windows/build.py`（不带 `--commit`，提交号取当前 HEAD）。860 秒完成，44 个冒烟用例通过，发布目录 11 个文件，`SHA256SUMS.txt` 核对 8 个文件全部一致，`BUILD-INFO.txt` 的提交号等于 `git rev-parse HEAD`，构建后工作树仍然没有未提交的改动；在全新的空目录里运行 `gym-cli.exe --help`，退出码 0。
 - 已验证（同一提交，Windows 11 本机）：用 `git archive` 把提交导出到没有 `.git` 的全新目录，用全新的 Python 3.13 虚拟环境执行 `python -B -X utf8 packaging/windows/build.py --commit <提交号>`。836 秒完成，44 个冒烟用例通过，发布目录 11 个文件，`SHA256SUMS.txt` 核对 8 个文件全部一致，`BUILD-INFO.txt` 的提交号等于给出的提交号。
-- 尚未验证：持续集成上 `exe` 与 `images` 两个作业的实际运行（PR 触发的运行还没有取得结果）；推送 `v*` 标签后 `release` 作业创建草稿 Release；用可执行文件连上真实数据库后的业务流程；在目标机器上导入镜像包后执行 `docker compose up -d --no-build`；可执行文件按 Ctrl+C、关闭窗口时的退出方式；下载后首次运行的 SmartScreen 提示；Windows 10 上的运行。
+- 已验证（持续集成，PR 触发的运行 49068927805）：可执行文件作业在 `windows-latest`（Python 3.13.17，PyInstaller 6.22.3）上执行同一条构建命令，7 分 54 秒完成；镜像包作业在 `ubuntu-24.04` 上通过（85 秒），回读核对与按 `compose.yml` 创建容器的核对都通过。
+- 尚未验证：推送 `v*` 标签后 `release` 作业创建草稿 Release；在 Actions 页面手动运行（要等工作流文件合入默认分支）；用可执行文件连上真实数据库后的业务流程；在目标机器上导入镜像包后执行 `docker compose up -d --no-build`；可执行文件按 Ctrl+C、关闭窗口时的退出方式；下载后首次运行的 SmartScreen 提示；Windows 10 上的运行。
 
 ## 脚本一览
 
