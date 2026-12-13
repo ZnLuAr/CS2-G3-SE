@@ -45,7 +45,8 @@ describe('focusBelowTopbar：焦点交给列表容器，上沿没有露出吸顶
     { name: '整个容器在视口上方', topbar: true, top: -400, scrolls: true },
     { name: '上沿恰在视口下沿', topbar: true, top: window.innerHeight, scrolls: true },
     { name: '页面没有顶栏元素，容器在视口内', topbar: false, top: 30, scrolls: false },
-    { name: '页面没有顶栏元素，容器在视口外', topbar: false, top: window.innerHeight + 100, scrolls: true },
+    { name: '页面没有顶栏元素，整个容器在视口下方', topbar: false, top: window.innerHeight + 100, scrolls: true },
+    { name: '页面没有顶栏元素，整个容器在视口上方', topbar: false, top: -400, scrolls: true },
   ])('$name：是否滚动为 $scrolls', ({ topbar, top, scrolls }) => {
     const table = setupTable(top, topbar)
     const scrollTo = stubScrollTo()
@@ -77,6 +78,31 @@ describe('focusBelowTopbar：焦点交给列表容器，上沿没有露出吸顶
     focusBelowTopbar(table)
 
     expect(scrollTo).toHaveBeenCalledWith({ top: 30, behavior: 'instant' })
+  })
+
+  it('容器上的间距不是像素值时按 0 算', () => {
+    const table = setupTable(30, true, 'auto')
+    const scrollTo = stubScrollTo()
+
+    focusBelowTopbar(table)
+
+    expect(scrollTo).toHaveBeenCalledWith({ top: 30, behavior: 'instant' })
+  })
+
+  it('内核不认识 instant 取值而抛 TypeError 时，退回不指定滚动行为的调用，焦点照常交给容器', () => {
+    const table = setupTable(30, true)
+    const scrollTo = vi.spyOn(window, 'scrollTo')
+      .mockImplementationOnce(() => {
+        throw new TypeError('instant is not a valid enum value')
+      })
+      .mockImplementation(() => {})
+    const focus = vi.spyOn(table, 'focus')
+
+    focusBelowTopbar(table)
+
+    expect(scrollTo.mock.calls).toEqual([[{ top: 30 - 88, behavior: 'instant' }], [{ top: 30 - 88 }]])
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+    expect(document.activeElement).toBe(table)
   })
 
   it('滚动位置在窗口当前的滚动位置上算', () => {
