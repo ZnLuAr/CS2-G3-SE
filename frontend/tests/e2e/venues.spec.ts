@@ -592,8 +592,8 @@ test('mock：收起面板后表格与首卡的上沿不被吸顶顶栏盖住', a
   await expect(page.locator('tbody tr')).toHaveCount(20)
 
   // 三条收起路径：待核实未核实时点「取消」再确认「仍然离开」；核实不一致后点「到列表核对」；普通表单态点「取消」。
-  // 收起时触发行不在文档里（面板不是从行打开的），焦点退回表格容器并把表格滚进视口；
-  // 表格上沿要落在吸顶顶栏下沿之下（390 的卡片态量第一张卡）。
+  // 收起时触发行不在文档里（面板不是从行打开的），页面把表格上沿保持在吸顶顶栏下方，再把焦点交给表格容器；
+  // 量测核对表格上沿落在吸顶顶栏下沿之下（390 的卡片态量第一张卡）。
   async function submitPending(name: string): Promise<void> {
     await page.getByRole('button', { name: '新建场地', exact: true }).click()
     await page.locator('form.room-create input[name="name"]').fill(name)
@@ -632,7 +632,7 @@ test('mock：收起面板后表格与首卡的上沿不被吸顶顶栏盖住', a
       await path.close()
       await expect(page.locator('form.room-create')).toHaveCount(0)
       await expect(page.locator('.room-panel')).toHaveCount(0)
-      // 焦点退回表格容器：浏览器把聚焦的表格滚进视口，正是量测要核对的滚动。
+      // 焦点退回表格容器后量它的位置：交给浏览器自己的聚焦滚动时，持续集成的 Chromium 会把表格上沿贴到视口顶端。
       await expect(page.locator('.room-table')).toBeFocused()
       const edges = await page.evaluate(width => {
         const bar = (document.querySelector('.topbar') as HTMLElement).getBoundingClientRect()

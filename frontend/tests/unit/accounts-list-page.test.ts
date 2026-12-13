@@ -429,6 +429,39 @@ describe('账号列表页（模拟响应）', () => {
     }
   })
 
+  it('触发行不在文档里而表格还在时收起详情面板：表格滚回视口内，焦点落在表格上', async () => {
+    // 焦点断言要求元素挂在文档里：未连接的元素 focus 是 no-op，activeElement 不会变。
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    try {
+      const listAccounts = vi.fn()
+        .mockResolvedValueOnce(reply([ALICE, BOB, CAROL]))
+        .mockResolvedValueOnce(reply([CAROL]))
+      const harness = await mountList('/admin/accounts', listAccounts, undefined, host)
+      const { wrapper } = harness
+      vi.mocked(harness.accountApi.getAccount).mockResolvedValue(ALICE)
+      await wrapper.findAll('tbody tr')[0]!.trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[aria-label="账号详情"]').exists()).toBe(true)
+
+      // 打开详情后把列表筛到只剩别的账号：触发行不在文档里，表格还在。页面没有顶栏元素，表格整个在视口下方。
+      await go(wrapper, '/admin/accounts?keyword=carol')
+      await flushPromises()
+      expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+      const table = wrapper.get('table.account-table').element
+      table.getBoundingClientRect = () => ({ top: window.innerHeight + 100, bottom: window.innerHeight + 400 } as DOMRect)
+      // jsdom 也没有实现窗口滚动：打桩后断言调用。
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      await wrapper.get('.account-panel__actions .btn-quiet').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[aria-label="账号详情"]').exists()).toBe(false)
+      expect(scrollTo).toHaveBeenCalledOnce()
+      expect(document.activeElement).toBe(table)
+    } finally {
+      document.body.removeChild(host)
+    }
+  })
+
   it('新建面板关闭后焦点回到筛选条上的「新建账号」', async () => {
     // 焦点断言要求元素挂在文档里：未连接的元素 focus 是 no-op，activeElement 不会变。
     const host = document.createElement('div')
