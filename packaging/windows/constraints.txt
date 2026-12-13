@@ -1,0 +1,36 @@
+# Windows 打包流水线（packaging/windows/create_venv.py）用的版本约束：构建虚拟环境里的运行依赖
+# （requirements/all.txt）和 PyInstaller 连同它的依赖，都按这里的版本安装，构建结果不随时间变化。
+# 取值来自一次完整构建并冒烟通过时的构建虚拟环境（Python 3.13、PyInstaller 6.22.3）。
+# 要升级其中任何一个，先改这里，再完整运行 python -B -X utf8 packaging/windows/build.py 重新验证。
+altgraph==0.17.5
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.15.1
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.1.0
+cffi==2.1.1
+click==8.5.0
+cryptography==50.0.2
+fastapi==0.150.0
+greenlet==3.5.6
+h11==0.16.0
+idna==3.20
+opentelemetry-api==1.45.1
+packaging==26.3
+pefile==2024.8.26
+pip==25.2
+pycparser==3.11
+pydantic==2.14.1
+pydantic_core==2.50.1
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+PyJWT==2.15.1
+PyMySQL==1.2.3
+pywin32-ctypes==0.2.3
+setuptools==84.2.1
+SQLAlchemy==2.0.55
+starlette==1.9.0
+typing-inspection==0.4.4
+typing_extensions==4.16.0
+tzdata==2026.5
+uvicorn==0.54.0
