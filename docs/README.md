@@ -13,7 +13,7 @@
 第一次参与不需要一次读完所有设计，按这个顺序即可：
 
 1. 看[项目简介与成员表](../README.md)，了解我们做的是健身房管理，谁在参与。
-2. 看 [README 后部的技术栈](../README.md#技术栈)，了解所用工具。默认入口是命令行界面，浏览器应用在 `frontend/`；可选终端界面（`--tui`）没有实现。
+2. 看 [README 后部的技术栈](../README.md#技术栈)，了解所用工具。默认入口是命令行界面，浏览器应用在 `frontend/`；终端界面入口（`--tui`）没有实现。
 3. 按 [README 的成员分工](../README.md#小组成员排名不分先后)，在[功能清单](./feature-list.csv)筛选自己的名字；共同负责的条目先商量谁实现、谁配合，并写到开发备注。P0 是核心，P1 是配套，P2 是候选。
 4. 从[架构任务导航](./architecture.md#找到自己要做的功能)按负责人、功能 ID 找到领域章节和代码入口，再按任务进入[后端架构](./architecture/backend.md)或[前端架构](./architecture/frontend.md)。后端分册包含公共接口、目标 SQL、事务和领域合同；前端分册包含角色入口、页面、状态和 API 使用。
 5. 看[项目规范](./project-standards.md)和 [Git 操作教程](../README.md#小组协作规范)。拿不准字段、接口或规则时先记录问题，和相关模块的组员对齐。
@@ -207,6 +207,7 @@ python -B -X utf8 main.py --config config.json
 | [`architecture/backend.md`](./architecture/backend.md) | Logic、Service、DB、类型、SQL、权限、事务、后台任务和后端验证 | 技术报告 / PoC |
 | [`architecture/frontend.md`](./architecture/frontend.md) | Web 页面、路由、角色入口、状态、API 使用和前端测试 | 技术报告 / PoC |
 | [`deployment.md`](./deployment.md) | Docker Compose 容器部署：镜像、编排、初始化与常见失败 | 开发与测试 |
+| [`pr-workflow-examples.md`](./pr-workflow-examples.md) | PR 工作流示例：描述模板、自查清单与代码审阅要点 | 开发与测试 |
 
 系统总览集中在 `architecture.md`；后端和前端详细设计分别集中在两个架构分册。
 

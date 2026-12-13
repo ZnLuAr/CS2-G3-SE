@@ -441,7 +441,7 @@ git reset --soft HEAD~1     # 撤销最后一次提交记录，修改仍保留�
 
 ## 技术栈
 
-技术栈为 **Python 3.10+ + MySQL 8.4**。默认使用文本菜单 CLI；可选终端界面没有实现，传入 `--tui` 时只输出“TUI 尚未就绪”的提示并以退出码 1 结束。
+技术栈为 **Python 3.10+ + MySQL 8.4**。默认使用文本菜单 CLI；终端界面没有实现，传入 `--tui` 时只输出“TUI 尚未就绪”的提示并以退出码 1 结束。
 
 数据库访问使用 SQLAlchemy 2 + PyMySQL，密码哈希使用 argon2-cffi，Windows 环境安装 `tzdata` 提供时区数据。依赖按运行场景放在 `requirements/`：`core.txt` 是默认 CLI 的最小运行依赖，`web.txt` 在核心依赖上增加 Web API，`all.txt` 汇总全部运行依赖，`dev.txt` 放测试工具。日志使用项目约定的日志模块。Git / GitHub 用于团队协作。
 

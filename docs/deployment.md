@@ -142,7 +142,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:30022/api/members    #
 
 ```bash
 docker compose ps                     # 查看服务状态
-docker compose logs -f api            # 跟踪后端日志（日志文件在 backend-logs 卷内）
+docker compose logs -f api            # 跟踪容器输出；操作日志写在 backend-logs 卷内的 logs/app.log
 docker compose restart                # 重启全部服务；数据卷保留，演示账号仍可登录
 docker compose down                   # 停止并删除容器；数据卷保留
 docker compose down -v                # 停止并删除容器与数据卷；下次启动按全新数据库初始化
@@ -171,17 +171,17 @@ docker compose down -v                # 停止并删除容器与数据卷；下�
 
 ## 在目标服务器上部署
 
-以下清单在目标服务器（VM）上执行：
+以下清单在目标服务器上执行：
 
 ```bash
 # 1. 更新部署目录里的检出（使用既有目录，不另克隆）
-cd ~/app/labs/gym/work/CS2-G3-SE
+cd <仓库目录>
 git fetch origin && git checkout <目标提交>
 
 # 2. 准备 .env 与 config.json（按上文第 1、2 步）：
 #    密钥用 openssl rand -base64 32 生成；WEB_BASE=/gym/、SITE_BIND=127.0.0.1、
 #    SITE_PORT=30022；演示部署另设 SEED_DEMO_DATA=1 与 DEMO_PASSWORD=<DEMO_PASSWORD>。
-#    克隆里原有的裸机 config.json 先备份再覆盖。
+#    已有 config.json 时先备份再覆盖。
 
 # 3. 静态校验编排
 docker compose config --quiet
@@ -196,13 +196,13 @@ docker compose ps
 #    在已有数据卷上升级时，api 可能因启动检查拒绝启动，
 #    处置见「日常运维」的升级说明与「常见失败」。
 
-# 6. 经网关验证（<网关地址> 替换为网关站点地址）
-curl -s -o /dev/null -w '%{http_code}\n' http://<网关地址>/gym/            # 预期 200，含 <div id="app">
-curl -s -o /dev/null -w '%{http_code}\n' http://<网关地址>/gym/api/members  # 未登录预期 401
-curl -s -X POST http://<网关地址>/gym/api/auth/login \
+# 6. 经网关验证（<公网地址> 替换为网关站点使用的地址）
+curl -s -o /dev/null -w '%{http_code}\n' https://<公网地址>/gym/          # 预期 200
+curl -s -o /dev/null -w '%{http_code}\n' https://<公网地址>/gym/api/members # 未登录预期 401
+curl -s -X POST https://<公网地址>/gym/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"username":"demo_member","password":"<DEMO_PASSWORD>"}'              # 预期返回 accessToken
-curl -s -o /dev/null -w '%{http_code}\n' http://<网关地址>/gym/profile      # 预期 200，回退 index.html
+curl -s -o /dev/null -w '%{http_code}\n' https://<公网地址>/gym/profile    # 预期 200，回退 index.html
 
 # 7. 重启后复测演示账号登录
 docker compose restart
@@ -219,10 +219,11 @@ docker compose restart
 - **数据库已非空、结构版本不符或操作约束过期**：api 日志出现 `操作失败：数据库不为空，请使用全新数据库`（`config.json` 指向了已有其他表的库）、`操作失败：数据库结构版本为 <N>，要求版本为 4；请使用符合目标结构版本的数据库`（库是按旧版结构初始化的）或 `操作失败：数据库结构过期，操作记录表的操作约束不含 <操作名>；请使用全新数据库重新运行：python -m src.cmd.db init`（库是按教练建档功能加入之前的脚本初始化的，约束里没有 `create_coach`；缺多个操作名时按登记顺序逗号并列）。引导脚本不会自动改表。第一种换一个空数据库名（改 `.env` 的 `DB_NAME` 与 `config.json` 后删除对应卷重新 `up`）。第二种和第三种都没有迁移脚本：确认不要旧数据时可 `docker compose down -v` 后重新启动，数据库按全新库初始化（演示数据默认关闭，需要时在 `.env` 设 `SEED_DEMO_DATA=1` 并设置 `DEMO_PASSWORD`）；要保留旧数据时，数据的导出与导入不在本说明范围。
 - **密钥未设置或过短**：`.env` 缺 `GYM_JWT_SECRET` 时 `docker compose up` 直接报变量缺失；设了过短的值时 api 日志出现签名密钥相关报错。生成一个至少 32 字节的随机值填入，例如 `openssl rand -base64 32`。
 - **镜像构建失败**：`docker compose build` 报错多与网络（拉取基础镜像或 pip、npm 下载依赖）有关，重试或配置镜像源；`npm run build` 的 TypeScript 报错说明前端源码本身有问题，按 CI 的前端作业排查。
-- **`config.json` 不存在**：启动前必须先创建该文件，Docker 对不存在的挂载源会自动创建同名目录，api 随即报 `找不到配置文件：/app/config.json` 之类的错误；删除误建的目录、按第 2 步创建文件后重新启动。
+- **`config.json` 不存在**：启动前必须先创建该文件，Docker 对不存在的挂载源会自动创建同名目录，api 启动时报 `无法读取配置文件：config.json`；删除误建的目录、按第 2 步创建文件后重新启动。
 - **首次启动后 `api`/`web` 保持 Created、db 显示 unhealthy**：db 首次初始化数据目录的耗时超过了健康检查窗口。先查 `docker compose logs db` 确认初始化是否完成或报错，再看 `docker inspect --format '{{json .State.Health}}' gym-db` 的健康状态；数据库实际已健康（或仍在初始化）时重新执行 `docker compose up -d` 即可。不要 `docker compose down -v` 或删除数据卷——那会丢掉已完成初始化的数据库。健康检查的启动窗口为 `start_period: 300s`，另加探测重试预算，按小型机器的冷初始化耗时设定，仍持续失败时按 db 日志排查磁盘空间与内存。
 - **数据库等待超时**：api 日志出现 `等待数据库就绪超时`。查看 `docker compose logs db`；MySQL 首次初始化较慢，通常重试 `docker compose up -d` 即可，持续失败时检查磁盘空间。
-- **忘记 `.env` 或占位值未改**：`docker compose up` 会对缺失的必填变量报 `required variable is missing a value` 并指明变量名；按报错补齐后重试。
+- **忘记 `.env`，或 `DB_ROOT_PASSWORD`、`DB_PASSWORD`、`GYM_JWT_SECRET` 留空**：`docker compose up` 报 `required variable is missing a value` 并指明变量名；按报错补齐后重试。
+- **占位值没有替换**：`.env.example` 里的变量都有非空占位值，照抄不改时 `docker compose up` 不报错，api 会带着示例签名密钥和数据库密码启动。部署前逐项替换示例值，至少改 `GYM_JWT_SECRET` 与两个数据库密码。
 
 ## 与裸机部署的关系
 
