@@ -1,12 +1,14 @@
 """Windows 打包脚本（packaging/windows/）里不依赖 Windows 构建环境的单元测试。
 
-覆盖版本号与标签的解析、提交号与版本号的取值规则、requirements 与约束文件的读取、版本资源文本的
-生成、spec 的生成、构建方信息、解释器版本自检、入口名各处登记的一致性、build.py 交给各步的命令、
-第 7 步汇总用到的核对函数、冒烟的环境变量、子进程收尾与结果文件、发布目录的文件清单、文件名里的提交短号，
-以及发布构建工作流里的文件名与构建脚本是否一致。不执行
-git、不构建：读 Git 检出的函数用 monkeypatch 换成固定返回值，冒烟里查询进程和扫描解压目录的函数
-也换成固定返回值。子进程只有两个：解释器版本自检里对当前解释器的一次 python -c，和超时用例里一个
-被强制结束的 python -c。
+覆盖版本号与标签的解析（含构建所在提交上的标签按版本号排序）、提交号与版本号的取值规则、requirements 与
+约束文件的读取、版本资源文本的生成与读取、spec 的生成、构建方信息、解释器版本自检、入口名各处登记的一致性、
+打包清单的排除规则、build.py 交给各步的命令、第 7 步汇总用到的核对函数与发布目录的重建、冒烟的环境变量、
+用例判定、冒烟目录、子进程收尾与结果文件、发布目录的文件清单、文件名里的提交短号，以及发布构建工作流里的
+文件名、标签核对与构建脚本是否一致。
+
+不执行 git、不构建：读 Git 检出的函数用 monkeypatch 换成固定返回值，冒烟里查询进程和扫描解压目录的函数
+也换成固定返回值。起子进程的用例有三处，都是用当前解释器执行 python -c，共四次：解释器版本自检一次，
+已安装版本与约束文件的比较一次，冒烟的 run 一次用例里两次（一个超时被强制结束，一个正常结束）。
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
 import sys
@@ -124,6 +126,24 @@ class TestResolveContext:
         fake_git(monkeypatch, head=COMMIT, dirty=False, tags=("v1.9.0", "v1.10.0"))
         context = common.resolve_context()
         assert (context.version, context.tag, context.version_source) == ("1.10.0", "v1.10.0", "标签")
+
+    @pytest.mark.parametrize(("listed", "expected_order", "chosen"), [
+        ("v1.9.0\nv1.10.0\nv1.2\nv2\n", ["v1.2", "v1.9.0", "v1.10.0", "v2"], "v2"),
+        # git 按名字排列标签：v1.10.0 排在 v1.9.0 前面，按版本号它才是最高的一个。
+        ("v1.10.0\nv1.9.0\n", ["v1.9.0", "v1.10.0"], "v1.10.0"),
+    ])
+    def test_tags_on_head_are_ordered_by_version_number_not_by_name(self, monkeypatch, listed, expected_order, chosen):
+        def git(*arguments):
+            return {
+                ("rev-parse", "--show-toplevel"): str(common.REPO),
+                ("rev-parse", "HEAD"): COMMIT,
+                ("status", "--porcelain", "--untracked-files=normal"): "",
+                ("tag", "--points-at", "HEAD"): listed,
+            }.get(arguments)
+
+        monkeypatch.setattr(common, "_git", git)
+        assert common.version_tags_at_head() == expected_order
+        assert common.resolve_context().tag == chosen
 
     def test_explicit_commit_must_match_checked_out_head(self, monkeypatch):
         fake_git(monkeypatch, head=COMMIT, dirty=False)
@@ -325,13 +345,22 @@ class TestReleaseFiles:
 
 
 class TestReleaseWorkflowFileNames:
-    """发布构建工作流的文件名与构建脚本是否一致。
+    """发布构建工作流里的文件名、标签核对与构建脚本是否一致。
 
-    创建草稿 Release 的作业只在推送标签时执行，PR 触发的运行里跑不到它；校验和文件和镜像包的文件名在那里
-    是另外拼出来的，与构建脚本给出的名字不一致时要到打标签时才会暴露，所以在这里对照工作流文件的文字。
+    创建草稿 Release 的作业只在推送标签时执行，PR 触发的运行里跑不到它；校验和文件和镜像包的文件名在工作流
+    里是另外拼出来的，与构建脚本给出的名字不一致时要到打标签时才会暴露，所以在这里对照工作流文件的文字：
+    期望的文件名按构建脚本的同一条规则生成，工作流里写出来的文件名全部找出来，两边应当是同一组。
     """
 
     WORKFLOW = PACKAGING_WINDOWS.parents[1] / ".github" / "workflows" / "release.yml"
+    # 镜像包的文件名只在工作流里拼出，没有对应的构建脚本：镜像名-版本-linux-amd64-提交短号.tar.gz。
+    IMAGE_PACKAGE = "{image}-{version}-linux-amd64-{short}.tar.gz"
+    # 工作流里拼镜像包文件名时的三种写法：镜像包作业的两个导出命令用大写的 bash 变量、镜像名写死；
+    # 草稿 Release 作业的发布说明里用小写的变量、镜像名写死；它核对和列出附件时用小写的变量，镜像名是循环变量。
+    IMAGE_PACKAGE_SPELLINGS = (
+        ("$VERSION", "$SHORT", "gym-api"), ("$VERSION", "$SHORT", "gym-web"),
+        ("$version", "$short", "gym-api"), ("$version", "$short", "gym-web"), ("$version", "$short", "$image"),
+    )
 
     @classmethod
     def step(cls, name):
@@ -341,14 +370,32 @@ class TestReleaseWorkflowFileNames:
         end = text.find("\n      - name: ", start)
         return text[start:end if end != -1 else len(text)]
 
+    @classmethod
+    def lines_without_comments(cls):
+        """工作流里不是注释的行，其中的 ${{ ... }} 表达式换成它在镜像包作业里的变量写法。"""
+        text = cls.WORKFLOW.read_text(encoding="utf-8")
+        text = text.replace("${{ steps.version.outputs.version }}", "$VERSION")
+        text = text.replace("${{ steps.version.outputs.short }}", "$SHORT")
+        return [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+
     def test_checksum_file_and_image_packages_carry_the_short_commit(self):
-        text = self.WORKFLOW.read_text(encoding="utf-8")
-        assert "SHA256SUMS.txt" not in text
-        assert 'info["checksum_file"] != f"SHA256SUMS-{short}.txt"' in text
-        assert '"$sums" != "SHA256SUMS-$short.txt"' in text
-        assert text.count("-linux-amd64-$SHORT.tar.gz") == 4
-        assert text.count("-linux-amd64-${{ steps.version.outputs.short }}.tar.gz") == 2
-        assert text.count("-linux-amd64-$short.tar.gz") >= 5
+        text = "\n".join(self.lines_without_comments())
+        # 文件名从工作流文本里按形状找出来（到空白或引号为止），前面带的目录不要。
+        checksum_names = {PurePosixPath(name).name for name in re.findall(r"SHA256SUM[^\s\"']*", text)}
+        package_names = {
+            PurePosixPath(name).name for name in re.findall(r"[^\s\"']*-linux-[^\s\"']*\.tar\.gz", text)
+        }
+        short = common.short_commit(COMMIT)
+        # 校验和文件的名字由 common.checksum_file_name 给出。工作流里写它有三种写法：exe 作业的 Python 里是
+        # f-string，草稿 Release 作业里是 bash 变量 $short，列出文件的命令里是通配写法。
+        assert checksum_names == (
+            {common.checksum_file_name(COMMIT).replace(short, spelling) for spelling in ("{short}", "$short")}
+            | {"SHA256SUMS-*.txt"}
+        )
+        assert package_names == {
+            self.IMAGE_PACKAGE.format(image=image, version=version, short=commit_short)
+            for version, commit_short, image in self.IMAGE_PACKAGE_SPELLINGS
+        }
 
     def test_draft_release_is_created_only_while_the_tag_points_at_the_built_commit(self):
         # 标签在构建期间可能被移到别的提交或被删除；创建 Release 的那一步先取标签指向的提交（附注标签指向的是
@@ -448,7 +495,11 @@ class TestZipTimestamp:
         )
         assert make_archives.zip_timestamp(context) == (2026, 12, 12, 10, 59, 52)
 
-    def test_falls_back_to_now_without_git_checkout(self):
+    def test_falls_back_to_now_without_git_checkout(self, monkeypatch):
+        def unexpected(*arguments):
+            pytest.fail("没有 Git 检出时不该去查提交时间")
+
+        monkeypatch.setattr(common, "commit_time_utc", unexpected)
         context = build_context(version_source="--version", tracked_tree_dirty=None, git_checkout=False)
         timestamp = make_archives.zip_timestamp(context)
         now = datetime.now(timezone.utc)
@@ -513,7 +564,7 @@ class TestBuildSteps:
 
 
 class TestSpecGeneration:
-    def test_generated_spec_has_every_placeholder_filled(self, tmp_path):
+    def test_generated_spec_and_version_file_are_complete_and_valid_python(self, tmp_path):
         version_file, spec_path = build_exe.generate(
             "cli", "onefile", product_version="1.2.3", commit=COMMIT,
             built_at_utc="2026-12-13T00:00:00Z", python_version="3.13.9", pyinstaller_version="6.22.3",
@@ -525,6 +576,9 @@ class TestSpecGeneration:
         assert 'mode = "onefile"' in spec
         assert f'version=r"{version_file.as_posix()}"' in spec
         assert "python_options = [('X utf8', None, 'OPTION')]" in spec
+        # PyInstaller 把 spec 当脚本执行、把版本文件当表达式求值，两份文件都要能通过语法检查。
+        compile(spec, str(spec_path), "exec")
+        compile(version_file.read_text(encoding="utf-8"), str(version_file), "eval")
         assert check_version_files.version_file_strings(version_file)["PrivateBuild"] == f"commit {COMMIT}"
 
     def test_a_leftover_placeholder_stops_generation(self):
@@ -877,6 +931,40 @@ class TestSmokePlumbing:
         assert out == "usage: <prog> [options]\n"
         assert err == "<prog>: error: x\nserver process [<pid>]\n"
         assert smoke.normalize({"exit": "3", "stdout": "", "stderr": ""}) == (3, "", "")
+
+    @pytest.mark.parametrize(("result", "checks", "expected_checks", "passed"), [
+        # 有一项检查没有通过：用例记为不通过，没有通过的检查项原样记在结果里。
+        ({"exit": 0}, {"退出码符合文档": True, "输出了程序说明": False},
+         {"退出码符合文档": True, "输出了程序说明": False}, False),
+        # 超时被强制结束的结果没有退出码，多出一项没有满足的检查。
+        ({"exit": None, "timed_out": True}, {"退出码符合文档": True},
+         {"在限定时间内结束": False, "退出码符合文档": True}, False),
+        ({"exit": 0}, {"退出码符合文档": True}, {"退出码符合文档": True}, True),
+    ])
+    def test_a_case_passes_only_when_no_check_fails_and_it_did_not_time_out(
+        self, runner, result, checks, expected_checks, passed,
+    ):
+        case = runner()
+        recorded = case.record("cli/onefile/help", {**result, "stdout": "", "stderr": ""}, checks)
+        assert recorded is passed
+        assert (case.cases[-1]["passed"], case.cases[-1]["checks"]) == (passed, expected_checks)
+
+    @pytest.mark.parametrize(("exe_change", "source_change", "unmet"), [
+        ({"exit": 1}, {}, ["与源码入口的退出码一致"]),
+        ({"stdout": "别的输出\n"}, {}, ["标准输出与源码入口一致"]),
+        ({"stderr": "回溯\n"}, {}, ["标准错误与源码入口一致"]),
+        # 只有一边不能按 UTF-8 解码时，两边输出相同也不通过。
+        ({"stdout_encoding": "gbk"}, {}, ["重定向输出是 UTF-8（与源码入口相同）"]),
+        ({}, {"stderr_encoding": "gbk"}, ["重定向输出是 UTF-8（与源码入口相同）"]),
+        # 两边的输出相同，但都是导入期故障：这一项看的是 exe 的输出里有没有故障标记。
+        ({"stdout": "ModuleNotFoundError: No module named x\n"}, {"stdout": "ModuleNotFoundError: No module named x\n"},
+         ["没有导入期或加载期故障"]),
+    ])
+    def test_compared_checks_name_what_differs_from_the_source_entry(self, exe_change, source_change, unmet):
+        result = {"exit": 0, "stdout": "输出\n", "stderr": "", "stdout_encoding": "utf-8", "stderr_encoding": ""}
+        assert all(smoke.compared_checks(result, result).values())
+        checks = smoke.compared_checks({**result, **exe_change}, {**result, **source_change})
+        assert [name for name, ok in checks.items() if not ok] == unmet
 
     def test_a_subprocess_that_does_not_finish_in_time_is_a_failed_result(self, tmp_path, monkeypatch):
         monkeypatch.setattr(smoke, "processes_named", lambda name: [])
