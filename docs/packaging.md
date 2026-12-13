@@ -158,7 +158,7 @@ $env:GYM_JWT_SECRET = "<至少 32 字节的随机值>"
 工作流文件是 `.github/workflows/release.yml`，在仓库的 Actions 页面里名为「发布构建」。三种触发方式：
 
 - 推送 `v` 开头的标签：执行全部三个作业，构建全部产物并创建草稿 Release。
-- 向 `dev` 提交的 PR 改动了 `packaging/`、这个工作流文件、`Dockerfile`、`frontend/Dockerfile` 或 `compose.yml`：只执行 `exe` 和 `images` 两个作业，用来验证构建本身。产物只作为该次运行的工作流产物保留，镜像不推送到任何仓库，不创建 Release。
+- 向 `dev` 提交的 PR 改动了 `packaging/`、这个工作流文件、`Dockerfile`、`frontend/Dockerfile` 或 `compose.yml`：只执行 `exe` 和 `images` 两个作业，用来验证构建本身。路径过滤看的是整个 PR 相对 `dev` 的差异，不看单个提交改了什么，所以这样的 PR 每次推送都会重新运行。产物只作为该次运行的工作流产物保留，镜像不推送到任何仓库，不创建 Release。
 - 手动运行：在 Actions 页面选「发布构建」后点 Run workflow，或执行 `gh workflow run release.yml --ref <分支或标签>`。只执行前两个作业，不创建 Release。GitHub 只允许手动触发默认分支（本仓库是 `main`）上已有的工作流，所以这个文件合入默认分支之后才能手动运行；按 GitHub 的说明，用分支或标签手动运行还要求这个工作流此前运行过一次（未实测）。推送标签和 PR 触发的运行不受这些限制。
 
 | 作业 | 运行环境与时限 | 做什么 | 产物 |
@@ -230,7 +230,7 @@ docker compose up -d --no-build
 
 - 已验证（提交 `dd9726a0`，Windows 11 本机）：按 Git for Windows 的默认换行符设置（`core.autocrlf=true`，文本文件检出为 CRLF）把提交克隆到全新目录，用全新的 Python 3.13 虚拟环境执行 `python -B -X utf8 packaging/windows/build.py`（不带 `--commit`，提交号取当前 HEAD）。860 秒完成，44 个冒烟用例通过，发布目录 11 个文件，`SHA256SUMS.txt` 核对 8 个文件全部一致，`BUILD-INFO.txt` 的提交号等于 `git rev-parse HEAD`，构建后工作树仍然没有未提交的改动；在全新的空目录里运行 `gym-cli.exe --help`，退出码 0。
 - 已验证（同一提交，Windows 11 本机）：用 `git archive` 把提交导出到没有 `.git` 的全新目录，用全新的 Python 3.13 虚拟环境执行 `python -B -X utf8 packaging/windows/build.py --commit <提交号>`。836 秒完成，44 个冒烟用例通过，发布目录 11 个文件，`SHA256SUMS.txt` 核对 8 个文件全部一致，`BUILD-INFO.txt` 的提交号等于给出的提交号。
-- 已验证（持续集成，PR 触发的运行 49068927805）：可执行文件作业在 `windows-latest`（Python 3.13.17，PyInstaller 6.22.3）上执行同一条构建命令，7 分 54 秒完成；镜像包作业在 `ubuntu-24.04` 上通过（85 秒），回读核对与按 `compose.yml` 创建容器的核对都通过。
+- 已验证（持续集成，PR 触发的运行 49068927805）：可执行文件作业在 `windows-latest`（Python 3.13.17，PyInstaller 6.22.3）上执行同一条构建命令，7 分 54 秒完成，44 个冒烟用例通过；镜像包作业在 `ubuntu-24.04` 上通过（85 秒）。取回 `windows-x64` 产物后核对：11 个文件，`SHA256SUMS.txt` 的 8 个文件全部一致，`BUILD-INFO.txt` 的提交号等于这次运行检出的提交，四个单文件 exe 的文件属性里文件版本是 `1.0.0`、提交号与之一致；在全新的空目录里运行 `gym-cli.exe --help`，退出码 0。
 - 尚未验证：推送 `v*` 标签后 `release` 作业创建草稿 Release；在 Actions 页面手动运行（要等工作流文件合入默认分支）；用可执行文件连上真实数据库后的业务流程；在目标机器上导入镜像包后执行 `docker compose up -d --no-build`；可执行文件按 Ctrl+C、关闭窗口时的退出方式；下载后首次运行的 SmartScreen 提示；Windows 10 上的运行。
 
 ## 脚本一览
