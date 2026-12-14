@@ -1,0 +1,183 @@
+# 部署演练：在 GitHub 的一次性 ubuntu runner（自带 Docker 与 compose v2）上
+# 模拟干净机器部署——校验编排、构建镜像、准备占位值配置、拉起全部服务，
+# 逐项核对 issue #27 的验收清单（登录页、未登录 401、前端路由回退、演示
+# 账号登录、重启后数据保留、销毁数据卷后重新初始化）。失败时上传容器日志。
+# 本工作流不依赖内网连通性，与 labs 测试环境互不影响。
+name: 部署演练
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - compose.yml
+      - .env.example
+      - deploy/**
+      - requirements/**
+      - src/**
+      - sql/**
+      - main.py
+      - frontend/Dockerfile
+      - frontend/.dockerignore
+      - frontend/Caddyfile
+      - frontend/package.json
+      - frontend/package-lock.json
+      - frontend/index.html
+      - frontend/vite.config.ts
+      - frontend/tsconfig.json
+      - frontend/src/**
+      - .github/workflows/deploy-rehearsal.yml
+  workflow_dispatch:
+
+concurrency:
+  # PR 内新旧演练互相取消；手动触发各自独立成组。
+  group: deploy-rehearsal-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rehearse:
+    name: 干净机器部署演练（Docker Compose）
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SITE_PORT: "8080"
+      WEB_BASE: "/"
+      DEMO_PASSWORD: "change-me-demo-password"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 准备环境变量与配置文件（占位值）
+        run: |
+          cp .env.example .env
+          # 演练要验证演示数据生成，显式开启（模板默认关闭）。
+          sed -i 's/^SEED_DEMO_DATA=.*/SEED_DEMO_DATA=1/' .env
+          cat > config.json <<'EOF'
+          {
+            "database": {
+              "host": "db",
+              "port": 3306,
+              "database": "gym_system",
+              "username": "gym",
+              "password": "",
+              "charset": "utf8mb4",
+              "pool_size": 5
+            },
+            "timezone_name": "Asia/Shanghai",
+            "log": {
+              "directory": "logs",
+              "level": "INFO",
+              "max_bytes": 5242880,
+              "backup_count": 3
+            },
+            "web": {
+              "host": "0.0.0.0",
+              "port": 8000,
+              "allowed_origins": [],
+              "issuer": "cs2-group3-se",
+              "audience": "cs2-group3-se-web",
+              "token_lifetime_seconds": 7200,
+              "jwt_secret_env_var": "GYM_JWT_SECRET"
+            }
+          }
+          EOF
+
+      - name: 校验编排配置
+        run: docker compose config --quiet
+
+      - name: 构建镜像
+        run: docker compose build
+
+      - name: 启动全部服务
+        run: docker compose up -d
+
+      - name: 等待站点就绪（演示账号可登录）
+        run: |
+          for i in $(seq 1 90); do
+            body=$(curl -s --max-time 5 -X POST "http://localhost:${SITE_PORT}/api/auth/login" \
+              -H 'Content-Type: application/json' \
+              -d "{\"username\":\"demo_member\",\"password\":\"${DEMO_PASSWORD}\"}" || true)
+            if printf '%s' "$body" | grep -q accessToken; then
+              echo "站点就绪：第 ${i} 次探测登录成功"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "等待站点就绪超时"
+          docker compose ps
+          exit 1
+
+      - name: 检查登录页返回页面
+        run: |
+          code=$(curl -s -o /tmp/login.html -w '%{http_code}' "http://localhost:${SITE_PORT}/login")
+          echo "GET /login -> ${code}"
+          grep -q '<div id="app">' /tmp/login.html
+          test "$code" = 200
+
+      - name: 检查未登录访问受保护接口返回 401
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${SITE_PORT}/api/members")
+          echo "GET /api/members（无令牌）-> ${code}"
+          test "$code" = 401
+
+      - name: 检查直接刷新 /profile 回退到 index.html
+        run: |
+          code=$(curl -s -o /tmp/profile.html -w '%{http_code}' "http://localhost:${SITE_PORT}/profile")
+          echo "GET /profile -> ${code}"
+          grep -q '<div id="app">' /tmp/profile.html
+          test "$code" = 200
+
+      - name: 检查演示账号登录成功
+        run: |
+          body=$(curl -s -X POST "http://localhost:${SITE_PORT}/api/auth/login" \
+            -H 'Content-Type: application/json' \
+            -d "{\"username\":\"demo_member\",\"password\":\"${DEMO_PASSWORD}\"}")
+          printf '%s' "$body" | grep -q accessToken
+          echo "POST /api/auth/login 返回 accessToken，登录成功"
+
+      - name: 重启全部服务后数据保留
+        run: |
+          docker compose restart
+          for i in $(seq 1 90); do
+            body=$(curl -s --max-time 5 -X POST "http://localhost:${SITE_PORT}/api/auth/login" \
+              -H 'Content-Type: application/json' \
+              -d "{\"username\":\"demo_member\",\"password\":\"${DEMO_PASSWORD}\"}" || true)
+            if printf '%s' "$body" | grep -q accessToken; then
+              echo "重启后演示账号仍可登录，数据保留（第 ${i} 次探测成功）"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "重启后等待站点就绪超时"
+          exit 1
+
+      - name: 销毁数据卷后按文档重新初始化
+        run: |
+          docker compose down -v
+          docker compose up -d
+          for i in $(seq 1 90); do
+            body=$(curl -s --max-time 5 -X POST "http://localhost:${SITE_PORT}/api/auth/login" \
+              -H 'Content-Type: application/json' \
+              -d "{\"username\":\"demo_member\",\"password\":\"${DEMO_PASSWORD}\"}" || true)
+            if printf '%s' "$body" | grep -q accessToken; then
+              echo "数据卷销毁后按文档重新初始化成功（第 ${i} 次探测登录成功）"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "重新初始化后等待站点就绪超时"
+          exit 1
+
+      - name: 收集容器状态与日志
+        if: failure()
+        run: |
+          mkdir -p rehearsal-logs
+          docker compose ps -a > rehearsal-logs/compose-ps.txt 2>&1 || true
+          docker compose logs --no-color --timestamps > rehearsal-logs/compose-logs.txt 2>&1 || true
+
+      - name: 上传容器日志产物
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-rehearsal-logs
+          path: rehearsal-logs/
+          retention-days: 7

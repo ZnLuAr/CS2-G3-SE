@@ -10,8 +10,11 @@ htmlcov/
 dist/
 build/
 
-# ---- Node / 前端（如后续用到） ----
+# ---- Node / 前端 ----
 node_modules/
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
 
 # ---- IDE ----
 .idea/
@@ -26,17 +29,24 @@ desktop.ini
 # ---- 运行时与本地文件 ----
 data/
 tmp/
+logs/
 *.log
 
 # ---- 环境变量与密钥（严禁提交） ----
 .env
 .env.*
+!.env.example
+!frontend/.env.example
 config.json
-!config.example.json
+config.test.json
+!config.json.example
+!config.test.json.example
 
 # ----  Agent 工具 ----
 .claude/
+CLAUDE.md
 
 # ---- 内部文档 ----
 docs/archive/
 docs/internal/
+docs/design-drafts/

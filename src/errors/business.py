@@ -1,4 +1,4 @@
-"""业务错误与交互取消的类型。当前仅声明字段与签名，方法尚未实现。"""
+"""业务错误与交互取消的类型。"""
 
 from __future__ import annotations
 
@@ -29,12 +29,20 @@ class ConflictError(GymError):
     """唯一数据、重复请求或请求内容冲突。"""
 
 
-class CardNotEligible(GymError):
-    """会员卡归属、有效期或适用课程不满足要求。"""
+class GymCardNotEligible(GymError):
+    """已确认归属的健身房卡状态或日期不满足入场。"""
 
 
-class InsufficientCredits(GymError):
-    """可用私教课节或门禁入场次数不足。"""
+class BookingEntryNotEligible(GymError):
+    """已确认归属的预约状态或业务日期不满足入场。"""
+
+
+class LessonPackageNotEligible(GymError):
+    """已确认归属的课包状态或课次日期不满足预约。"""
+
+
+class InsufficientLessonCredits(GymError):
+    """私教课包可用课节不足。"""
 
 
 class ScheduleConflict(GymError):
@@ -45,5 +53,18 @@ class CapacityExceeded(GymError):
     """课次没有可用名额。"""
 
 
+class SessionNotFull(InvalidState):
+    """课次尚有余位，不需要候补；调用方应改为直接预约。"""
+
+
 class InputCancelled(Exception):
     """用户主动取消输入；后续统一处理时不记为业务错误。"""
+
+
+class ResourceError(GymError):
+    """文件、终端能力或外部工具不可用。"""
+
+
+# 兼容仓库内较早使用的短名称；新代码使用架构分册中的完整名称。
+CardNotEligible = GymCardNotEligible
+InsufficientCredits = InsufficientLessonCredits

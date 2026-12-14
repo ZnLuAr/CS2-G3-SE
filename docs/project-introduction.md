@@ -1,7 +1,9 @@
 # JC2001 实践课讲义 · 完整中文翻译
 
+> English version: [en/project-introduction.md](en/project-introduction.md)
+
 > 本文档为课程原始 PDF 的完整中文翻译，原文见同目录下的
-> [`(Week1)-JC2001-Practical1-IntroductionsGroups&Projects.pdf`](./(Week1)-JC2001-Practical1-IntroductionsGroups&Projects.pdf)（共 2 页）。
+> [`(Week1)-JC2001-Practical1-IntroductionsGroups&Projects.pdf`](<./(Week1)-JC2001-Practical1-IntroductionsGroups&Projects.pdf>)（共 2 页）。
 > 章节结构与原文一一对应，标题中保留英文原名便于对照。
 
 ---
