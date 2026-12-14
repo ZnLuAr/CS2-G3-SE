@@ -1,5 +1,7 @@
 # dev-materials-for-report/
 
+> English version: [en/dev-materials-for-report/README.md](en/dev-materials-for-report/README.md)
+
 本目录保存最终报告与阶段汇报所需的开发过程：决策依据、实际进展、测试发现和会议结论。每条记录注明日期、修改内容与验证结果，便于报告引用和复现。
 
 开发记录写明涉及的前后端文件和依赖关系，例如 API 字段调整同时影响后端响应、浏览器类型和适配测试。测试记录注明执行目录、命令、环境、结果和待验证范围；模拟 HTTP 响应与真实数据库联调分别记录。

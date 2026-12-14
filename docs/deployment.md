@@ -1,5 +1,7 @@
 # 容器部署（Docker Compose）
 
+> English version: [en/deployment.md](en/deployment.md)
+
 本页说明用 Docker Compose 在一台装好 Docker 的机器上部署系统：MySQL 数据库、后端 API 与前端站点三个容器，服务名分别为 `db`、`api`、`web`，容器名固定为 `gym-db`、`gym-api`、`gym-web`。命令行界面（CLI）不单独做镜像，与后端共用同一镜像按需运行。系统有两种发布形态，共用同一套镜像与代码，差别只在构建参数 `WEB_BASE` 与发布方式：独立运行（站点构建在根路径，直接访问发布端口，适合干净机器演示，纯 HTTP）；经前置网关的路径前缀发布（站点与 API 挂在 `/gym/` 路径树下，TLS 由网关终结，见[经前置网关的路径前缀发布](#经前置网关的路径前缀发布生产环境)）。
 
 ## 部署形态

@@ -1,5 +1,7 @@
 # Pull Request 工作流示例
 
+> English version: [en/pr-workflow-examples.md](en/pr-workflow-examples.md)
+
 Pull Request（PR，合并请求）从个人功能分支提交到 `dev`。在仓库根目录完成相关验证，再推送功能分支并创建 PR；具体命令见[小组协作规范](../README.md#小组协作规范)。本文给出描述模板与参考案例。
 
 ## PR 描述模板

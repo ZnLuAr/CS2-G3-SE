@@ -1,5 +1,7 @@
 # 会议记录
 
+> English version: [en/dev-materials-for-report/meeting-notes.md](en/dev-materials-for-report/meeting-notes.md)
+
 > 记录组会、与学术导师（supervisor）的 meeting。
 > Project update 与答辩需要展示团队协作与利益相关者沟通，会议记录是最直接的证据。
 > 与导师的 meeting 尤其重要：导师的每条建议都应记录"我们怎么回应的"——采纳、调整还是论证后坚持。

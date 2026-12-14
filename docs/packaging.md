@@ -1,5 +1,7 @@
 # 打包与发布（Windows 可执行文件与镜像包）
 
+> English version: [en/packaging.md](en/packaging.md)
+
 本页说明两类发布物：Windows 可执行文件让没有 Python 环境的 Windows 机器直接运行命令行界面、Web API、数据库工具和日志查询；Docker 镜像包让部署机器不必现场构建镜像。两者都由持续集成的「发布构建」工作流产出，并写明基于哪次提交构建。浏览器前端不在可执行文件里，要在浏览器里使用系统，按[容器部署](./deployment.md)使用镜像包。
 
 ## 发布包里有什么
