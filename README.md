@@ -1,5 +1,7 @@
 # JC2001 Software Engineering Group Project — Group 3
 
+> English version: [README.en.md](README.en.md)
+
 ## 软件工程导论 · 小组大作业
 
 ---

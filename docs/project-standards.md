@@ -1,5 +1,7 @@
 # 项目规范
 
+> English version: [en/project-standards.md](en/project-standards.md)
+
 这份文档约定大家怎么写、怎么检查、什么时候算完成。Git 操作教程见 [README](../README.md#小组协作规范)。
 
 ## 文档与说明要求

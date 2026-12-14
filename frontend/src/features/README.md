@@ -1,5 +1,7 @@
 # 功能域
 
+> English version: [README.en.md](README.en.md)
+
 每个功能域以 `routes.ts` 声明页面路径、显示名称、说明和角色范围，页面组件、API 类型、请求函数与查询都放在所属域内；公共装配将声明注册到 Vue Router，带 `page` 加载器的路径渲染功能页，`navigation: false` 的路径不进侧栏。认证域调用后端认证路径，提供登录表单和身份状态。没有 `page` 加载器的路径（只有收款记录页 `/front/payments`）渲染共享占位块“相关功能未实现”。
 
 | 目录 | 负责内容 |

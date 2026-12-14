@@ -1,5 +1,7 @@
 # 后端测试
 
+> English version: [README.en.md](README.en.md)
+
 测试按验证范围分类，公共资源由 `conftest.py` 装配。新增用例放入对应目录，并在开发备注中关联功能 ID，例如 `BOOK-01` 的预约用例或 `TEST-06` 的并发检查。
 
 | 目录 | 职责 | 用例 |

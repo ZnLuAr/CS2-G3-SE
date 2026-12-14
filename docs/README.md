@@ -1,6 +1,12 @@
 # docs/
 
+> English version: [en/README.md](en/README.md)
+
 本目录用于存放项目相关文档、设计材料与最终报告素材。
+
+## 英文版
+
+`docs/` 下的文档在 `docs/en/` 有英文版（英式英语），目录结构镜像中文版，例如 `docs/en/architecture/backend.md` 对应 `docs/architecture/backend.md`；仓库根、`tests/`、`frontend/` 与 `examples/` 的 README 在同一目录有 `<原名>.en.md`。英文版与中文版逐段对应。改中文版时在同一次提交里同步英文版。三份开发记录（[开发日志](./dev-materials-for-report/development-log.md)、[设计决策](./dev-materials-for-report/design-decisions.md)、[测试笔记](./dev-materials-for-report/testing-notes.md)）只有中文。
 
 ## 从这里开始
 
@@ -192,7 +198,7 @@ python -B -X utf8 main.py --config config.json
 | 文件 | 用途 |
 |------|------|
 | [`project-introduction.md`](./project-introduction.md) | Practical 1 讲义完整中文翻译（原文 PDF 留档） |
-| [`(Week1)-JC2001-Practical1-IntroductionsGroups&Projects.pdf`](./(Week1)-JC2001-Practical1-IntroductionsGroups&Projects.pdf) | Practical 1 原始 PDF |
+| [`(Week1)-JC2001-Practical1-IntroductionsGroups&Projects.pdf`](<./(Week1)-JC2001-Practical1-IntroductionsGroups&Projects.pdf>) | Practical 1 原始 PDF |
 
 > 后续课程的讲义 / 要求 PDF 请放入本目录，并按需补充中文翻译，命名与原有文件保持一致。
 

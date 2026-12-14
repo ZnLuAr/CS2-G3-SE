@@ -1,5 +1,7 @@
 # 系统架构总览
 
+> English version: [en/architecture.md](en/architecture.md)
+
 本文档是健身房管理系统的架构入口，说明系统范围、运行入口、分层关系、公共约定和详细分册位置。后端字段、接口、SQL、事务和权限以[后端架构](architecture/backend.md)为准；浏览器端页面、路由、状态和 API 使用以[前端架构](architecture/frontend.md)为准。
 
 ## 找到自己要做的功能

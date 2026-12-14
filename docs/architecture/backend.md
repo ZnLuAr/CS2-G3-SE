@@ -1,5 +1,7 @@
 # 后端架构与接口合同
 
+> English version: [en/architecture/backend.md](en/architecture/backend.md)
+
 本分册维护后端实现的完整合同：Logic（流程编排）、Service（领域规则）、DB（数据库连接与仓储）、CLI 适配、后台任务、数据类型、异常、事务、锁、SQL 和后端验证。系统范围、前后端关系和分册入口见[总架构](../architecture.md)。浏览器端页面、路由和状态使用见[前端架构](frontend.md)。
 
 开发一个业务功能时，先在本分册找到对应的 Input、View 或 Page、权限和事务边界，再沿“交互入口 → Logic → Service → DB”实现。数据库操作使用调用方传入的 Session；Logic 统一管理一次用例的会话与提交。列表返回 `Page[T]`，详情返回固定 View，失败抛项目异常。
