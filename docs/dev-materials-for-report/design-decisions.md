@@ -1898,3 +1898,9 @@
 - **背景**：最后一组页面的检查点上，两个 pytest 项在段头 `4828f326` 运行；其后一条注释修正产生追加提交 `d3f35013`，三项前端全量在该提交上重跑。两份说明另需登记本批新到位的四个浏览器用例文件与整库分布。
 - **决定**：验证数字按实际运行的提交分别记录，两个 pytest 项不挪到修正提交（它只改 `frontend/` 下一个文件的一行注释，`tests/` 与后端 `src/` 无变化），依据写进架构分册的检查点句；浏览器用例登记按 `--list` 实测计数回填（`reviews.spec.ts` 12、`recommendations.spec.ts` 9、`reports.spec.ts` 10、`scheduling.spec.ts` 6），整库分布取自同一份实测清单而不是静态计数（for 循环展开会让静态计数偏小）。
 - **影响**：`docs/architecture/frontend.md`、`frontend/README.md`、`frontend/tests/README.md`、`docs/dev-materials-for-report/` 三份记录、`docs/feature-list.csv`。
+
+### [2026-12-14] 英文版的目录布局与翻译约定
+
+- **背景**：为面向读者的文档增加英式英语版本；初始方案是每份文档同目录 `.en.md`，经两轮调整定稿。
+- **决定**：`docs/` 下的英文版收进 `docs/en/` 镜像目录（目录结构与中文版一致，例如 `docs/en/architecture/backend.md`），仓库根、`tests/`、`frontend/` 与 `examples/` 的 README 维持同目录 `<原名>.en.md`；`AGENTS.md` 与 `.agents/skills/` 是给编码代理的说明、三份开发记录是内部记录，不加英文版；引用的程序输出、CSV 列名等字面量保留中文原文并附英文括注，前端文档的界面标签整体直译；根 README 英文版略去中文互联网语境的玩梗引言，是唯一刻意不对应的段落。英文版交付为单提交：先铺在主检出给用户改，改完同步回分支 amend。
+- **影响**：17 个英文版与 17 个中文版链接行；`docs/README.md` 与 `docs/en/README.md` 写入维护约定（改中文版时同步英文版，两边段落一一对应）。
